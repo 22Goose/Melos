@@ -4,7 +4,7 @@ using System;
 // Custom Theme detector from checking the Windows Registry.
 // WindowsThemeHelper.GetCurrentWindowsTheme and MicaWPFServiceUtility.ThemeService.CurrentTheme will return the wrong value
 // for custom themes (ie. Windows mode = dark and App mode = light and vice versa).
-// If for some reason the registry read fails or somehow explodes, default to light...
+// App and shell preferences can be absent independently on older Windows builds.
 
 // Usage:
 // WindowsThemeDetector.GetWindowsTheme(out var appTheme, out var systemTheme);
@@ -36,10 +36,19 @@ public class WindowsThemeDetector
     public static void GetWindowsTheme(out ThemeMode appTheme, out ThemeMode systemTheme)
     {
         appTheme = GetThemeFromRegistry(AppThemeValueName);
-        systemTheme = GetThemeFromRegistry(SystemThemeValueName);
+        systemTheme = ReadTaskbarTheme() == ThemeMode.Dark ? ThemeMode.Dark : ThemeMode.Light;
     }
 
-    private static ThemeMode GetThemeFromRegistry(string valueName)
+    // A failed read must not look like a switch to light mode and evict a valid sample.
+    internal static ThemeMode ReadTaskbarTheme() => ResolveTaskbarTheme(
+        Environment.OSVersion.Version.Build, GetThemeFromRegistry(SystemThemeValueName, ThemeMode.Unknown));
+
+    // Windows 10 1809 shipped with a dark taskbar. The light shell first appeared in build 18282.
+    // Keep this fallback specific to the taskbar so application windows still follow their own preference.
+    internal static ThemeMode ResolveTaskbarTheme(int build, ThemeMode preference) =>
+        preference == ThemeMode.Unknown && build < 18282 ? ThemeMode.Dark : preference;
+
+    private static ThemeMode GetThemeFromRegistry(string valueName, ThemeMode fallback = ThemeMode.Light)
     {
         try
         {
@@ -47,18 +56,17 @@ public class WindowsThemeDetector
             {
                 object? registryValue = key?.GetValue(valueName);
 
-                if (registryValue == null)
-                    // On error, default to light
-                    return ThemeMode.Light;
-
-                // 1 means Light Mode, 0 means Dark Mode
-                return (int)registryValue > 0 ? ThemeMode.Light : ThemeMode.Dark;
+                return registryValue switch
+                {
+                    1 => ThemeMode.Light,
+                    0 => ThemeMode.Dark,
+                    _ => fallback
+                };
             }
         }
         catch (Exception)
         {
-            // On error, default to light
-            return ThemeMode.Light;
+            return fallback;
         }
     }
 }

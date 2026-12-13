@@ -1,5 +1,6 @@
 using System.Text;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace AFMediaBar.Layout.Tests;
@@ -46,6 +47,96 @@ public sealed class SodaShareLyricsTests
         Assert.IsFalse(SodaShareLyrics.SameSong(snap with {Title="Test (Live)"},track));
         Assert.IsFalse(SodaShareLyrics.SameSong(snap with {Duration=30},track));
         Assert.IsFalse(SodaShareLyrics.SameSong(snap with {SourceId="QQMusic.exe"},track));
-        Assert.IsFalse(SodaShareLyrics.SamePlayback(snap,snap with {Title="Next song"}));
+        Assert.IsFalse(SodaShareLyrics.SameSong(snap with {Title="Next song"}, track));
+    }
+
+    // BUG-109: a client row combines the artist links with commas, while the share page uses
+    // slashes, ampersands and ideographic commas. All names must still match, including multiplicity.
+    [DataTestMethod]
+    [DataRow("A / B", true)]
+    [DataRow("B / A", true)]
+    [DataRow("A & B", true)]
+    [DataRow("B/A", true)]
+    [DataRow("A＆B", true)]
+    [DataRow("B，A", true)]
+    [DataRow("A、B", true)]
+    [DataRow("B, A", true)]
+    [DataRow("A", false)]
+    [DataRow("A, C", false)]
+    [DataRow("A / B / B", false)]
+    [DataRow("A / B (Live)", false)]
+    public void ClientAndShareMustCreditSamePerformers(string credits, bool expected)
+    {
+        var track = SodaShareLyrics.Parse(Encoding.UTF8.GetBytes(Page), Id)! with { Artist = credits };
+        var playing = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "SodaMusic.exe", Title = track.Title, Artist = "A, B", Duration = track.Duration
+        };
+        Assert.AreEqual(expected, SodaShareLyrics.SameSong(playing, track));
+        Assert.AreEqual(expected, SodaShareLyrics.SameSong(playing with { ArtistCredits = ["A", "B"] }, track));
+    }
+
+    [DataTestMethod]
+    [DataRow("AC/DC", "AC & DC")]
+    [DataRow("R&B", "R / B")]
+    [DataRow("Smith, John", "John / Smith")]
+    [DataRow("A, B", "A / B")]
+    public void AClientLinkIsOneArtistEvenWhenTheNameContainsPunctuation(string name, string different)
+    {
+        var track = SodaShareLyrics.Parse(Encoding.UTF8.GetBytes(Page), Id)!;
+        var playing = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "SodaMusic.exe", Title = track.Title, Duration = track.Duration,
+            Artist = name, ArtistCredits = [name]
+        };
+        Assert.IsTrue(SodaShareLyrics.SameSong(playing, track with { Artist = name }));
+        Assert.IsFalse(SodaShareLyrics.SameSong(playing, track with { Artist = different }));
+    }
+
+    [TestMethod]
+    public void RepeatedClientPollKeepsTheOriginalArtistLinksWithoutExtraPublications()
+    {
+        using var provider = new SodaMusicMediaProvider();
+        var published = new List<MediaSnapshot?>();
+        provider.SnapshotChanged += (_, snapshot) => published.Add(snapshot);
+        var row = new SodaClientReading("Test (Studio)", "A, B", 20, 100, false, ArtistCredits: ["A", "B"]);
+        var now = DateTimeOffset.UnixEpoch;
+        provider.Observe(row, now);
+        provider.Observe(row with { ArtistCredits = ["A", "B"] }, now.AddSeconds(1));
+        Assert.AreEqual(1, published.Count);
+        var track = SodaShareLyrics.Parse(Encoding.UTF8.GetBytes(Page), Id)!;
+        Assert.IsTrue(SodaShareLyrics.SameSong(published[0]!, track));
+        provider.Observe(row with { ArtistCredits = ["A, B"] }, now.AddSeconds(2));
+        Assert.AreEqual(2, published.Count);
+        Assert.IsFalse(SodaShareLyrics.SameSong(published[1]!, track));
+    }
+
+    [TestMethod]
+    public void SplitOnlyTheSeparatorBetweenDistinctPerformers()
+    {
+        var track = SodaShareLyrics.Parse(Encoding.UTF8.GetBytes(Page), Id)!;
+        var playing = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "SodaMusic.exe", Title = track.Title, Duration = track.Duration,
+            Artist = "AC/DC, Guest", ArtistCredits = ["AC/DC", "Guest"]
+        };
+        Assert.IsTrue(SodaShareLyrics.SameSong(playing, track with { Artist = "Guest / AC/DC" }));
+        Assert.IsFalse(SodaShareLyrics.SameSong(playing, track with { Artist = "AC / DC / Guest" }));
+        Assert.IsTrue(SodaShareLyrics.SameSong(
+            playing with { Artist = "A, B", ArtistCredits = ["A", "B"] }, track with { Artist = "B/A" }));
+    }
+
+    [DataTestMethod]
+    [DataRow("分享张杰的单曲《这里是神奇的赛尔号》https://qishui.douyin.com/s/iX21ep91/（@汽水音乐）", true, "https://qishui.douyin.com/s/iX21ep91/")]
+    [DataRow("我在汽水音乐听《好歌》：" + Link + "。快来一起听！", true, Link)]
+    [DataRow("先看介绍\n链接: https://qishui.douyin.com/s/iX21ep91/,\n复制打开汽水音乐", true, "https://qishui.douyin.com/s/iX21ep91/")]
+    [DataRow("https://evil.test/?next=" + Link, false, "")]
+    [DataRow("http://evil.test/?next=https://qishui.douyin.com/s/iX21ep91/", false, "")]
+    public void ExtractsShareUrlFromChinesePromotionalCopyAndRejectsEmbeddedSpoof(string input, bool expected, string expectedUrl)
+    {
+        var ok = SodaShareLyrics.TryUrl(input, out var actual, out _);
+        Assert.AreEqual(expected, ok);
+        if (expected)
+            Assert.AreEqual(expectedUrl, actual.AbsoluteUri);
     }
 }

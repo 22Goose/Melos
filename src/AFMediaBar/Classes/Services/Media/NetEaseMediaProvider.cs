@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -61,15 +60,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// tracks, which is a steady memory climb over a long session. Keeping the last few covers is enough: a cover only appears together
     /// with its track, and re-downloading one beats keeping tens of megabytes resident.
     /// </summary>
-    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly RunningPlayerDiagnosticService? _diagnosticService;
-    private readonly object _artworkCacheGate = new();
-    private LruCache<string, ImageSource?>? _artworkCache;
-    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ProviderArtworkCache _artworkCache = new();
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
     private readonly object _memoryGate = new();
@@ -84,10 +80,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private bool _canSendTransport;
     private sealed record SystemControls(bool Play, bool Pause, bool Previous, bool Next);
     private volatile SystemControls? _systemControls;
+    // PlayerInfo is a multi-field value type. Polls, readbacks and pruning run on different threads.
+    private readonly Lock _infoGate = new();
     private PlayerInfo? _currentInfo;
+    private PlayerInfo? CurrentInfo
+    {
+        get { lock (_infoGate) return _currentInfo; }
+        set { lock (_infoGate) _currentInfo = value; }
+    }
     private string? _lastResolvedTitle;
-    private MediaSnapshot? _currentSnapshot;
-    private bool _hasReportedAvailability;
+    private readonly ProviderSnapshotState _snapshots = new();
     private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
     private int _version;
     private volatile bool _isDisposed;
@@ -311,7 +313,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             MediaTransportCommand.Play => "play",
             MediaTransportCommand.Pause => "pause",
-            MediaTransportCommand.TogglePlayPause => _currentSnapshot?.IsPlaying == true ? "pause" : "play",
+            MediaTransportCommand.TogglePlayPause => _snapshots.Current?.IsPlaying == true ? "pause" : "play",
             MediaTransportCommand.Previous => "previous",
             MediaTransportCommand.Next => "next",
             _ => null
@@ -322,14 +324,64 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await NetEaseTransport.TrySendAsync(verb, _memoryPlayerId).ConfigureAwait(false) == true;
+        var playerId = ResolveLivePlayerId();
+        return playerId > 0 && await NetEaseTransport.TrySendAsync(verb, playerId).ConfigureAwait(false) == true;
     }
 
     internal void PrewarmSeekTarget()
     {
-        var playerId = _memoryPlayerId;
+        var playerId = ResolveLivePlayerId();
         if (playerId > 0)
             NetEaseProgress.PrewarmBarCache(playerId);
+    }
+
+    /// <summary>
+    /// 确保指定网易云主进程已挂上内存读取器；轮询线程因重启、剪枝竞态或瞬时读取失败而释放读取器后，跳转路径可在此就地重连。
+    /// Ensures a memory reader is attached to the given NetEase main process so the seek path can recover when the poller
+    /// released it after a restart, prune race, or transient read failure.
+    /// </summary>
+    private bool TryEnsureMemoryReader(int processId, out string? failure)
+    {
+        failure = null;
+        lock (_memoryGate)
+        {
+            if (_memoryPlayer is not null && _memoryPlayer.Validate(processId))
+            {
+                _memoryPlayerId = processId;
+                return true;
+            }
+
+            try
+            {
+                var reader = new NetEase(processId);
+                _memoryPlayer?.Dispose();
+                _memoryPlayer = reader;
+                _memoryPlayerId = processId;
+                _failedMemoryPlayerId = 0;
+                _memoryFailureCount = 0;
+                _nextMemoryRetryAtUtc = default;
+                _canSendTransport = NetEaseTransport.CanSend(processId);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failure = $"{ex.GetType().Name}: {ex.Message}";
+                return false;
+            }
+        }
+    }
+
+    private int ResolveLivePlayerId()
+    {
+        var playerId = _memoryPlayerId;
+        if (playerId > 0 && NetEaseTransport.FindHostWindow(playerId) != 0)
+            return playerId;
+
+        var hwnd = NativeMethods.FindWindow(NetEaseWindowClass, null);
+        if (hwnd != IntPtr.Zero && NativeMethods.GetWindowThreadProcessId(hwnd, out var livePid) != 0 && livePid > 0)
+            return livePid;
+
+        return playerId;
     }
 
     async Task<bool> IControllableMediaSourceProvider.TrySeekAsync(
@@ -339,22 +391,62 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         CancellationToken cancellationToken) =>
         await TrySeekAsync(snapshot, positionSeconds, stillSelected).ConfigureAwait(false) == true;
 
+    internal const double SeekDurationToleranceSeconds = 5.0;
+
+    internal static bool SeekDurationsAgree(double displayed, double memory) =>
+        memory > 0 && displayed > 0 && Math.Abs(memory - displayed) < SeekDurationToleranceSeconds;
+
+    internal static bool CanDispatchSeek(
+        MediaSnapshot snapshot,
+        double positionSeconds,
+        PlayerInfo? expectedInfo,
+        MediaSnapshot? currentSnapshot,
+        bool isDisposed = false) =>
+        !isDisposed &&
+        double.IsFinite(positionSeconds) &&
+        snapshot.IsConnected && snapshot.CanSeek &&
+        NetEaseTransport.IsSource(snapshot.SourceId) &&
+        expectedInfo is { } expected &&
+        !string.IsNullOrWhiteSpace(expected.Identity) &&
+        !expected.Identity.StartsWith(CaptionIdentityPrefix, StringComparison.Ordinal) &&
+        !string.IsNullOrWhiteSpace(expected.Title) &&
+        double.IsFinite(expected.Duration) &&
+        expected.Duration > 0 &&
+        currentSnapshot is { IsConnected: true, CanSeek: true, Duration: > 0 } current &&
+        double.IsFinite(current.Duration) &&
+        snapshot.NetEaseRecordingId == current.NetEaseRecordingId &&
+        current.NetEaseRecordingId == expected.Identity &&
+        NetEaseTransport.IsSource(current.SourceId) &&
+        !string.IsNullOrWhiteSpace(snapshot.Title) &&
+        !string.IsNullOrWhiteSpace(current.Title) &&
+        double.IsFinite(snapshot.Duration) &&
+        snapshot.Duration > 0 &&
+        string.Equals(expected.Title, current.Title, StringComparison.Ordinal) &&
+        string.Equals(expected.Artists, current.Artist, StringComparison.Ordinal) &&
+        Math.Abs(expected.Duration - current.Duration) < 1.0 &&
+        MatchesSystemRecording(snapshot, current) &&
+        SeekDurationsAgree(snapshot.Duration, current.Duration);
+
     internal async Task<bool?> TrySeekAsync(
         MediaSnapshot snapshot,
         double positionSeconds,
         Func<bool>? stillSelected = null,
         Action<MediaSnapshot>? onConfirmed = null)
     {
-        if (!double.IsFinite(positionSeconds) || !snapshot.IsConnected || !NetEaseTransport.IsSource(snapshot.SourceId) ||
-            _currentInfo is not { } expected || _currentSnapshot is not { IsConnected: true, CanSeek: true, Duration: > 0 } current ||
-            !double.IsFinite(current.Duration) ||
-            (string.IsNullOrWhiteSpace(snapshot.Title) && !string.IsNullOrWhiteSpace(current.Title)) ||
-            !MatchesSystemRecording(snapshot, current) ||
-            (snapshot.Duration > 0 && Math.Abs(current.Duration - snapshot.Duration) >= 2))
+        var expectedSnapshot = CurrentInfo;
+        var currentSnapshot = _snapshots.Current;
+        if (!CanDispatchSeek(snapshot, positionSeconds, expectedSnapshot, currentSnapshot, _isDisposed))
+        {
+            AppLogService.Current?.Info("Transport",
+                $"NetEase seek gate blocked: finite={double.IsFinite(positionSeconds)} connected={snapshot.IsConnected} " +
+                $"source={snapshot.SourceId} info={expectedSnapshot is not null} " +
+                $"current={currentSnapshot?.IsConnected}/{currentSnapshot?.CanSeek}/{currentSnapshot?.Duration:F2} " +
+                $"snapshotDur={snapshot.Duration:F2}");
             return null;
+        }
 
-        var playerId = _memoryPlayerId;
-        var target = Math.Clamp(positionSeconds, 0, current.Duration);
+        var expected = expectedSnapshot!.Value;
+        var current = currentSnapshot!;
 
         bool IsUiStillSelected()
         {
@@ -362,14 +454,47 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 return true;
             if (_dispatcher.CheckAccess())
                 return stillSelected();
-            return !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(stillSelected);
+            try
+            {
+                return !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(stillSelected);
+            }
+            catch (TaskCanceledException) when (_dispatcher.HasShutdownStarted)
+            {
+                return false;
+            }
         }
+
+        if (!IsUiStillSelected())
+        {
+            AppLogService.Current?.Info("Transport", "NetEase seek gate blocked: selection superseded before dispatch");
+            return null;
+        }
+
+        var playerId = ResolveLivePlayerId();
+        if (playerId <= 0)
+        {
+            AppLogService.Current?.Info("Transport",
+                $"NetEase seek gate blocked: no live player id (memory={_memoryPlayerId})");
+            return null;
+        }
+
+        // The memory clock is the only trustworthy readback for NetEase (its SMTC position is ignored on seek).
+        // Re-attach on demand when the poller left the reader detached (restart, prune race, transient read failure).
+        if (!TryEnsureMemoryReader(playerId, out var attachFailure))
+        {
+            AppLogService.Current?.Info("Transport",
+                $"NetEase seek gate blocked: memory reader unavailable (pid={playerId}, reason={attachFailure})");
+            return null;
+        }
+
+        var memoryPlayerId = playerId;
+        var target = Math.Clamp(positionSeconds, 0, current.Duration);
 
         bool TryReadClock(out double pos, out double dur, out bool paused)
         {
             lock (_memoryGate)
             {
-                if (_memoryPlayerId == playerId && _memoryPlayer is not null &&
+                if (_memoryPlayerId == memoryPlayerId && _memoryPlayer is not null &&
                     _memoryPlayer.TryReadLiveClock(expected.Identity, out pos, out dur, out paused))
                 {
                     return true;
@@ -386,7 +511,11 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         bool IsSameTrack() => TryReadClock(out _, out _, out _) && IsUiStillSelected();
 
         if (!TryReadClock(out var initialPosition, out _, out _))
+        {
+            AppLogService.Current?.Info("Transport",
+                $"NetEase seek gate blocked: no live clock for the displayed track (pid={memoryPlayerId}, id={expected.Identity})");
             return null;
+        }
 
         var seekResult = await NetEaseProgress.TrySeekAsync(
             playerId,
@@ -418,25 +547,48 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             }
         }
 
-        if (seekResult.Confirmed)
-        {
-            var updatedInfo = expected with
-            {
-                Schedule = seekResult.PositionSeconds,
-                Duration = seekResult.DurationSeconds,
-                Pause = seekResult.IsPaused
-            };
-            _currentInfo = updatedInfo;
-            var confirmedSnapshot = CreateSnapshot(updatedInfo, seekResult.ObservedAt, current.Artwork, current.Lyrics);
-            _currentSnapshot = confirmedSnapshot;
-            if (onConfirmed is not null)
-                onConfirmed(confirmedSnapshot);
-            else
-                PublishSnapshot(confirmedSnapshot);
-            return true;
-        }
+        if (!seekResult.Confirmed)
+            return seekResult.Dispatched ? false : null;
 
-        return seekResult.Dispatched ? false : null;
+        // The poller owns CurrentInfo. Update only the clock on the latest sample, retaining artwork
+        // and lyrics which may have arrived while the player was processing the seek.
+        MediaSnapshot? confirmed;
+        lock (_infoGate)
+        {
+            confirmed = CommitSeekReadback(_snapshots, snapshot, _currentInfo, seekResult, _isDisposed);
+        }
+        if (confirmed is null) return false;
+        if (onConfirmed is null) NotifySnapshot(confirmed);
+        else onConfirmed(confirmed);
+        return true;
+    }
+
+    internal static MediaSnapshot? CommitSeekReadback(
+        ProviderSnapshotState samples, MediaSnapshot displayed, PlayerInfo? info, NetEaseSeekResult result, bool disposed)
+    {
+        var latest = samples.Current;
+        if (!result.Confirmed || latest is null || latest.TimelineUpdatedAt > result.ObservedAt ||
+            !CanDispatchSeek(displayed, result.PositionSeconds, info, latest, disposed) ||
+            !SeekDurationsAgree(result.DurationSeconds, latest.Duration))
+            return null;
+
+        var updated = latest with
+        {
+            Position = result.PositionSeconds,
+            Duration = result.DurationSeconds,
+            IsPlaying = !result.IsPaused,
+            TimelineUpdatedAt = result.ObservedAt
+        };
+        return samples.TryCommit(updated, latest) ? updated : null;
+    }
+
+    internal MediaSnapshot? CurrentReadback(MediaSnapshot confirmed)
+    {
+        // A lyrics or artwork update retains the exact clock. A newer poll owns its own notification.
+        var latest = _snapshots.Current;
+        return !_isDisposed && latest is not null && latest.NetEaseRecordingId == confirmed.NetEaseRecordingId &&
+            latest.TimelineUpdatedAt == confirmed.TimelineUpdatedAt && latest.Position == confirmed.Position
+            ? latest : null;
     }
 
     /// <summary>
@@ -488,7 +640,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
         _cancellation?.Cancel();
         ResetMemoryPlayer(clearFailureBackoff: true);
@@ -523,16 +675,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
     public string PruneParticipantName => "netease-source";
 
-    internal int CachedArtworkCount
-    {
-        get
-        {
-            lock (_artworkCacheGate)
-            {
-                return _artworkCache?.Count ?? 0;
-            }
-        }
-    }
+    internal int CachedArtworkCount => _artworkCache.Count;
 
     /// <summary>
     /// 按档位丢弃封面与歌词缓存，并放慢或停掉内存轮询。
@@ -557,7 +700,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             // 缓存清掉不会让界面变空：正在显示的那张封面由快照自己持有，这里丢掉的只是"下次再要时不用重新下载"的那一份。
             // Clearing the caches does not blank the interface: the cover on screen is held by the snapshot itself, and what is dropped here is only
             // the copy that saved a re-download.
-            ClearArtworkCache();
+            _artworkCache.Clear();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -587,9 +730,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return;
         }
 
-        if (_currentInfo is not { } currentInfo || _currentSnapshot is not { IsConnected: true })
+        if (CurrentInfo is not { } currentInfo || _snapshots.Current is not { IsConnected: true })
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             _lyricsCache.Clear();
             return;
         }
@@ -597,11 +740,11 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         var artworkKey = !string.IsNullOrWhiteSpace(currentInfo.Cover) ? currentInfo.Cover : currentInfo.Identity;
         if (!string.IsNullOrWhiteSpace(artworkKey))
         {
-            TrimArtworkCache(artworkKey);
+            _artworkCache.TrimToActive(artworkKey);
         }
         else
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
         }
 
         _lyricsCache.TryGetValue(currentInfo.Identity, out _);
@@ -643,6 +786,10 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
                 if (playerInfo is { } info)
                 {
+                    // StopPolling may reset the reader while this iteration was reading; never publish a sample after cancellation,
+                    // otherwise a stale seekable snapshot survives without an attached clock.
+                    if (token.IsCancellationRequested)
+                        break;
                     _lastResolvedTitle = info.Title;
                     PublishPlayerInfo(info, DateTimeOffset.UtcNow, token);
                     var delay = !info.Pause
@@ -653,8 +800,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 else
                 {
                     var awaitingMetadataFallback = _memoryPlayer?.IsAwaitingMetadataFallback == true;
-                    _currentInfo = null;
-                    ClearArtworkCache();
+                    CurrentInfo = null;
+                    _artworkCache.Clear();
                     _lyricsCache.Clear();
                     CancelLyricsLookup();
                     PublishSnapshot(null);
@@ -894,7 +1041,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _memoryPlayer = null;
             _memoryPlayerId = 0;
             _canSendTransport = false;
-            _currentInfo = null;
+            CurrentInfo = null;
             _lastResolvedTitle = null;
             if (clearFailureBackoff)
             {
@@ -909,22 +1056,23 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
     internal void PublishPlayerInfo(PlayerInfo info, DateTimeOffset sampledAt, CancellationToken token)
     {
-        var version = _currentInfo is { } current &&
+        var previous = CurrentInfo;
+        var version = previous is { } current &&
             string.Equals(current.Identity, info.Identity, StringComparison.Ordinal) &&
             string.Equals(current.Cover, info.Cover, StringComparison.Ordinal)
                 ? _version
                 : ++_version;
-        if (_currentInfo?.Identity != info.Identity)
+        if (previous?.Identity != info.Identity)
             CancelLyricsLookup();
-        _currentInfo = info;
+        CurrentInfo = info;
 
         var artworkKey = !string.IsNullOrWhiteSpace(info.Cover) ? info.Cover : info.Identity;
-        var hasCachedArtwork = TryGetCachedArtwork(artworkKey, out var artwork);
+        var artwork = _artworkCache.Get(artworkKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(info.Identity, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
-            lyrics = _currentSnapshot?.Lyrics;
+            lyrics = _snapshots.Current?.Lyrics;
         PublishSnapshot(CreateSnapshot(info, sampledAt, artwork, lyrics));
-        if (!hasCachedArtwork && !string.IsNullOrWhiteSpace(artworkKey) && _pendingArtwork.TryAdd(artworkKey, 0))
+        if (artwork is null && _artworkCache.TryBeginLoad(artworkKey))
             _ = LoadArtworkAsync(artworkKey, info, version, token);
         if (!hasCachedLyrics)
         {
@@ -948,15 +1096,18 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private MediaSnapshot CreateSnapshot(PlayerInfo info, DateTimeOffset sampledAt, ImageSource? artwork, LyricsResult? lyrics)
     {
         var controls = _systemControls;
-        var directTransport = controls is null &&
-            (NetEaseTransport.CanControlBackground(_memoryPlayerId) ||
-             (_canSendTransport && NetEaseProgress.IsMainWindowForeground(_memoryPlayerId)));
+        var playerId = ResolveLivePlayerId();
+        var isForeground = _canSendTransport && NetEaseProgress.IsMainWindowForeground(playerId);
+        var directTransport = NetEaseTransport.CanControlBackground(playerId) || isForeground;
+        var canPlayPause = (controls is not null && (info.Pause ? controls.Play : controls.Pause)) || directTransport;
+        var canSkipPrevious = (controls?.Previous == true) || directTransport;
+        var canSkipNext = (controls?.Next == true) || directTransport;
         return new(
             true,
             !info.Pause,
-            controls is null ? directTransport : info.Pause ? controls.Play : controls.Pause,
-            controls?.Previous ?? directTransport,
-            controls?.Next ?? directTransport,
+            canPlayPause,
+            canSkipPrevious,
+            canSkipNext,
             info.Title,
             info.Artists,
             MemoryPlayerSourceId,
@@ -965,86 +1116,39 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             lyrics,
             info.Schedule,
             info.Duration,
-            double.IsFinite(info.Duration) && info.Duration > 0 && NetEaseProgress.CanSeek(_memoryPlayerId),
+            CanReportSeekable(info.Duration, NetEaseProgress.CanSeek(playerId), _canSendTransport, isForeground),
             false,
             MediaRepeatMode.Unavailable,
             1,
-            sampledAt);
+            sampledAt) { NetEaseRecordingId = info.Identity };
     }
 
-    private void PublishSnapshot(MediaSnapshot? snapshot)
+    internal static bool CanReportSeekable(
+        double duration,
+        bool rendererSeekable,
+        bool canSendTransport,
+        bool isMainWindowForeground) =>
+        double.IsFinite(duration) && duration > 0 &&
+        (rendererSeekable || (canSendTransport && isMainWindowForeground));
+
+    private void PublishSnapshot(MediaSnapshot? snapshot, MediaSnapshot? expected = null)
     {
-        if (_isDisposed || _dispatcher.HasShutdownStarted)
-        {
+        if (_isDisposed || _dispatcher.HasShutdownStarted || !_snapshots.TryCommit(snapshot, expected))
             return;
-        }
 
-        // The first empty report enables SMTC lyric fallback. Further empty polls
-        // leave the provider state unchanged until a real track appears.
-        if (_hasReportedAvailability && snapshot is null && _currentSnapshot is null)
-            return;
-        _hasReportedAvailability = true;
-        _currentSnapshot = snapshot;
-        _dispatcher.BeginInvoke(
-            () => SnapshotChanged?.Invoke(this, snapshot),
-            DispatcherPriority.Background);
+        NotifySnapshot(snapshot);
     }
 
-    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
+    private void NotifySnapshot(MediaSnapshot? snapshot)
     {
-        lock (_artworkCacheGate)
+        if (_dispatcher.HasShutdownStarted) return;
+        void Notify()
         {
-            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
-            {
-                return true;
-            }
+            if (!_isDisposed && ReferenceEquals(_snapshots.Current, snapshot))
+                SnapshotChanged?.Invoke(this, snapshot);
         }
 
-        artwork = null;
-        return false;
-    }
-
-    private void SetCachedArtwork(string key, ImageSource? artwork)
-    {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        lock (_artworkCacheGate)
-        {
-            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
-        }
-    }
-
-    private void ClearArtworkCache()
-    {
-        lock (_artworkCacheGate)
-        {
-            _artworkCache?.Clear();
-            _artworkCache = null;
-        }
-    }
-
-    private void TrimArtworkCache(string activeKey)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is null)
-            {
-                return;
-            }
-
-            if (_artworkCache.TryGetValue(activeKey, out _))
-            {
-                _artworkCache.TrimToCount(1);
-            }
-            else
-            {
-                _artworkCache.Clear();
-                _artworkCache = null;
-            }
-        }
+        _dispatcher.BeginInvoke(Notify, DispatcherPriority.Background);
     }
 
     private async Task LoadArtworkAsync(string artworkKey, PlayerInfo info, int version, CancellationToken token)
@@ -1054,32 +1158,32 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             ImageSource? artwork = !string.IsNullOrWhiteSpace(info.Cover)
                 ? await ArtworkLoader.GetImageFromUrlAsync(info.Cover, token)
                 : await _onlineArtworkService.GetArtworkAsync(info.Title, info.Artists, info.Album, token);
-            if (!_isDisposed && version == _version &&
-                _currentInfo is { } currentInfo &&
+            var current = _snapshots.Current;
+            if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
+                CurrentInfo is { } currentInfo &&
                 string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
             {
-                SetCachedArtwork(artworkKey, artwork);
-                if (artwork is not null && _currentSnapshot is { } current)
+                if (_artworkCache.Record(artworkKey, artwork) && artwork is not null && current is not null)
                 {
-                    PublishSnapshot(current with { Artwork = artwork });
+                    PublishSnapshot(current with { Artwork = artwork }, current);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch
         {
-            if (!_isDisposed && version == _version &&
-                _currentInfo is { } currentInfo &&
+            if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
+                CurrentInfo is { } currentInfo &&
                 string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
             {
-                SetCachedArtwork(artworkKey, null);
+                _artworkCache.Record(artworkKey, null);
             }
         }
         finally
         {
-            _pendingArtwork.TryRemove(artworkKey, out _);
+            _artworkCache.EndLoad(artworkKey);
         }
     }
 
@@ -1113,14 +1217,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             lock (_lookupGate)
             {
                 return !_isDisposed && ReferenceEquals(lookup, _lyricsLookup) && !lookup.IsCancellationRequested &&
-                    _currentInfo?.Identity == info.Identity;
+                    CurrentInfo?.Identity == info.Identity;
             }
         }
 
         void ShowLyrics(LyricsResult? result)
         {
-            if (IsCurrentLookup() && _currentSnapshot is { } current && !ReferenceEquals(result, current.Lyrics))
-                PublishSnapshot(current with { Lyrics = result });
+            if (_snapshots.Current is { } current && IsCurrentLookup() && !ReferenceEquals(result, current.Lyrics))
+                PublishSnapshot(current with { Lyrics = result }, current);
         }
 
         try
@@ -1145,7 +1249,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         catch
         {
             if (IsCurrentLookup())
-                _lyricsCache.Set(info.Identity, _currentSnapshot?.Lyrics);
+                _lyricsCache.Set(info.Identity, _snapshots.Current?.Lyrics);
         }
         finally
         {

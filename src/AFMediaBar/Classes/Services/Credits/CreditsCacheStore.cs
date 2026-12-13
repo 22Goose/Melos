@@ -43,13 +43,10 @@ public sealed class CreditsCacheStore
     /// 创建缓存存储。
     /// Creates the cache store.
     /// </summary>
-    /// <param name="directoryPath">缓存目录；省略时取 <c>%LOCALAPPDATA%\AFMediaBar\cache</c>。/ Cache directory, defaulting to <c>%LOCALAPPDATA%\AFMediaBar\cache</c>.</param>
+    /// <param name="directoryPath">缓存目录，默认放在当前配置的 cache 目录。/ Cache directory, defaulting to <c>cache</c> inside the active profile.</param>
     public CreditsCacheStore(string? directoryPath = null)
     {
-        _directoryPath = directoryPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AFMediaBar",
-            "cache");
+        _directoryPath = directoryPath ?? Path.Combine(SettingsPersistenceService.ResolveDefaultDataDirectory(), "cache");
         _filePath = Path.Combine(_directoryPath, "credits.json");
     }
 

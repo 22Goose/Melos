@@ -51,6 +51,41 @@
         <Setter Property="Padding" Value="0,0,10,12" />
     </Style>
 
+    <Style x:Key="AfResetGroupChoice" TargetType="CheckBox">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCardFocusVisualStyle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <Border x:Name="Row" Background="Transparent" Padding="6,5" CornerRadius="7">
+                        <DockPanel>
+                            <Border x:Name="Box" Width="17" Height="17" Margin="0,0,9,0" CornerRadius="5"
+                                    BorderBrush="{DynamicResource AfSettingsMutedTextBrush}" BorderThickness="1">
+                                <Path x:Name="Tick" Visibility="Hidden" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                      Stroke="{DynamicResource AfSettingsSwitchKnobOnBrush}" StrokeThickness="1.8"
+                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Data="M 1,4.5 L 4,7.5 L 10,1" />
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource AfSettingsSwitchFillBrush}" />
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AfSettingsSwitchFillBrush}" />
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource AfSettingsPreviewBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="AfSettingsToggleStyle" TargetType="{x:Type ui:ToggleSwitch}">
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsToggleFocusVisualStyle}" />
@@ -116,7 +151,8 @@
                             <Setter TargetName="Switch" Property="BorderBrush" Value="{DynamicResource AfSettingsSwitchOnStrokeBrush}" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.62" />
+                            <Setter TargetName="Switch" Property="Opacity" Value="0.62" />
+                            <Setter Property="Cursor" Value="Arrow" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -403,7 +439,7 @@
     </Style>
 
     <Style x:Key="AfSettingsVisualOptionStyle" BasedOn="{StaticResource AfSettingsChoiceRadioStyle}" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCardFocusVisualStyle}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsVisualOptionFocusVisualStyle}" />
         <Setter Property="MinHeight" Value="78" />
         <Setter Property="Template" Value="{StaticResource AfSettingsVisualOptionTemplate}" />
         <Setter Property="Margin" Value="5,0" />
@@ -415,7 +451,7 @@
     </Style>
 
     <Style x:Key="AfSettingsCompactOptionStyle" BasedOn="{StaticResource AfSettingsChoiceRadioStyle}" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsSegmentFocusVisualStyle}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsOptionFocusVisualStyle}" />
         <Setter Property="MinHeight" Value="29" />
         <Setter Property="Template" Value="{StaticResource AfSettingsSegmentTemplate}" />
         <Setter Property="Margin" Value="1,0" />
@@ -596,6 +632,7 @@
     </Style>
 
     <Style TargetType="{x:Type components:SettingsRow}">
+        <Setter Property="IsTabStop" Value="False" />
         <Setter Property="Margin" Value="0" />
         <Setter Property="Padding" Value="0,7" />
         <Setter Property="MinHeight" Value="46" />
@@ -619,18 +656,14 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         CornerRadius="{TemplateBinding CornerRadius}"
                         SnapsToDevicePixels="True">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
+                        <components:SettingsRowPanel Stacked="{TemplateBinding Stacked}">
                             <StackPanel
                                 x:Name="RowText"
-                                Grid.Column="0"
                                 VerticalAlignment="Center">
                                 <WrapPanel Orientation="Horizontal">
                                     <TextBlock
+                                        x:Name="RowTitle"
+                                        AutomationProperties.HelpText="{TemplateBinding AutomationProperties.HelpText}"
                                         TextWrapping="Wrap" Style="{StaticResource AfSettingsRowTitleStyle}"
                                         Text="{TemplateBinding Title}" />
                                     <ContentControl
@@ -647,12 +680,10 @@
 
                             <ContentPresenter
                                 x:Name="ControlHost"
-                                Grid.Column="1"
-                                Margin="12,0,0,0"
                                 VerticalAlignment="Center"
                                 Content="{TemplateBinding Content}"
                                 TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Grid>
+                        </components:SettingsRowPanel>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="Description" Value="">
@@ -709,6 +740,8 @@
                         <DockPanel>
                             <ToggleButton
                                 x:Name="ExpanderToggle"
+                                AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
+                                AutomationProperties.HelpText="{TemplateBinding AutomationProperties.HelpText}"
                                 DockPanel.Dock="Top"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
@@ -796,6 +829,7 @@
     </Style>
 
     <Style TargetType="{x:Type components:SettingsGroup}">
+        <Setter Property="IsTabStop" Value="False" />
         <Setter Property="Margin" Value="0,0,0,13" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -813,6 +847,8 @@
                                             Style="{StaticResource AfSettingsChipNeutralStyle}"
                                             Content="{TemplateBinding StatusText}" />
                                         <TextBlock
+                                            x:Name="GroupTitle"
+                                            FocusVisualStyle="{x:Null}"
                                             Style="{StaticResource AfSettingsSectionTitleStyle}"
                                             Text="{TemplateBinding Header}"
                                             TextWrapping="Wrap" />

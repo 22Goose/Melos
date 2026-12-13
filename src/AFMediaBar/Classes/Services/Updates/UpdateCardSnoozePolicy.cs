@@ -52,14 +52,38 @@ public static class UpdateCardSnoozePolicy
             return false;
         }
 
-        if (settings.SnoozedUntilUtc is { } until &&
-            until > nowUtc &&
-            UpdateVersionPolicy.IsSameVersion(settings.SnoozedVersion, state.AvailableVersion))
+        return ResolveDeferral(settings, state.AvailableVersion, nowUtc) is null;
+    }
+
+    // Apply the same absolute deadline to the invitation and to automatic installation.
+    // Moving the clock backwards must not turn a deferral into approval to install.
+    internal static UpdateInstallDeferral? ResolveDeferral(UpdateSettings settings, string? version, DateTimeOffset nowUtc)
+    {
+        if (settings.PendingInstallDeferral is { } pending && pending.UntilUtc > nowUtc &&
+            UpdateVersionPolicy.IsSameVersion(pending.Version, version))
+            return pending;
+
+        return settings.SnoozedUntilUtc is { } until && until > nowUtc &&
+            UpdateVersionPolicy.IsSameVersion(settings.SnoozedVersion, version)
+                ? new UpdateInstallDeferral(version!, until) : null;
+    }
+
+    internal static UpdateSettings Snooze(UpdateSettings current, UpdateState state, DateTimeOffset nowUtc)
+    {
+        var version = state.AvailableVersion;
+        if (state.IsAutomaticInstall && current.SnoozedUntilUtc > nowUtc &&
+            !UpdateVersionPolicy.IsSameVersion(current.SnoozedVersion, version))
         {
-            return false;
+            // Extending a package delay must likewise leave a different reminder intact.
+            return current with { PendingInstallDeferral = new UpdateInstallDeferral(version!, nowUtc + DefaultSnoozeDuration) };
         }
 
-        return true;
+        var pending = state.DeferredInstall;
+        return CreateSnoozedSettings(current, version, nowUtc) with
+        {
+            PendingInstallDeferral = pending?.UntilUtc > nowUtc && !UpdateVersionPolicy.IsSameVersion(pending.Version, version)
+                ? pending : null
+        };
     }
 
     /// <summary>

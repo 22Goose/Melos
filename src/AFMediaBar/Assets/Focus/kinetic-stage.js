@@ -1557,7 +1557,14 @@
       if (inkStyle === 'prism' && effectiveStage.inkVariant === 'water') airTheme = 'tide';
       if (inkStyle === 'curtain' && effectiveStage.inkVariant === 'film') airTheme = 'dusk';
     }
-    const [atk, rel, stag] = TIMING_PROFILES[airTheme || inkStyle] || TIMING_PROFILES.silk;
+    let [atk, rel, stag] = TIMING_PROFILES[airTheme || inkStyle] || TIMING_PROFILES.silk;
+    // Live lyrics share a short hand-off with their translation. Keep the full
+    // effect in previews and let actual word timestamps own the stagger.
+    if (frame.isLive) {
+      atk *= .70;
+      rel *= .72;
+      stag *= .78;
+    }
     const timing = computeTiming(plan, frame, mode, atk, rel, stag, airTheme);
     const fx = window.focusSemanticFX;
     const { mods, motifs } = fx && semanticMode !== 'off'

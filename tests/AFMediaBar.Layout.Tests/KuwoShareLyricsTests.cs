@@ -72,6 +72,39 @@ public sealed class KuwoShareLyricsTests
         Assert.AreEqual(1,handler.Calls.Count);
     }
 
+    [DataTestMethod]
+    [DataRow("分享张杰的单曲《这里是神奇的赛尔号》: https://www.kuwo.cn/play_detail/228908（来自@酷我音乐）", true, "228908")]
+    [DataRow("快来酷我听歌 https://m.kuwo.cn/h5app/single/228908。", true, "228908")]
+    [DataRow("【酷我音乐】https://m.kuwo.cn/newh5app/play_detail/228908?from=share！", true, "228908")]
+    [DataRow("https://evil.test/?url=https://www.kuwo.cn/play_detail/228908", false, "")]
+    public void ExtractsMobileAndCopyWrappedKuwoLinksWhileRejectingSpoofs(string input, bool accepted, string expectedId)
+    {
+        Assert.AreEqual(accepted, KuwoShareLyrics.TryTrackId(input, out var id));
+        Assert.AreEqual(expectedId, id);
+    }
+
+    [TestMethod]
+    public void MultiArtistSeparatorsMatchEquivalentlyAndNullDataStatus301ReturnsNullSafely()
+    {
+        var multi = Recording with { Artist = "周杰伦 / 杨瑞代" };
+        var matched = KuwoShareLyrics.Parse(
+            Encoding.UTF8.GetBytes(Fixture(artist: "周杰伦&杨瑞代")),
+            multi,
+            "228908");
+        Assert.IsNotNull(matched);
+        Assert.AreEqual("KuwoShare:228908", matched.TimingKey);
+
+        // Missing a collaborator must still be rejected.
+        Assert.IsNull(KuwoShareLyrics.Parse(
+            Encoding.UTF8.GetBytes(Fixture(artist: "周杰伦&杨瑞代")),
+            Recording with { Artist = "周杰伦" },
+            "228908"));
+
+        // Real Kuwo status=301 / data=null response must return null cleanly without throwing.
+        var notFoundPayload = Encoding.UTF8.GetBytes("""{"data":null,"msg":"音乐查询失败","status":301}""");
+        Assert.IsNull(KuwoShareLyrics.Parse(notFoundPayload, Recording, "324244"));
+    }
+
     private static string Fixture(string? id="228908", string? rid="MUSIC_228908", string songName="Demo (Studio)",
         string artist="Artist", string duration="269") => JsonSerializer.Serialize(new
         {

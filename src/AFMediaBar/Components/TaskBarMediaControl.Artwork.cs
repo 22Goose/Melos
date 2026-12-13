@@ -76,12 +76,23 @@ public partial class TaskBarMediaControl
 
         // Foreshorten the lit axis as the near lip lifts. The transparent circular hit surface stays fixed.
         double bearing = Math.Atan2(direction.Y, direction.X) * 180 / Math.PI;
-        DiscLightUnrotate.Angle = -bearing;
-        DiscLightRotate.Angle = DiscLightAngle.Angle = bearing;
-        DiscLightTilt.CenterX = 1.18 * radius;
-        DiscLightTilt.ScaleX = 1 - 0.052 * gain;
-        DiscLightTilt.ScaleY = 1 + 0.012 * gain;
-        DiscLightFace.Opacity = gain * (_isDarkAppearance ? 0.82 : 0.69);
+        if (Math.Abs(DiscLightRotate.Angle - bearing) >= 0.08)
+        {
+            DiscLightUnrotate.Angle = -bearing;
+            DiscLightRotate.Angle = DiscLightAngle.Angle = bearing;
+        }
+        double centerX = 1.18 * radius;
+        if (Math.Abs(DiscLightTilt.CenterX - centerX) >= 0.05)
+            DiscLightTilt.CenterX = centerX;
+        double scaleX = 1 - 0.052 * gain;
+        double scaleY = 1 + 0.012 * gain;
+        if (Math.Abs(DiscLightTilt.ScaleX - scaleX) >= 0.0005)
+            DiscLightTilt.ScaleX = scaleX;
+        if (Math.Abs(DiscLightTilt.ScaleY - scaleY) >= 0.0005)
+            DiscLightTilt.ScaleY = scaleY;
+        double targetFaceOpacity = gain * (_isDarkAppearance ? 0.82 : 0.69);
+        if (Math.Abs(DiscLightFace.Opacity - targetFaceOpacity) >= 0.002)
+            DiscLightFace.Opacity = targetFaceOpacity;
     }
 
     private void RestDiscReflection(bool animate)

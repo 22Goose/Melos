@@ -1,0 +1,203 @@
+(() => {
+  'use strict';
+
+  function makeRow(line, index, seek) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'verse';
+    const original = document.createElement('span');
+    original.dir = 'auto';
+    original.className = 'verse-original';
+    original.dataset.script = window.focusCatalog.classifyBilingualScript(line.text);
+    row.append(original);
+    const cues = [];
+    if (line.partStarts) {
+      line.parts.forEach((part, i) => {
+        const span = document.createElement('span');
+        span.textContent = part;
+        original.append(span);
+        cues.push({ span, start: line.partStarts[i] });
+      });
+    } else if (original.dataset.script === 'cjk' && line.text.length > 16 && /[，。！？、；]/u.test(line.text)) {
+      // Prefer the singer's pause to cutting the last character off a clause.
+      for (const part of line.text.split(/(?<=[，。！？、；])/u)) {
+        if (!part) continue;
+        const clause = document.createElement('span');
+        clause.className = 'verse-clause';
+        clause.textContent = part;
+        original.append(clause);
+      }
+    } else {
+      original.textContent = line.text;
+    }
+    if (line.translation) {
+      const translation = document.createElement('span');
+      translation.className = 'verse-translation';
+      translation.dir = 'auto';
+      translation.dataset.script = window.focusCatalog.classifyBilingualScript(line.translation);
+      translation.textContent = line.translation;
+      row.append(translation);
+    }
+    row.addEventListener('click', event => {
+      event.stopPropagation();
+      seek(line, index);
+    });
+    return { row, cues };
+  }
+
+  // Measure the original lyric, not the button. A translation can enter or leave
+  // the layout, and a half-finished step may already have scaled the line.
+  function anchor(row) {
+    const box = row.firstElementChild.getBoundingClientRect();
+    const matrix = new DOMMatrix(getComputedStyle(row).transform);
+    return { y: box.top + box.height / 2, matrix };
+  }
+
+  function glide(rows, before, duration) {
+    const moves = [];
+    for (const entry of rows.values()) {
+      const { row } = entry;
+      const from = before.get(row);
+      if (!from) continue;
+      const to = anchor(row);
+      const box = row.getBoundingClientRect();
+      const center = box.top + box.height / 2;
+      const ratio = from.matrix.a / to.matrix.a;
+      // Map the final row back to the original text baseline, including scale
+      // about the button center. The CSS transform remains the resting pose.
+      const { matrix } = to;
+      matrix.f += from.y - to.y + (center - to.y) * (ratio - 1);
+      moves.push([entry, matrix.scale(ratio).toString()]);
+    }
+    for (const [entry, transform] of moves) {
+      entry.motion = entry.row.animate([{ offset: 0, transform }], {
+        duration, easing: 'cubic-bezier(.24,.48,.22,1)',
+      });
+    }
+  }
+
+  window.createFocusVerses = (stack, seek) => {
+    const rows = new Map();
+    let source, previous, currentCues;
+    let lit = 0;
+    let hasTranslations = false;
+
+    function clear() {
+      stack.hidden = true;
+      stack.replaceChildren();
+      rows.clear();
+      source = previous = currentCues = null;
+      lit = 0;
+    }
+
+    function layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate) {
+      if (source !== lines) {
+        clear();
+        hasTranslations = lines.some(line => line.translation);
+      }
+      const radius = height >= 535 ? 2 : 1;
+      const { first, last } = window.focusMediaTimeline.verseRange(lines.length, center, radius);
+      const delta = previous ? center - previous.center : 0;
+      const stable = previous && previous.width === width && previous.height === height &&
+        previous.bilingual === bilingual && previous.stage === stage && previous.family === type.family;
+      const step = stable && Math.abs(delta) === 1 && !reduced;
+      const duration = step ? window.focusMediaTimeline.verseMotionMs(lines, center, position, rate, delta < 0) : 0;
+      const before = new Map();
+      if (duration >= 80) {
+        for (const { row } of rows.values()) before.set(row, anchor(row));
+      }
+      if (delta || !stable || reduced) {
+        for (const entry of rows.values()) entry.motion?.cancel();
+      }
+      source = lines;
+      previous = { center, active, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
+      stack.hidden = false;
+      if (delta || !stable) stack.style.setProperty('--verse-fade', (step ? Math.round(duration * .65) : 145) + 'ms');
+      const paired = bilingual && hasTranslations;
+      stack.classList.toggle('is-bilingual', paired);
+      stack.dataset.tone = type.tone;
+      stack.style.setProperty('--verse-ink', stage.ink?.stops?.[0] || '#fffaf4');
+      for (const [index, entry] of rows) {
+        if (index >= first && index <= last) continue;
+        entry.row.remove();
+        rows.delete(index);
+      }
+      const slot = Math.max(42, Math.min(146, (height - (height <= 490 ? 128 : 160)) / (2 * radius + 1)));
+      const size = Math.max(17, Math.min(width * .057, slot * (paired ? .414 : .52), 66) * type.scale);
+      if (!stable || delta) stack.style.setProperty('--verse-slot', slot + 'px');
+      const short = height <= 490;
+      const limit = short ? Math.min(slot * 1.78, size * (paired ? 4.45 : 3.7)) : slot * 1.17;
+      const fitting = [];
+      for (let i = last; i >= first; i--) {
+        const added = !rows.has(i);
+        if (added) {
+          const entry = makeRow(lines[i], i, seek);
+          stack.insertBefore(entry.row, rows.get(i + 1)?.row || null);
+          rows.set(i, entry);
+        }
+        const { row } = rows.get(i);
+        const distance = Math.abs(i - center);
+        row.inert = distance > radius;
+        row.disabled = !canSeek;
+        row.setAttribute('aria-current', String(i === active));
+        row.dataset.depth = distance > radius ? 'off' : String(distance);
+        row.style.setProperty('--step', i - center);
+        if (!stable || added) {
+          row.style.fontSize = Math.round(size * 2) / 2 + 'px';
+          row.classList.remove('has-overflow');
+          fitting.push({ row, low: 14, high: size });
+        }
+      }
+      // Fit each line once per viewport. scrollHeight includes the out-of-flow
+      // translation in compact mode so a line never rewraps as it takes focus.
+      const oversized = fitting.filter(({ row }) => row.scrollHeight > limit);
+      if (oversized.length) {
+        for (let pass = 0; pass < 5; pass++) {
+          for (const item of oversized) {
+            item.mid = (item.low + item.high) / 2;
+            item.row.style.fontSize = item.mid + 'px';
+          }
+          for (const item of oversized) {
+            if (item.row.scrollHeight > limit) item.high = item.mid;
+            else item.low = item.mid;
+          }
+        }
+        for (const { row, low } of oversized) row.style.fontSize = Math.floor(low * 2) / 2 + 'px';
+        const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
+        for (const { row } of overflow) row.classList.add('has-overflow');
+      }
+      // Reserve half of each line at its final scale, plus a little clear space.
+      const centerHeight = rows.get(center).row.offsetHeight;
+      const sideHeight = Math.max(rows.get(center - 1)?.row.offsetHeight || 0, rows.get(center + 1)?.row.offsetHeight || 0);
+      const spacing = Math.max(slot, centerHeight / 2 + sideHeight * .38 + 5);
+      stack.style.setProperty('--verse-slot', spacing + 'px');
+      if (before.size) glide(rows, before, duration);
+      else if (stable && Math.abs(delta) > 1 && !reduced) {
+        // A scrub goes straight to its destination. Never scroll through skipped lines.
+        const target = rows.get(center);
+        target.motion = target.row.animate([{ offset: 0, opacity: .66 }],
+          { duration: 145, easing: 'ease-out' });
+      }
+      currentCues?.forEach(({ span }) => span.classList.remove('is-ahead'));
+      currentCues = timed ? rows.get(active)?.cues : null;
+      lit = currentCues?.length || 0;
+    }
+
+    function render(lines, phrase, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate) {
+      const active = phrase?.index ?? -1;
+      // Hold the last row through a breath. Do not light the next one before its cue.
+      const center = phrase?.index ?? Math.max(0, window.focusMediaTimeline.precedingLine(lines, position));
+      if (source !== lines || previous.center !== center || previous.active !== active ||
+          previous.width !== width || previous.height !== height || previous.bilingual !== bilingual ||
+          previous.canSeek !== canSeek || previous.timed !== timed || previous.stage !== stage ||
+          previous.reduced !== reduced || previous.family !== type.family) {
+        layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate);
+      }
+      if (!currentCues?.length) return;
+      while (lit && currentCues[lit - 1].start > phrase.age) currentCues[--lit].span.classList.add('is-ahead');
+      while (lit < currentCues.length && currentCues[lit].start <= phrase.age) currentCues[lit++].span.classList.remove('is-ahead');
+    }
+
+    return { render, clear, get visible() { return !stack.hidden; } };
+  };
+})();

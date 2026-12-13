@@ -89,7 +89,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     ];
     private static readonly (double Width, double Alpha)[] WireframeTintStops =
     [
-        (2.6, 0.11), (1.5, 0.19), (0.85, 0.24)
+        (2.4, 0.08), (1.3, 0.15), (0.50, 0.25)
     ];
     private static readonly (double Width, double Alpha)[] InnerBreathStops =
     [
@@ -103,6 +103,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     private double _pointBeat;
     private double _tailLight;
     private double _wakeLength;
+    internal double CompanionDepth { get; set; }
+    internal bool Rhythmic { get; set; }
     // Lag and reach are measured in capsule diameters. Overlapping feathers follow
     // the arc itself, so the tail stays on the previous rail as the head turns.
     // Plain value fields avoid 60 detached Freezable DP mutations per frame while feeding reflection gain queries.
@@ -141,6 +143,18 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     private readonly DrawingGroup _wireframeBreathCore = new() { Opacity = 0.02 };
     private readonly DrawingGroup _wireframeCometDrawing = new();
     private readonly DrawingGroup _innerBreathOverlay = new() { Opacity = 0.06 };
+    private readonly CometStrokeLayer _primaryOuterLayer;
+    private readonly CometStrokeLayer _primaryMidLayer;
+    private readonly CometStrokeLayer _primaryCoreLayer;
+    private readonly CometStrokeLayer _primarySpecLayer;
+    private readonly CometStrokeLayer _counterOuterLayer;
+    private readonly CometStrokeLayer _counterCoreLayer;
+    private readonly CometStrokeLayer _headOuterLayer;
+    private readonly CometStrokeLayer _headCoreLayer;
+    private readonly CometStrokeLayer _wirePrimaryOuterLayer;
+    private readonly CometStrokeLayer _wirePrimaryCoreLayer;
+    private readonly CometStrokeLayer _wireCounterLayer;
+    private readonly CometStrokeLayer _wireHeadLayer;
     private readonly RadialGradientBrush _haloFalloffBrush = CreateLiveFalloffBrush();
     private readonly RadialGradientBrush _rimFalloffBrush = CreateLiveFalloffBrush();
     private readonly RadialGradientBrush _catchlightFalloffBrush = CreateLiveFalloffBrush();
@@ -231,10 +245,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         {
             using (_wireframeOverlay.Open()) { }
             using (_innerBreathOverlay.Open()) { }
-            using (_primaryCometDrawing.Open()) { }
-            using (_counterCometDrawing.Open()) { }
-            using (_headCometDrawing.Open()) { }
-            using (_wireframeCometDrawing.Open()) { }
+            ClearCometDrawings();
             return;
         }
         bool vertical = ActualHeight > ActualWidth;
@@ -434,12 +445,18 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double breathCurve = Math.Pow(breath, 0.85);
         MelodyBreathLevel = haloSmooth * breath;
 
-        _instrumentalHalo.Opacity = haloSmooth * (RestingHaloOpacity + 0.48 * breath);
-        _instrumentalLight.Opacity = instrumental * (0.20 + 0.36 * breathCurve);
-        _wireframeBreathTint.Opacity = (IsDarkTheme ? 0.08 : 0.06) * VocalFlow +
-            instrumental * (IsDarkTheme ? 0.16 + 0.72 * breathCurve : 0.14 + 0.66 * breathCurve);
-        _wireframeBreathCore.Opacity = instrumental * (IsDarkTheme ? 0.02 + 0.52 * breath * breath : 0);
-        _innerBreathOverlay.Opacity = haloSmooth * (IsDarkTheme ? 0.06 + 0.62 * breathCurve : 0.04 + 0.38 * breathCurve);
+        static void SetGroupOpacity(DrawingGroup group, double target, bool force)
+        {
+            if (force || Math.Abs(group.Opacity - target) >= 0.002)
+                group.Opacity = target;
+        }
+
+        SetGroupOpacity(_instrumentalHalo, haloSmooth * (RestingHaloOpacity + 0.48 * breath), immediate);
+        SetGroupOpacity(_instrumentalLight, instrumental * (0.20 + 0.36 * breathCurve), immediate);
+        SetGroupOpacity(_wireframeBreathTint, (IsDarkTheme ? 0.08 : 0.06) * VocalFlow +
+            instrumental * (IsDarkTheme ? 0.16 + 0.72 * breathCurve : 0.14 + 0.66 * breathCurve), immediate);
+        SetGroupOpacity(_wireframeBreathCore, instrumental * (IsDarkTheme ? 0.02 + 0.52 * breath * breath : 0), immediate);
+        SetGroupOpacity(_innerBreathOverlay, haloSmooth * (IsDarkTheme ? 0.06 + 0.62 * breathCurve : 0.04 + 0.38 * breathCurve), immediate);
 
         if (VocalFlow == 0) _wakeLength = 0;
         double radius = Math.Min(ActualWidth, ActualHeight) / 2;
@@ -500,7 +517,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
 
         void Advance(double speed)
         {
-            double travelled = speed * elapsedSeconds * VocalFlow;
+            double travelled = speed * elapsedSeconds * VocalFlow * (1 - .36 * CompanionDepth);
             _orbitPhase = (_orbitPhase + travelled / perimeter) % 1;
             _wakeLength += travelled;
             PositionGlint(length, radius);
@@ -597,7 +614,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double distance = home + _orbitPhase * perimeter;
         bool kinetic = IsKineticStage;
         double stretch = kinetic ? Math.Clamp((_kineticOrbitSpeed - KineticIdleSpeedMultiplier) / 1.4, 0, 1) : 0;
-        double trailScale = Math.Min(1.75 * radius, perimeter * 0.145) * (1 + 0.20 * stretch * KineticMix);
+        double baseTail = kinetic || Rhythmic ? 76 : 60;
+        double trailScale = Math.Min(baseTail / _trail[^1].Lag, perimeter * 0.145) * (1 + 0.16 * stretch * KineticMix);
         bool vertical = ActualHeight > ActualWidth;
 
         // Each feather retraces the head at an earlier time. It gathers on entry,
@@ -688,10 +706,18 @@ public sealed partial class CapsuleRimLight : FrameworkElement
 
     private void ClearCometDrawings()
     {
-        if (_primaryCometDrawing.Children.Count > 0) using (_primaryCometDrawing.Open()) { }
-        if (_counterCometDrawing.Children.Count > 0) using (_counterCometDrawing.Open()) { }
-        if (_headCometDrawing.Children.Count > 0) using (_headCometDrawing.Open()) { }
-        if (_wireframeCometDrawing.Children.Count > 0) using (_wireframeCometDrawing.Open()) { }
+        _primaryOuterLayer.Clear();
+        _primaryMidLayer.Clear();
+        _primaryCoreLayer.Clear();
+        _primarySpecLayer.Clear();
+        _counterOuterLayer.Clear();
+        _counterCoreLayer.Clear();
+        _headOuterLayer.Clear();
+        _headCoreLayer.Clear();
+        _wirePrimaryOuterLayer.Clear();
+        _wirePrimaryCoreLayer.Clear();
+        _wireCounterLayer.Clear();
+        _wireHeadLayer.Clear();
     }
 
     private Geometry? RebuildHeadCometDrawing(double headAlong, Point headPoint, double straight, double radius, bool vertical)
@@ -705,22 +731,15 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             Color headColor = IsDarkTheme ? Colors.FloralWhite : _tint.Color;
             _headComet.Update(headPoint, span * 0.92, headColor);
 
-            using var dc = _headCometDrawing.Open();
             var outerPen = EnsureRoundPen(ref _headOuterPen, _headComet.Brush, 3.0 * strokeScale);
             var corePen = EnsureRoundPen(ref _headCorePen, _headComet.Brush, 1.35 * strokeScale);
-
-            dc.PushOpacity(headOpacity * 0.36);
-            dc.DrawGeometry(null, outerPen, headArc);
-            dc.Pop();
-
-            dc.PushOpacity(headOpacity * 0.92);
-            dc.DrawGeometry(null, corePen, headArc);
-            dc.Pop();
+            _headOuterLayer.Update(headArc, outerPen, headOpacity * 0.36);
+            _headCoreLayer.Update(headArc, corePen, headOpacity * 0.92);
             return headArc;
         }
 
-        if (_headCometDrawing.Children.Count > 0)
-            using (_headCometDrawing.Open()) { }
+        _headOuterLayer.Clear();
+        _headCoreLayer.Clear();
         return headArc;
     }
 
@@ -782,7 +801,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double counterIntensity)
     {
         double strokeScale = _lastCometStrokeScale;
-        double alphaScale = _lastCometAlphaScale;
+        double alphaScale = _lastCometAlphaScale * (1 - .28 * CompanionDepth);
         double maxOuterWidth = Math.Min(Math.Max(2.2, _lastCometReach * 1.05), 4.6 * strokeScale);
         double baseBoost = Math.Clamp(VocalFlow * (0.86 + 0.28 * crest + 0.18 * release) * (1.0 + 0.18 * _tailLight), 0, 1.22);
 
@@ -790,7 +809,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         // completely eliminates stepped sub-segment pill seams, per-frame StreamGeometry allocations, and 40-DP brush churn.
         double maxHalfLoop = straight + Math.PI * radius * 0.82;
         double primarySpan = Math.Clamp(wakeLength * (0.50 + 0.50 * open), 6.0, maxHalfLoop);
-        double headLead = Math.Min(7.5, Math.Max(2.5, primarySpan * 0.11));
+        double headLead = Math.Min(12.0, Math.Max(2.5, primarySpan * 0.2));
         var primaryGeo = _primaryArc.Update(headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
         var tailPoint = SampleShellEdge(headAlong - primarySpan, straight, radius, vertical, out _, out _, out _, out _);
         double tailChord = (headPoint - tailPoint).Length;
@@ -801,34 +820,25 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         if (IsDarkTheme)
             _primarySpecComet.Update(headPoint, Math.Max(8.0, primaryFadeRadius * 0.42), Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
 
-        using (var dc = _primaryCometDrawing.Open())
+        double primaryAlpha = primaryGeo is not null ? Math.Clamp(baseBoost * alphaScale, 0, 1) : 0;
+        if (primaryGeo is not null && primaryAlpha > 0.004)
         {
-            if (primaryGeo is not null)
-            {
-                double wAlpha = Math.Clamp(baseBoost * alphaScale, 0, 1);
-                if (wAlpha > 0.004)
-                {
-                    // Feathered outer atmospheric mist + mid body + crisp laser core along ONE seamless stroke.
-                    dc.PushOpacity(wAlpha * 0.24);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryOuterPen, _primaryComet.Brush, maxOuterWidth), primaryGeo);
-                    dc.Pop();
-
-                    dc.PushOpacity(wAlpha * 0.54);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryMidPen, _primaryComet.Brush, Math.Max(1.0, 2.35 * strokeScale)), primaryGeo);
-                    dc.Pop();
-
-                    dc.PushOpacity(wAlpha * 0.88);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryCorePen, _primaryComet.Brush, Math.Max(0.7, 1.15 * strokeScale)), primaryGeo);
-                    dc.Pop();
-
-                    if (IsDarkTheme)
-                    {
-                        dc.PushOpacity(wAlpha * 0.52);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _primarySpecPen, _primarySpecComet.Brush, Math.Max(0.45, 0.70 * strokeScale)), primaryGeo);
-                        dc.Pop();
-                    }
-                }
-            }
+            // Feathered outer atmospheric mist + mid body + crisp laser core along ONE seamless stroke,
+            // mutating persistent DrawingGroup/GeometryDrawing slots directly (zero per-frame DrawingGroup.Open teardown).
+            _primaryOuterLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryOuterPen, _primaryComet.Brush, maxOuterWidth), primaryAlpha * 0.16);
+            _primaryMidLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryMidPen, _primaryComet.Brush, Math.Max(1.0, 2.35 * strokeScale)), primaryAlpha * 0.38);
+            _primaryCoreLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryCorePen, _primaryComet.Brush, Math.Max(0.60, (kinetic || Rhythmic ? 1 : .85) * strokeScale)), primaryAlpha * 0.88);
+            if (IsDarkTheme)
+                _primarySpecLayer.Update(primaryGeo, EnsureRoundPen(ref _primarySpecPen, _primarySpecComet.Brush, Math.Max(0.45, 0.70 * strokeScale)), primaryAlpha * 0.52);
+            else
+                _primarySpecLayer.Clear();
+        }
+        else
+        {
+            _primaryOuterLayer.Clear();
+            _primaryMidLayer.Clear();
+            _primaryCoreLayer.Clear();
+            _primarySpecLayer.Clear();
         }
 
         Geometry? counterGeo = null;
@@ -843,65 +853,107 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             double counterRadius = Math.Max(4.0, Math.Min(counterSpan * 0.98, Math.Max(10.0, (counterHeadPt - counterTailPt).Length * 0.96)));
             _counterComet.Update(counterHeadPt, counterRadius, secColor);
 
-            using (var dc = _counterCometDrawing.Open())
+            double counterAlpha = counterGeo is not null ? Math.Clamp(0.68 * VocalFlow * counterIntensity * alphaScale, 0, 1) : 0;
+            if (counterGeo is not null && counterAlpha > 0.004)
             {
-                if (counterGeo is not null)
-                {
-                    double wAlpha = Math.Clamp(0.68 * VocalFlow * counterIntensity * alphaScale, 0, 1);
-                    if (wAlpha > 0.004)
-                    {
-                        dc.PushOpacity(wAlpha * 0.24);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterOuterPen, _counterComet.Brush, maxOuterWidth * 0.85), counterGeo);
-                        dc.Pop();
-
-                        dc.PushOpacity(wAlpha * 0.68);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterCorePen, _counterComet.Brush, Math.Max(0.85, 1.75 * strokeScale)), counterGeo);
-                        dc.Pop();
-                    }
-                }
+                _counterOuterLayer.Update(counterGeo, EnsureRoundPen(ref _counterOuterPen, _counterComet.Brush, maxOuterWidth * 0.85), counterAlpha * 0.24);
+                _counterCoreLayer.Update(counterGeo, EnsureRoundPen(ref _counterCorePen, _counterComet.Brush, Math.Max(0.85, 1.75 * strokeScale)), counterAlpha * 0.68);
+            }
+            else
+            {
+                _counterOuterLayer.Clear();
+                _counterCoreLayer.Clear();
             }
         }
-        else if (_counterCometDrawing.Children.Count > 0)
+        else
         {
-            using (_counterCometDrawing.Open()) { }
+            _counterOuterLayer.Clear();
+            _counterCoreLayer.Clear();
         }
 
         var headArc = RebuildHeadCometDrawing(headAlong, headPoint, straight, radius, vertical);
 
-        // Mirror crisp keyline flow into the wireframe overlay reusing the exact same primary, counter, and head arc geometries.
-        using (var wdc = _wireframeCometDrawing.Open())
+        // Mirror crisp keyline flow into persistent wireframe slots reusing the exact same frozen geometries.
+        double wirePrimaryAlpha = primaryGeo is not null ? Math.Clamp(baseBoost, 0, 1) : 0;
+        if (primaryGeo is not null && wirePrimaryAlpha > 0.004)
         {
-            if (primaryGeo is not null)
+            _wirePrimaryOuterLayer.Update(primaryGeo, EnsureRoundPen(ref _wirePrimaryOuterPen, _primaryComet.Brush, 1.85), wirePrimaryAlpha * 0.36);
+            _wirePrimaryCoreLayer.Update(primaryGeo, EnsureRoundPen(ref _wirePrimaryCorePen, _primaryComet.Brush, 0.95), wirePrimaryAlpha * 0.74);
+        }
+        else
+        {
+            _wirePrimaryOuterLayer.Clear();
+            _wirePrimaryCoreLayer.Clear();
+        }
+
+        double wireCounterAlpha = counterGeo is not null ? Math.Clamp(0.42 * VocalFlow * counterIntensity, 0, 1) : 0;
+        if (counterGeo is not null && wireCounterAlpha > 0.004)
+            _wireCounterLayer.Update(counterGeo, EnsureRoundPen(ref _wireCounterPen, _counterComet.Brush, 1.10), wireCounterAlpha);
+        else
+            _wireCounterLayer.Clear();
+
+        double wireHeadAlpha = headArc is not null ? _headSpotOpacity * (IsDarkTheme ? 0.42 : 0.55) : 0;
+        if (headArc is not null && wireHeadAlpha > 0.005)
+            _wireHeadLayer.Update(headArc, EnsureRoundPen(ref _wireHeadPen, _headComet.Brush, 1.15), wireHeadAlpha);
+        else
+            _wireHeadLayer.Clear();
+    }
+
+    /// <summary>
+    /// 持久复用的流光描边图层槽位：初始化时一次性挂载到宿主 <see cref="DrawingGroup"/>，逐帧仅更新冻结几何与透明度，
+    /// 消除每帧 4 次 <see cref="DrawingGroup.Open"/> 引起的保留渲染树拆建与事件解绑风暴。
+    /// Persistent comet stroke layer slot mounted once into its parent <see cref="DrawingGroup"/>; per-frame updates
+    /// only swap frozen geometry and opacity, eliminating 4x/frame <see cref="DrawingGroup.Open"/> teardown churn.
+    /// </summary>
+    private sealed class CometStrokeLayer
+    {
+        private readonly DrawingGroup _group;
+        private readonly GeometryDrawing _drawing;
+        private Geometry? _lastGeometry;
+        private double _lastOpacity;
+
+        public CometStrokeLayer(DrawingGroup parent)
+        {
+            _drawing = new GeometryDrawing();
+            _group = new DrawingGroup { Opacity = 0 };
+            _group.Children.Add(_drawing);
+            parent.Children.Add(_group);
+        }
+
+        public void Update(Geometry? geometry, Pen pen, double opacity)
+        {
+            double clamped = geometry is null ? 0 : Math.Clamp(opacity, 0, 1);
+            if (clamped <= 0.004)
             {
-                double wAlpha = Math.Clamp(baseBoost, 0, 1);
-                if (wAlpha > 0.004)
-                {
-                    wdc.PushOpacity(wAlpha * 0.36);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryOuterPen, _primaryComet.Brush, 1.85), primaryGeo);
-                    wdc.Pop();
-                    wdc.PushOpacity(wAlpha * 0.74);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryCorePen, _primaryComet.Brush, 0.95), primaryGeo);
-                    wdc.Pop();
-                }
+                Clear();
+                return;
             }
 
-            if (counterGeo is not null)
+            if (!ReferenceEquals(_drawing.Pen, pen))
+                _drawing.Pen = pen;
+            if (!ReferenceEquals(_lastGeometry, geometry))
             {
-                double wAlpha = Math.Clamp(0.42 * VocalFlow * counterIntensity, 0, 1);
-                if (wAlpha > 0.004)
-                {
-                    wdc.PushOpacity(wAlpha);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wireCounterPen, _counterComet.Brush, 1.10), counterGeo);
-                    wdc.Pop();
-                }
+                _lastGeometry = geometry;
+                _drawing.Geometry = geometry;
             }
-
-            double wireHeadAlpha = _headSpotOpacity * (IsDarkTheme ? 0.42 : 0.55);
-            if (wireHeadAlpha > 0.005 && headArc is not null)
+            if (Math.Abs(_lastOpacity - clamped) >= 0.003)
             {
-                wdc.PushOpacity(wireHeadAlpha);
-                wdc.DrawGeometry(null, EnsureRoundPen(ref _wireHeadPen, _headComet.Brush, 1.15), headArc);
-                wdc.Pop();
+                _lastOpacity = clamped;
+                _group.Opacity = clamped;
+            }
+        }
+
+        public void Clear()
+        {
+            if (_lastOpacity != 0)
+            {
+                _lastOpacity = 0;
+                _group.Opacity = 0;
+            }
+            if (_lastGeometry is not null)
+            {
+                _lastGeometry = null;
+                _drawing.Geometry = null;
             }
         }
     }
@@ -966,57 +1018,37 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     }
 
     /// <summary>
-    /// 可原地复用的胶囊周长弧段几何缓冲，消除逐帧 4 次 <see cref="StreamGeometry"/> 与 <see cref="Point"/> 数组堆分配。
-    /// Reusable in-place capsule perimeter arc buffer that eliminates per-frame <see cref="StreamGeometry"/> and <see cref="Point"/>[] allocations.
+    /// 冻结态胶囊周长弧段几何缓存：使用紧凑的冻结 <see cref="StreamGeometry"/> 替代原地改写挂载中 <see cref="PathGeometry"/> 点集，
+    /// 彻底消除每帧 44 次 <c>PointCollection</c> 变更经由多条 <see cref="GeometryDrawing"/> 触发的数百次 WPF <c>Freezable.OnChanged</c> 广播风暴。
+    /// Frozen capsule perimeter arc geometry cache built with <see cref="StreamGeometry"/> so mutating arc coordinates never fires
+    /// hundreds of per-point WPF <c>Freezable.OnChanged</c> broadcasts through attached <see cref="GeometryDrawing"/> nodes.
     /// </summary>
     private sealed class ReusablePerimeterArc
     {
-        private readonly PathFigure _figure;
-        private readonly PolyLineSegment _segment;
+        private StreamGeometry? _cachedGeometry;
         private double _lastStart = double.NaN;
         private double _lastEnd = double.NaN;
         private double _lastStraight = double.NaN;
         private double _lastRadius = double.NaN;
         private bool _lastVertical;
-        private bool _hasValidArc;
-
-        public PathGeometry Geometry { get; }
-
-        public ReusablePerimeterArc()
-        {
-            _segment = new PolyLineSegment
-            {
-                Points = new PointCollection(44),
-                IsStroked = true,
-                IsSmoothJoin = true
-            };
-            _figure = new PathFigure
-            {
-                IsFilled = false,
-                IsClosed = false
-            };
-            _figure.Segments.Add(_segment);
-            Geometry = new PathGeometry();
-            Geometry.Figures.Add(_figure);
-        }
 
         public Geometry? Update(double startAlong, double endAlong, double straight, double radius, bool vertical)
         {
             double span = endAlong - startAlong;
             if (span <= 0.25 || radius <= 0)
             {
-                _hasValidArc = false;
+                _cachedGeometry = null;
                 return null;
             }
 
-            if (_hasValidArc &&
+            if (_cachedGeometry is not null &&
                 _lastVertical == vertical &&
                 Math.Abs(straight - _lastStraight) < 0.05 &&
                 Math.Abs(radius - _lastRadius) < 0.05 &&
-                Math.Abs(startAlong - _lastStart) < 0.12 &&
-                Math.Abs(endAlong - _lastEnd) < 0.12)
+                Math.Abs(startAlong - _lastStart) < 0.15 &&
+                Math.Abs(endAlong - _lastEnd) < 0.15)
             {
-                return Geometry;
+                return _cachedGeometry;
             }
 
             _lastStart = startAlong;
@@ -1024,25 +1056,21 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             _lastStraight = straight;
             _lastRadius = radius;
             _lastVertical = vertical;
-            _hasValidArc = true;
 
-            int steps = Math.Clamp((int)Math.Ceiling(span / 4.0), 3, 44);
-            _figure.StartPoint = SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _);
-
-            var points = _segment.Points;
-            while (points.Count > steps)
-                points.RemoveAt(points.Count - 1);
-            for (int i = 1; i <= steps; i++)
+            int steps = Math.Clamp((int)Math.Ceiling(span / 5.0), 3, 36);
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
             {
-                double s = startAlong + span * (i / (double)steps);
-                var pt = SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _);
-                if (i - 1 < points.Count)
-                    points[i - 1] = pt;
-                else
-                    points.Add(pt);
+                ctx.BeginFigure(SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _), isFilled: false, isClosed: false);
+                for (int i = 1; i <= steps; i++)
+                {
+                    double s = startAlong + span * (i / (double)steps);
+                    ctx.LineTo(SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _), isStroked: true, isSmoothJoin: true);
+                }
             }
-
-            return Geometry;
+            geo.Freeze();
+            _cachedGeometry = geo;
+            return geo;
         }
     }
 

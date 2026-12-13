@@ -109,13 +109,13 @@
                                 Style="{StaticResource AfSettingsVisualOptionStyle}">
                                 <StackPanel>
                                     <Grid Width="84" Height="46" HorizontalAlignment="Center">
-                                        <Border Background="#F4F5F8" CornerRadius="8" />
-                                        <Border Width="42" HorizontalAlignment="Right" CornerRadius="0,8,8,0" Background="#10131B" />
-                                        <Border Width="14" Height="26" Margin="6,12,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#E4E7EE" CornerRadius="3" />
+                                        <Border Background="#F5F5F5" CornerRadius="8" />
+                                        <Border Width="42" HorizontalAlignment="Right" CornerRadius="0,8,8,0" Background="#131313" />
+                                        <Border Width="14" Height="26" Margin="6,12,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#E7E7E7" CornerRadius="3" />
                                         <Border Width="20" Height="10" Margin="24,12,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" CornerRadius="3" />
                                         <Border Width="20" Height="12" Margin="24,26,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" CornerRadius="3" />
-                                        <Border Width="24" Height="10" Margin="0,12,8,0" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#1B202C" CornerRadius="3" />
-                                        <Border Width="24" Height="12" Margin="0,26,8,0" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#1B202C" CornerRadius="3" />
+                                        <Border Width="24" Height="10" Margin="0,12,8,0" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#202020" CornerRadius="3" />
+                                        <Border Width="24" Height="12" Margin="0,26,8,0" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#202020" CornerRadius="3" />
                                         <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
                                     </Grid>
                                     <TextBlock
@@ -134,12 +134,12 @@
                                 Style="{StaticResource AfSettingsVisualOptionStyle}">
                                 <StackPanel>
                                     <Grid Width="84" Height="46" HorizontalAlignment="Center">
-                                        <Border Background="#F4F5F8" CornerRadius="8" />
-                                        <Border Width="20" HorizontalAlignment="Left" CornerRadius="8,0,0,8" Background="#E6E9F0" />
-                                        <Border Width="12" Height="3" Margin="4,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#9AA4B5" CornerRadius="1.5" />
-                                        <Border Width="10" Height="2.5" Margin="4,17,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#C2C9D6" CornerRadius="1.25" />
-                                        <Border Width="48" Height="12" Margin="27,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" BorderBrush="#140F172A" BorderThickness="0.7" CornerRadius="3.5" />
-                                        <Border Width="48" Height="13" Margin="27,25,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" BorderBrush="#140F172A" BorderThickness="0.7" CornerRadius="3.5" />
+                                        <Border Background="#F5F5F5" CornerRadius="8" />
+                                        <Border Width="20" HorizontalAlignment="Left" CornerRadius="8,0,0,8" Background="#E9E9E9" />
+                                        <Border Width="12" Height="3" Margin="4,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#A3A3A3" CornerRadius="1.5" />
+                                        <Border Width="10" Height="2.5" Margin="4,17,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#C8C8C8" CornerRadius="1.25" />
+                                        <Border Width="48" Height="12" Margin="27,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" BorderBrush="#14171717" BorderThickness="0.7" CornerRadius="3.5" />
+                                        <Border Width="48" Height="13" Margin="27,25,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#FFFFFF" BorderBrush="#14171717" BorderThickness="0.7" CornerRadius="3.5" />
                                         <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
                                     </Grid>
                                     <TextBlock
@@ -158,12 +158,12 @@
                                 Style="{StaticResource AfSettingsVisualOptionStyle}">
                                 <StackPanel>
                                     <Grid Width="84" Height="46" HorizontalAlignment="Center">
-                                        <Border Background="#0B0D12" CornerRadius="8" />
-                                        <Border Width="20" HorizontalAlignment="Left" CornerRadius="8,0,0,8" Background="#07090D" />
-                                        <Border Width="12" Height="3" Margin="4,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#DCE6F5" CornerRadius="1.5" />
-                                        <Border Width="10" Height="2.5" Margin="4,17,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#3B4454" CornerRadius="1.25" />
-                                        <Border Width="48" Height="12" Margin="27,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#161A25" BorderBrush="#20FFFFFF" BorderThickness="0.7" CornerRadius="3.5" />
-                                        <Border Width="48" Height="13" Margin="27,25,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#161A25" BorderBrush="#20FFFFFF" BorderThickness="0.7" CornerRadius="3.5" />
+                                        <Border Background="#0D0D0D" CornerRadius="8" />
+                                        <Border Width="20" HorizontalAlignment="Left" CornerRadius="8,0,0,8" Background="#090909" />
+                                        <Border Width="12" Height="3" Margin="4,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#E5E5E5" CornerRadius="1.5" />
+                                        <Border Width="10" Height="2.5" Margin="4,17,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#434343" CornerRadius="1.25" />
+                                        <Border Width="48" Height="12" Margin="27,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#1A1A1A" BorderBrush="#20FFFFFF" BorderThickness="0.7" CornerRadius="3.5" />
+                                        <Border Width="48" Height="13" Margin="27,25,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#1A1A1A" BorderBrush="#20FFFFFF" BorderThickness="0.7" CornerRadius="3.5" />
                                         <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
                                     </Grid>
                                     <TextBlock
@@ -184,7 +184,7 @@
                             Description="{DynamicResource Loc.Appearance.Row.TextColor.Description}"
                             Icon="{ui:SymbolIcon TextColor24}"
                             Title="{DynamicResource Loc.Appearance.Row.TextColor.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.TextColor.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.PlayerForegroundMode, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -207,6 +207,7 @@
                             Title="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
                             <StackPanel Orientation="Horizontal">
                                 <Slider
+                                    AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}"
                                     IsSnapToTickEnabled="True"
                                     Maximum="125"
                                     Minimum="80"
@@ -226,7 +227,7 @@
                             <Border
                                 Grid.Column="0"
                                 Padding="16,13"
-                                Background="#FF16181F"
+                                Background="#FF181818"
                                 BorderBrush="#24FFFFFF"
                                 BorderThickness="1"
                                 CornerRadius="12">
@@ -243,8 +244,8 @@
                             <Border
                                 Grid.Column="2"
                                 Padding="16,13"
-                                Background="#FFEAEDF2"
-                                BorderBrush="#22121722"
+                                Background="#FFEDEDED"
+                                BorderBrush="#22171717"
                                 BorderThickness="1"
                                 CornerRadius="12">
                                 <StackPanel>
@@ -253,7 +254,7 @@
                                         Margin="0,4,0,0"
                                         FontSize="11.5"
                                         FontWeight="Normal"
-                                        Foreground="#A6141923"
+                                        Foreground="#A6191919"
                                         Text="{DynamicResource Loc.Appearance.Preview.LightWallpaper}" />
                                 </StackPanel>
                             </Border>
@@ -275,7 +276,7 @@
                             Description="{DynamicResource Loc.Appearance.Row.LatinFont.Description}"
                             Icon="{ui:SymbolIcon TextFont24}"
                             Title="{DynamicResource Loc.Appearance.Row.LatinFont.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.LatinFont.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.LatinFont, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -293,7 +294,7 @@
                             Description="{DynamicResource Loc.Appearance.Row.CjkFont.Description}"
                             Icon="{ui:SymbolIcon LocalLanguage24}"
                             Title="{DynamicResource Loc.Appearance.Row.CjkFont.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.CjkFont.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.CjkFont, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -386,10 +387,13 @@
                     Style="{StaticResource AfSettingsFoldoutStyle}">
                     <StackPanel>
                         <components:SettingsRow
+                            x:Name="BackdropRow"
                             Description="{DynamicResource Loc.Appearance.Row.Backdrop.Description}"
                             Icon="{ui:SymbolIcon WindowConsole20}"
                             Title="{DynamicResource Loc.Appearance.Row.Backdrop.Title}">
-                            <ComboBox
+                            <ComboBox x:Name="BackdropPicker"
+                                AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.Backdrop.Title}"
+                                AutomationProperties.HelpText="{Binding Description, ElementName=BackdropRow}"
                                 MinWidth="180"
                                 SelectedValue="{Binding ViewModel.BackdropMode, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -400,14 +404,9 @@
                             </ComboBox>
                         </components:SettingsRow>
 
-                        <!--
-                            材质浓度：只作用于"应用自己绘制材质"的两处（Windows 10 的窗口，以及永不激活的曲目通知）。
-                            Windows 11 的云母/亚克力/Mica Alt 由 DWM 绘制，浓度对它无效，因此行说明里写清了适用面。
-                            Material concentration: it only affects the two places where the application paints the material itself
-                            (Windows 10 windows and the never-activating track notification). Mica, Acrylic, and Mica Alt on Windows 11
-                            are painted by DWM and ignore it, which the row's description states.
-                        -->
                         <components:SettingsRow
+                            x:Name="BackdropTintRow"
+                            Visibility="Collapsed"
                             Description="{DynamicResource Loc.Appearance.Row.BackdropTint.Description}"
                             Icon="{ui:SymbolIcon CircleHalfFill24}"
                             Title="{DynamicResource Loc.Appearance.Row.BackdropTint.Title}">
@@ -422,16 +421,12 @@
                                 <TextBlock Style="{StaticResource AfSettingsRowValueStyle}" Text="{Binding ViewModel.BackdropTintOpacityPercent, StringFormat={}{0:0}%}" />
                             </StackPanel>
                         </components:SettingsRow>
-                        <TextBlock
-                            Margin="0,2,0,4"
-                            Style="{StaticResource AfSettingsHintTextStyle}"
-                            Text="{DynamicResource Loc.Appearance.BackdropTint.Hint}" />
 
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Appearance.Row.Accent.Description}"
                             Icon="{ui:SymbolIcon ColorBackground20}"
                             Title="{DynamicResource Loc.Appearance.Row.Accent.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.Accent.Title}"
                                 MinWidth="180"
                                 SelectedValue="{Binding ViewModel.AccentColorMode, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -609,6 +604,7 @@
                     Margin="0,16,0,40"
                     HorizontalAlignment="Left"
                     Click="ResetButton_Click"
+                    IsEnabled="{DynamicResource AfSettingsResetAvailable}"
                     Content="{DynamicResource Loc.Common.ResetPageDefaults}"
                     Icon="{ui:SymbolIcon ArrowReset24}"
                     Style="{StaticResource AfSettingsButtonStyle}" />

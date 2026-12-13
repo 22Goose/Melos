@@ -15,8 +15,11 @@ public partial class ExtraFeaturesPage
         SpotifyRedirectUri.Text = SpotifyAuthorization.RedirectUri;
         if (SpotifyTransport.Current.Connection is { } saved) SpotifyClientId.Text = saved.ClientId;
         else if (SpotifyClientId.Text.Length == 0) SpotifyClientId.Text = SpotifyAuthorization.BundledClientId ?? "";
-        SpotifySetup.SetResourceReference(SettingsRow.DescriptionProperty,
-            SpotifyAuthorization.BundledClientId is null ? "Loc.Media.Spotify.SetupHelp" : "Loc.Media.Spotify.BundledHelp");
+        if (SpotifyAuthorization.BundledClientId is not null)
+        {
+            SpotifySetup.SetResourceReference(SettingsRow.TitleProperty, "Loc.Media.Spotify.AuthorizeAndBind");
+            SpotifySetup.SetResourceReference(SettingsRow.DescriptionProperty, "Loc.Media.Spotify.BundledHelp");
+        }
         ShowSpotifyState();
     }
 
@@ -77,7 +80,12 @@ public partial class ExtraFeaturesPage
     {
         var saved = SpotifyTransport.Current.Connection;
         bool idle = _spotifyOperation is null;
-        SpotifyClientId.IsEnabled = idle && saved is null;
+        SpotifyClientId.IsReadOnly = !idle || saved is not null;
+        if (SpotifyClientId.IsReadOnly)
+            SpotifyClientIdRow.SetResourceReference(SettingsRow.DescriptionProperty,
+                idle ? "Loc.Media.Spotify.ClientIdLocked" : "Loc.Media.Spotify.Busy");
+        else
+            SpotifyClientIdRow.ClearValue(SettingsRow.DescriptionProperty);
         SpotifyConnect.IsEnabled = idle && saved?.HasLibraryScopes != true;
         SpotifyBind.IsEnabled = idle && saved is not null;
         SpotifyDisconnect.IsEnabled = idle ? saved is not null : message is "Waiting" or "Checking";

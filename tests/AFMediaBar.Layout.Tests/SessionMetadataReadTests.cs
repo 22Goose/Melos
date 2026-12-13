@@ -7,6 +7,31 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class SessionMetadataReadTests
 {
     [TestMethod]
+    public void Bug330_AnOldConnectionCannotClearANewerSignalAndNewEventsStillInvalidateAnActiveRead()
+    {
+        var state = new SessionMetadataRead<string>();
+        int queued = 0;
+        Parallel.For(0, 100, _ =>
+        {
+            if (state.TryQueueSignal(0)) Interlocked.Increment(ref queued);
+        });
+        Assert.AreEqual(1, queued);
+        Assert.IsTrue(state.TryQueueSignal(1));
+        state.DequeueSignal(0);
+        Assert.IsFalse(state.TryQueueSignal(1));
+        state.DequeueSignal(1);
+        var now = DateTimeOffset.UnixEpoch;
+        Assert.IsTrue(state.TryBeginRead(false, now, out var stale));
+        Assert.IsTrue(state.TryQueueSignal(1));
+        state.DequeueSignal(1);
+        state.Invalidate();
+        Assert.IsFalse(state.TryComplete(stale, "old", now));
+        Assert.IsTrue(state.TryBeginRead(false, now, out var live));
+        Assert.IsTrue(state.TryComplete(live, "new", now));
+        Assert.AreEqual("new", state.Value);
+    }
+
+    [TestMethod]
     public void OutOfOrderCallbacksDuringTheInitialReadCauseOneFreshReadForPanelAndSnapshot()
     {
         var state = new SessionMetadataRead<string>();

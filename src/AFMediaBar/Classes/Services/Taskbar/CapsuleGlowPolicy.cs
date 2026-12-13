@@ -9,6 +9,8 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class CapsuleGlowPolicy
 {
+    private static Color Gray(byte level, byte alpha = 255) => Color.FromArgb(alpha, level, level, level);
+
     /// <summary>深色主题下播放静置的微光层不透明度。/ Playing rest-state glow opacity in dark theme.</summary>
     public const double DarkPlayingRestOpacity = 0.95;
 
@@ -77,7 +79,7 @@ public static class CapsuleGlowPolicy
                          Math.Min(rawAccent.R, Math.Min(rawAccent.G, rawAccent.B));
             var ok = OklchColor.FromColor(rawAccent);
             if (spread < 12 || OpticalColorCurve.IsNeutralChroma(ok.C))
-                return Color.FromRgb(0xC4, 0xC6, 0xCA);
+                return Gray(0xC6);
 
             double maxC = OklchColor.MaxSrgbChroma(ok.L, ok.H);
             double cRel = maxC > 1e-4 ? Math.Clamp(ok.C / maxC, 0.0, 1.0) : 0.0;
@@ -184,15 +186,15 @@ public static class CapsuleGlowPolicy
         {
             if (isDarkTheme)
             {
-                tailInk = Color.FromRgb(0xA4, 0xA6, 0xA8);
-                bodyInk = Color.FromRgb(0xC4, 0xC6, 0xC8);
-                tipInk = Color.FromRgb(0xF0, 0xF1, 0xF3);
+                tailInk = Gray(0xA6);
+                bodyInk = Gray(0xC6);
+                tipInk = Gray(0xF1);
             }
             else
             {
-                tailInk = Color.FromRgb(0x58, 0x5A, 0x5C);
-                bodyInk = Color.FromRgb(0x40, 0x42, 0x44);
-                tipInk = Color.FromRgb(0x24, 0x26, 0x28);
+                tailInk = Gray(0x5A);
+                bodyInk = Gray(0x42);
+                tipInk = Gray(0x26);
             }
         }
         else
@@ -235,7 +237,7 @@ public static class CapsuleGlowPolicy
             }
         }
 
-        var track = isDarkTheme ? Colors.White : Color.FromRgb(24, 29, 37);
+        var track = isDarkTheme ? Colors.White : Gray(29);
         if (useFocusPalette)
         {
             tailInk = PanelColorFieldPolicy.SoftenColor(tailInk, 0.62, 0.060, maxLightness: isDarkTheme ? 0.69 : 1);
@@ -258,8 +260,8 @@ public static class CapsuleGlowPolicy
         if (!isChromatic || OpticalColorCurve.IsNeutralChroma(ok.C))
         {
             return isDarkTheme
-                ? (Color.FromRgb(0xEA, 0xEB, 0xED), Color.FromRgb(0xCB, 0xCC, 0xCE), Color.FromRgb(0xA2, 0xA4, 0xA6))
-                : (Color.FromRgb(0x3C, 0x3D, 0x3F), Color.FromRgb(0x54, 0x55, 0x57), Color.FromRgb(0x70, 0x72, 0x74));
+                ? (Gray(0xEB), Gray(0xCC), Gray(0xA4))
+                : (Gray(0x3D), Gray(0x55), Gray(0x72));
         }
 
         double maxC = OklchColor.MaxSrgbChroma(ok.L, ok.H);
@@ -290,13 +292,13 @@ public static class CapsuleGlowPolicy
     public static (Color Primary, Color Secondary, Color Core, Color Scrim) ResolveKineticStagePalette(
         Color primary, Color? secondary, bool isChromatic, bool isDarkTheme)
     {
-        var scrim = isDarkTheme ? Color.FromRgb(0x0B, 0x0E, 0x16) : Color.FromRgb(0xF4, 0xF6, 0xFA);
+        var scrim = isDarkTheme ? Gray(0x0E) : Gray(0xF6);
         var ok = OklchColor.FromColor(primary);
         if (!isChromatic || OpticalColorCurve.IsNeutralChroma(ok.C))
         {
             return isDarkTheme
-                ? (Color.FromRgb(0xC8, 0xCE, 0xD8), Color.FromRgb(0xE6, 0xEC, 0xF5), Color.FromRgb(0xF8, 0xFA, 0xFD), scrim)
-                : (Color.FromRgb(0x46, 0x4E, 0x5A), Color.FromRgb(0x64, 0x6E, 0x7E), Color.FromRgb(0x26, 0x2B, 0x34), scrim);
+                ? (Gray(0xCE), Gray(0xEC), Gray(0xFA), scrim)
+                : (Gray(0x4E), Gray(0x6E), Gray(0x2B), scrim);
         }
 
         double maxC = OklchColor.MaxSrgbChroma(ok.L, ok.H);
@@ -418,45 +420,19 @@ public static class CapsuleGlowPolicy
         return ResolveBorderGradientStops(isConnected, isPlaying, isHovered, isDarkTheme).Start;
     }
 
-    /// <summary>
-    /// 计算胶囊底色：深色采用深邃通透的黑曜石毛玻璃（#10131B / #141722），
-    /// 确保胶囊保持纯净深邃的玻璃质感，避免整根胶囊被背景色染浑。
-    /// </summary>
+    /// <summary>常规底色只改变明度和透明度。/ Base surfaces vary only in luminance and opacity.</summary>
     public static Color ResolveBackgroundColor(bool isConnected, bool isPlaying, bool isHovered, bool isDarkTheme)
     {
         if (!isConnected)
             return Colors.Transparent;
 
         if (isDarkTheme)
-        {
-            if (isPlaying)
-            {
-                return isHovered
-                    ? Color.FromArgb(0x45, 0x14, 0x17, 0x22)
-                    : Color.FromArgb(0x35, 0x10, 0x13, 0x1B);
-            }
-            else
-            {
-                return isHovered
-                    ? Color.FromArgb(0x38, 0x14, 0x17, 0x22)
-                    : Color.FromArgb(0x28, 0x10, 0x13, 0x1B);
-            }
-        }
-        else
-        {
-            if (isPlaying)
-            {
-                return isHovered
-                    ? Color.FromArgb(0x50, 0xEA, 0xEE, 0xF5)
-                    : Color.FromArgb(0x38, 0xF4, 0xF6, 0xFA);
-            }
-            else
-            {
-                return isHovered
-                    ? Color.FromArgb(0x44, 0xEA, 0xEE, 0xF5)
-                    : Color.FromArgb(0x2E, 0xF4, 0xF6, 0xFA);
-            }
-        }
+            return isHovered
+                ? Gray(0x17, (byte)(isPlaying ? 0x45 : 0x38))
+                : Gray(0x13, (byte)(isPlaying ? 0x35 : 0x28));
+        return isHovered
+            ? Gray(0xEE, (byte)(isPlaying ? 0x50 : 0x44))
+            : Gray(0xF6, (byte)(isPlaying ? 0x38 : 0x2E));
     }
 
     /// <summary>

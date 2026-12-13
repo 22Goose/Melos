@@ -9,20 +9,7 @@
     FontFamily="{DynamicResource AfSettingsTypeface}"
     ScrollViewer.CanContentScroll="False">
 
-    <!--
-        交互页 / Interaction page
-
-                        按「先选按键，再分别设置媒体栏和托盘」排列，共三个分组。
-
-        排布规则：一行一个绑定，一行恰好一个下拉框，全部单列。上一版把「程序内」的两张卡并排成两列，
-        在 820 DIP 版心内每列只剩约 370，标题与控件挤在一起——这正是「杂糅」的另一个来源。
-
-        Laid out as "pick the modifier first, then configure each surface", across three groups.
-
-        Layout rule: one binding per row, exactly one select per row, all in a single column. The previous version
-        put the program-in cards side by side, which inside an 820 DIP measure left about 370 per column and
-        squeezed title and control together; that was another source of the clutter.
-    -->
+    <!-- 预览按钮打开同一组实际选项，不执行播放器操作。 / Preview buttons open the original settings without controlling playback. -->
     <Page.Resources>
         <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
         <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
@@ -34,7 +21,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <components:SettingsGroupStrip
+        <components:SettingsGroupStrip x:Name="Strip"
             Grid.Row="0"
             Visibility="Collapsed"
             MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
@@ -61,13 +48,12 @@
                     Header="{DynamicResource Loc.Common.Group.SharedModifier}"
                     Icon="{ui:SymbolIcon Keyboard24}">
                     <StackPanel>
-                        <components:SettingsDiagram Margin="0,0,0,12" Kind="WheelGestures" />
 
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Interaction.Row.Modifier.Description}"
                             Icon="{ui:SymbolIcon Keyboard24}"
                             Title="{DynamicResource Loc.Interaction.Row.Modifier.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.Modifier.Title}" x:Name="ModifierPicker"
                                 MinWidth="150"
                                 SelectedValue="{Binding ViewModel.Modifier, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -77,11 +63,103 @@
                             </ComboBox>
                         </components:SettingsRow>
 
-                        <components:SettingsCallout
+                        <Border Background="{DynamicResource AfSettingsWellBrush}" Margin="0,4,0,6" CornerRadius="12" Padding="8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.8*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Column="1" TextAlignment="Center" Margin="3,4" TextWrapping="Wrap"
+                                    x:Name="WheelBar" Text="{DynamicResource Loc.Settings.Edit.Capsule}" Style="{StaticResource AfSettingsRowTitleStyle}" />
+                                <TextBlock Grid.Column="2" TextAlignment="Center" Margin="3,4" TextWrapping="Wrap"
+                                    x:Name="WheelTray" Text="{DynamicResource Loc.Common.TrayIcon}" Style="{StaticResource AfSettingsRowTitleStyle}" />
+                                <TextBlock Grid.Row="1" Margin="6,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                                    x:Name="WheelGesture" Text="{DynamicResource Loc.Interaction.Preview.Normal}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
+                                <StackPanel Grid.Row="2" Margin="6,4" VerticalAlignment="Center">
+                                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedItem.Content, ElementName=ModifierPicker}" FontWeight="SemiBold" />
+                                    <TextBlock TextWrapping="Wrap" x:Name="WheelChord" Text="{DynamicResource Loc.Interaction.Preview.Chord}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
+                                </StackPanel>
+                                <ui:Button Grid.Row="1" Grid.Column="1" Margin="3" Padding="4,7" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" VerticalAlignment="Stretch" Cursor="Hand"
+                                    Style="{StaticResource AfSettingsButtonStyle}" Click="JumpWheel_Click" Tag="{Binding ElementName=PrimaryWheelActionPicker}">
+                                    <AutomationProperties.Name>
+                                        <MultiBinding StringFormat="{}{0} · {1} · {2}">
+                                            <Binding ElementName="WheelBar" Path="Text" />
+                                            <Binding ElementName="WheelGesture" Path="Text" />
+                                            <Binding ElementName="PrimaryWheelActionPicker" Path="SelectedItem.Content" />
+                                        </MultiBinding>
+                                    </AutomationProperties.Name>
+                                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Text="{Binding SelectedItem.Content, ElementName=PrimaryWheelActionPicker}" />
+                                </ui:Button>
+                                <ui:Button Grid.Row="2" Grid.Column="1" Margin="3" Padding="4,7" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" VerticalAlignment="Stretch" Cursor="Hand"
+                                    Style="{StaticResource AfSettingsButtonStyle}" Click="JumpWheel_Click" Tag="{Binding ElementName=ChordWheelActionPicker}">
+                                    <AutomationProperties.Name>
+                                        <MultiBinding StringFormat="{}{0} · {1} {2} · {3}">
+                                            <Binding ElementName="WheelBar" Path="Text" />
+                                            <Binding ElementName="ModifierPicker" Path="SelectedItem.Content" />
+                                            <Binding ElementName="WheelChord" Path="Text" />
+                                            <Binding ElementName="ChordWheelActionPicker" Path="SelectedItem.Content" />
+                                        </MultiBinding>
+                                    </AutomationProperties.Name>
+                                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Text="{Binding SelectedItem.Content, ElementName=ChordWheelActionPicker}" />
+                                </ui:Button>
+                                <ui:Button Grid.Row="1" Grid.Column="2" Margin="3" Padding="4,7" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" VerticalAlignment="Stretch" Cursor="Hand"
+                                    Style="{StaticResource AfSettingsButtonStyle}" Click="JumpWheel_Click" Tag="{Binding ElementName=TrayPrimaryWheelActionPicker}">
+                                    <AutomationProperties.Name>
+                                        <MultiBinding StringFormat="{}{0} · {1} · {2}">
+                                            <Binding ElementName="WheelTray" Path="Text" />
+                                            <Binding ElementName="WheelGesture" Path="Text" />
+                                            <Binding ElementName="TrayPrimaryWheelActionPicker" Path="SelectedItem.Content" />
+                                        </MultiBinding>
+                                    </AutomationProperties.Name>
+                                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Text="{Binding SelectedItem.Content, ElementName=TrayPrimaryWheelActionPicker}" />
+                                </ui:Button>
+                                <ui:Button Grid.Row="2" Grid.Column="2" Margin="3" Padding="4,7" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" VerticalAlignment="Stretch" Cursor="Hand"
+                                    Style="{StaticResource AfSettingsButtonStyle}" Click="JumpWheel_Click" Tag="{Binding ElementName=TrayChordWheelActionPicker}">
+                                    <AutomationProperties.Name>
+                                        <MultiBinding StringFormat="{}{0} · {1} {2} · {3}">
+                                            <Binding ElementName="WheelTray" Path="Text" />
+                                            <Binding ElementName="ModifierPicker" Path="SelectedItem.Content" />
+                                            <Binding ElementName="WheelChord" Path="Text" />
+                                            <Binding ElementName="TrayChordWheelActionPicker" Path="SelectedItem.Content" />
+                                        </MultiBinding>
+                                    </AutomationProperties.Name>
+                                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Text="{Binding SelectedItem.Content, ElementName=TrayChordWheelActionPicker}" />
+                                </ui:Button>
+                            </Grid>
+                        </Border>
+                        <TextBlock Margin="0,0,0,10" TextWrapping="Wrap" Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                            Text="{DynamicResource Loc.Interaction.Preview.Hint}" />
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.WheelHints.Description}"
+                            Icon="{ui:SymbolIcon Info24}"
+                            Title="{DynamicResource Loc.Interaction.Row.WheelHints.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.WheelHints.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.WheelHintsEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsCallout x:Name="MouseModifierNotice"
                             Margin="0,4,0,0"
                             IsAccent="False"
                             Symbol="Info24"
-                            Text="{DynamicResource Loc.Interaction.SharedModifier.Callout}" />
+                            Text="{DynamicResource Loc.Interaction.SharedModifier.Callout}">
+                            <components:SettingsCallout.Style>
+                                <Style TargetType="components:SettingsCallout">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ViewModel.Modifier}" Value="{x:Static settings:InteractionModifier.Shift}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </components:SettingsCallout.Style>
+                        </components:SettingsCallout>
                     </StackPanel>
                 </components:SettingsGroup>
 
@@ -91,13 +169,17 @@
                     Header="{DynamicResource Loc.Common.Group.InAppRestLayer}"
                     Icon="{ui:SymbolIcon CursorClick24}">
                     <StackPanel>
-                        <components:SettingsDiagram Margin="0,0,0,12" Kind="InputGestures" />
+                        <components:SettingsDiagram Margin="0,0,0,12" x:Name="CapsuleGestureDiagram" Kind="InputGestures" ButtonBase.Click="ChooseClickAction" />
 
+                        <ui:Button x:Name="EditClickSurface" Style="{StaticResource AfSettingsButtonStyle}" Click="EditClickSurface_Click"
+                                   Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                   Icon="{ui:SymbolIcon ArrowRight24}" Visibility="{Binding ViewModel.HasHiddenTarget, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <TextBlock Text="{Binding ViewModel.HiddenTargetLabel}" TextWrapping="Wrap" />
+                        </ui:Button>
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.ArtworkClick.Description}"
                             Icon="{ui:SymbolIcon Play24}"
                             Title="{DynamicResource Loc.Interaction.Row.ArtworkClick.Title}">
-                            <ComboBox
+                            <ComboBox x:Name="ArtworkClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.ArtworkClick.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.ArtworkClickAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -111,7 +193,7 @@
                         <components:SettingsRow
                             Icon="{ui:SymbolIcon TextQuote24}"
                             Title="{DynamicResource Loc.Interaction.Row.TextClick.Title}">
-                            <ComboBox
+                            <ComboBox x:Name="TextClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.TextClick.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.TextClickAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -123,10 +205,10 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.PrimaryWheel.Description}"
+                            Description="{Binding ViewModel.PrimaryWheelGuide}"
                             Icon="{ui:SymbolIcon Cursor24}"
                             Title="{DynamicResource Loc.Interaction.Wheel.Primary.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Interaction.Wheel.Primary.Title}" x:Name="PrimaryWheelActionPicker"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.PrimaryWheelAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -139,17 +221,12 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.WheelHints.Description}"
-                            Icon="{ui:SymbolIcon Info24}"
-                            Title="{DynamicResource Loc.Interaction.Row.WheelHints.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.WheelHintsEnabled, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.ChordWheel.Description}"
+                            Description="{Binding ViewModel.ChordWheelGuide}"
+                            Badge="{Binding SelectedItem.Content, ElementName=ModifierPicker}"
                             Icon="{ui:SymbolIcon Keyboard24}"
                             Title="{DynamicResource Loc.Interaction.Wheel.Chord.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.HelpText="{Binding SelectedItem.Content, ElementName=ModifierPicker}"
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Wheel.Chord.Title}" x:Name="ChordWheelActionPicker"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.ChordWheelAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -166,13 +243,13 @@
                 <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
                     Header="{DynamicResource Loc.Common.TrayIcon}" Icon="{ui:SymbolIcon Apps24}">
                     <StackPanel>
-                        <components:SettingsDiagram Margin="0,0,0,12" Kind="TrayOverflow" />
+                        <components:SettingsDiagram Margin="0,0,0,12" x:Name="TrayGestureDiagram" Kind="TrayOverflow" ButtonBase.Click="ChooseClickAction" />
 
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Interaction.Row.TrayClick.Description}"
                             Icon="{ui:SymbolIcon CursorClick24}"
                             Title="{DynamicResource Loc.Interaction.Row.TrayClick.Title}">
-                            <ComboBox
+                            <ComboBox x:Name="TrayClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.TrayClick.Title}"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.TrayClickAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -185,10 +262,10 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.TrayPrimaryWheel.Description}"
+                            Description="{Binding ViewModel.TrayPrimaryWheelGuide}"
                             Icon="{ui:SymbolIcon Cursor24}"
                             Title="{DynamicResource Loc.Interaction.Wheel.Primary.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Interaction.Wheel.Primary.Title}" x:Name="TrayPrimaryWheelActionPicker"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.TrayPrimaryWheelAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -198,10 +275,12 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Interaction.Row.TrayChordWheel.Description}"
+                            Description="{Binding ViewModel.TrayChordWheelGuide}"
+                            Badge="{Binding SelectedItem.Content, ElementName=ModifierPicker}"
                             Icon="{ui:SymbolIcon Keyboard24}"
                             Title="{DynamicResource Loc.Interaction.Wheel.Chord.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.HelpText="{Binding SelectedItem.Content, ElementName=ModifierPicker}"
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Wheel.Chord.Title}" x:Name="TrayChordWheelActionPicker"
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.TrayChordWheelAction, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -216,6 +295,7 @@
                     Margin="0,16,0,40"
                     HorizontalAlignment="Left"
                     Click="ResetButton_Click"
+                    IsEnabled="{DynamicResource AfSettingsResetAvailable}"
                     Content="{DynamicResource Loc.Common.ResetPageDefaults}"
                     Icon="{ui:SymbolIcon ArrowReset24}"
                     Style="{StaticResource AfSettingsButtonStyle}" />

@@ -1,4 +1,5 @@
 using System.IO;
+using static AFMediaBar.Classes.Interop.NativeMethods;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -19,8 +20,37 @@ public static class TaskbarOverlayOwnerPolicy
         "StartMenuExperienceHost"
     };
 
+    private static readonly HashSet<string> ContainedThirdPartyTaskbarWidgets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // BtcTaskbar 在任务栏带内以顶层工具窗占位（社区 PR #15，Passiflora_edulis / s17765152890-gif）。
+        // BtcTaskbar reserves a taskbar slot via a top-level tool window (community PR #15 by Passiflora_edulis / s17765152890-gif).
+        "BtcTaskbar"
+    };
+
     /// <summary>判断候选窗口是否由 Windows Shell 的任务栏体验进程拥有。/ Determines whether a candidate is owned by a Windows Shell taskbar experience process.</summary>
     public static bool IsShellOwned(string? processName) =>
         !string.IsNullOrWhiteSpace(processName) &&
         ShellProcessNames.Contains(Path.GetFileNameWithoutExtension(processName));
+
+    /// <summary>判断候选进程是否为受支持的任务栏内嵌第三方小组件（必须完全落在任务栏矩形内才计入占用）。/ Determines whether a process is a supported third-party taskbar-embedded widget (counted only when fully contained inside the taskbar).</summary>
+    public static bool IsContainedTaskbarWidgetProcess(string? processName) =>
+        !string.IsNullOrWhiteSpace(processName) &&
+        ContainedThirdPartyTaskbarWidgets.Contains(Path.GetFileNameWithoutExtension(processName));
+
+    /// <summary>判断窗口矩形是否非空且完整落在任务栏矩形边界内。/ Determines whether a window rectangle is non-empty and completely contained within the taskbar bounds.</summary>
+    public static bool IsFullyContainedInTaskbar(RECT windowRect, RECT taskbarRect) =>
+        windowRect.Right > windowRect.Left &&
+        windowRect.Bottom > windowRect.Top &&
+        windowRect.Left >= taskbarRect.Left &&
+        windowRect.Right <= taskbarRect.Right &&
+        windowRect.Top >= taskbarRect.Top &&
+        windowRect.Bottom <= taskbarRect.Bottom;
+
+    /// <summary>
+    /// 判断覆盖在任务栏上的外部顶层窗口是否允许计入任务栏占用区：放行 Windows Shell 体验进程，以及完整落在任务栏内的受支持第三方行情/工具条（如 BtcTaskbar），拒绝弹出设置窗或提示浮层。
+    /// Determines whether a foreign top-level overlay may reserve taskbar space: allows Windows Shell experience processes and supported third-party taskbar slots (such as BtcTaskbar) only when fully contained inside the taskbar, rejecting popups, tooltips, and settings windows.
+    /// </summary>
+    public static bool IsAllowedOverlayOwner(string? processName, RECT windowRect, RECT taskbarRect) =>
+        IsShellOwned(processName) ||
+        (IsContainedTaskbarWidgetProcess(processName) && IsFullyContainedInTaskbar(windowRect, taskbarRect));
 }

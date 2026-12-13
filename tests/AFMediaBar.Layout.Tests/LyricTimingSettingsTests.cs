@@ -15,14 +15,14 @@ public sealed class LyricTimingSettingsTests
     {
         _directory = Path.Combine(Path.GetTempPath(), "AFMediaBarTests", Guid.NewGuid().ToString("N"));
         SettingsManager.SetUserDefaults(null);
-        SettingsManager.ResetAll();
+        SettingsManager.Replace(new AppSettings());
     }
 
     [TestCleanup]
     public void TearDown()
     {
         SettingsManager.SetUserDefaults(null);
-        SettingsManager.ResetAll();
+        SettingsManager.Replace(new AppSettings());
         if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
     }
 
@@ -96,11 +96,11 @@ public sealed class LyricTimingSettingsTests
     }
 
     [TestMethod]
-    public void LyricsAndAllResetsUseEffectiveDefaults()
+    public void LyricsAndAllResetsKeepCurrentCalibrationsEvenWhenDefaultsContainOldValues()
     {
         SettingsManager.SetLyricTimingOffset("track:source", -7);
         SettingsManager.ResetLyrics();
-        Assert.AreEqual(0, SettingsManager.GetLyricTimingOffset("track:source"));
+        Assert.AreEqual(-7, SettingsManager.GetLyricTimingOffset("track:source"));
 
         SettingsManager.SetUserDefaults(new AppSettings
         {
@@ -108,10 +108,10 @@ public sealed class LyricTimingSettingsTests
         });
         SettingsManager.SetLyricTimingOffset("track:source", 16);
         SettingsManager.ResetLyrics();
-        Assert.AreEqual(4, SettingsManager.GetLyricTimingOffset("track:source"));
+        Assert.AreEqual(16, SettingsManager.GetLyricTimingOffset("track:source"));
 
         SettingsManager.SetLyricTimingOffset("track:source", 20);
         SettingsManager.ResetAll();
-        Assert.AreEqual(4, SettingsManager.GetLyricTimingOffset("track:source"));
+        Assert.AreEqual(20, SettingsManager.GetLyricTimingOffset("track:source"));
     }
 }

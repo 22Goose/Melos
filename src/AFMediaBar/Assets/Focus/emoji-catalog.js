@@ -28,7 +28,7 @@
     + ' 計计 發发 獎奖 馬马 烏乌 傘伞 報报 盤盘 噓嘘 願愿 舉举 麥麦 證证'
     + ' 妳你 單单 細细 陣阵 滿满 顆颗 邊边 殼壳 層层 漲涨 錦锦 撐撑'
     + ' 箋笺 靜静 暫暂 儲储 務务 臨临 顧顾 陰阴 標标 纖纤 許许 雙双'
-    + ' 驚惊 鏡镜 錶表 撲扑 著着 說说').split(' ').map(pair => Array.from(pair)));
+    + ' 驚惊 鏡镜 錶表 撲扑 著着 說说 極极 圓圆 飄飘 來来').split(' ').map(pair => Array.from(pair)));
 
   function fold(grapheme) {
     if (space.test(grapheme)) return ' ';
@@ -181,7 +181,7 @@
     ring: [9,
       image('phone', '来电', '📞', '电话|来电|打给我|拨通|手机响了|phone call|phone calls|telephone|phone|call me|call you', '', '☎️|📱'),
       image('bell', '铃声', '🔔', '铃声|响铃|铃铛|敲钟|钟声|bell|bells|doorbell|school bell'),
-      image('message', '消息', '💬', '未读消息|发消息|短信|短讯|一条消息|text message|text messages|send a text|unread message', '消息', '✉️'),
+      image('message', '消息', '💬', '未读消息|发消息|短信|短讯|一条消息|text message|text messages|send a text|unread message', '消息|讯息', '✉️'),
     ],
     secret: [9,
       image('secret', '秘密', '🤫', '秘密|说悄悄话|悄悄话|低语|耳语|嘘|secret|secrets|whisper|whispers|whispered|in a whisper|hush', '偷偷藏起|藏起'),
@@ -402,30 +402,30 @@
   }));
 
   const presets = [
-    { group: 'sky', label: '流星 · 烟花', description: '流星掠过，烟花接力绽放。', parts: ['流星从屋顶划过，', '远处的烟花才刚醒来'] },
-    { group: 'sky', label: '日出 · 日落', description: '日出和日落共用暖阳动效，各带自己的表情。', parts: ['日出时你还在，', '日落后只剩我的影子'] },
-    { group: 'sky', label: '点亮 · 灯火', description: '亮字先点亮，远处再升起灯火。', parts: ['远方亮起', '微弱却笃定的灯火'] },
-    { group: 'sky', label: '光束 · 星光', description: '光束沿字落下，星光随后眨眼。', parts: ['那束光落在你肩上，', '把星光留在我眼里'] },
-    { group: 'nature', label: '晚风 · 云朵 · 海浪', description: '晚风先拂字，云朵和海浪依次出现。', parts: ['晚风掠过云朵，', '我在海浪里听见你'] },
-    { group: 'nature', label: '玫瑰 · 向日葵', description: '两朵花共用飘落花瓣，各带自己的表情。', parts: ['我把玫瑰别在衣襟，', '向日葵还朝着你'] },
-    { group: 'nature', label: '彩虹 · 蝴蝶', description: '彩虹铺开，蝴蝶随后飞过指尖。', parts: ['彩虹升过街角，', '蝴蝶停在你指尖'] },
-    { group: 'daily', label: '奶茶 · 咖啡', description: '奶茶带着小珍珠，咖啡杯口升起热气。', parts: ['奶茶捧在手里，', '窗边的咖啡刚刚冲好'] },
-    { group: 'daily', label: '小猫 · 小狗 · 灯笼', description: '猫狗的表情分别出现，灯笼随后亮起。', parts: ['小猫追着小狗，', '一路跑到灯笼下面'] },
-    { group: 'music', label: '吉他 · 钢琴', description: '吉他和钢琴各自带出一段音符。', parts: ['吉他弹过这一段，', '钢琴留给没说的那句'] },
-    { group: 'music', label: 'Piano · Guitar', description: '在同一条英文歌词中触发钢琴和吉他。', parts: ['The piano keeps your place, ', 'my guitar keeps the tune'] },
-    { group: 'music', label: '摩天轮 · 跳舞', description: '摩天轮和舞者各自旋转。', parts: ['摩天轮还没停，', '我陪你在站台跳舞'] },
-    { group: 'feelings', label: '情书 · 纸飞机', description: '情书和纸飞机按歌词顺序飞出。', parts: ['把情书悄悄折成', '纸飞机，', '明天再寄给你'] },
-    { group: 'feelings', label: '眼泪 · 细雨', description: '眼泪和细雨共用滴落动效，表情各自对应。', parts: ['眼泪落在袖口，', '细雨落在没人的街'] },
-    { group: 'feelings', label: '心跳 · 时钟', description: '先看到心跳，再听见歌词里的时钟。', parts: ['心跳比时钟要慢，', '像你还会回来'] },
+    { id: 'meteor', group: 'sky', label: '流星 · 烟花', description: '流星掠过，烟花接力绽放。', parts: ['流星从屋顶划过，', '远处的烟花才刚醒来'] },
+    { id: 'sunrise', group: 'sky', label: '日出 · 日落', description: '日出和日落共用暖阳动效，各带自己的表情。', parts: ['日出时你还在，', '日落后只剩我的影子'] },
+    { id: 'brighten', group: 'sky', label: '点亮 · 灯火', description: '亮字先点亮，远处再升起灯火。', parts: ['远方亮起', '微弱却笃定的灯火'] },
+    { id: 'beam', group: 'sky', label: '光束 · 星光', description: '光束沿字落下，星光随后眨眼。', parts: ['那束光落在你肩上，', '把星光留在我眼里'] },
+    { id: 'wind', group: 'nature', label: '晚风 · 云朵 · 海浪', description: '晚风先拂字，云朵和海浪依次出现。', parts: ['晚风掠过云朵，', '我在海浪里听见你'] },
+    { id: 'rose', group: 'nature', label: '玫瑰 · 向日葵', description: '两朵花共用飘落花瓣，各带自己的表情。', parts: ['我把玫瑰别在衣襟，', '向日葵还朝着你'] },
+    { id: 'rainbow', group: 'nature', label: '彩虹 · 蝴蝶', description: '彩虹铺开，蝴蝶随后飞过指尖。', parts: ['彩虹升过街角，', '蝴蝶停在你指尖'] },
+    { id: 'milkTea', group: 'daily', label: '奶茶 · 咖啡', description: '奶茶带着小珍珠，咖啡杯口升起热气。', parts: ['奶茶捧在手里，', '窗边的咖啡刚刚冲好'] },
+    { id: 'cat', group: 'daily', label: '小猫 · 小狗 · 灯笼', description: '猫狗的表情分别出现，灯笼随后亮起。', parts: ['小猫追着小狗，', '一路跑到灯笼下面'] },
+    { id: 'guitar', group: 'music', label: '吉他 · 钢琴', description: '吉他和钢琴各自带出一段音符。', parts: ['吉他弹过这一段，', '钢琴留给没说的那句'] },
+    { id: 'piano', group: 'music', label: 'Piano · Guitar', description: '在同一条英文歌词中触发钢琴和吉他。', parts: ['The piano keeps your place, ', 'my guitar keeps the tune'] },
+    { id: 'wheel', group: 'music', label: '摩天轮 · 跳舞', description: '摩天轮和舞者各自旋转。', parts: ['摩天轮还没停，', '我陪你在站台跳舞'] },
+    { id: 'letter', group: 'feelings', label: '情书 · 纸飞机', description: '情书和纸飞机按歌词顺序飞出。', parts: ['把情书悄悄折成', '纸飞机，', '明天再寄给你'] },
+    { id: 'tears', group: 'feelings', label: '眼泪 · 细雨', description: '眼泪和细雨共用滴落动效，表情各自对应。', parts: ['眼泪落在袖口，', '细雨落在没人的街'] },
+    { id: 'heart', group: 'feelings', label: '心跳 · 时钟', description: '先看到心跳，再听见歌词里的时钟。', parts: ['心跳比时钟要慢，', '像你还会回来'] },
   ];
 
   const randomPool = [
     ...presets,
-    { group: 'sky', label: '星球 · 拥抱', description: '星球绕行后接上拥抱。', parts: ['在另一颗星球上，', '你有没有拥抱过我'] },
-    { group: 'nature', label: '初雪 · 樱花', description: '初雪飘落，樱花接着散开。', parts: ['初雪先落在站台，', '樱花再替你回来'] },
-    { group: 'daily', label: '火焰 · 灯笼', description: '火焰和灯笼各自升起。', parts: ['火焰熄在窗前，', '灯笼还和昨晚一样红'] },
-    { group: 'music', label: '耳机 · 晚安', description: '耳机带出音符，晚安轻轻收尾。', parts: ['分我一只耳机，', '把最后一首留给晚安'] },
-    { group: 'feelings', label: '心碎 · 电话', description: '心碎的碎屑散开，电话随后振响。', parts: ['把心碎藏在抽屉里，', '等你的电话陷入寂静'] },
+    { id: 'planet', group: 'sky', label: '星球 · 拥抱', description: '星球绕行后接上拥抱。', parts: ['在另一颗星球上，', '你有没有拥抱过我'] },
+    { id: 'snow', group: 'nature', label: '初雪 · 樱花', description: '初雪飘落，樱花接着散开。', parts: ['初雪先落在站台，', '樱花再替你回来'] },
+    { id: 'flame', group: 'daily', label: '火焰 · 灯笼', description: '火焰和灯笼各自升起。', parts: ['火焰熄在窗前，', '灯笼还和昨晚一样红'] },
+    { id: 'headphones', group: 'music', label: '耳机 · 晚安', description: '耳机带出音符，晚安轻轻收尾。', parts: ['分我一只耳机，', '把最后一首留给晚安'] },
+    { id: 'heartbreak', group: 'feelings', label: '心碎 · 电话', description: '心碎的碎屑散开，电话随后振响。', parts: ['把心碎藏在抽屉里，', '等你的电话陷入寂静'] },
   ];
 
   window.focusEmojiCatalog = {

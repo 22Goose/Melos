@@ -56,7 +56,7 @@
                     FontSize="12"
                     FontWeight="Normal"
                     LineHeight="18"
-                    LineStackingStrategy="BlockLineHeight"
+                    LineStackingStrategy="MaxHeight"
                     Style="{StaticResource CalloutBodyStyle}"
                     Text="{Binding Text, ElementName=Root}"
                     TextWrapping="Wrap" />

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Services.Audio;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -11,6 +12,7 @@ public sealed record TrayWheelEventArgs(int Delta, bool IsShiftDown, bool IsLeft
 {
     internal long LeftPressId { get; init; }
     internal long RightPressId { get; init; }
+    internal AudioInteractionService.VolumeContext? VolumeContext { get; init; }
 }
 
 /// <summary>全局左键事件的屏幕坐标。/ Screen coordinates for a global left-button event.</summary>
@@ -23,7 +25,7 @@ public sealed record NativeMouseButtonEventArgs(int ScreenX, int ScreenY);
 public sealed class NativeMouseInputMonitor : IDisposable
 {
     private readonly ShellTrayIconService _trayIcon;
-    private readonly NativeMethods.LowLevelMouseProc _callback;
+    private readonly NativeMethods.HookProc _callback;
     private readonly Dispatcher _dispatcher;
     private readonly object _lifecycleGate = new();
     private readonly ManualResetEventSlim _messageLoopReady = new(false);
@@ -34,6 +36,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
     // The low bit records whether the current press is held. The upper bits identify the press.
     private long _leftButtonState;
     private long _rightButtonState;
+    internal TrayWheelDispatch TrayWheel { get; }
 
     /// <summary>创建全局鼠标监听器。/ Creates the global mouse monitor.</summary>
     public NativeMouseInputMonitor(ShellTrayIconService trayIcon)
@@ -41,6 +44,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
         _trayIcon = trayIcon;
         _callback = OnMouseEvent;
         _dispatcher = Application.Current.Dispatcher;
+        TrayWheel = new(trayIcon.Bounds, () => IsShiftDown, Post, e => WheelChanged?.Invoke(this, e));
     }
 
     public event EventHandler<TrayWheelEventArgs>? WheelChanged;
@@ -78,10 +82,12 @@ public sealed class NativeMouseInputMonitor : IDisposable
     /// Whether the pointer currently sits on the tray icon. Only this service can judge that: the icon belongs to the Shell, its
     /// hover bubble never tells us when the pointer left, and Win32 calls stay inside this service.
     /// </summary>
-    public bool IsPointerOverTray() =>
-        _trayIcon.TryGetBounds(out var bounds) &&
-        NativeMethods.GetCursorPos(out var point) &&
-        bounds.Contains(point.X, point.Y);
+    public async ValueTask<bool> IsPointerOverTrayAsync()
+    {
+        var area = await _trayIcon.ReadInteractionBoundsAsync(out var version);
+        return !_disposed && area is { } bounds && _trayIcon.Bounds.IsCurrent(version) &&
+            NativeMethods.GetCursorPos(out var point) && bounds.Contains(point.X, point.Y);
+    }
 
     /// <summary>安装低级鼠标钩子。/ Installs the low-level mouse hook.</summary>
     public void Start()
@@ -193,28 +199,8 @@ public sealed class NativeMouseInputMonitor : IDisposable
                             break;
 
                         var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                        var screenX = data.Point.X;
-                        var screenY = data.Point.Y;
-                        // 在钩子线程先用带短 TTL 缓存的托盘边界做命中过滤，避免普通页面滚动高频分配闭包并唤醒 UI Dispatcher。
-                        // Hit-test cached tray bounds on the hook thread first so normal desktop scrolling neither allocates closures nor wakes the UI Dispatcher.
-                        if (!_trayIcon.TryGetBounds(out var bounds) || !bounds.Contains(screenX, screenY))
-                            break;
-
-                        var delta = unchecked((short)(data.MouseData >> 16));
-                        var isShiftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
-                        var isLeftButtonDown = IsLeftButtonDown;
-                        var isRightButtonDown = IsRightButtonDown;
-                        var leftPressId = LastLeftButtonPressId;
-                        var rightPressId = LastRightButtonPressId;
-                        Post(() => WheelChanged?.Invoke(this, new TrayWheelEventArgs(
-                            delta,
-                            isShiftDown,
-                            isLeftButtonDown,
-                            isRightButtonDown)
-                        {
-                            LeftPressId = leftPressId,
-                            RightPressId = rightPressId
-                        }));
+                        TrayWheel.Observe(data.Point.X, data.Point.Y, unchecked((short)(data.MouseData >> 16)),
+                            Volatile.Read(ref _leftButtonState), Volatile.Read(ref _rightButtonState));
                         break;
                     }
                 }
@@ -258,6 +244,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
             hookThread = _hookThread;
         }
 
+        TrayWheel.Stop();
         if (hookThread is not null)
         {
             _messageLoopReady.Wait(TimeSpan.FromSeconds(1));

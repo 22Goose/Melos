@@ -1,22 +1,16 @@
+using System.Text.Json.Serialization;
+
 namespace AFMediaBar.Classes.Settings;
+
+internal sealed record UpdateInstallDeferral(string Version, DateTimeOffset UntilUtc);
 
 /// <summary>
 /// 更新下载器的用户设置。
 ///
-/// 这里刻意不保存"上次下载到哪个文件"以外的运行态：待安装文件本身与它的哈希记在更新目录的
-/// <c>pending.json</c> 里，因为那是文件系统的事实，而不是用户偏好。设置文件只保存用户能改的东西。
-///
-/// 也刻意没有"自动下载"开关：发现新版本只弹一次系统通知，下载与安装都由用户在"应用与关于"页显式触发，
-/// 因此不需要一个会把 70 MB 流量变成默认行为的开关。
+/// 保存检查和跳过版本的偏好。下载仍需用户发起，文件与哈希记在更新目录的 <c>pending.json</c>。
 /// User settings for the update downloader.
-///
-/// No runtime state beyond the user's own choices is stored here: the downloaded installer and its hash live in
-/// <c>pending.json</c> inside the update directory, because that is a fact about the file system rather than a
-/// user preference, and the settings file only keeps what the user can change.
-///
-/// There is deliberately no "download automatically" switch either: discovering a newer version only raises a
-/// single system notification, and both downloading and installing are started explicitly from the
-/// "application and about" page, so no switch could turn 70 MB of traffic into default behaviour.
+/// Stores check preferences and skipped versions. Downloads are user-initiated and the file and hash live in
+/// <c>pending.json</c> in the update directory.
 /// </summary>
 /// <param name="AutoCheckEnabled">启动后是否自动检查版本清单。/ Whether to check the version manifest automatically after startup.</param>
 /// <param name="SkippedVersion">用户跳过的版本号；为 null 时表示没有跳过任何版本。/ Version the user skipped, or null.</param>
@@ -34,6 +28,16 @@ public readonly record struct UpdateSettings(
     string? SnoozedVersion = null,
     DateTimeOffset? SnoozedUntilUtc = null)
 {
+    // An abnormal recovery can lose the user's skip decision. Keep the restriction
+    // across restarts even if pending.json is locked while the profile is recovered.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PendingInstallNeedsReview { get; init; }
+
+    // Normally the single reminder below also covers the pending package. A second
+    // reminder for a newer offer must not release that package before its own deadline.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal UpdateInstallDeferral? PendingInstallDeferral { get; init; }
+
     /// <summary>跳过版本号的最大保存长度，避免设置文件里出现任意长文本。/ Maximum stored length of a skipped version string.</summary>
     public const int MaximumSkippedVersionLength = 32;
 
@@ -57,12 +61,14 @@ public readonly record struct UpdateSettings(
         var skipped = NormalizeVersionString(SkippedVersion);
         var lastSeen = NormalizeVersionString(LastSeenVersion);
         var snoozed = NormalizeVersionString(SnoozedVersion);
+        var pending = NormalizeVersionString(PendingInstallDeferral?.Version);
         return this with
         {
             SkippedVersion = skipped,
             LastSeenVersion = lastSeen,
             SnoozedVersion = snoozed,
-            SnoozedUntilUtc = snoozed is null ? null : SnoozedUntilUtc
+            SnoozedUntilUtc = snoozed is null ? null : SnoozedUntilUtc,
+            PendingInstallDeferral = pending is null ? null : PendingInstallDeferral! with { Version = pending }
         };
     }
 

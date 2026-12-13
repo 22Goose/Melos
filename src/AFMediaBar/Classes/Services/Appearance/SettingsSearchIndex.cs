@@ -1,43 +1,19 @@
 using System.Collections.Generic;
 using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 设置窗口搜索框的静态索引。它是“搜索能搜到什么”的唯一事实来源：
-/// 每条记录指向一个页面分组，分组序号必须与该页滚动内容里 <c>SettingsGroup</c> 的声明顺序一致。
-///
-/// 为什么用静态索引而不是在运行时遍历可视树：可视树只包含当前页，遍历它无法搜索其他页面；
-/// 而把关键词写在页面里又会让“能被搜到”散落在六个页面。这里集中一处，并用单元测试盯住序号边界。
-///
-/// 条目里的标题与说明不写死，而是按当前界面语言取自文案表：分组标题复用页面上的 <c>Common.Group.*</c> 等
-/// 共用键（两处引用同一个键，标题就不可能对不上），说明用本领域自己的 <c>Search.*</c> 键。因此语言一变，
-/// 下一次读取 <see cref="Entries"/> 就是新语言的条目，而不是停在创建时的语言。
-/// The static index behind the settings-window search box, and the single source of truth for what search can
-/// find: every record names a page and a group index that must match the declaration order of the
-/// <c>SettingsGroup</c> containers in that page's scroll content.
-///
-/// Why a static index rather than walking the visual tree: the visual tree only holds the current page, so
-/// walking it cannot search the other five, and scattering keywords across the pages would spread
-/// "findability" over six places. Keeping them together also lets a unit test guard the group bounds.
-///
-/// Titles and descriptions are not literals but read from the text table in the active interface language: a group
-/// title reuses the shared <c>Common.Group.*</c> key its page uses (one key in both places, so the two can never
-/// disagree) and a description uses this area's own <c>Search.*</c> key. A language switch therefore shows in the
-/// very next read of <see cref="Entries"/> instead of leaving the entries in the language they were built in.
+/// 按页面、编辑对象、分组和本地化标题键索引设置，无需先创建设置页或打开播放窗口。
+/// Finds a setting by page, editing surface, group and resource key without constructing pages or opening a player.
 /// </summary>
 public static class SettingsSearchIndex
 {
-    // 条目按语言缓存：语言没变就复用上一次构建的结果，语言变了就在这一次读取时重建。
-    // 索引只在用户往搜索框里输入时被读到，因此用一把锁换取"读到的条目一定属于同一门语言"完全够用，
-    // 不值得为这点频率写无锁版本。
-    // Entries are cached per language: an unchanged language reuses the previous build, a changed one rebuilds on
-    // that very read. The index is only read while the user types in the search box, so one lock is a cheap way to
-    // guarantee that the entries read belong to one and the same language, and there is nothing here worth a
-    // lock-free version.
     private static readonly object CacheGate = new();
     private static LocalizationLanguage _cachedLanguage;
+    private static bool _cachedIsolated;
     private static SettingsSearchEntry[]? _cachedEntries;
 
     /// <summary>三种具体语言，按固定顺序排列：附加关键词时每种语言都要各取一份标题与说明。/ The three concrete languages in a fixed order, because each of them contributes the title and the description as keywords.</summary>
@@ -63,9 +39,11 @@ public static class SettingsSearchIndex
             {
                 var language = Translations.ActiveLanguage;
                 var entries = _cachedEntries;
-                if (entries is null || _cachedLanguage != language)
+                var isolated = SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
+                if (entries is null || _cachedLanguage != language || _cachedIsolated != isolated)
                 {
-                    entries = Build(language);
+                    entries = Build(language, isolated);
+                    _cachedIsolated = isolated;
                     _cachedLanguage = language;
                     _cachedEntries = entries;
                 }
@@ -75,12 +53,25 @@ public static class SettingsSearchIndex
         }
     }
 
+    // Two controls can share a label (e.g. hover volume and expanded-player volume).
+    internal static SettingsSearchHit? FindTarget(string key, SettingsSearchMode? surface = null)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        foreach (var entry in Entries)
+        {
+            if (surface is not null && (entry.Page != SettingsPageKey.DisplayModes || entry.Mode != surface)) continue;
+            if (entry.TargetKey == key || (entry.TargetKey.Length == 0 && entry.GroupKey == key))
+                return entry.ToHit();
+        }
+        return null;
+    }
+
     /// <summary>导航栏里的页面名称，与 <c>SettingsWindow</c> 的菜单项文案一致；按当前语言解析，因此与页面标题永远同步。/ Navigation labels, matching the menu items in <c>SettingsWindow</c>, resolved in the active language so they never drift from the page headers.</summary>
     public static string GetPageTitle(SettingsPageKey page) => Translations.Get(PageTitleKey(page));
 
     private static string PageTitleKey(SettingsPageKey page) => page switch
     {
-        SettingsPageKey.DisplayModes or SettingsPageKey.PanelPreferences => "Common.Page.DisplayModes",
+        SettingsPageKey.DisplayModes => "Common.Page.DisplayModes",
         SettingsPageKey.MediaAndNotifications => "Common.Page.MediaAndNotifications",
         SettingsPageKey.Interaction => "Common.Page.Interaction",
         SettingsPageKey.Lyrics => "Common.Page.Lyrics",
@@ -91,356 +82,378 @@ public static class SettingsSearchIndex
         _ => string.Empty,
     };
 
-    private static SettingsSearchEntry Create(
-        SettingsPageKey page,
-        int groupIndex,
-        string titleKey,
-        string descriptionKey,
-        LocalizationLanguage language,
-        string[] keywords) =>
-        new(
-            page,
-            groupIndex,
-            Translations.Get(PageTitleKey(page), language),
-            Translations.Get(titleKey, language),
-            Translations.Get(descriptionKey, language),
-            ComposeKeywords(titleKey, descriptionKey, keywords));
-
-    /// <summary>
-    /// 关键词表：手工同义词在前，三种语言的分组标题与说明在后。
-    ///
-    /// 手工同义词是维护者写的、界面从未用过的说法（旧术语、英文标识、选项名），删掉它们等于删掉搜索能力；
-    /// 附加三种语言的标题与说明则让用户在任何界面语言下都能用另一种语言的词搜到——中文界面下输入
-    /// <c>rest layer</c>，或英文界面下输入「静置层」，都要命中同一个分组。
-    /// The keyword list: the hand-written synonyms first, then the group title and description in all three languages.
-    ///
-    /// The synonyms are wording the interface never uses (retired terms, English identifiers, option names), and
-    /// dropping them would drop search capability. Appending the three languages' titles and descriptions lets a user
-    /// search in a language other than the interface's own: typing <c>rest layer</c> under a Chinese interface, or
-    /// 「静置层」 under an English one, has to reach the same group.
-    /// </summary>
-    private static string[] ComposeKeywords(string titleKey, string descriptionKey, string[] synonyms)
+    internal static SettingsSearchEntry[] Build(LocalizationLanguage language, bool isolated = false)
     {
-        // 空串永远不进入关键词表：搜索策略虽然会跳过空串，但索引自己也不该留下"一项什么都没有"的关键词。
-        // An empty string never enters the list: the search policy skips empty keywords, but the index itself should
-        // not carry a keyword that says nothing either.
-        var keywords = new List<string>(synonyms.Length + (AllLanguages.Length * 2));
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<SettingsSearchEntry>();
+        var page = SettingsPageKey.DisplayModes;
+        var mode = SettingsSearchMode.Taskbar;
+        string path = string.Empty;
+        string[] pageTitles = [];
+        string[] contextTitles = [];
+        string groupKey = string.Empty;
+        int groupIndex = -1;
 
-        foreach (var synonym in synonyms)
+        void Page(SettingsPageKey key, SettingsSearchMode surface = SettingsSearchMode.Taskbar)
         {
-            Add(synonym);
-        }
-
-        foreach (var language in AllLanguages)
-        {
-            Add(Translations.Get(titleKey, language));
-            Add(Translations.Get(descriptionKey, language));
-        }
-
-        return keywords.ToArray();
-
-        void Add(string? candidate)
-        {
-            if (!string.IsNullOrWhiteSpace(candidate) && seen.Add(candidate))
+            page = key;
+            mode = surface;
+            string pathKey = page != SettingsPageKey.DisplayModes ? PageTitleKey(page) : mode switch
             {
-                keywords.Add(candidate);
+                SettingsSearchMode.DesktopCard => "Settings.Edit.Desktop",
+                SettingsSearchMode.FullPanel => "Settings.Edit.Panel",
+                _ => "Settings.Edit.Capsule",
+            };
+            path = Translations.Get(pathKey, language);
+            pageTitles = AllLanguages.Select(locale => Translations.Get(pathKey, locale)).ToArray();
+        }
+
+        void Add(string titleKey, string descriptionKey, string[] aliases, bool field, string? displayTitle = null)
+        {
+            var keywords = new HashSet<string>(aliases, StringComparer.OrdinalIgnoreCase);
+            foreach (var locale in AllLanguages)
+            {
+                string title = SettingsSearchPolicy.Fold(Translations.Get(titleKey, locale));
+                keywords.Add(title);
+                if (title.Contains(' '))
+                    keywords.Add(title.Replace(" ", string.Empty));
+                if (!field && descriptionKey.Length > 0)
+                    keywords.Add(Translations.Get(descriptionKey, locale));
             }
-        }
-    }
 
-    // The mode picker follows the settings for the selected surface.
-    private static SettingsSearchEntry CreateModePicker(SettingsSearchMode mode, LocalizationLanguage language) =>
-        Create(
-            SettingsPageKey.DisplayModes,
-            mode switch
+            entries.Add(new SettingsSearchEntry(page, groupIndex, path, displayTitle ?? Translations.Get(titleKey, language),
+                Translations.Get(descriptionKey, language), keywords.ToArray())
             {
-                SettingsSearchMode.Taskbar => 5,
-                SettingsSearchMode.DynamicIsland => 1,
-                SettingsSearchMode.DesktopCard => 1,
-                _ => 0,
-            },
-            "Settings.Capsule.OtherModes",
-            "Search.DisplayModes.ChooseDisplayMode.Description",
-            language,
-            ["模式", "mode", "显示模式", "承载模式", "灵动岛", "island", "桌面卡片", "悬浮球", "切换"]) with
+                Mode = mode,
+                GroupKey = groupKey,
+                TargetKey = field ? titleKey : string.Empty,
+                ContextTitles = contextTitles,
+            });
+        }
+
+        void Group(int index, string header, string description, params string[] aliases)
         {
-            Mode = mode,
-        };
+            groupKey = header;
+            groupIndex = index;
+            contextTitles = [.. pageTitles, .. AllLanguages.Select(locale => Translations.Get(header, locale))];
+            Add(header, description, aliases, false);
+        }
 
-    /// <summary>
-    /// 构建某一门语言的索引。分组顺序、分组序号与模式分区在这里固定下来，与 <c>SettingsGroup</c> 的声明顺序一致；
-    /// 换语言只会换掉文案，不会换掉结构。
-    /// Builds the index for one language. The group order, group indices, and mode sections are fixed here and follow
-    /// the declaration order of the <c>SettingsGroup</c> containers; a language switch changes the text, never the shape.
-    /// </summary>
-    private static SettingsSearchEntry[] Build(LocalizationLanguage language) =>
-    [
-        CreateModePicker(SettingsSearchMode.Taskbar, language),
-        CreateModePicker(SettingsSearchMode.DynamicIsland, language),
-        CreateModePicker(SettingsSearchMode.DesktopCard, language),
-        CreateModePicker(SettingsSearchMode.FloatingBall, language),
+        void Row(string titleKey, params string[] aliases) => Add(titleKey, groupKey, aliases, true);
 
-        // ---- 显示模式 · 任务栏 / Display modes, taskbar ----
-        Create(
-            SettingsPageKey.DisplayModes,
-            1,
-            "Common.Group.ScreenAndPlacement",
-            "Search.DisplayModes.ScreenAndPlacement.Description",
-            language,
-            ["显示器", "屏幕", "monitor", "display", "朝向", "横向", "纵向", "orientation", "避让", "图标", "锁定", "位置", "停靠位置", "智能自动", "自动位置", "auto", "靠左", "居中", "靠右", "左侧任务栏", "侧边任务栏", "竖向任务栏", "position", "left", "center", "right", "vertical", "side", "dock", "偏移", "offset", "重置", "承载", "承载显示器", "承载与位置", "边缘偏移", "排列方向"]),
-        Create(
-            SettingsPageKey.DisplayModes,
-            0,
-            "Settings.Capsule.Taskbar",
-            "Search.DisplayModes.MediaBarWidth.Description",
-            language,
-            ["长度", "尺寸", "宽度", "length", "固定", "跟随", "width", "固定长度", "胶囊材质", "膠囊材質", "材质", "材質", "material", "全透明", "透明", "transparent", "clear", "哑光", "啞光", "哑光磨砂", "啞光磨砂", "matte", "磨砂", "磨砂玻璃", "磨砂浓度", "磨砂濃度", "frosted", "acrylic", "glass", "封面取色", "封面不透明度", "album", "纯色", "純色", "纯色不透明度", "solid", "背景", "背景样式", "背景樣式", "background", "不透明度", "opacity"]),
-        Create(
-            SettingsPageKey.DisplayModes,
-            2,
-            "Settings.Capsule.Content",
-            "Search.DisplayModes.RestLayer.Description",
-            language,
-            ["隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "去掉封面", "hide cover", "hide artwork", "lyrics only", "律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
-        Create(
-            SettingsPageKey.DisplayModes,
-            3,
-            "Common.HoverLayer",
-            "Search.DisplayModes.HoverLayer.Description",
-            language,
-            ["悬停", "hover", "鼠标", "按钮", "播放暂停", "上一首", "下一首", "输出设备", "音量", "进度"]),
-        Create(
-            SettingsPageKey.DisplayModes,
-            4,
-            "Common.FullLayer",
-            "Search.DisplayModes.FullLayer.Description",
-            language,
-            ["完整层", "展开播放器", "full layer", "open player"]),
-        Create(
-            SettingsPageKey.PanelPreferences, 0, "Panel.Utility.Settings", "Search.PanelPreferences.Description", language,
-            ["panel settings", "布局", "佈局", "分区", "預設", "预设", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片",
-             "隐藏封面", "隱藏封面", "封面", "hide artwork",
-             "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics", "固定卡片", "柔和配色", "歌词校准", "歌詞校準", "媒体信息", "播放控制", "音频控制",
-             "滚轮", "滾輪", "3d", "drum", "双语", "雙語", "翻译", "翻譯", "中文", "下句预告", "下句預告"]),
-
-        // ---- 显示模式 · 灵动岛 / Display modes, dynamic island ----
-        Create(
-            SettingsPageKey.DisplayModes,
-            0,
-            "Common.Group.IslandAppearance",
-            "Search.DisplayModes.IslandAppearance.Description",
-            language,
-            ["灵动岛", "island", "外观", "表面", "surface", "背景样式", "不透明度", "opacity", "圆角", "radius", "未实现", "灵动岛表面", "基础表面风格"]) with
+        void LyricSource(string id, params string[] aliases)
         {
-            Mode = SettingsSearchMode.DynamicIsland,
-        },
+            // A bare app name can also open its account. Make the lyric destination explicit.
+            string key = $"Lyrics.Source.{id}";
+            string Label(LocalizationLanguage locale) =>
+                string.Format(Translations.Get("Search.Lyrics.Provider", locale), Translations.Get(key, locale));
+            var labels = AllLanguages.Select(locale => SettingsSearchPolicy.Fold(Label(locale)));
+            Add(key, groupKey, [.. aliases, .. labels], true, Label(language));
+        }
 
-        // ---- 显示模式 · 独立桌面卡片 / Display modes, standalone desktop card ----
-        Create(
-            SettingsPageKey.DisplayModes,
-            0,
-            "DesktopCard.Settings.GroupTitle",
-            "DesktopCard.Settings.GroupDescription",
-            language,
-            ["桌面卡片", "独立桌面卡片", "桌宠", "desktop card", "floating card", "widget", "样式", "形态", "尺寸", "size", "style",
-             "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片", "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip",
-             "方形黑胶", "方形黑膠", "square", "sleeve", "置顶", "topmost", "隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "hide cover", "hide artwork",
-             "副屏", "副螢幕", "副屏角落", "副螢幕角落", "左下角", "右下角", "左上角", "右上角", "corner", "全屏", "全螢幕", "fullscreen", "secondary"]) with
-        {
-            Mode = SettingsSearchMode.DesktopCard,
-        },
+        // Capsules and cards are editing scopes. Selecting one must not open a playback window.
+        Page(SettingsPageKey.DisplayModes);
+        Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
+            "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "width and finish");
+        Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
+        Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
+        Row("DisplayModes.CapsuleBackground.Title", "材质", "材質", "背景样式", "不透明度", "material", "background", "opacity");
+        Row("DisplayModes.CapsuleBackground.Transparent", "透明", "transparent");
+        Row("DisplayModes.CapsuleBackground.FrostedGlass", "哑光", "啞光", "磨砂", "磨砂玻璃", "frosted", "glass");
+        Row("DisplayModes.CapsuleBackground.AlbumColor", "album color", "album colour");
+        Row("DisplayModes.CapsuleBackground.SolidColor", "solid color", "solid colour");
+        Row("DisplayModes.CapsuleBackground.FrostedIntensity", "磨砂强度", "磨砂強度", "matte intensity", "frosted intensity");
+        Row("DisplayModes.CapsuleBackground.AlbumOpacity", "封面透明度", "album transparency");
+        Row("DisplayModes.CapsuleBackground.SolidOpacity", "纯色透明度", "純色透明度", "solid transparency");
+        Row("DisplayModes.CapsuleBackground.SolidHex", "色值", "色碼", "纯色色值", "純色色碼", "hex", "hex colour");
 
-        // ---- 媒体与通知 / Media and notifications ----
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            0,
-            "Common.MediaSource",
-            "Search.MediaAndNotifications.MediaSource.Description",
-            language,
-            ["来源", "source", "SMTC", "允许", "过滤", "filter", "白名单", "应用", "播放器", "媒体来源", "已检测来源", "允许列表"]),
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            2,
-            "Common.Group.QuickLaunch",
-            "Search.MediaAndNotifications.QuickLaunch.Description",
-            language,
-            ["打开音乐软件", "打开播放器", "open music", "快速启动", "quick", "launch", "启动", "音符", "播放器", "exe", "lnk", "浏览", "快捷方式"]),
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            3,
-            "Common.Group.RestLayerComponents",
-            "Search.MediaAndNotifications.RestLayerComponents.Description",
-            language,
-            ["频谱", "spectrum", "均衡", "柱", "柱数", "刷新率", "灵敏度", "柱子数量", "刷新速度", "跳动幅度", "样式", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称"]),
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            1,
-            "Common.Group.TrackChangeNotification",
-            "Search.MediaAndNotifications.TrackChangeNotification.Description",
-            language,
-            ["通知", "notification", "切歌", "曲目", "track", "位置", "锚点", "停留", "时长", "duration", "全屏", "显示器", "停留时间", "目标显示器"]),
+        Group(1, "Settings.Capsule.Progress", "Settings.Capsule.ProgressHint", "进度与展开", "展开播放器");
+        Row("DisplayModes.Rest.Row.Progress.Title", "显示播放进度", "播放进度", "显示进度", "隐藏进度", "progress bar");
+        Row("DisplayModes.Row.CapsuleProgressSeek.Title", "进度条拖拽跳转", "拖动进度", "进度拖拽", "进度条拖动", "进度拖动", "拖进度条", "拖动进度条",
+            "跳转进度", "快进", "快退", "拖動進度", "進度拖曳", "seek", "drag progress", "scrub");
+        Row("DisplayModes.Full.Row.Enable.Title", "完整层", "展开卡片", "启用展开卡片", "open player", "full layer");
+        Row("DisplayModes.Rest.Row.Entry.Title", "完整层入口", "显示展开卡片快捷入口", "横杆", "细杠", "进入完整层", "展开按钮");
 
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            4,
-            "Common.Group.QQMusicFavorite",
-            "Media.QQMusicFavorite.Enabled.Description",
-            language,
-            ["QQ音乐", "QQ Music", "网易云音乐", "網易雲音樂", "NetEase", "我喜欢", "收藏", "红心", "扫码", "登录", "favorites"]),
-        Create(
-            SettingsPageKey.MediaAndNotifications,
-            5,
-            "Media.Spotify.Title",
-            "Media.Spotify.Setup",
-            language,
-            ["Spotify", "Premium", "Web API", "Client ID", "Redirect URI"]),
+        Group(2, "Settings.Capsule.Content", "", "胶囊内容", "静置", "常驻", "rest layer", "静置层", "组件", "widget");
+        Row("DisplayModes.Rest.Row.HideArtwork.Title", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "仅歌词", "僅歌詞",
+            "胶囊隐藏封面", "隐藏胶囊封面", "膠囊隱藏封面", "隱藏膠囊封面", "hide cover", "hide artwork", "lyrics only");
+        Row("DisplayModes.Rest.Row.Alignment.Title", "标题与歌手对齐", "歌手", "artist");
+        Row("DisplayModes.Rest.Row.Controls.Title", "播放按钮", "媒体控制", "媒體控制", "media controls", "常驻播放控制", "播放鍵", "playback buttons", "transport");
+        Row("DisplayModes.Rest.Row.DeviceButton.Title", "设备按钮", "常驻显示输出设备按钮");
+        Row("DisplayModes.Rest.Row.VolumeButton.Title", "音量按钮", "常驻显示音量按钮");
 
-        // ---- 交互 / Interaction ----
-        Create(
-            SettingsPageKey.Interaction,
-            0,
-            "Common.Group.SharedModifier",
-            "Search.Interaction.SharedModifier.Description",
-            language,
-            ["修饰键", "modifier", "shift", "滚轮", "wheel", "组合", "chord", "左键", "右键", "共用修饰键", "按键"]),
-        Create(
-            SettingsPageKey.Interaction,
-            1,
-            "Common.Group.InAppRestLayer",
-            "Search.Interaction.InAppRestLayer.Description",
-            language,
-            ["点击", "click", "封面", "artwork", "标题", "歌词", "程序内", "绑定", "上一首", "下一首", "设备", "音量", "媒体源", "普通滚轮", "组合滚轮", "完整层", "打开完整层", "面板"]),
-        Create(
-            SettingsPageKey.Interaction,
-            2,
-            "Common.TrayIcon",
-            "Search.Interaction.TrayIcon.Description",
-            language,
-            ["托盘", "tray", "通知区域", "溢出", "菜单", "音量", "设置", "设备", "输出设备菜单", "应用音量菜单", "当前应用音量"]),
+        Group(3, "Settings.Capsule.Arrangement", "Settings.Capsule.ArrangementHint",
+            "内容排列", "排列", "布局", "layout", "顺序", "排序", "order", "胶囊组件顺序", "固定在最前");
+        Row("DisplayModes.Width.Row.Spacing.Title", "组件间距", "spacing");
+        Row("DisplayModes.Rest.Row.Density.Title", "信息密度", "胶囊宽松度", "精简", "均衡", "density");
+        Row("Lyrics.Sources.MoveUp", "上移组件");
+        Row("Lyrics.Sources.MoveDown", "下移组件");
+        Row("DisplayModes.Rest.Order.Reset.Title");
 
-        // ---- 歌词 / Lyrics ----
-        Create(
-            SettingsPageKey.Lyrics,
-            0,
-            "Common.Group.LyricsDisplay",
-            "Search.Lyrics.Display.Description",
-            language,
-            ["歌词", "lyrics", "实时", "逐字", "擦亮", "亮起", "karaoke", "实时歌词"]),
-        Create(
-            SettingsPageKey.Lyrics,
-            1,
-            "Common.Group.LyricsAlignment",
-            "Search.Lyrics.Alignment.Description",
-            language,
-            ["对齐", "align", "左", "中", "右", "居中", "left", "center", "right"]),
-        Create(
-            SettingsPageKey.Lyrics,
-            2,
-            "Common.Group.LyricsSources",
-            "Search.Lyrics.Sources.Description",
-            language,
-            ["来源", "歌词来源", "source", "sources", "网易云", "网易云音乐", "netease", "qq 音乐", "qqmusic", "酷狗", "kugou", "汽水", "soda", "lrclib", "搜索", "search", "匹配", "严格", "match", "strict", "顺序", "优先级", "priority", "order"]),
+        Group(4, "Settings.Capsule.Idle", "Settings.Capsule.IdleHint", "没有媒体", "没有媒体时", "沒有媒體時", "没有音乐时", "无媒体", "没有音乐", "空闲", "待机", "idle", "保留组件");
+        Row("DisplayModes.Rest.Component.QuickLaunchNote", "待机音符", "待機音符", "小音符", "standby note", "idle note",
+            "待机黑胶", "待機黑膠", "idle record", "standby disc", "idle disc", "standby vinyl");
+        Row("Settings.Preview.IdleSpectrum", "待机频谱", "待機頻譜", "idle spectrum", "standby spectrum");
+        Row("Settings.Preview.IdleControls", "待机媒体控制", "待機媒體控制", "待机播放按钮", "待機播放按鈕", "idle media controls", "standby media controls");
+        Row("Settings.Preview.IdleDevice", "待机输出设备", "待機輸出裝置", "待机输出设备按钮", "待機輸出裝置按鈕", "待机设备", "待機裝置", "idle output device", "standby output device");
+        Row("Settings.Preview.IdleVolume", "待机音量", "待機音量", "待机音量按钮", "待機音量按鈕", "待机时显示音量", "待機時顯示音量", "idle volume", "standby volume");
+        Group(5, "Settings.Capsule.Effects", "Settings.Capsule.EffectsHint", "律动", "律動", "节拍", "低频", "rhythm");
+        Row("DisplayModes.Row.CapsuleRimLight.Title", "边缘微光", "邊緣微光", "光晕", "rim light");
+        Row("DisplayModes.CapsuleMotion.Mode.Title", "静谧", "靜謐", "quiet", "声光剧场", "聲光劇場", "多频声光剧场", "多頻聲光劇場",
+            "动感", "冲击波", "kinetic", "stage", "acoustic kinetic stage");
+        Row("DisplayModes.Rhythm.Title", "静谧模式的鼓点边光", "鼓点");
+        Row("DisplayModes.CapsuleMotion.Intensity.Title", "剧场动效强度", "intensity");
 
-        Create(
-            SettingsPageKey.Lyrics,
-            3,
-            "Settings.Lyrics.MoreDisplay",
-            "Settings.Search.Lyrics.MoreDisplay",
-            language,
-            ["双行", "第二行", "翻译", "音译", "下一句", "translation", "romanization", "署名", "作词", "作曲", "双行歌词", "未唱", "透明度", "opacity", "unsung"]),
+        Group(6, "Common.Group.ScreenAndPlacement", "Search.DisplayModes.ScreenAndPlacement.Description", "位置设置", "螢幕位置");
+        Row("DisplayModes.Placement.Row.Position.Title", "停靠位置", "智能自动", "自动位置", "手动拖动", "auto", "靠左", "居中", "靠右", "靠上", "靠下", "空位居中", "置中",
+            "胶囊位置", "膠囊位置", "贴近时钟", "靠近时钟", "靠近時鐘", "position", "left", "center", "right", "dock", "taskbar position", "near clock");
+        Row("DisplayModes.Placement.Row.Enabled.Title", "没显示", "沒顯示", "隐藏胶囊", "显示胶囊", "关闭胶囊", "只用桌面卡片", "隱藏膠囊", "顯示膠囊",
+            "胶囊不见了", "找不到胶囊", "任务栏不见了", "找回胶囊", "膠囊不見了", "找回膠囊", "找不到膠囊", "工作列不見了", "hide capsule", "show capsule", "missing capsule",
+            "显示出来", "顯示出來", "show again");
+        Row("DisplayModes.Placement.Row.Lock.Title", "锁定", "解锁", "拖动胶囊", "unlock");
+        Row("Common.ResetPosition", "重置位置", "默认位置", "预设位置", "預設位置", "default position", "reset capsule position");
+        Row("Common.TargetMonitor", "显示器", "顯示器", "屏幕", "螢幕", "承载显示器", "切换屏幕", "双屏", "多屏", "只在副屏", "雙螢幕", "monitor", "display", "second screen");
+        Row("DisplayModes.Placement.Row.Orientation.Title", "朝向", "横向", "纵向", "侧边任务栏", "竖向任务栏", "orientation", "vertical");
+        Row("DisplayModes.Placement.Row.AvoidIcons.Title", "避让", "图标");
+        Row("DisplayModes.Placement.Row.Offset.Title", "偏移", "offset");
 
-        // ---- 外观 / Appearance ----
-        Create(
-            SettingsPageKey.Appearance,
-            2,
-            "Common.Group.Fonts",
-            "Search.Appearance.Fonts.Description",
-            language,
-            ["字体", "font", "字重", "weight", "粗细", "西文", "英文", "中文", "同步", "歌词字体", "卡片字体", "sync", "预览", "preview", "segoe", "雅黑", "字体粗细"]),
-        Create(
-            SettingsPageKey.Appearance,
-            0,
-            "Appearance.Row.Theme.Title",
-            "Settings.Search.Appearance.Theme",
-            language,
-            ["主题", "theme", "浅色", "深色", "light", "dark", "跟随系统"]),
-        Create(
-            SettingsPageKey.Appearance,
-            1,
-            "Common.Group.MediaBarText",
-            "Search.Appearance.MediaBarText.Description",
-            language,
-            ["文字颜色", "foreground", "文字", "颜色", "自动", "浅色文字", "深色文字", "对比", "可读", "播放器文字", "媒体文字大小", "字号", "文字大小", "font size", "缩放", "歌词字号", "歌詞字號", "歌词 字号", "歌詞 字號", "lyrics font size"]),
+        Group(7, "Common.HoverLayer", "Search.DisplayModes.HoverLayer.Description", "悬停", "hover", "鼠标", "悬停预览", "懸停預覽", "hover preview");
+        Row("DisplayModes.Hover.Row.Enable.Title", "悬停控件", "鼠标悬停时显示快捷控件");
+        Row("Common.PlayPause", "播放暂停");
+        Row("Common.PreviousNextTrack", "上一首", "下一首");
+        Row("Common.OutputDevice");
+        Row("Common.AudioControl", "悬停音量");
+        Row("DisplayModes.Hover.Row.Progress.Title", "悬停进度条");
 
-        Create(
-            SettingsPageKey.Appearance,
-            3,
-            "Settings.Appearance.WindowDetails",
-            "Settings.Search.Appearance.WindowDetails",
-            language,
-            ["材质", "backdrop", "mica", "云母", "acrylic", "亚克力", "动效", "motion", "动画", "背景材质", "交互动效", "强调色", "accent"]),
+        Page(SettingsPageKey.DisplayModes, SettingsSearchMode.DesktopCard);
+        Group(0, "DesktopCard.Settings.GroupTitle", "DesktopCard.Settings.GroupDescription",
+            "桌面卡片", "独立桌面卡片", "桌宠", "desktop card", "floating card", "widget");
+        Row("DesktopCard.Settings.Open.Title", "打开桌面卡片", "显示桌面卡片", "关闭桌面卡片", "隐藏桌面卡片", "隐藏卡片", "桌面卡片开关", "桌面卡片不显示",
+            "開啟桌面卡片", "關閉桌面卡片", "顯示桌面卡片", "隱藏桌面卡片", "隱藏卡片", "桌面卡片開關", "桌面卡片不顯示",
+            "show desktop card", "hide desktop card", "hide card", "turn off desktop card", "open desktop card",
+            "显示出来", "顯示出來", "show again");
+        Row("DesktopCard.Settings.Style.Title", "形态", "尺寸", "size", "style", "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片",
+            "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip", "方形黑胶", "方形黑膠", "square", "sleeve");
+        Row("DesktopCard.Settings.Topmost.Title", "置顶", "topmost");
+        Row("DesktopCard.Settings.Lyrics.Title", "桌面歌词", "桌面歌詞");
+        Row("DesktopCard.Settings.HideArtwork.Title", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "仅歌词", "僅歌詞",
+            "桌面隐藏封面", "桌面卡片隐藏封面", "隐藏桌面卡片封面", "桌面卡片隱藏封面", "隱藏桌面卡片封面", "hide cover", "hide artwork");
+        Group(1, "Settings.Desktop.Secondary", "", "全屏", "全螢幕", "fullscreen", "secondary");
+        Row("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "副屏", "副螢幕", "副屏显示卡片", "second monitor");
+        Row("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "副屏角落", "副螢幕角落", "左下角", "右下角", "左上角", "右上角", "corner",
+            "top left", "top right", "bottom left", "bottom right", "副屏位置", "副螢幕位置");
+        Group(2, "Settings.Desktop.Restore", "", "找回桌面卡片");
+        Row("DesktopCard.Settings.ResetPosition.Title", "恢复位置", "恢復位置", "恢复默认位置与大小", "reset position");
 
-        // ---- 应用 / Application ----
-        Create(
-            SettingsPageKey.Application,
-            0,
-            "Common.Group.Application",
-            "Search.Application.Application.Description",
-            language,
-            ["开机", "启动", "startup", "自启", "登录", "语言", "language", "中文"]),
-        Create(
-            SettingsPageKey.Application,
-            1,
-            "Common.Group.SettingsFile",
-            "Search.Application.SettingsFile.Description",
-            language,
-            ["设置文件", "settings.json", "文件夹", "folder", "打开", "重置", "reset", "恢复默认", "还原"]),
-        Create(
-            SettingsPageKey.Application,
-            2,
-            "Common.Group.Diagnostics",
-            "Search.Application.Diagnostics.Description",
-            language,
-            ["日志", "log", "logs", "诊断", "diagnostics", "报错", "崩溃", "crash", "上报", "报告", "排查", "打开文件夹", "导出", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集", "性能模式", "效能模式", "省电", "省電", "轻量", "极简", "極簡", "低配", "30hz", "60hz", "120hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps"]),
+        Page(SettingsPageKey.DisplayModes, SettingsSearchMode.FullPanel);
+        Group(0, "Settings.Panel.Layout", "Search.PanelPreferences.Description", "面板设置", "panel settings", "预设", "預設");
+        Row("Panel.Preferences.Layout", "布局", "佈局", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片");
+        Row("Panel.Preferences.VisualTheme", "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics");
+        Row("Panel.Preferences.StayOpen", "固定卡片", "固定展开");
+        Row("Panel.Preferences.HideArtwork", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "隐藏展开卡片封面",
+            "展开卡片隐藏封面", "展開卡片隱藏封面", "隱藏展開卡片封面", "hide cover", "hide artwork");
+        Row("Panel.Preferences.Compact");
+        Group(1, "Settings.Panel.Content", "", "分区");
+        Row("DisplayModes.Full.Row.MediaInfo.Title");
+        Row("DisplayModes.Full.Row.MediaControls.Title");
+        Row("Common.AudioControl");
+        Row("Panel.LyricTiming.Title", "歌词校准", "歌詞校準", "歌词延迟", "歌詞延遲", "歌词慢", "歌词快", "歌词快了", "歌词慢了",
+            "歌词不同步", "同步歌词", "同步歌詞", "调整歌词时间", "歌词偏移", "歌词提前", "歌词同步", "歌詞同步", "歌詞不同步", "歌詞偏移", "歌詞慢", "歌詞快",
+            "lyric offset", "lyrics delay", "lyrics timing", "sync lyrics", "lyrics sync", "lyrics out of sync");
 
-        // ---- 关于 / About ----
-        Create(
-            SettingsPageKey.About,
-            0,
-            "About.Product.Group",
-            "Search.About.Product.Description",
-            language,
-            ["Melos", "版本", "version", "版本資訊", "关于", "關於", "about", "产品", "產品"]),
-        Create(
-            SettingsPageKey.About,
-            1,
-            "Update.Group",
-            "Update.AutoCheck.Description",
-            language,
-            ["更新", "升级", "升級", "检查更新", "檢查更新", "update", "upgrade", "installer", "便携版", "可攜版", "portable"]),
-        Create(
-            SettingsPageKey.About,
-            3,
-            "Common.Group.Licenses",
-            "Search.About.Licenses.Description",
-            language,
-            ["开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl"]),
+        Page(SettingsPageKey.MediaAndNotifications);
+        Group(0, "Common.MediaSource", "Search.MediaAndNotifications.MediaSource.Description", "来源", "source", "SMTC", "媒体来源");
+        Row("Media.SourceFilter.Title", "允许列表", "白名单", "过滤", "filter");
+        Row("Media.AllowOtherSources.Title", "浏览器", "瀏覽器", "网页", "網頁", "网页来源", "网页播放", "浏览器播放", "忽略网页",
+            "網頁來源", "網頁播放", "瀏覽器播放", "忽略網頁", "browser", "web", "browser source", "web playback", "其他播放器", "PotPlayer", "VLC");
+        Row("Media.SourceList.Title", "已检测来源", "已偵測來源", "检测到的来源", "偵測到的來源", "detected players", "detected sources", "source list");
+        Row("Media.SourceList.AddToQuickLaunch", "加入打开列表", "加入開啟清單", "add to launch list");
+        Row("Media.Diagnostic.Title", "未连接播放器", "未連線播放器", "disconnected players");
+        Row("Media.Diagnostic.RefreshRow.Title", "没显示", "沒顯示", "检测运行中的播放器", "偵測執行中的播放器", "detect running players", "播放器", "检测播放器", "找不到播放器");
+        Row("Media.Diagnostic.Refresh", "重新检测", "重新檢測", "重新扫描", "rescan", "detect players");
+        Row("Media.Diagnostic.OpenGuide", "连接指引");
 
-        // ---- 请喝奶茶 / Tip Jar (Sponsor) ----
-        Create(
-            SettingsPageKey.Sponsor,
-            0,
-            "Sponsor.Qr.Group",
-            "Search.Sponsor.Qr.Description",
-            language,
-            ["打赏", "打賞", "赞助", "贊助", "投喂", "投餵", "请喝奶茶", "請喝奶茶", "奶茶", "咖啡", "冰美式", "要饭", "要飯", "微信", "支付宝", "支付寶", "收款码", "收款碼", "二维码", "二維碼", "sponsor", "tip", "tip jar", "donate", "coffee", "milk tea", "wechat", "alipay"]),
-        Create(
-            SettingsPageKey.Sponsor,
-            1,
-            "Sponsor.More.Group",
-            "Search.Sponsor.More.Description",
-            language,
-            ["爱发电", "愛發電", "afdian", "ifdian", "留名", "包养", "包養", "证书", "證書", "免费", "免費", "support", "monthly"]),
-    ];
+        Group(1, "Common.Group.QQMusicFavorite", "Media.QQMusicFavorite.Enabled.Description",
+            "播放器「我喜欢」", "播放器「我喜歡」", "player favorites", "我喜欢", "收藏", "扫码", "掃碼", "登录", "登入", "扫码登录", "掃碼登入", "账号", "帳號",
+            "favorites", "login", "log in", "sign in", "sign-in", "account", "accounts", "QR code");
+        Row("Media.QQMusicFavorite.Enabled.Title", "红心", "紅心", "显示红心");
+        Row("Media.QQMusicFavorite.QrLogin.Title", "QQ 音乐", "QQ音乐", "QQ 音樂", "QQ音樂", "QQ登录", "QQ扫码", "QQ音乐登录",
+            "QQ登入", "QQ掃碼", "QQ音樂登入", "QQ music", "QQ music login", "QQ login");
+        Row("Media.QQMusicFavorite.QrLogin.Button", "QQ 音乐扫码登录", "QQ 音樂掃碼登入", "QQ QR");
+        Row("Media.QQMusicFavorite.QrLogin.WeChatButton", "微信", "微信登录", "微信登入", "微信扫码", "微信掃碼",
+            "QQ音乐微信登录", "QQ音樂微信登入", "WeChat", "WeChat login", "WeChat QR");
+        Row("Media.QQMusicFavorite.Cookie.Title", "手动登录", "手動登入", "高级登录", "進階登入", "manual login", "manual sign-in");
+        Row("Media.QQMusicFavorite.Cookie.Label", "Cookie", "cookies", "手动配置 Cookie", "手動設定 Cookie");
+        Row("Media.QQMusicFavorite.Save", "重新验证", "重新驗證", "verify again", "reverify", "保存并验证", "儲存並驗證");
+        Row("Media.QQMusicFavorite.QrLogin.SignOut", "注销登录", "登出", "log out", "logout", "sign-out");
+        Row("Media.QQMusicFavorite.QrLogin.SignOutName", "退出QQ音乐", "登出QQ音樂", "QQ退出登录", "QQ登出", "QQ logout");
+        Row("Media.NetEaseFavorite.QrLogin.Title", "网易云音乐", "網易雲音樂", "网易云登录", "网易云音乐登录", "網易雲登入", "网易云扫码",
+            "網易雲音樂登入", "網易雲掃碼", "NetEase", "NetEase login");
+        Row("Media.NetEaseFavorite.QrLogin.Button", "网易云音乐扫码登录", "網易雲音樂掃碼登入", "NetEase QR");
+        Row("Media.NetEaseFavorite.QrLogin.SignOutName", "退出网易云", "登出網易雲", "网易云退出登录", "網易雲登出", "NetEase logout");
+        Group(2, "Common.Group.QuickLaunch", "Search.MediaAndNotifications.QuickLaunch.Description",
+            "打开音乐软件", "打开播放器", "open music", "快速启动", "quick", "launch", "启动", "音符");
+        Row("Media.QuickLaunch.FromNote.Title", "常用音乐软件列表", "常用音樂軟體清單", "music app launch list");
+        Row("Media.QuickLaunch.Browse", "exe", "lnk", "浏览", "快捷方式", "add app", "shortcut");
+        Row("Media.QuickLaunch.Entries.Title", "已添加的启动项", "已新增的啟動項目", "added entries", "启动项排序", "reorder apps");
+        Row("Media.QuickLaunch.MoveUp", "上移启动项", "move app up");
+        Row("Media.QuickLaunch.MoveDown", "下移启动项", "move app down");
+        Row("Media.QuickLaunch.Remove", "删除启动项", "remove app");
+
+        Group(3, "Common.Group.TrackChangeNotification", "Search.MediaAndNotifications.TrackChangeNotification.Description",
+            "通知", "notification", "切歌", "曲目", "track");
+        Row("Media.Notification.Enabled.Title", "勿扰", "勿擾", "免打扰", "关闭通知", "切歌通知", "换歌通知", "歌曲通知", "切歌弹窗", "换歌弹窗", "换歌提示",
+            "關閉通知", "換歌通知", "切歌彈窗", "換歌彈窗", "換歌提示", "do not disturb", "turn off notifications", "song change toast");
+        Row("Media.Notification.Fullscreen.Title", "全屏通知");
+        Row("Media.Notification.Position.Title", "通知位置", "锚点", "切歌提醒位置", "通知放哪里", "通知放哪裡",
+            "notification position", "toast location");
+        Row("Media.Notification.Duration.Title", "停留", "时长", "duration");
+        Row("Common.TargetMonitor", "通知显示器", "通知顯示器", "通知螢幕");
+        Row("Media.Notification.FixedMonitor.Title", "副屏通知", "切歌通知屏幕", "notification monitor");
+
+        Group(4, "Common.Group.RestLayerComponents", "Search.MediaAndNotifications.RestLayerComponents.Description", "均衡");
+        Row("Media.Spectrum.Visible.Title", "频谱", "頻譜", "显示频谱", "关闭频谱", "關閉頻譜", "隐藏频谱", "spectrum", "turn off spectrum");
+        Row("Media.Spectrum.Style.Title", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称");
+        Row("Media.Spectrum.BandCount.Title", "柱子数量");
+        Row("Media.Spectrum.ContentHeight.Title");
+        Row("Media.Spectrum.RefreshRate.Title", "刷新速度");
+        Row("Media.Spectrum.Sensitivity.Title", "跳动幅度");
+
+        Group(5, "Media.Spotify.Title", "Media.Spotify.Setup", "Spotify", "Premium", "Web API");
+        // The same help row changes its visible heading when this build supplies a Client ID.
+        if (SpotifyAuthorization.BundledClientId is null)
+            Row("Media.Spotify.GetClientId");
+        else
+            Add("Media.Spotify.GetClientId", groupKey,
+                [.. AllLanguages.Select(locale => Translations.Get("Media.Spotify.AuthorizeAndBind", locale))],
+                true, Translations.Get("Media.Spotify.AuthorizeAndBind", language));
+        Row("Media.Spotify.Dashboard", "Spotify dashboard", "Spotify 开发者后台", "Spotify 開發者後台");
+        Row("Media.Spotify.RedirectUri", "Spotify Redirect URI", "回调地址", "重新導向 URI", "redirect URL");
+        Row("Media.Spotify.ClientId", "Spotify Client ID", "客户端 ID", "用戶端 ID");
+        Row("Media.Spotify.Connect", "Spotify 授权", "Spotify 授權", "Spotify login");
+        Row("Media.Spotify.Bind", "Spotify 绑定", "Spotify 綁定", "bind Spotify");
+        Row("Media.Spotify.Disconnect", "断开 Spotify", "中斷 Spotify", "disconnect Spotify");
+
+        Page(SettingsPageKey.Interaction);
+        Group(0, "Common.Group.SharedModifier", "Search.Interaction.SharedModifier.Description", "共用修饰键");
+        Row("Interaction.Row.Modifier.Title", "修饰键", "modifier", "shift", "按键", "组合键", "chord");
+        Row("Interaction.Row.WheelHints.Title", "滚轮提示", "滚轮气泡", "托盘提示", "滾輪提示", "wheel tips");
+        Group(1, "Common.Group.InAppRestLayer", "Search.Interaction.InAppRestLayer.Description",
+            "点击", "click", "程序内", "绑定", "媒体源", "完整层", "打开完整层", "面板");
+        Row("Interaction.Row.ArtworkClick.Title", "点击封面", "artwork");
+        Row("Interaction.Row.TextClick.Title", "点击标题", "点击歌词");
+        Row("Interaction.Wheel.Primary.Title", "胶囊滚轮", "膠囊滾輪", "滚轮切歌", "滾輪切歌", "滚轮音量", "普通滚轮", "上下首",
+            "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "wheel", "mouse wheel", "scroll wheel", "scroll to skip");
+        Row("Interaction.Wheel.Chord.Title", "切换设备", "切換裝置", "组合滚轮", "switch output");
+
+        Group(2, "Common.TrayIcon", "Search.Interaction.TrayIcon.Description",
+            "托盘", "tray", "通知区域", "溢出", "菜单", "输出设备菜单", "应用音量菜单", "当前应用音量",
+            "图标不见了", "托盘不见了", "找不到托盘", "圖示不見了", "系統匣圖示", "找不到系統匣", "missing tray icon");
+        Row("Interaction.Row.TrayClick.Title");
+        Row("Interaction.Wheel.Primary.Title", "托盘 滚轮", "托盘滚轮", "托盤滾輪", "托盘普通滚轮", "托盘滚轮音量", "托盤滾輪音量",
+            "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "mouse wheel", "scroll wheel", "tray wheel", "tray scroll");
+        Row("Interaction.Wheel.Chord.Title", "托盘组合滚轮", "托盘切换设备");
+
+        Page(SettingsPageKey.Lyrics);
+        Group(0, "Common.Group.LyricsDisplay", "Search.Lyrics.Display.Description", "歌词", "lyrics", "实时", "实时歌词");
+        Row("Lyrics.Row.ShowLyrics.Title", "显示歌词", "隐藏歌词", "胶囊歌词", "顯示歌詞", "隱藏歌詞", "膠囊歌詞", "show lyrics", "hide lyrics");
+        Row("Lyrics.Row.SyllableHighlight.Title", "逐字", "擦亮", "逐字擦亮", "亮起", "karaoke", "syllable reveal",
+            "word highlighting", "syllable highlighting");
+        Row("Lyrics.Row.LanguageMode.Title", "双语", "雙語", "翻译", "翻譯", "音译", "中文", "translation", "romanization", "bilingual");
+        Row("Lyrics.Row.LyricDrum.Title", "滚轮歌词", "3D", "3D 歌词", "3D滚轮", "drum");
+        Row("Lyrics.Row.CapsuleNextLine.Title", "下一句", "下句预告", "下句預告", "next line");
+        Group(1, "Common.Group.LyricsAlignment", "Search.Lyrics.Alignment.Description",
+            "对齐", "align", "左", "中", "右", "居中", "left", "center", "right");
+        Group(2, "Common.Group.LyricsSources", "Search.Lyrics.Sources.Description",
+            "来源", "來源", "歌词来源", "歌詞來源", "歌词源", "歌詞源", "自动匹配", "自動匹配", "来源优先顺序", "來源優先順序",
+            "source", "sources", "lyric providers", "lyric provider", "搜索", "搜尋", "search", "顺序", "順序", "优先级", "priority", "order");
+        LyricSource(LyricsSourceCatalog.NetEase, "网易云", "網易雲", "网易云歌词", "網易雲歌詞", "netease", "netease lyrics");
+        LyricSource(LyricsSourceCatalog.QQMusic, "QQ音乐歌词", "QQ音樂歌詞", "QQ歌词", "QQ歌詞", "qqmusic lyrics");
+        LyricSource(LyricsSourceCatalog.NetEaseSearch, "网易云搜索", "網易雲搜尋", "netease search");
+        LyricSource(LyricsSourceCatalog.Kugou, "酷狗", "酷狗歌词", "酷狗歌詞", "kugou", "kugou lyrics");
+        LyricSource(LyricsSourceCatalog.SodaMusic, "汽水", "汽水歌词", "汽水歌詞", "soda", "soda lyrics");
+        LyricSource(LyricsSourceCatalog.Lrclib);
+        Row("Lyrics.Row.MatchStrictness.Title", "匹配", "严格", "match", "strict");
+        Row("Lyrics.Sources.Reset.Title");
+        Row("Lyrics.Sources.MoveUp", "上移歌词源");
+        Row("Lyrics.Sources.MoveDown", "下移歌词源");
+        Row("Lyrics.SodaShare.Title", "汽水分享", "酷我", "kuwo", "酷狗分享", "分享", "口令", "链接", "連結", "短链", "临时取词",
+            "臨時取詞", "单曲", "share", "link");
+        Group(3, "Settings.Lyrics.MoreDisplay", "Settings.Search.Lyrics.MoreDisplay");
+        Row("Lyrics.Row.UnsungOpacity.Title", "未唱", "透明度", "opacity", "unsung");
+        Row("Lyrics.Row.InfoLines.Title", "署名", "作词", "作曲");
+
+        Page(SettingsPageKey.Appearance);
+        Group(0, "Appearance.Row.Theme.Title", "Settings.Search.Appearance.Theme", "主题", "主題", "theme");
+        Row("Settings.Appearance.SystemTheme", "跟随系统主题", "跟隨系統主題", "system theme", "follow the system", "automatic theme");
+        Row("Appearance.Theme.Light", "浅色模式", "淺色模式", "浅色主题", "淺色主題", "固定浅色", "固定淺色",
+            "light mode", "light theme", "always light");
+        Row("Appearance.Theme.Dark", "深色模式", "深色主题", "深色主題", "固定深色", "暗色模式", "夜间模式", "夜間模式",
+            "dark mode", "dark theme", "always dark");
+        Group(1, "Common.Group.MediaBarText", "Search.Appearance.MediaBarText.Description", "播放器文字", "可读");
+        Row("Appearance.Row.TextColor.Title", "文字颜色", "foreground", "颜色", "自动", "浅色文字", "深色文字", "对比");
+        Row("Appearance.Row.MediaFontSize.Title", "字体大小", "字體大小", "字号", "字號", "文字大小", "字体太小", "字太小", "放大文字", "缩放",
+            "歌词字号", "歌詞字號", "歌词 字号", "歌詞 字號", "歌名字号", "歌名字號", "歌名太小", "修改字号", "修改字號",
+            "font size", "text size", "lyrics font size", "text too small");
+        Group(2, "Common.Group.Fonts", "Search.Appearance.Fonts.Description", "字体", "font", "预览", "preview");
+        Row("Appearance.Row.LatinFont.Title", "西文", "英文", "segoe");
+        Row("Appearance.Row.CjkFont.Title", "中文", "雅黑");
+        Row("Appearance.Row.FontWeight.Title", "字重", "weight", "粗细");
+        Row("Appearance.Row.ApplyFontsToPlayerAndLyrics.Title", "同步", "歌词字体", "卡片字体", "sync");
+        Group(3, "Settings.Appearance.WindowDetails", "Settings.Search.Appearance.WindowDetails");
+        Row("Appearance.Row.Backdrop.Title", "backdrop", "mica", "云母", "雲母", "acrylic", "亚克力", "壓克力", "背景材质", "背景材質");
+        Row("Appearance.Row.BackdropTint.Title", "浓度", "濃度", "material concentration", "backdrop tint");
+        Row("Appearance.Row.Accent.Title", "强调色", "accent");
+        Row("Appearance.Row.Motion.Title", "动效", "动画", "减少动画", "減少動畫", "关闭动画", "motion", "reduce motion");
+
+        Page(SettingsPageKey.Application);
+        Group(0, "Common.Group.Application", "Search.Application.Application.Description", "应用", "應用程式", "Application");
+        Row("About.Language.Title", "语言", "language", "中文");
+        string[] startupTerms = ["开机自启", "开机", "启动", "自启", "登录启动", "开机启动", "随系统启动",
+            "開機自啟", "開機啟動", "隨系統啟動", "startup", "autostart", "launch at login", "start with windows"];
+        // The isolated page explains why startup is unavailable instead of opening the user's Windows settings.
+        if (isolated)
+            startupTerms = [.. startupTerms, .. AllLanguages.Select(locale => Translations.Get("About.Startup.OpenWindows", locale))];
+        Row("About.Row.Startup.Title", startupTerms);
+        if (!isolated) Row("About.Startup.OpenWindows");
+        Row("About.PerformanceMode.Title", "性能模式", "效能模式", "省电", "省電", "轻量", "极简", "極簡", "低配", "30hz", "60hz",
+            "120hz", "240hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps", "power saver");
+
+        Group(1, "Common.Group.SettingsFile", "Search.Application.SettingsFile.Description", "默认设置", "預設設定", "defaults");
+        Row("About.Row.SaveDefaults.Title", "保存默认", "覆盖我的默认设置", "覆寫我的預設設定", "replace defaults");
+        Row("About.Row.ClearDefaults.Title", "清除默认", "刪除我的預設設定", "clear defaults");
+        Row("About.Row.ResetAll.Title", "重置", "reset", "恢复默认", "还原", "恢复出厂设置", "恢复我的默认设置",
+            "恢復出廠設定", "恢復我的預設設定", "restore my defaults", "factory reset", "restore built-in defaults");
+
+        Group(2, "Common.Group.Diagnostics", "Search.Application.Diagnostics.Description", "打开文件夹", "開啟資料夾", "open folder");
+        Row("About.Row.OpenFolder.Title", "文件夹", "folder", "打开");
+        Row("About.Row.OpenFolder.Button", "settings.json", "settings.json.bak", "user-defaults.json",
+            "设置目录", "設定目錄", "备份", "备份设置", "设置备份", "备份文件", "備份", "備份設定", "設定備份", "備份檔案",
+            "open the settings folder", "backup", "back up settings", "settings backup");
+        Row("About.Row.LogFolder.Title", "日志", "日誌", "log", "logs", "导出");
+        Row("About.Row.LogFolder.Button", "日志目录", "日誌目錄", "app.log", "logs\\app.log", "open the log folder",
+            "诊断", "診斷", "diagnostics", "报错", "崩溃", "崩潰", "crash", "上报", "报告", "排查");
+        Row("About.Row.ClickCheck.Title", "检查遮挡", "檢查遮擋", "遮挡", "遮擋", "挡住", "擋住", "点不动", "點不動",
+            "点击无反应", "點擊無反應", "点击没反应", "點擊沒反應", "点不了", "點不了", "无法点击", "無法點擊",
+            "check for overlap", "blocked", "can't click", "can’t click", "cannot click", "click not working", "unresponsive");
+        Row("About.Row.TrimMemory.Title", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集",
+            "压缩内存占用", "壓縮記憶體佔用", "compress memory usage");
+
+        Page(SettingsPageKey.About);
+        Group(0, "About.Product.Group", "Search.About.Product.Description", "Melos", "版本", "version", "版本資訊", "关于", "關於", "about", "产品", "產品");
+        Group(1, "Update.Group", "Update.AutoCheck.Description", "更新", "升级", "升級", "update", "upgrade", "installer");
+        Row("Update.Status.Title", "检查更新", "檢查更新", "check for updates");
+        Row("Update.AutoCheck.Title", "自动更新", "自動更新", "自动检查更新", "auto update");
+        Row("Update.PreviewCard.Title");
+        Row("Update.Portable.Title", "便携版", "可攜版", "portable");
+        // Group 2 links to the same log folder as Application, so only index the canonical route.
+        Group(3, "Common.Group.Licenses", "Search.About.Licenses.Description",
+            "开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl");
+
+        Page(SettingsPageKey.Sponsor);
+        Group(0, "Sponsor.Qr.Group", "Search.Sponsor.Qr.Description",
+            "打赏", "打賞", "赞助", "贊助", "投喂", "投餵", "请喝奶茶", "請喝奶茶", "奶茶", "咖啡", "冰美式", "微信", "支付宝", "支付寶",
+            "收款码", "收款碼", "二维码", "二維碼", "sponsor", "tip", "tip jar", "donate", "coffee", "milk tea", "wechat", "alipay");
+        Group(1, "Sponsor.More.Group", "Search.Sponsor.More.Description", "爱发电", "愛發電", "afdian", "ifdian", "留名", "证书", "證書", "免费", "免費", "support", "monthly");
+        return entries.ToArray();
+    }
 }

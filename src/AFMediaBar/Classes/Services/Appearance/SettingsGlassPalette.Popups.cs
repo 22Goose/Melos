@@ -150,8 +150,15 @@ public static class SolidCardThemePalette
         BuildColorFieldPalette(ParseSolidColor(rawHex));
 
     /// <inheritdoc cref="BuildColorFieldPalette(string?)"/>
-    public static PanelColorFieldPolicy.ColorFieldPalette BuildColorFieldPalette(Color solidColor)
+    public static PanelColorFieldPolicy.ColorFieldPalette BuildColorFieldPalette(Color solidColor) =>
+        BuildColorFieldPalette(solidColor, fromArtwork: false, highContrast: false);
+
+    internal static PanelColorFieldPolicy.ColorFieldPalette BuildColorFieldPalette(
+        Color solidColor, bool fromArtwork, bool highContrast)
     {
+        // Only exact user grays opt into neutral ink. Preserve even a one-channel tint and album-derived colors.
+        bool neutral = !fromArtwork && !highContrast && solidColor.R == solidColor.G && solidColor.G == solidColor.B;
+        static Color Gray(byte level, byte alpha = 255) => Color.FromArgb(alpha, level, level, level);
         var surface = Color.FromRgb(solidColor.R, solidColor.G, solidColor.B);
         bool light = IsLightSurface(surface);
         var ok = OklchColor.FromColor(surface);
@@ -159,15 +166,15 @@ public static class SolidCardThemePalette
 
         if (light)
         {
-            var ink = LightSurfaceInk;
+            var ink = neutral ? Gray(0x1B) : LightSurfaceInk;
             var accentDark = chromatic
                 ? new OklchColor(0.28, Math.Min(0.11, ok.C * 1.15), ok.H).ToColor()
-                : Color.FromRgb(0x28, 0x30, 0x3E);
+                : neutral ? Gray(0x30) : Color.FromRgb(0x28, 0x30, 0x3E);
             if (PanelArtworkPalettePolicy.ContrastRatio(accentDark, surface) < 5.0)
                 accentDark = ink;
 
-            var trackAlpha = PanelArtworkPalettePolicy.ContrastRatio(ink, surface) >= 10.0 ? (byte)0x22 : (byte)0x2E;
-            var outerAura = Color.FromArgb(0x26, 0x18, 0x1C, 0x24);
+            var trackAlpha = PanelArtworkPalettePolicy.ContrastRatio(LightSurfaceInk, surface) >= 10.0 ? (byte)0x22 : (byte)0x2E;
+            var outerAura = Color.FromArgb(0x26, ink.R, ink.G, ink.B);
             return new PanelColorFieldPolicy.ColorFieldPalette(
                 IsLightSurface: true,
                 FieldStart: surface,
@@ -178,12 +185,12 @@ public static class SolidCardThemePalette
                 Orb2Core: surface,
                 Orb3Core: surface,
                 OuterAura: outerAura,
-                CardBorder: Color.FromArgb(0x26, 0x18, 0x1C, 0x24),
+                CardBorder: outerAura,
                 CardTopSheen: Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
                 LyricSung: ink,
                 LyricPeak: accentDark,
                 LyricUnsung: Color.FromArgb(0x7C, ink.R, ink.G, ink.B),
-                LyricContext: Color.FromArgb(0xB4, 0x1E, 0x23, 0x2D),
+                LyricContext: neutral ? Gray(0x23, 0xB4) : Color.FromArgb(0xB4, 0x1E, 0x23, 0x2D),
                 LyricHalo: Color.FromArgb(0x20, accentDark.R, accentDark.G, accentDark.B),
                 DockBackground: Color.FromArgb(0x00, surface.R, surface.G, surface.B),
                 DockBorder: Color.FromArgb(0x20, ink.R, ink.G, ink.B),
@@ -198,22 +205,23 @@ public static class SolidCardThemePalette
                 ProgressTail: Color.FromArgb(0xCC, accentDark.R, accentDark.G, accentDark.B),
                 ProgressTip: ink,
                 ProgressGlow: Color.FromArgb(0x36, accentDark.R, accentDark.G, accentDark.B),
-                HeartActive: Color.FromRgb(0xD9, 0x3F, 0x4C));
+                HeartActive: neutral ? ink : Color.FromRgb(0xD9, 0x3F, 0x4C))
+                { UsesNeutralSolidInk = neutral };
         }
 
         var whiteInk = DarkSurfaceInk;
         var softPeak = chromatic
             ? new OklchColor(0.92, Math.Min(0.065, ok.C * 0.72), ok.H).ToColor()
-            : Color.FromRgb(0xF0, 0xF4, 0xFC);
+            : neutral ? Gray(0xF4) : Color.FromRgb(0xF0, 0xF4, 0xFC);
         if (PanelArtworkPalettePolicy.ContrastRatio(softPeak, surface) < 6.0)
             softPeak = whiteInk;
 
         var dockSoft = chromatic
             ? new OklchColor(0.92, Math.Min(0.025, ok.C * 0.35), ok.H).ToColor()
-            : Color.FromRgb(0xEA, 0xF0, 0xFA);
+            : neutral ? Gray(0xF0) : Color.FromRgb(0xEA, 0xF0, 0xFA);
         var auraTint = chromatic
             ? new OklchColor(Math.Clamp(ok.L + 0.14, 0.24, 0.44), Math.Min(0.09, ok.C * 0.85), ok.H).ToColor()
-            : Color.FromRgb(0x36, 0x40, 0x52);
+            : neutral ? Gray(0x40) : Color.FromRgb(0x36, 0x40, 0x52);
 
         return new PanelColorFieldPolicy.ColorFieldPalette(
             IsLightSurface: false,
@@ -245,7 +253,8 @@ public static class SolidCardThemePalette
             ProgressTail: Color.FromArgb(0xCC, softPeak.R, softPeak.G, softPeak.B),
             ProgressTip: whiteInk,
             ProgressGlow: Color.FromArgb(0x64, softPeak.R, softPeak.G, softPeak.B),
-            HeartActive: Color.FromRgb(0xF5, 0x67, 0x76));
+            HeartActive: neutral ? whiteInk : Color.FromRgb(0xF5, 0x67, 0x76))
+            { UsesNeutralSolidInk = neutral };
     }
 }
 

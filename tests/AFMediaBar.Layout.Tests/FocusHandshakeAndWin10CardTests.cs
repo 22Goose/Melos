@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Xml.Linq;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -34,7 +35,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         Assert.AreEqual(1L, firstSend.StateSeq);
         Assert.IsTrue(firstSend.ArmRetryTimer);
         Assert.IsTrue(coordinator.HasPendingAck);
-        Assert.IsTrue(coordinator.ShouldForceFullState, "Unacked initial state must continue forcing full state replay.");
+        Assert.IsFalse(coordinator.ShouldForceFullState, "Only the retry timer may request a replay while waiting.");
 
         // JS ACKs stateSeq=1 -> retry timer stops immediately and zero background retries remain
         Assert.IsTrue(coordinator.RecordStateAck(1L));
@@ -48,6 +49,33 @@ public sealed class FocusHandshakeAndWin10CardTests
         Assert.AreEqual(2L, steadySend.StateSeq);
         Assert.IsFalse(steadySend.ArmRetryTimer);
         Assert.IsFalse(coordinator.HasPendingAck);
+    }
+
+    [TestMethod]
+    public void SlowViewer_ClockAcksCannotReplaceThePendingDocument_BUG108()
+    {
+        var coordinator = new FocusLyricsWindow.FocusStateDeliveryCoordinator(1);
+        coordinator.MarkPageReady();
+        var initial = coordinator.RecordStateSent(true);
+        for (int i = 0; i < 20; i++)
+        {
+            var clock = coordinator.RecordStateSent(false);
+            Assert.IsFalse(clock.ArmRetryTimer);
+            Assert.IsFalse(coordinator.RecordStateAck(clock.StateSeq));
+            Assert.AreEqual(initial.StateSeq, coordinator.PendingAckStateSeq);
+        }
+        Assert.IsTrue(coordinator.RecordStateAck(initial.StateSeq));
+        Assert.IsFalse(coordinator.RecordStateAck(long.MaxValue));
+        Assert.IsFalse(coordinator.ShouldForceFullState);
+        coordinator.RecordStateSent(true, newDocument: true);
+        Assert.AreEqual(FocusLyricsWindow.FocusRetryDecision.RepublishFullState, coordinator.OnRetryTimerTick());
+        var old = coordinator.RecordStateSent(true);
+        var next = coordinator.RecordStateSent(true, newDocument: true);
+        Assert.IsFalse(coordinator.RecordStateAck(old.StateSeq));
+        Assert.AreEqual(FocusLyricsWindow.FocusRetryDecision.RepublishFullState, coordinator.OnRetryTimerTick());
+        coordinator.OnSuspensionChanged(true);
+        Assert.IsFalse(coordinator.RecordStateAck(next.StateSeq));
+        Assert.IsTrue(coordinator.OnSuspensionChanged(false).PublishFullStateNow);
     }
 
     [TestMethod]
@@ -161,6 +189,99 @@ public sealed class FocusHandshakeAndWin10CardTests
             workAreaRect: workRect,
             isTargetFullScreen: true,
             isForegroundMaximized: true));
+    }
+
+    [TestMethod]
+    public void FocusGallery_ShortWindowsReserveScrollableRowsAndRevealSelectionAfterResize()
+    {
+        // BUG-152. At 420×280 the stacked controls used to leave only 6px for all scenes.
+        string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string css = File.ReadAllText(Path.Combine(focusDir, "stage.css"));
+        string viewer = File.ReadAllText(Path.Combine(focusDir, "viewer.js"));
+        int start = css.IndexOf("@media (max-height: 450px)", StringComparison.Ordinal);
+        Assert.IsTrue(start >= 0);
+        int end = css.IndexOf("@media (max-height: 320px)", start, StringComparison.Ordinal);
+        Assert.IsTrue(end > start);
+        string shortLayout = css[start..end];
+        StringAssert.Contains(shortLayout, "grid-template-rows: auto auto minmax(0, 1fr)");
+        StringAssert.Contains(shortLayout, ".gallery-libraries, .gallery-scroll { grid-column: 1 / -1; }");
+        StringAssert.Contains(viewer, "measure(); tick(); revealGalleryTile();");
+        StringAssert.Contains(viewer, "tile?.scrollIntoView({ block: 'nearest'");
+    }
+
+    [TestMethod]
+    public void Bug150_FocusLocaleTravelsWithInitialNavigationAndLaterState()
+    {
+        string app = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        string host = File.ReadAllText(Path.Combine(app, "Views", "Windows", "FocusLyricsWindow.cs"));
+        string focusDir = Path.Combine(app, "Assets", "Focus");
+        string html = File.ReadAllText(Path.Combine(focusDir, "focus.html"));
+        string viewer = File.ReadAllText(Path.Combine(focusDir, "viewer.js"));
+        string text = File.ReadAllText(Path.Combine(focusDir, "interface-text.js"));
+        int module = html.IndexOf("'interface-text.js'", StringComparison.Ordinal);
+        Assert.IsTrue(module >= 0 && module < html.IndexOf("'viewer.js'", StringComparison.Ordinal));
+
+        StringAssert.Contains(host, "ToCultureName(Translations.ActiveLanguage)");
+        StringAssert.Contains(host, "&lang={FocusLocale}");
+        StringAssert.Contains(host, "Locale = FocusLocale");
+        StringAssert.Contains(viewer, "ui.setLanguage(state.locale)");
+        foreach (var language in Enum.GetValues<LocalizationLanguage>())
+            StringAssert.Contains(text, "'" + InterfaceLanguagePolicy.ToCultureName(language) + "'");
+    }
+
+    [TestMethod]
+    public void Bug151_FocusTrialButtonsShareTheRendererMotifAndSampleCatalogs()
+    {
+        string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string viewer = File.ReadAllText(Path.Combine(focusDir, "viewer.js"));
+        string catalog = File.ReadAllText(Path.Combine(focusDir, "emoji-catalog.js"));
+        string text = File.ReadAllText(Path.Combine(focusDir, "interface-text.js"));
+        // The Node suite runs the real matcher for each language, including multi-word phrases.
+        var samples = System.Text.RegularExpressions.Regex.Matches(catalog,
+            """\{ id: '([\w-]+)', group: '[\w-]+', label:""");
+        Assert.IsTrue(samples.Count > 0);
+        foreach (System.Text.RegularExpressions.Match sample in samples)
+            StringAssert.Contains(text, "\n    " + sample.Groups[1].Value + ": [");
+        StringAssert.Contains(viewer, "ui.motif(source)");
+        StringAssert.Contains(viewer, "ui.sample(source)");
+        StringAssert.Contains(viewer, ".map(ui.sample)");
+        StringAssert.Contains(viewer, "emojiLibrary.select(text)");
+    }
+
+    [TestMethod]
+    public void Bug152_MinimumFocusWindowKeepsTheGalleryScrollableAndUsesOneTrialScroller()
+    {
+        string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string html = File.ReadAllText(Path.Combine(focusDir, "focus.html"));
+        string css = File.ReadAllText(Path.Combine(focusDir, "stage.css"));
+        string viewer = File.ReadAllText(Path.Combine(focusDir, "viewer.js"));
+        int disclosure = html.IndexOf("id=\"advanced-toggle\"", StringComparison.Ordinal);
+        Assert.IsTrue(disclosure >= 0 && disclosure < html.IndexOf("class=\"mood-cards\"", StringComparison.Ordinal));
+        StringAssert.Contains(css, ".lab-presets { max-height: none; overflow: visible; }");
+        StringAssert.Contains(css, "grid-template-rows: auto auto minmax(0, 1fr)");
+        StringAssert.Contains(css, ".gallery-scroll { max-height: none; }");
+        StringAssert.Contains(viewer, "labPopover.scrollTop = 0");
+        StringAssert.Contains(viewer, "studioPopover.scrollTop = 0");
+    }
+
+    [TestMethod]
+    public void Bug311_ContrastLyricsHaveTheirOwnScrollableAreaAndOneEmptyMessage()
+    {
+        string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string css = File.ReadAllText(Path.Combine(focusDir, "stage.css"));
+        string viewer = File.ReadAllText(Path.Combine(focusDir, "viewer.js"));
+        int start = css.LastIndexOf("@media (forced-colors: active)", StringComparison.Ordinal);
+        Assert.IsTrue(start >= 0);
+        string contrast = css[start..];
+        // The WebView2 matrix also measures actual text rectangles against both toolbars.
+        StringAssert.Contains(contrast, ".focus-empty { visibility: hidden; }");
+        StringAssert.Contains(contrast, "inset: var(--chrome-top, 12px) 0 var(--panel-bottom)");
+        StringAssert.Contains(contrast, "align-content: safe center");
+        StringAssert.Contains(contrast, "overflow: hidden auto");
+        StringAssert.Contains(contrast, "vmin,");
+        StringAssert.Contains(contrast, "white-space: pre-line");
+        StringAssert.Contains(viewer, "if (forcedColors.matches) lyricLive.scrollTop = 0;");
+        StringAssert.Contains(viewer, "forcedColors.matches && !isAnyPopoverOpen()");
     }
 
     [TestMethod]

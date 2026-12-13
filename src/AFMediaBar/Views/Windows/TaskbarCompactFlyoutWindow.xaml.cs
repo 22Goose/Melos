@@ -8,6 +8,9 @@ using Button = System.Windows.Controls.Button;
 
 namespace AFMediaBar.Views.Windows;
 
+// A hidden flyout may be reclaimed and recreated with the same local counter.
+internal readonly record struct FlyoutPresentation(TaskbarCompactFlyoutWindow Owner, int Version);
+
 /// <summary>复用托盘音频面板外观和生命周期的任务栏紧凑菜单。 / Taskbar compact menu sharing the tray audio flyout appearance and lifecycle.</summary>
 public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposable
 {
@@ -21,7 +24,8 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     private long _dismissalPress;
     private TrayIconBounds _anchor;
     private TaskbarEdge? _taskbarEdge;
-    internal int PresentationVersion { get; private set; }
+    private int _presentationVersion;
+    internal FlyoutPresentation PresentationVersion => new(this, _presentationVersion);
 
     /// <summary>设置宿主任务栏当前停靠边缘，使紧凑弹窗在自动隐藏侧边任务栏上也始终向桌面内侧展开。/ Sets the host taskbar edge so compact flyouts open inward even on auto-hide vertical sidebars.</summary>
     internal void SetTaskbarEdge(TaskbarEdge? edge) => _taskbarEdge = edge;
@@ -153,7 +157,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
 
     private void ShowMode(TaskbarCompactFlyoutMode mode, TrayIconBounds anchor, double width)
     {
-        PresentationVersion++;
+        _presentationVersion++;
         bool entering = !IsVisible || _isHiding;
         _anchor = anchor;
         _mode = mode;
@@ -283,7 +287,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         if (_isHiding || !IsVisible) return;
         _isHiding = true;
-        PresentationVersion++;
+        _presentationVersion++;
         if (VolumeSlider.IsMouseCaptureWithin) Mouse.Capture(null);
         FlyoutContainer.IsHitTestVisible = false;
         FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, MotionPolicy.ResolveCurrent(), false, () =>

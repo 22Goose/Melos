@@ -15,4 +15,8 @@ public sealed record QQMusicFavoriteLikedTrack(
     long Id,
     string Title,
     string Artist,
-    int? IntervalSeconds);
+    int? IntervalSeconds)
+{
+    internal RecordingAlbum Release { get; init; }
+    internal long TrackNumber { get; init; }
+}

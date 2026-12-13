@@ -68,11 +68,9 @@ public readonly record struct WorkingSetTrimResult(
 /// Performs the process-level reclaim: a compacting GC, returning the working set, lowering the memory priority, and turning on
 /// execution-speed throttling (EcoQoS).
 ///
-/// 这些手段都很粗暴，因此只在"确定现在没人需要这个进程马上响应"时才用：常态节能只开节流，交还工作集与压缩 GC 只发生在显示器关闭、
-/// 会话锁定或系统睡眠时（见 <see cref="MemoryPrunePolicy"/>）。
-/// These actions are blunt, so they only run while it is certain that nobody needs this process to react right away: ordinary power saving only
-/// turns on throttling, while returning the working set and the compacting GC wait for a closed display, a locked session, or a suspending
-/// system (see <see cref="MemoryPrunePolicy"/>).
+/// 压缩 GC 和交还工作集只用于深度回收。按需回收保留当前电源策略，电源档位切换另行处理优先级和节流。
+/// Only deep trims compact the heap and return the working set. On-demand trims preserve the power policy.
+/// Power-level changes handle priority and throttling separately.
 ///
 /// 数据不会被丢掉：交还的是物理页，内容仍在换页文件里，下次访问会重新读回，代价是恢复瞬间的一次页错误高峰。
 /// No data is lost: what is returned is the physical page, whose contents stay in the pagefile and are read back on the next access, at the price
@@ -166,15 +164,13 @@ public sealed class ProcessMemoryTrimmer : IDisposable
         if (strength == MemoryTrimStrength.Gentle)
         {
             // 温和路径刻意不交还工作集：它用在"刚关掉一个窗口、用户随时可能再打开"的场合，
-            // 而剥离工作集换来的是下一次交互时的硬缺页。后台 GC 也不会阻塞调用线程。
+            // 而剥离工作集换来的是下一次交互时的硬缺页。
             // The gentle path deliberately leaves the working set alone: it is used where a window has just closed and may be reopened at any moment, and
-            // returning the working set would cost a hard page fault on the next interaction. A background collection also never blocks the caller.
+            // returning the working set would cost a hard page fault on the next interaction.
             GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-            GC.WaitForPendingFinalizers();
             return new WorkingSetTrimResult(strength, before, Capture(), ReturnedWorkingSet: false);
         }
 
-        ForceCompactingCollection();
         ForceCompactingCollection();
         var returned = ReturnWorkingSet();
         return new WorkingSetTrimResult(strength, before, Capture(), returned);
@@ -197,11 +193,8 @@ public sealed class ProcessMemoryTrimmer : IDisposable
 
         var before = Capture();
 
-        // 顺序是有意的：先把托管对象收干净再交还物理页。反过来的话，GC 会在 EmptyWorkingSet 之后重新把页摸一遍，
-        // 交还立刻被抵消。两次收集是因为终结器可能让对象复活。
-        // The order is deliberate: managed garbage is collected first and the physical pages are returned after. Reversed, the GC would touch
-        // the pages again right after EmptyWorkingSet and undo it. Two collections because a finalizer can resurrect an object.
-        ForceCompactingCollection();
+        // 先压缩再交还工作集，避免 GC 立即重新访问刚交还的页。
+        // Compact first so GC does not immediately touch the pages just returned.
         ForceCompactingCollection();
 
         var priority = level >= MemoryPruneLevel.Suspended
@@ -250,9 +243,10 @@ public sealed class ProcessMemoryTrimmer : IDisposable
 
     private static void ForceCompactingCollection()
     {
+        // 任一终结器都可能卡在外部调用上。串行回收线程只压缩一次，终结器释放的对象留给后续 GC。
+        // A finalizer can stall on an external call. Compact once and let a later GC reclaim finalized objects.
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
     }
 
     /// <summary>

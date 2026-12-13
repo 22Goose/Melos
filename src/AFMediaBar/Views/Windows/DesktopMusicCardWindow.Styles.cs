@@ -33,6 +33,7 @@ public partial class DesktopMusicCardWindow
     private double _activeScale = DesktopCardSettings.DefaultScale;
     private bool _lyricsVisible = true;
     private bool _hideArtwork;
+    private (bool Preview, bool Seekable) _lyricPreview;
     private DesktopCardGeometrySpec _activeSpec = DesktopCardLayoutPolicy.Resolve(DesktopCardStyle.PortraitVinyl, DesktopCardSettings.DefaultScale, lyricsVisible: true);
 
     private FrameworkElement? _activeHairlineProgressHost;
@@ -94,22 +95,22 @@ public partial class DesktopMusicCardWindow
 
     private bool IsDesktopResizeStageShowing => _desktopResizeStage is not null || _dismissingResizeStages.Count > 0;
 
-    private static DesktopCardGeometrySpec ResolveEffectiveGeometrySpec(
+    private DesktopCardGeometrySpec ResolveEffectiveGeometrySpec(
         DesktopCardStyle style,
         double scale,
         bool lyricsVisible,
         bool hideArtwork)
     {
-        var spec = DesktopCardLayoutPolicy.Resolve(style, scale, lyricsVisible);
-        if (!hideArtwork || spec.Style == DesktopCardStyle.SquareSleeve)
+        var spec = DesktopCardLayoutPolicy.Resolve(style, scale, lyricsVisible, hideArtwork);
+        if (!_isAutoSecondarySession)
             return spec;
-
-        return spec.Style switch
-        {
-            DesktopCardStyle.FlagshipWidescreen => spec with { BaseWidth = 432 },
-            DesktopCardStyle.PortraitVinyl => spec with { BaseHeight = lyricsVisible ? 284 : 194 },
-            _ => spec
-        };
+        if (_autoSecondaryMonitor is { } monitor)
+            return DesktopCardLayoutPolicy.FitToWorkArea(spec,
+                monitor.WorkArea.Width * 96 / (monitor.DpiX == 0 ? 96 : monitor.DpiX),
+                monitor.WorkArea.Height * 96 / (monitor.DpiY == 0 ? 96 : monitor.DpiY));
+        return _autoSecondaryWorkAreaDip is { } work
+            ? DesktopCardLayoutPolicy.FitToWorkArea(spec, work.Width, work.Height)
+            : spec;
     }
 
     private void ApplyStyleAndScaleGeometry(DesktopCardStyle style, double scale, bool lyricsVisible, bool hideArtwork, bool reposition)
@@ -130,7 +131,7 @@ public partial class DesktopMusicCardWindow
         _activeSpec = spec;
 
         // Toggle active visual stage (strictly 1 visible at a time -> zero cross-stage overlap)
-        FlagshipWidescreenStage.Visibility = style == DesktopCardStyle.FlagshipWidescreen ? Visibility.Visible : Visibility.Collapsed;
+        FlagshipWidescreenStage.Visibility = UsesWideStage ? Visibility.Visible : Visibility.Collapsed;
         PortraitVinylStage.Visibility = style == DesktopCardStyle.PortraitVinyl ? Visibility.Visible : Visibility.Collapsed;
         MinimalLyricBarStage.Visibility = style == DesktopCardStyle.MinimalLyricBar ? Visibility.Visible : Visibility.Collapsed;
         SquareSleeveStage.Visibility = style == DesktopCardStyle.SquareSleeve ? Visibility.Visible : Visibility.Collapsed;
@@ -146,11 +147,11 @@ public partial class DesktopMusicCardWindow
         // 方封样式底角与顶缘固定叠加深色渐晕，浅色墨水在亮白封面下同样清晰可读；其余样式自适应主题前景色。
         // SquareSleeve renders dark edge vignettes, so keep its 8 whisper resize indicators and active rim crisp light ink.
         SyncResizeIndicatorBrushes(style);
+        if (styleChanged) UpdateUtilityActions(IsMouseOver, animate: false);
 
         // Hide-artwork adaptation per style (SquareSleeve always preserves its full-bleed cover).
-        WideArtworkColumn.Width = hideArtwork ? new GridLength(0) : new GridLength(236);
-        WideArtworkStageHost.Visibility = hideArtwork ? Visibility.Collapsed : Visibility.Visible;
-        WideCompactTrackHeader.Visibility = hideArtwork && lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (geometryChanged)
+            ArrangeWideLayout();
 
         ArtworkStageHost.Visibility = hideArtwork ? Visibility.Collapsed : Visibility.Visible;
         TrackHeaderGrid.Margin = hideArtwork ? new Thickness(24, 4, 20, 2) : new Thickness(24, 11, 20, 2);
@@ -163,8 +164,8 @@ public partial class DesktopMusicCardWindow
         LyricsStageHost.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
         WideLyricsStageHost.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
         WideEditorialShowcase.Visibility = lyricsVisible ? Visibility.Collapsed : Visibility.Visible;
-        WideJacketCaptionScrim.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
-        WideJacketTitleStack.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+        WideJacketCaptionScrim.Visibility = WideJacketTitleStack.Visibility =
+            lyricsVisible && !IsLandscape ? Visibility.Visible : Visibility.Collapsed;
 
         // Apply crisp vessel dimensions, scale, corner radius, and shadow margins
         CardRoot.Margin = new Thickness(spec.ShadowMarginHorizontal, spec.ShadowMarginTop, spec.ShadowMarginHorizontal, spec.ShadowMarginBottom);
@@ -201,24 +202,32 @@ public partial class DesktopMusicCardWindow
         // Anchor the 3 breathing color-field orbs proportionally to the active vessel aspect ratio
         ArrangeStyleOrbs(spec.BaseWidth, spec.BaseHeight);
         AnchorVolumeFeedbackPill(style, hideArtwork);
+        if (geometryChanged)
+        {
+            FinishSleeveTransition();
+            SyncDesktopMelody();
+        }
         AnchorResizeScaleBadge(style, hideArtwork);
         SyncResizeGaugeHomeTick();
 
-        // Resize window cleanly to exact resolved bounds (keep current center/edge on-screen when morphing)
-        double oldRight = double.IsFinite(Left) && ActualWidth > 0 ? Left + ActualWidth : double.NaN;
-        double oldBottom = double.IsFinite(Top) && ActualHeight > 0 ? Top + ActualHeight : double.NaN;
+        // Measure the old HWND before changing WPF dimensions. Left/Top can still use the previous DPI.
+        var handle = new WindowInteropHelper(this).Handle;
+        System.Drawing.Point? anchor = null;
+        if (!reposition && !_isAutoSecondarySession && geometryChanged && IsLoaded &&
+            handle != IntPtr.Zero && NativeMethods.GetWindowRect(handle, out var old))
+        {
+            var monitor = MonitorUtil.GetMonitor(handle);
+            anchor = DesktopCardPlacementPolicy.Reflow(
+                System.Drawing.Rectangle.FromLTRB(old.Left, old.Top, old.Right, old.Bottom),
+                spec.WindowWidth, spec.WindowHeight, ToWorkArea(monitor));
+        }
 
         Width = spec.WindowWidth;
         Height = spec.WindowHeight;
-
-        if (!reposition && !_isAutoSecondarySession && geometryChanged && double.IsFinite(oldRight) && double.IsFinite(oldBottom))
+        if (anchor is { } point)
         {
-            // Keep right/bottom alignment anchored smoothly when docked near the right/bottom desktop edges
-            var work = SystemParameters.WorkArea;
-            if (oldRight > work.Left + work.Width * 0.55)
-                Left = oldRight - spec.WindowWidth;
-            if (oldBottom > work.Top + work.Height * 0.55)
-                Top = oldBottom - spec.WindowHeight;
+            NativeMethods.SetWindowPos(handle, 0, point.X, point.Y, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
             EnsurePlacementOnVisibleWorkArea();
         }
 
@@ -226,6 +235,59 @@ public partial class DesktopMusicCardWindow
         SyncStyleSwitcherVisuals();
         if (geometryChanged)
             SyncAmbientMotionSubscription();
+    }
+
+    private bool IsLandscape => _activeStyle == DesktopCardStyle.LandscapeVinyl;
+    private bool UsesWideStage => IsLandscape || _activeStyle == DesktopCardStyle.FlagshipWidescreen;
+    private bool ShowsRecord => IsLandscape && !_hideArtwork && _snapshot.IsConnected;
+
+    private void ArrangeWideLayout()
+    {
+        bool compact = IsLandscape;
+        WideArtworkColumn.Width = new GridLength(_hideArtwork ? 0 : compact ? 190 : 236);
+        WideArtworkStageHost.Visibility = _hideArtwork ? Visibility.Collapsed : Visibility.Visible;
+        WideArtworkStageHost.Margin = compact ? new Thickness(47, 44, 61, 44) : new Thickness(0);
+        WideArtworkStageHost.Clip = compact ? new EllipseGeometry(new Point(41, 41), 41, 41) : null;
+        LandscapeRecord.Visibility = LandscapeHardware.Visibility =
+            compact && !_hideArtwork ? Visibility.Visible : Visibility.Collapsed;
+        WideStandbySleeve.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WideArtworkPlaceholder.Visibility = compact || _snapshot.Artwork is not null ? Visibility.Collapsed : Visibility.Visible;
+        WideArtworkHoverOverlay.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WideSourceScrim.Visibility = WideSourceNameText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WideCompactTrackHeader.Visibility = !compact && _hideArtwork && _lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+        LandscapeCredits.Visibility = compact && _lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+        WideHeaderRow.Height = new GridLength(compact && _lyricsVisible ? 59 : 34);
+        WideDeckRow.Height = new GridLength(compact ? 59 : 58);
+        WideTopActionsHost.VerticalAlignment = compact ? VerticalAlignment.Top : VerticalAlignment.Center;
+        WideTopActionsHost.Margin = compact ? new Thickness(0, 10, 10, 0) : new Thickness(0, 6, 12, 0);
+        WideLyricViewport.Margin = compact ? new Thickness(14, 0, 18, 0) : new Thickness(22, 0, 20, 0);
+        WideDeck.Margin = compact ? new Thickness(14, 0, 18, 9) : new Thickness(20, 0, 18, 12);
+        WideCurrentLyricText.FontSize = compact ? 15.5 : 19;
+        WideCurrentLyricText.FontWeight = compact ? FontWeights.Medium : FontWeights.SemiBold;
+        WideCurrentSubText.FontSize = 12;
+        WideShowcaseTitle.FontSize = compact ? 17 : 20;
+        WideShowcaseTitle.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        WideShowcaseArtist.Margin = new Thickness(0, compact ? 2 : 6, 0, 0);
+        SyncLandscapeRecord(animate: false);
+    }
+
+    private bool? _recordPlaying;
+    private void SyncLandscapeRecord(bool animate)
+    {
+        bool playing = ShowsRecord && _snapshot.IsPlaying;
+        if (_recordPlaying == playing && animate) return;
+        bool glide = animate && IsVisible && DesktopMotion.UseDecorativeEffects && ShowsRecord;
+        bool coast = _recordPlaying == true && !playing && glide && _ambientSubscribed;
+        _recordPlaying = playing;
+        LandscapePlatter.IsPlaying = playing;
+        // Lift the stylus first on pause. Let the disc coast on its own bearing.
+        GlassControlMotion.Cancel(RecordSpin, RotateTransform.AngleProperty);
+        if (!ShowsRecord) RecordSpin.Angle = 0;
+        else if (coast)
+            GlassControlMotion.Animate(RecordSpin, RotateTransform.AngleProperty, RecordSpin.Angle + 3.6,
+                TimeSpan.FromMilliseconds(540), true, easing: EaseOutCubic);
+        GlassControlMotion.Animate(RecordArm, RotateTransform.AngleProperty, playing ? 0 : -20,
+            TimeSpan.FromMilliseconds(playing ? 570 : 385), glide);
     }
 
     private void ArrangeStyleOrbs(double w, double h)
@@ -246,56 +308,69 @@ public partial class DesktopMusicCardWindow
         Canvas.SetTop(ColorOrb3, h * 0.72 - ColorOrb3.Height * 0.5);
     }
 
+    private UIElement? _volumeSlot;
+
     private void AnchorVolumeFeedbackPill(DesktopCardStyle style, bool hideArtwork)
     {
-        switch (style)
+        // Reserve the same line as the label. Never cover the artwork centre, transport or seek target.
+        var (slot, left, top) = style switch
         {
-            case DesktopCardStyle.FlagshipWidescreen:
-                if (hideArtwork)
-                {
-                    VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Center;
-                    VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Center;
-                    VolumeFeedbackPill.Margin = new Thickness(0);
-                }
-                else
-                {
-                    VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Left;
-                    VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Top;
-                    VolumeFeedbackPill.Margin = new Thickness(42, 102, 0, 0);
-                }
-                break;
-            case DesktopCardStyle.MinimalLyricBar:
-                VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Center;
-                VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Center;
-                VolumeFeedbackPill.Margin = new Thickness(0);
-                break;
-            case DesktopCardStyle.SquareSleeve:
-                VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Center;
-                VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Top;
-                VolumeFeedbackPill.Margin = new Thickness(0, 56, 0, 0);
-                break;
-            default:
-                if (hideArtwork)
-                {
-                    VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Center;
-                    VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Center;
-                    VolumeFeedbackPill.Margin = new Thickness(0);
-                }
-                else
-                {
-                    VolumeFeedbackPill.HorizontalAlignment = HorizontalAlignment.Center;
-                    VolumeFeedbackPill.VerticalAlignment = VerticalAlignment.Top;
-                    VolumeFeedbackPill.Margin = new Thickness(0, 256, 0, 0);
-                }
-                break;
+            DesktopCardStyle.LandscapeVinyl => ((UIElement)LandscapeArtist, hideArtwork ? 14 : 204, _lyricsVisible ? 36 : 13),
+            DesktopCardStyle.FlagshipWidescreen when hideArtwork => (WideCompactTrackHeader, 22, 12),
+            DesktopCardStyle.FlagshipWidescreen => (WideSourceNameText, 14, 9),
+            DesktopCardStyle.MinimalLyricBar => (BarLyricTextStack, hideArtwork ? 18 : 76, 27),
+            DesktopCardStyle.SquareSleeve => (SquareSourceNameText, 14, 13),
+            _ => (SourceNameText, 20, 13)
+        };
+        if (_volumeSlot != slot)
+        {
+            _volumeSlot?.BeginAnimation(OpacityProperty, null);
+            _volumeSlot = slot;
+            if (_volumePillHideTimer.IsEnabled)
+                slot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.Zero));
         }
+
+        VolumeFeedbackPill.Margin = new Thickness(left, top, 0, 0);
+        bool overArt = style == DesktopCardStyle.SquareSleeve ||
+                       (style == DesktopCardStyle.FlagshipWidescreen && !hideArtwork);
+        void SetInk(FrameworkElement element, DependencyProperty property)
+        {
+            if (overArt) element.SetValue(property, Brushes.White);
+            else element.SetResourceReference(property, "HiFiDockInkStrongBrush");
+        }
+        SetInk(VolumeFeedbackIcon, ForegroundProperty);
+        SetInk(VolumeFeedbackText, ForegroundProperty);
+        SetInk(VolumeFeedbackFill, Border.BackgroundProperty);
+        SetInk(VolumeFeedbackTrack, Border.BackgroundProperty);
     }
 
-    private void ApplyWidescreenDrumRestPose()
+    private bool ApplyLyricFadeMasks()
     {
         bool drumEnabled = SettingsManager.Current.FullPanelPresentation.LyricDrumEnabled &&
                            !SystemParameters.HighContrast &&
                            SystemParameters.ClientAreaAnimation;
+        var seekMask = drumEnabled && _snapshot.CanSeek && LyricsFadeHost is not null
+            ? (Brush)Resources["CardSeekLyricFade"]
+            : null;
+        if (WideLyricsStageHost is not null)
+        {
+            var desiredWideMask = drumEnabled && !IsLandscape ? seekMask ?? _wideLyricsCylinderFadeMask : null;
+            if (!ReferenceEquals(WideLyricsStageHost.OpacityMask, desiredWideMask))
+                WideLyricsStageHost.OpacityMask = desiredWideMask;
+        }
+        if (LyricsFadeHost is not null)
+        {
+            var desiredPortraitMask = drumEnabled ? seekMask ?? _portraitLyricsCylinderFadeMask : null;
+            if (!ReferenceEquals(LyricsFadeHost.OpacityMask, desiredPortraitMask))
+                LyricsFadeHost.OpacityMask = desiredPortraitMask;
+        }
+
+        return drumEnabled;
+    }
+
+    private void ApplyWidescreenDrumRestPose()
+    {
+        bool drumEnabled = ApplyLyricFadeMasks();
         double strength = drumEnabled ? 1.0 : 0.0;
 
         var prevPose = LyricDrumProjectionPolicy.Evaluate(LyricDrumProjectionPolicy.PreviousRestAngleDegrees, strength, allowBlur: false);
@@ -313,19 +388,6 @@ public partial class DesktopMusicCardWindow
         PortraitPrevDrumScale.ScaleY = prevPose.ScaleY;
         PortraitNextDrumScale.ScaleX = nextPose.ScaleX;
         PortraitNextDrumScale.ScaleY = nextPose.ScaleY;
-
-        if (WideLyricsStageHost is not null)
-        {
-            var desiredWideMask = drumEnabled ? _wideLyricsCylinderFadeMask : null;
-            if (!ReferenceEquals(WideLyricsStageHost.OpacityMask, desiredWideMask))
-                WideLyricsStageHost.OpacityMask = desiredWideMask;
-        }
-        if (LyricsFadeHost is not null)
-        {
-            var desiredPortraitMask = drumEnabled ? _portraitLyricsCylinderFadeMask : null;
-            if (!ReferenceEquals(LyricsFadeHost.OpacityMask, desiredPortraitMask))
-                LyricsFadeHost.OpacityMask = desiredPortraitMask;
-        }
 
         if (!drumEnabled)
         {
@@ -345,11 +407,20 @@ public partial class DesktopMusicCardWindow
         }
     }
 
+    private void SyncStandbyContrast(bool highContrast)
+    {
+        StandbySleeveVisual.HighContrastMode = highContrast;
+        WideStandbySleeve.HighContrastMode = highContrast;
+        SquareStandbySleeve.HighContrastMode = highContrast;
+        BarArtworkPlaceholder.BorderBrush = VinylPlaceholder.RimBrush(dark: true, highContrast, hasArtwork: false);
+        BarStandbySleeve.ApplyAppearance(highContrast);
+    }
+
     private void SyncMultiStyleSnapshot(MediaSnapshot snapshot, bool connected, bool playing, bool hasCover, string sourceName, string title, string artist)
     {
         // Widescreen
         WideSourceNameText.Text = sourceName;
-        WideSourceNameText.Opacity = playing ? 0.90 : (connected ? 0.72 : 0.56);
+        WideSourceNameText.Opacity = playing ? 1.0 : (connected ? 0.92 : 0.82);
         WideTitleText.Text = title;
         WideArtistText.Text = artist;
         WideCompactTrackHeader.Text = string.IsNullOrWhiteSpace(artist) ? title : $"{title} · {artist}";
@@ -357,12 +428,11 @@ public partial class DesktopMusicCardWindow
         WideShowcaseArtist.Text = artist;
         WideArtworkImage.Source = hasCover ? snapshot.Artwork : null;
         WideArtworkImage.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
-        WideArtworkPlaceholder.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
+        WideArtworkPlaceholder.Visibility = IsLandscape || hasCover ? Visibility.Collapsed : Visibility.Visible;
         if (WideStandbySleeve is not null)
         {
             WideStandbySleeve.IsConnected = connected;
             WideStandbySleeve.IsPlaying = playing;
-            WideStandbySleeve.HighContrastMode = SystemParameters.HighContrast;
             WideStandbySleeve.TonearmEngagement = playing ? 1.0 : (connected ? 0.35 : 0.0);
         }
         WidePlayPauseIcon.IsPlaying = playing;
@@ -372,28 +442,24 @@ public partial class DesktopMusicCardWindow
         WidePrevButton.IsEnabled = connected && snapshot.CanSkipPrevious;
         WideNextButton.IsEnabled = connected && snapshot.CanSkipNext;
         WideRepeatButton.IsEnabled = connected && snapshot.CanChangeRepeat;
-        WideProgressSlider.IsEnabled = connected && snapshot.CanSeek && snapshot.Duration > 0.5;
+        WideProgressSlider.IsEnabled = CanSeekProgress(snapshot, hairline: false);
 
         // Minimal Lyric Bar
         BarArtworkImage.Source = hasCover ? snapshot.Artwork : null;
         BarArtworkImage.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
         BarArtworkPlaceholder.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
-        if (BarStandbySleeve is not null)
-        {
-            BarStandbySleeve.IsConnected = connected;
-            BarStandbySleeve.IsPlaying = playing;
-            BarStandbySleeve.HighContrastMode = SystemParameters.HighContrast;
-            BarStandbySleeve.TonearmEngagement = playing ? 1.0 : (connected ? 0.35 : 0.0);
-        }
+        if (!hasCover)
+            SyncStandbyContrast(SystemParameters.HighContrast);
         BarPlayPauseIcon.IsPlaying = playing;
         BarArtworkHoverIcon.IsPlaying = playing;
         BarPlayButton.IsEnabled = connected && snapshot.CanPlayPause;
+        BarArtworkPlaybackButton.IsEnabled = BarPlayButton.IsEnabled;
         BarPrevButton.IsEnabled = connected && snapshot.CanSkipPrevious;
         BarNextButton.IsEnabled = connected && snapshot.CanSkipNext;
 
         // Square Sleeve
         SquareSourceNameText.Text = sourceName;
-        SquareSourceNameText.Opacity = playing ? 0.90 : (connected ? 0.72 : 0.56);
+        SquareSourceNameText.Opacity = playing ? 1.0 : (connected ? 0.92 : 0.82);
         SquareTitleText.Text = title;
         SquareArtistText.Text = artist;
         SquareArtworkImage.Source = hasCover ? snapshot.Artwork : null;
@@ -403,13 +469,16 @@ public partial class DesktopMusicCardWindow
         {
             SquareStandbySleeve.IsConnected = connected;
             SquareStandbySleeve.IsPlaying = playing;
-            SquareStandbySleeve.HighContrastMode = SystemParameters.HighContrast;
             SquareStandbySleeve.TonearmEngagement = playing ? 1.0 : (connected ? 0.35 : 0.0);
         }
         SquarePlayPauseIcon.IsPlaying = playing;
         SquarePlayButton.IsEnabled = connected && snapshot.CanPlayPause;
         SquarePrevButton.IsEnabled = connected && snapshot.CanSkipPrevious;
         SquareNextButton.IsEnabled = connected && snapshot.CanSkipNext;
+
+        bool canSeek = CanSeekProgress(snapshot, hairline: true);
+        BarProgressHitHost.IsEnabled = SquareProgressHitHost.IsEnabled = canSeek;
+        BarProgressHitHost.Cursor = SquareProgressHitHost.Cursor = canSeek ? Cursors.Hand : null;
     }
 
     private void SyncMultiStyleProgress(string posText, string durText, double ratio, bool syncAllStyles)
@@ -434,7 +503,7 @@ public partial class DesktopMusicCardWindow
             }
         }
 
-        if (syncAllStyles || _activeStyle == DesktopCardStyle.FlagshipWidescreen)
+        if (syncAllStyles || UsesWideStage)
         {
             if (!string.Equals(WidePositionText.Text, posText, StringComparison.Ordinal))
                 WidePositionText.Text = posText;
@@ -471,6 +540,46 @@ public partial class DesktopMusicCardWindow
         }
     }
 
+    private void SetLyricPreviewEmphasis(bool preview)
+    {
+        bool seekable = _snapshot.CanSeek;
+        if (_lyricPreview == (preview, seekable))
+            return;
+        var ink = seekable ? "CardCurrentLyricBrush" : "HiFiContextLyricBrush";
+        if (_lyricPreview.Seekable != seekable)
+        {
+            ApplyLyricFadeMasks();
+            PrevLyricText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+            WidePrevLyricText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+            WidePrevSubText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+            PrevLyricText.Opacity = seekable ? 0.94 : 0.46;
+            WidePrevLyricText.Opacity = seekable ? 0.94 : 0.54;
+            WidePrevSubText.Opacity = seekable ? 0.72 : 0.40;
+        }
+
+        // 间奏时突出即将唱的下一句，悬停仍可再增强。/ Emphasize the upcoming line during gaps, leaving room for hover.
+        if (preview)
+            NextLyricButton.Resources["CardSeekLyricOpacity"] = WideNextLyricButton.Resources["CardSeekLyricOpacity"] = 0.90;
+        else if (_lyricPreview.Preview)
+        {
+            NextLyricButton.Resources.Remove("CardSeekLyricOpacity");
+            WideNextLyricButton.Resources.Remove("CardSeekLyricOpacity");
+        }
+        _lyricPreview = (preview, seekable);
+
+        if (preview && !seekable)
+            ink = "HiFiDockInkStrongBrush";
+        NextLyricText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        WideNextLyricText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        WideNextSubText.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        NextLyricText.Opacity = preview ? 1 : seekable ? 0.94 : 0.50;
+        WideNextLyricText.Opacity = preview ? 1 : seekable ? 0.94 : 0.58;
+        WideNextSubText.Opacity = preview ? 0.78 : seekable ? 0.72 : 0.42;
+        NextLyricText.FontSize = preview ? 13 : 11.5;
+        WideNextLyricText.FontSize = preview ? 16 : 12.5;
+        WideNextSubText.FontSize = preview ? 12 : 10.5;
+    }
+
     private void SyncMultiStyleLyrics(
         LyricLine? prev,
         LyricLine? current,
@@ -483,10 +592,14 @@ public partial class DesktopMusicCardWindow
         var curView = LyricLanguagePresentationPolicy.ResolveLine(current, languageMode);
         var nextView = LyricLanguagePresentationPolicy.ResolveLine(next, languageMode);
 
-        string activePrimary = !string.IsNullOrWhiteSpace(curView.PrimaryText)
+        // Keep an upcoming line on its seek button instead of repeating it as the current lyric.
+        string activePrimary = curView.PrimaryText.Length > 0
             ? curView.PrimaryText
-            : (!string.IsNullOrWhiteSpace(nextView.PrimaryText) ? nextView.PrimaryText : fallbackCurrent);
-        string activeSub = !string.IsNullOrWhiteSpace(curView.PrimaryText) ? curView.SecondaryText : string.Empty;
+            : prev is not null || next is not null ? "♪" : fallbackCurrent;
+        string activeSub = curView.SecondaryText;
+        bool instrumental = current is null && (prev is not null || next is not null);
+        CurrentLyricText.Opacity = WideCurrentLyricText.Opacity = instrumental ? 0.42 : 1;
+        SetLyricPreviewEmphasis(instrumental && next is not null);
 
         // 1. Portrait Vinyl (now full bilingual!)
         PrevLyricText.Text = prevView.PrimaryText;
@@ -505,17 +618,20 @@ public partial class DesktopMusicCardWindow
         WidePrevLyricText.Text = prevView.PrimaryText;
         WidePrevSubText.Text = prevView.SecondaryText;
         WidePrevSubText.Visibility = !string.IsNullOrWhiteSpace(prevView.SecondaryText) ? Visibility.Visible : Visibility.Collapsed;
-        WidePrevLyricButton.Visibility = !string.IsNullOrWhiteSpace(prevView.PrimaryText) ? Visibility.Visible : Visibility.Collapsed;
+        WidePrevLyricButton.Visibility = !IsLandscape && !string.IsNullOrWhiteSpace(prevView.PrimaryText) ? Visibility.Visible : Visibility.Collapsed;
         WidePrevLyricButton.IsEnabled = _snapshot.CanSeek && prev is not null;
 
         WideCurrentLyricText.Text = activePrimary;
-        WideCurrentSubText.Text = activeSub;
-        WideCurrentSubText.Visibility = !string.IsNullOrWhiteSpace(activeSub) ? Visibility.Visible : Visibility.Collapsed;
+        // With one lyric row the translation takes priority, otherwise show the next phrase.
+        string supportingLine = IsLandscape && string.IsNullOrWhiteSpace(activeSub) && current is not null
+            ? nextView.PrimaryText : activeSub;
+        WideCurrentSubText.Text = supportingLine;
+        WideCurrentSubText.Visibility = !string.IsNullOrWhiteSpace(supportingLine) ? Visibility.Visible : Visibility.Collapsed;
 
         WideNextLyricText.Text = nextView.PrimaryText;
         WideNextSubText.Text = nextView.SecondaryText;
         WideNextSubText.Visibility = !string.IsNullOrWhiteSpace(nextView.SecondaryText) ? Visibility.Visible : Visibility.Collapsed;
-        WideNextLyricButton.Visibility = !string.IsNullOrWhiteSpace(nextView.PrimaryText) ? Visibility.Visible : Visibility.Collapsed;
+        WideNextLyricButton.Visibility = !IsLandscape && !string.IsNullOrWhiteSpace(nextView.PrimaryText) ? Visibility.Visible : Visibility.Collapsed;
         WideNextLyricButton.IsEnabled = _snapshot.CanSeek && next is not null;
 
         // 3. Minimal Lyric Bar (crisp 2-line lyric focus, falling back cleanly to Title/Artist)
@@ -572,7 +688,7 @@ public partial class DesktopMusicCardWindow
                     Timeline.SetDesiredFrameRate(shiftAnim, fps);
                     LyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
                 }
-                else if (_activeStyle == DesktopCardStyle.FlagshipWidescreen)
+                else if (UsesWideStage)
                 {
                     WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                     WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -613,10 +729,10 @@ public partial class DesktopMusicCardWindow
                         CurrentSubLyricShift.BeginAnimation(TranslateTransform.YProperty, subShift);
                     }
                 }
-                else if (_activeStyle == DesktopCardStyle.FlagshipWidescreen)
+                else if (UsesWideStage)
                 {
-                    var shiftAnim = new DoubleAnimation(22, 0, dur) { EasingFunction = ease };
-                    var scaleAnim = new DoubleAnimation(0.91, 1.0, dur) { EasingFunction = ease };
+                    var shiftAnim = new DoubleAnimation(IsLandscape ? 5 : 22, 0, dur) { EasingFunction = ease };
+                    var scaleAnim = new DoubleAnimation(IsLandscape ? 0.98 : 0.91, 1.0, dur) { EasingFunction = ease };
                     Timeline.SetDesiredFrameRate(shiftAnim, fps);
                     Timeline.SetDesiredFrameRate(scaleAnim, fps);
                     WideLyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
@@ -625,7 +741,7 @@ public partial class DesktopMusicCardWindow
 
                     if (WideCurrentSubText.Visibility == Visibility.Visible)
                     {
-                        var subShift = new DoubleAnimation(8, 0, subDur)
+                        var subShift = new DoubleAnimation(IsLandscape ? 2 : 8, 0, subDur)
                         {
                             BeginTime = TimeSpan.FromMilliseconds(32),
                             EasingFunction = ease
@@ -641,7 +757,7 @@ public partial class DesktopMusicCardWindow
     private void SyncMultiStyleFavorites(QQMusicFavoriteState state, bool liked, SolidColorBrush activeIconBrush, string tooltip)
     {
         var vis = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        bool enabled = state.CanToggle || OpensFavoriteSetup(state.Phase, _snapshot.SourceId);
+        bool enabled = state.CanToggle || PlaybackFavoritePresentation.OpensSetup(state.Phase, _snapshot.SourceId);
         double op = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1.0;
 
         ApplyStyleFavorite(WideFavoriteButton, WideFavoriteIcon, alwaysLightInk: false);
@@ -653,48 +769,43 @@ public partial class DesktopMusicCardWindow
             btn.Visibility = vis;
             btn.IsEnabled = enabled;
             btn.Opacity = op;
-            btn.ToolTip = tooltip;
-            if (liked)
-            {
-                icon.Foreground = activeIconBrush;
-                icon.Fill = activeIconBrush;
-                icon.Opacity = 1.0;
-            }
-            else
-            {
-                icon.Foreground = alwaysLightInk ? SquareUnlikedFavoriteInkBrush : activeIconBrush;
-                icon.Fill = Brushes.Transparent;
-                icon.Opacity = 0.84;
-            }
+            PlaybackFavoritePresentation.ApplyDescription(btn, tooltip);
+            // The square jacket always has a dark scrim, even with a light solid theme.
+            var ink = activeIconBrush;
+            if (alwaysLightInk && _activeColorField.UsesNeutralSolidInk)
+                ink = Brushes.White;
+            else if (alwaysLightInk && !liked)
+                ink = SquareUnlikedFavoriteInkBrush;
+            icon.Foreground = ink;
+            icon.Fill = liked ? ink : Brushes.Transparent;
+            icon.Opacity = liked ? 1.0 : 0.84;
         }
     }
+
+    private void UpdateSquarePinOpacity() =>
+        SquarePinIcon.Opacity = SquarePinIcon.Filled || SquareArtworkImage.Source is not null ? 1.0 : 0.68;
 
     private void SyncMultiStylePin(bool topmost)
     {
         var sym = topmost ? SymbolRegular.Pin20 : SymbolRegular.PinOff20;
         string tipKey = topmost ? "Loc.DesktopCard.Unpin" : "Loc.DesktopCard.Pin";
-        string inkKey = topmost ? "HiFiDockInkStrongBrush" : "HiFiDockInkBrush";
-        double iconOpacity = topmost ? 1.0 : 0.62;
-        double pillOpacity = topmost ? 0.48 : 0.0;
+        const string inkKey = "HiFiDockInkStrongBrush";
 
         WidePinIcon.Symbol = sym;
         WidePinIcon.Filled = topmost;
         WidePinIcon.SetResourceReference(ForegroundProperty, inkKey);
-        WidePinIcon.Opacity = iconOpacity;
-        WidePinActiveBg.Opacity = pillOpacity;
+        WidePinIcon.Opacity = 1;
         WidePinButton.SetResourceReference(ToolTipProperty, tipKey);
 
         BarPinIcon.Symbol = sym;
         BarPinIcon.Filled = topmost;
         BarPinIcon.SetResourceReference(ForegroundProperty, inkKey);
-        BarPinIcon.Opacity = iconOpacity;
-        BarPinActiveBg.Opacity = pillOpacity;
+        BarPinIcon.Opacity = 1;
         BarPinButton.SetResourceReference(ToolTipProperty, tipKey);
 
         SquarePinIcon.Symbol = sym;
         SquarePinIcon.Filled = topmost;
-        SquarePinIcon.Opacity = topmost ? 1.0 : 0.68;
-        SquarePinActiveBg.Opacity = topmost ? 0.85 : 0.0;
+        UpdateSquarePinOpacity();
         SquarePinButton.SetResourceReference(ToolTipProperty, tipKey);
     }
 
@@ -704,20 +815,20 @@ public partial class DesktopMusicCardWindow
         bool active = mode is not (MediaRepeatMode.Off or MediaRepeatMode.Unavailable);
         WideRepeatIcon.IsRepeatOne = isOne;
         WideRepeatIcon.SetResourceReference(ForegroundProperty, active ? "HiFiDockInkStrongBrush" : "HiFiDockInkBrush");
-        WideRepeatIcon.Opacity = active ? 1.0 : 0.56;
-        WideRepeatActiveBg.Opacity = active ? 0.46 : 0.0;
+        WideRepeatIcon.Opacity = active ? 1.0 : 0.72;
     }
 
     private void SyncStyleSwitcherPopoverPalette(PanelColorFieldPolicy.ColorFieldPalette field)
     {
         bool light = field.IsLightSurface;
-        TintResourceSolid("CardPopoverSurfaceBrush", light ? Color.FromArgb(0xF4, 0xFA, 0xFA, 0xFC) : Color.FromArgb(0xF2, 0x13, 0x17, 0x22));
-        TintResourceSolid("CardPopoverBorderBrush", light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
-        TintResourceSolid("CardPopoverTileBgBrush", light ? Color.FromArgb(0x10, 0x18, 0x16, 0x14) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-        TintResourceSolid("CardPopoverTileActiveBgBrush", light ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-        TintResourceSolid("CardPopoverTileActiveBorderBrush", light ? Alpha(field.DockInkStrong, 0x78) : Alpha(field.LyricPeak, 0x86));
-        TintResourceSolid("CardPopoverInkStrongBrush", light ? Color.FromRgb(0x18, 0x18, 0x1B) : Color.FromRgb(0xF7, 0xF9, 0xFD));
-        TintResourceSolid("CardPopoverInkMutedBrush", light ? Color.FromArgb(0x9E, 0x24, 0x24, 0x2A) : Color.FromArgb(0xA8, 0xC8, 0xD6, 0xEC));
+        void Tint(string key, Color color) => TintResourceSolid(key, _activeColorField.UsesNeutralSolidInk ? NeutralInk(color) : color);
+        Tint("CardPopoverSurfaceBrush", light ? Color.FromArgb(0xF4, 0xFA, 0xFA, 0xFC) : Color.FromArgb(0xF2, 0x13, 0x17, 0x22));
+        Tint("CardPopoverBorderBrush", light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+        Tint("CardPopoverTileBgBrush", light ? Color.FromArgb(0x10, 0x18, 0x16, 0x14) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        Tint("CardPopoverTileActiveBgBrush", light ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        Tint("CardPopoverTileActiveBorderBrush", light ? Alpha(field.DockInkStrong, 0x78) : Alpha(field.LyricPeak, 0x86));
+        Tint("CardPopoverInkStrongBrush", light ? Color.FromRgb(0x18, 0x18, 0x1B) : Color.FromRgb(0xF7, 0xF9, 0xFD));
+        Tint("CardPopoverInkMutedBrush", light ? Color.FromArgb(0x9E, 0x24, 0x24, 0x2A) : Color.FromArgb(0xA8, 0xC8, 0xD6, 0xEC));
         SyncStyleSwitcherVisuals();
     }
 
@@ -735,6 +846,7 @@ public partial class DesktopMusicCardWindow
             btn.Background = selected ? activeBg : normalBg;
             btn.BorderBrush = selected ? activeBorder : Brushes.Transparent;
         }
+        MarkTile(PopStyleLandscape, DesktopCardStyle.LandscapeVinyl);
         MarkTile(PopStyleWide, DesktopCardStyle.FlagshipWidescreen);
         MarkTile(PopStylePortrait, DesktopCardStyle.PortraitVinyl);
         MarkTile(PopStyleBar, DesktopCardStyle.MinimalLyricBar);
@@ -780,23 +892,7 @@ public partial class DesktopMusicCardWindow
             PlaceForAutoSecondarySession(showWindow: false);
         UpdateTimingAndLyrics(forceLyricUpdate: true);
 
-        _settingsUpdateInFlight = true;
-        try
-        {
-            var current = SettingsManager.Current.DesktopCard;
-            SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession
-                ? current with { Style = chosen }
-                : current with
-                {
-                    Style = chosen,
-                    Left = double.IsFinite(Left) ? Math.Round(Left, 1) : null,
-                    Top = double.IsFinite(Top) ? Math.Round(Top, 1) : null
-                });
-        }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
+        PersistLayout(SettingsManager.Current.DesktopCard with { Style = chosen });
     }
 
     private void PopLyricsToggleButton_Click(object sender, RoutedEventArgs e)
@@ -819,15 +915,7 @@ public partial class DesktopMusicCardWindow
         UpdateLyricsToggleTooltip(next);
         UpdateTimingAndLyrics(forceLyricUpdate: true);
 
-        _settingsUpdateInFlight = true;
-        try
-        {
-            SettingsManager.SetDesktopCardSettings(SettingsManager.Current.DesktopCard with { LyricsVisible = next });
-        }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
+        PersistLayout(SettingsManager.Current.DesktopCard with { LyricsVisible = next });
     }
 
     private void PopHideArtworkToggleButton_Click(object sender, RoutedEventArgs e)
@@ -841,23 +929,7 @@ public partial class DesktopMusicCardWindow
         if (_isAutoSecondarySession)
             PlaceForAutoSecondarySession(showWindow: false);
 
-        _settingsUpdateInFlight = true;
-        try
-        {
-            var current = SettingsManager.Current.DesktopCard;
-            SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession
-                ? current with { HideArtwork = next }
-                : current with
-                {
-                    HideArtwork = next,
-                    Left = double.IsFinite(Left) ? Math.Round(Left, 1) : null,
-                    Top = double.IsFinite(Top) ? Math.Round(Top, 1) : null
-                });
-        }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
+        PersistLayout(SettingsManager.Current.DesktopCard with { HideArtwork = next });
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -918,10 +990,14 @@ public partial class DesktopMusicCardWindow
             palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, radiusX: 0.30, radiusY: 0.36);
         _desktopOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
             palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.24, radiusY: 0.30);
+        // The square sleeve has dark edges, but its scale badge still follows the selected surface.
+        var badge = forceDarkGlass && _activeColorField.UsesNeutralSolidInk && _activeColorField.IsLightSurface
+            ? OpticalResizeVisualPolicy.ResolvePalette(_activeColorField)
+            : palette;
         _desktopBadgeBorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
-            palette.IsLightSurface, palette.LuminousAccent);
-        _desktopGaugeFillBrush = CreateFrozenBrush(palette.GaugeFill);
-        _desktopDetentTickBrush = CreateFrozenBrush(palette.DetentHomeTick);
+            badge.IsLightSurface, badge.LuminousAccent, _activeColorField.UsesNeutralSolidInk);
+        _desktopGaugeFillBrush = CreateFrozenBrush(badge.GaugeFill);
+        _desktopDetentTickBrush = CreateFrozenBrush(badge.DetentHomeTick);
         _lastDesktopBadgeAtNative = null;
 
         ResizeOpticalOuterHalo.BorderBrush = _desktopOpticalOuterSpotlight;
@@ -1058,6 +1134,7 @@ public partial class DesktopMusicCardWindow
                 ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Center;
                 ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 0);
                 break;
+            case DesktopCardStyle.LandscapeVinyl:
             case DesktopCardStyle.FlagshipWidescreen:
                 if (hideArtwork)
                 {
@@ -1343,7 +1420,7 @@ public partial class DesktopMusicCardWindow
 
     private static DesktopCardStageBadgeAnchor ResolveStageBadgeAnchor(DesktopCardStyle style) => style switch
     {
-        DesktopCardStyle.FlagshipWidescreen => DesktopCardStageBadgeAnchor.TopLeft,
+        DesktopCardStyle.FlagshipWidescreen or DesktopCardStyle.LandscapeVinyl => DesktopCardStageBadgeAnchor.TopLeft,
         DesktopCardStyle.MinimalLyricBar => DesktopCardStageBadgeAnchor.RightCenter,
         DesktopCardStyle.SquareSleeve => DesktopCardStageBadgeAnchor.TopCenter,
         _ => DesktopCardStageBadgeAnchor.PortraitUpper
@@ -1801,7 +1878,9 @@ public partial class DesktopMusicCardWindow
         if (!wasResizing || !wasCommitted || !scaleChanged)
             return;
 
-        if (!_isAutoSecondarySession)
+        if (_isAutoSecondarySession)
+            PlaceForAutoSecondarySession(showWindow: false);
+        else
             EnsurePlacementOnVisibleWorkArea();
         PersistCurrentScale(_activeScale);
     }
@@ -1811,24 +1890,7 @@ public partial class DesktopMusicCardWindow
         if (_isClosing)
             return;
 
-        _settingsUpdateInFlight = true;
-        try
-        {
-            double roundedScale = Math.Round(scale, 3);
-            var current = SettingsManager.Current.DesktopCard;
-            SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession
-                ? current with { Scale = roundedScale }
-                : current with
-                {
-                    Scale = roundedScale,
-                    Left = double.IsFinite(Left) ? Math.Round(Left, 1) : null,
-                    Top = double.IsFinite(Top) ? Math.Round(Top, 1) : null
-                });
-        }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
+        PersistLayout(SettingsManager.Current.DesktopCard with { Scale = Math.Round(scale, 3) });
     }
 
     private void ResetCardScaleToDefault()
@@ -2188,22 +2250,33 @@ public partial class DesktopMusicCardWindow
         GlassControlMotion.Animate(ResizeScaleBadgeShift, TranslateTransform.YProperty, 3.0, exitDur, true, easing: EaseOutCubic);
     }
 
-    private void WideArtworkHoverChanged(object sender, MouseEventArgs e)
+    private void WideArtworkHoverChanged(object sender, MouseEventArgs e) => UpdateWideArtworkHover();
+
+    private void WideArtworkEnabledChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateWideArtworkHover();
+
+    private void UpdateWideArtworkHover()
     {
         bool show = WideArtworkPlaybackButton.IsEnabled && WideArtworkPlaybackButton.IsMouseOver;
         GlassControlMotion.Animate(WideArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(160), SystemParameters.ClientAreaAnimation);
     }
 
-    private void BarArtworkHoverChanged(object sender, MouseEventArgs e)
+    private void BarArtworkHoverChanged(object sender, MouseEventArgs e) => UpdateBarArtworkHover();
+
+    private void BarArtworkEnabledChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateBarArtworkHover();
+
+    private void UpdateBarArtworkHover()
     {
-        bool show = BarPlayButton.IsEnabled && (sender as UIElement)?.IsMouseOver == true;
+        bool show = BarArtworkPlaybackButton.IsEnabled && BarArtworkPlaybackButton.IsMouseOver;
         GlassControlMotion.Animate(BarArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(140), SystemParameters.ClientAreaAnimation);
     }
+
+    private static bool CanSeekProgress(MediaSnapshot snapshot, bool hairline) =>
+        snapshot.IsConnected && snapshot.CanSeek && snapshot.Duration > (hairline ? 0.1 : 0.5);
 
     private void HairlineProgress_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        if (sender is not FrameworkElement host || !_snapshot.IsConnected || !_snapshot.CanSeek || _snapshot.Duration <= 0.1 || host.ActualWidth <= 1)
+        if (sender is not FrameworkElement host || !CanSeekProgress(_snapshot, hairline: true) || host.ActualWidth <= 1)
             return;
 
         _seekDispatchVersion++;
@@ -2212,7 +2285,8 @@ public partial class DesktopMusicCardWindow
         _isSeeking = true;
         _mediaSessionService.PrewarmSeekTarget();
         ApplyHairlineSeekPreview(host, e.GetPosition(host).X);
-        host.CaptureMouse();
+        if (!host.CaptureMouse())
+            CancelActiveHairlineSeek(restoreProgress: true);
     }
 
     private void HairlineProgress_MouseMove(object sender, MouseEventArgs e)
@@ -2222,7 +2296,7 @@ public partial class DesktopMusicCardWindow
 
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            CancelActiveHairlineSeek();
+            CancelActiveHairlineSeek(restoreProgress: true);
             return;
         }
 
@@ -2234,35 +2308,32 @@ public partial class DesktopMusicCardWindow
         e.Handled = true;
         if (sender is not FrameworkElement host)
         {
-            CancelActiveHairlineSeek();
+            CancelActiveHairlineSeek(restoreProgress: true);
             return;
         }
 
-        bool wasCapturedHost = ReferenceEquals(_activeHairlineProgressHost, host);
-        _activeHairlineProgressHost = null;
-        _isSeeking = false;
-        if (host.IsMouseCaptured)
-            host.ReleaseMouseCapture();
-
-        if (!wasCapturedHost)
-            return;
-        if (!_snapshot.IsConnected || !_snapshot.CanSeek || _snapshot.Duration <= 0.1 || host.ActualWidth <= 1)
+        if (!ReferenceEquals(_activeHairlineProgressHost, host))
             return;
 
+        if (!CanSeekProgress(_snapshot, hairline: true) || host.ActualWidth <= 1)
+        {
+            CancelActiveHairlineSeek(restoreProgress: true);
+            return;
+        }
+
+        // Releasing outside the window can clear the mouse input source and invalidate the local point.
         double ratio = ApplyHairlineSeekPreview(host, e.GetPosition(host).X);
+        CancelActiveHairlineSeek();
         await CommitDesktopSeekAsync(ratio * _snapshot.Duration);
     }
 
     private void HairlineProgress_LostMouseCapture(object sender, MouseEventArgs e)
     {
         if (ReferenceEquals(sender, _activeHairlineProgressHost))
-        {
-            _activeHairlineProgressHost = null;
-            _isSeeking = false;
-        }
+            CancelActiveHairlineSeek(restoreProgress: true);
     }
 
-    private void CancelActiveHairlineSeek()
+    private void CancelActiveHairlineSeek(bool restoreProgress = false)
     {
         var host = _activeHairlineProgressHost;
         _activeHairlineProgressHost = null;
@@ -2271,6 +2342,8 @@ public partial class DesktopMusicCardWindow
             _isSeeking = false;
             if (host.IsMouseCaptured)
                 host.ReleaseMouseCapture();
+            if (restoreProgress && !_isClosing)
+                UpdateTimingAndLyrics(forceLyricUpdate: true);
         }
     }
 

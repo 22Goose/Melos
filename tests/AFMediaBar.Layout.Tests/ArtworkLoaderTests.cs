@@ -50,4 +50,70 @@ public sealed class ArtworkLoaderTests
         Assert.IsTrue(first.IsFrozen);
         Assert.AreSame(first, second);
     }
+
+    [TestMethod]
+    public void DecodeThumbnailBytes_GrayscaleJpegWithMalformedIccProfile_FallsBackToIgnoreColorProfile_Bug102()
+    {
+        // Reproduces BUG-102 (e.g. Taylor Swift "folklore" / "seven"): a valid Gray8 JPEG carrying a
+        // truncated/malformed APP2 ICC_PROFILE segment crashes standard WPF BitmapImage inside
+        // BitmapFrameDecode.get_ColorContexts() with WINCODEC_ERR_STREAMREAD (0x88982F72).
+        var wb = new WriteableBitmap(16, 16, 96, 96, PixelFormats.Gray8, null);
+        var pixels = new byte[16 * 16];
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] = (byte)((i * 17) & 0xFF);
+        wb.WritePixels(new System.Windows.Int32Rect(0, 0, 16, 16), pixels, 16, 0);
+
+        var encoder = new JpegBitmapEncoder { QualityLevel = 85 };
+        encoder.Frames.Add(BitmapFrame.Create(wb));
+        using var raw = new MemoryStream();
+        encoder.Save(raw);
+        var jpeg = raw.ToArray();
+
+        // Inject a truncated/malformed APP2 ICC_PROFILE segment (valid header declaring larger size
+        // than payload, reproducing WINCODEC_ERR_STREAMREAD 0x88982F72 in BitmapFrameDecode.get_ColorContexts()
+        // as seen on real QQ Music covers such as Taylor Swift "folklore" / "seven").
+        var iccPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "spool", "drivers", "color", "sRGB Color Space Profile.icm");
+        byte[] iccProfile = File.Exists(iccPath)
+            ? File.ReadAllBytes(iccPath)[..256]
+            : new byte[256];
+        // Ensure declared ICC size (big-endian 4088 bytes) exceeds actual APP2 payload (256 bytes) -> triggers WIC ColorContext stream read error.
+        iccProfile[0] = 0x00; iccProfile[1] = 0x00; iccProfile[2] = 0x0F; iccProfile[3] = 0xF8;
+        System.Text.Encoding.ASCII.GetBytes("mntrRGB XYZ ").CopyTo(iccProfile, 12);
+        System.Text.Encoding.ASCII.GetBytes("acsp").CopyTo(iccProfile, 36);
+
+        byte[] app2Prefix = [(byte)'I', (byte)'C', (byte)'C', (byte)'_', (byte)'P', (byte)'R', (byte)'O', (byte)'F', (byte)'I', (byte)'L', (byte)'E', 0x00, 0x01, 0x01];
+        int segLen = app2Prefix.Length + iccProfile.Length + 2;
+        using var injected = new MemoryStream(jpeg.Length + segLen + 2);
+        injected.Write(jpeg, 0, 2); // FF D8
+        injected.WriteByte(0xFF);
+        injected.WriteByte(0xE2);
+        injected.WriteByte((byte)(segLen >> 8));
+        injected.WriteByte((byte)(segLen & 0xFF));
+        injected.Write(app2Prefix, 0, app2Prefix.Length);
+        injected.Write(iccProfile, 0, iccProfile.Length);
+        injected.Write(jpeg, 2, jpeg.Length - 2);
+        var brokenIccJpeg = injected.ToArray();
+
+        ArtworkLoader.ClearCache();
+        var decoded = ArtworkLoader.DecodeThumbnailBytes(brokenIccJpeg);
+
+        Assert.IsNotNull(decoded, "BUG-102 regression: Gray8 JPEG with malformed ICC profile must decode cleanly via IgnoreColorProfile fallback.");
+        Assert.AreEqual(16, decoded.PixelWidth);
+        Assert.AreEqual(16, decoded.PixelHeight);
+        Assert.IsTrue(decoded.IsFrozen);
+
+        // Source-level invariant: ArtworkLoader must retain IgnoreColorProfile retry fallback and
+        // MediaSnapshotBuilder must never permanently cache null online artwork misses.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "AFMediaBar.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir);
+
+        var loaderCode = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Classes", "Utils", "ArtworkLoader.cs"));
+        var builderCode = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Classes", "Services", "Media", "MediaSnapshotBuilder.cs"));
+        StringAssert.Contains(loaderCode, "BitmapCreateOptions.IgnoreColorProfile",
+            "BUG-102 regression: ArtworkLoader must retry WIC decode with IgnoreColorProfile when ColorContext fails.");
+        Assert.IsFalse(builderCode.Contains("SetOnlineArtworkCached(key, null)", StringComparison.Ordinal),
+            "BUG-102 regression: MediaSnapshotBuilder must not permanently poison _artworkCache with null on transient online failures.");
+    }
 }

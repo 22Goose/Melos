@@ -152,6 +152,9 @@ public sealed class LyricsSettingsTests
     public void CleanTitleRemovesParenthesizedNoiseAndTrailingMarkers()
     {
         Assert.AreEqual("只要平凡", LyricsSearch.CleanTitle("只要平凡 (电影《我不是药神》片尾主题曲)"));
+        Assert.AreEqual("这里是神奇的赛尔号", LyricsSearch.CleanTitle("这里是神奇的赛尔号-《赛尔号》动画插曲"));
+        Assert.AreEqual("这里是神奇的赛尔号", LyricsSearch.CleanTitle("这里是神奇的赛尔号（《赛尔号》动画插曲）"));
+        Assert.AreEqual("孤勇者", LyricsSearch.CleanTitle("孤勇者 - 《英雄联盟：双城之战》动画剧集中文主题曲"));
         Assert.AreEqual("Evidence of Us", LyricsSearch.CleanTitle("Evidence of Us (feat. SVEA)"));
         Assert.AreEqual("春雪", LyricsSearch.CleanTitle("春雪 (Live)"));
         Assert.AreEqual("Song Name", LyricsSearch.CleanTitle("Song Name [ft. Guest Artist]"));

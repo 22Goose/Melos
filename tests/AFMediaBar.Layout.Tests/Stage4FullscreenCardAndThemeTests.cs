@@ -21,6 +21,45 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class Stage4FullscreenCardAndThemeTests
 {
     [TestMethod]
+    public void Bug408_ManualGraysKeepTheSolidSurfaceAndAllForegroundChannelsNeutral()
+    {
+        for (int level = 0; level <= 255; level++)
+        {
+            var surface = Color.FromRgb((byte)level, (byte)level, (byte)level);
+            var field = SolidCardThemePalette.BuildColorFieldPalette(surface);
+            Assert.AreEqual(surface, field.FieldMid);
+            Assert.AreEqual(SolidCardThemePalette.IsLightSurface(surface), field.IsLightSurface);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.DockInkStrong, surface) >=
+                PanelArtworkPalettePolicy.ContrastRatio(SolidCardThemePalette.ResolvePrimaryInk(surface), surface));
+            foreach (var c in new[] { field.LyricContext, field.LyricPeak, field.LyricSung, field.LyricUnsung, field.LyricHalo,
+                field.DockInk, field.DockInkStrong, field.DockBorder, field.DockHover, field.OrbButtonInk, field.OrbButtonBorder,
+                field.OrbButtonStart, field.OrbButtonEnd, field.ProgressTrack, field.ProgressTip, field.ProgressTail,
+                field.ProgressGlow, field.HeartActive, field.OuterAura, field.CardBorder })
+                Assert.IsTrue(c.R == c.G && c.G == c.B, $"{surface} produced {c}.");
+        }
+    }
+
+    [TestMethod]
+    public void Bug408_ArtworkContrastAndEvenOneChannelOfTintKeepTheOriginalPalette()
+    {
+        foreach (var hex in new[] { "#232324", "#242323", "#232423", "#DDDEDD", "#171B24", "#254A6E", "#F2F4F8" })
+        {
+            var surface = SolidCardThemePalette.ParseSolidColor(hex);
+            var user = SolidCardThemePalette.BuildColorFieldPalette(surface);
+            Assert.AreEqual(surface, user.FieldMid);
+            Assert.AreEqual(SolidCardThemePalette.BuildColorFieldPalette(surface, fromArtwork: true, highContrast: false), user);
+            Assert.AreEqual(SolidCardThemePalette.BuildColorFieldPalette(surface, fromArtwork: false, highContrast: true), user);
+        }
+
+        var gray = Color.FromRgb(35, 35, 35);
+        var album = SolidCardThemePalette.BuildColorFieldPalette(gray, fromArtwork: true, highContrast: false);
+        var contrast = SolidCardThemePalette.BuildColorFieldPalette(gray, fromArtwork: false, highContrast: true);
+        Assert.AreEqual(Color.FromArgb(0xE6, 0xEA, 0xF0, 0xFA), album.LyricContext);
+        Assert.AreEqual(album, contrast);
+        Assert.AreNotEqual(album.LyricContext, SolidCardThemePalette.BuildColorFieldPalette(gray).LyricContext);
+    }
+
+    [TestMethod]
     public void SolidColorSettings_NormalizeAndRoundTripHexCleanly()
     {
         var valid = new FullPanelPresentationSettings

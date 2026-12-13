@@ -28,6 +28,23 @@
     -->
 
     <Page.Resources>
+        <Style x:Key="MediaFeedback" TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+            <Setter Property="Margin" Value="0,5,0,2" />
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PlayerFeedback" TargetType="TextBlock" BasedOn="{StaticResource MediaFeedback}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsQuickLaunchFeedbackTarget}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
         <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
         <Style TargetType="TextBox" BasedOn="{StaticResource AfSettingsInputStyle}" />
@@ -110,38 +127,57 @@
                 <components:SettingsGroup Header="{DynamicResource Loc.Common.MediaSource}" Icon="{ui:SymbolIcon Filter24}">
                     <StackPanel>
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.SourceFilter.Description}"
+                            Icon="{ui:SymbolIcon ArrowSync24}"
+                            Stacked="True" Title="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Title}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <ui:Button
+                                        Click="OpenConnectionGuide_Click"
+                                        Content="{DynamicResource Loc.Media.Diagnostic.OpenGuide}"
+                                        Icon="{ui:SymbolIcon Info24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                    <ui:Button
+                                        Margin="8,0,0,0"
+                                        x:Name="RefreshPlayers" Command="{Binding ViewModel.RefreshMediaDiagnosticsCommand}"
+                                        Content="{DynamicResource Loc.Media.Diagnostic.Refresh}"
+                                        ToolTip="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Description}"
+                                        AutomationProperties.HelpText="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Description}"
+                                        Icon="{ui:SymbolIcon ArrowSync24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource MediaFeedback}"
+                                           TargetUpdated="MediaFeedback_TargetUpdated"
+                                           Text="{Binding ViewModel.DiagnosticStatusText, NotifyOnTargetUpdated=True}" />
+                            </StackPanel>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.SourceFilterDescription}"
                             Icon="{ui:SymbolIcon Filter24}"
                             Title="{DynamicResource Loc.Media.SourceFilter.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Media.SourceFilter.Title}"
+                                AutomationProperties.HelpText="{Binding ViewModel.SourceFilterDescription}"
+                                Style="{StaticResource AfSettingsToggleStyle}"
+                                IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.AllowOtherSources.Description}"
+                            Icon="{ui:SymbolIcon Globe24}"
+                            Title="{DynamicResource Loc.Media.AllowOtherSources.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.AllowOtherSources.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AllowOtherMediaSources, Mode=TwoWay}" />
                         </components:SettingsRow>
 
                         <TextBlock
                             Margin="0,0,0,8"
+                            AutomationProperties.LiveSetting="Polite"
                             Style="{StaticResource AfSettingsHintTextStyle}"
-                            Text="{DynamicResource Loc.Media.SourceFilter.EmptyWarning}"
-                            Visibility="{Binding ViewModel.IsAllowListEmptyWarningVisible, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
-
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Description}"
-                            Icon="{ui:SymbolIcon ArrowSync24}"
-                            Title="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Title}">
-                            <StackPanel Orientation="Horizontal">
-                                <ui:Button
-                                    Click="OpenConnectionGuide_Click"
-                                    Content="{DynamicResource Loc.Media.Diagnostic.OpenGuide}"
-                                    Icon="{ui:SymbolIcon Info24}"
-                                    Style="{StaticResource AfSettingsButtonStyle}" />
-                                <ui:Button
-                                    Margin="8,0,0,0"
-                                    Command="{Binding ViewModel.RefreshMediaDiagnosticsCommand}"
-                                    Content="{DynamicResource Loc.Media.Diagnostic.Refresh}"
-                                    Icon="{ui:SymbolIcon ArrowSync24}"
-                                    Style="{StaticResource AfSettingsButtonStyle}" />
-                            </StackPanel>
-                        </components:SettingsRow>
+                            Text="{DynamicResource Loc.Media.SourceFilter.SuspendedWarning}"
+                            Visibility="{Binding ViewModel.ShowSuspendedSourceHint, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
 
                         <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Media.Diagnostic.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon Info24}"
                             IsExpanded="True"
@@ -152,27 +188,36 @@
                                     <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.Diagnostic.Description}" />
                                 </StackPanel>
                             </ui:CardExpander.Header>
-                            <ItemsControl ItemsSource="{Binding ViewModel.UnconnectedPlayers}">
+                            <ItemsControl Focusable="False" ItemsSource="{Binding ViewModel.UnconnectedPlayers}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <components:SettingsRow
-                                            Description="{Binding FullDescription}"
+                                            Description="{Binding StatusText}"
                                             IsNested="True"
                                             Title="{Binding DisplayName}">
-                                            <StackPanel Orientation="Horizontal">
+                                            <WrapPanel>
                                                 <ui:Button
-                                                    Margin="0,0,8,0"
+                                                    Margin="0,2,8,2"
+                                                    AutomationProperties.HelpText="{Binding StatusText}"
                                                     Command="{Binding DataContext.ViewModel.AllowDiagnosticSourceCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                     CommandParameter="{Binding}"
                                                     Content="{Binding AllowButtonText}"
                                                     Style="{StaticResource AfSettingsButtonStyle}"
                                                     Visibility="{Binding IsFilteredByAllowList, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                                                 <ui:Button
+                                                    Margin="0,2,0,2"
                                                     Click="OpenConnectionGuide_Click"
                                                     Content="{DynamicResource Loc.Media.Diagnostic.OpenGuide}"
                                                     Style="{StaticResource AfSettingsButtonStyle}"
-                                                    Tag="{Binding PlayerId}" />
-                                            </StackPanel>
+                                                    AutomationProperties.HelpText="{Binding StatusText}"
+                                                    Tag="{Binding PlayerId}">
+                                                    <ui:Button.ToolTip>
+                                                        <ToolTip>
+                                                            <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding GuideText}" />
+                                                        </ToolTip>
+                                                    </ui:Button.ToolTip>
+                                                </ui:Button>
+                                            </WrapPanel>
                                         </components:SettingsRow>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -180,41 +225,438 @@
                         </ui:CardExpander>
 
                         <ui:CardExpander
+                            x:Name="DetectedSources"
+                            Visibility="{Binding ViewModel.HasDetectedSources, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            AutomationProperties.Name="{DynamicResource Loc.Media.SourceList.Title}"
+                            AutomationProperties.HelpText="{Binding ViewModel.SourceListSummary}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
-                            Icon="{ui:SymbolIcon AppsList24}"
-                            IsExpanded="True">
+                            Icon="{ui:SymbolIcon AppsList24}">
                             <ui:CardExpander.Header>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.SourceList.Title}" />
-                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.SourceList.Description}" />
+                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{Binding ViewModel.SourceListSummary}" />
                                 </StackPanel>
                             </ui:CardExpander.Header>
-                            <ItemsControl ItemsSource="{Binding ViewModel.Sources}">
+                            <ItemsControl x:Name="SourceItems" Focusable="False" ItemsSource="{Binding ViewModel.Sources}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <components:SettingsRow
-                                            Description="{Binding Descriptor.SourceId}"
-                                            IsNested="True"
-                                            Title="{Binding Descriptor.DisplayName}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
-                                                    AutomationProperties.Name="{DynamicResource Loc.Media.SourceList.Allow}"
-                                                    IsChecked="{Binding IsAllowed, Mode=TwoWay}" />
-                                                <ui:Button
-                                                    Margin="12,0,0,0"
-                                                    Command="{Binding DataContext.ViewModel.AddDetectedSourceCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                    CommandParameter="{Binding}"
-                                                    Content="{DynamicResource Loc.Media.SourceList.AddToQuickLaunch}"
-                                                    IsEnabled="{Binding Descriptor.CanQuickLaunch}"
-                                                    Style="{StaticResource AfSettingsButtonStyle}"
-                                                    ToolTip="{DynamicResource Loc.Media.SourceList.AddToQuickLaunch.ToolTip}"
-                                                    ToolTipService.ShowOnDisabled="True" />
-                                            </StackPanel>
-                                        </components:SettingsRow>
+                                        <StackPanel>
+                                            <components:SettingsRow
+                                                Description="{Binding StatusText}"
+                                                ToolTip="{Binding Descriptor.SourceId}"
+                                                IsNested="True"
+                                                Title="{Binding Descriptor.DisplayName}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Button
+                                                        Margin="0,0,12,0"
+                                                        Command="{Binding DataContext.ViewModel.AddDetectedSourceCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}"
+                                                        Content="{DynamicResource Loc.Media.SourceList.AddToQuickLaunch}"
+                                                        Visibility="{Binding IsDetected, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                                                        IsEnabled="{Binding Descriptor.CanQuickLaunch}"
+                                                        Style="{StaticResource AfSettingsButtonStyle}"
+                                                        AutomationProperties.HelpText="{DynamicResource Loc.Media.SourceList.AddToQuickLaunch.ToolTip}"
+                                                        ToolTip="{DynamicResource Loc.Media.SourceList.AddToQuickLaunch.ToolTip}"
+                                                        ToolTipService.ShowOnDisabled="True" />
+                                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
+                                                        AutomationProperties.Name="{Binding Descriptor.DisplayName}"
+                                                        AutomationProperties.HelpText="{Binding AllowHelp}"
+                                                        ToolTip="{Binding AllowHelp}"
+                                                        IsChecked="{Binding IsAllowed, Mode=TwoWay}" />
+                                                </StackPanel>
+                                            </components:SettingsRow>
+                                            <TextBlock Style="{StaticResource PlayerFeedback}"
+                                                TargetUpdated="MediaFeedback_TargetUpdated"
+                                                Text="{Binding DataContext.ViewModel.SourceStatusText, RelativeSource={RelativeSource AncestorType=Page}, NotifyOnTargetUpdated=True}" />
+                                        </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ui:CardExpander>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <!--
+                    播放器「我喜欢」：红心总开关 + QQ 音乐（扫码 + 仅限 QQ 的高级 Cookie 展开器）+ 分隔线 + 网易云音乐扫码。
+                    Cookie 是多行敏感文本，用 AcceptsReturn=false 的单行框（粘贴超长串不会撑高布局），横向滚动而非换行。
+                    Player "I like": master heart toggle + QQ Music (QR sign-in + QQ-only manual Cookie expander) + hairline divider + NetEase QR sign-in.
+                    The cookie is long sensitive text in a single-line box (AcceptsReturn=false so a paste cannot stretch the layout), scrolling horizontally instead of wrapping.
+                -->
+                <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
+                    Description="{Binding ViewModel.AccountsSummary}"
+                    Header="{DynamicResource Loc.Common.Group.QQMusicFavorite}" Icon="{ui:SymbolIcon Heart24}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.QQMusicFavorite.Enabled.Description}"
+                            Icon="{ui:SymbolIcon Heart24}"
+                            Title="{DynamicResource Loc.Media.QQMusicFavorite.Enabled.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.QQMusicFavorite.Enabled.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.QQMusicFavoriteEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <StackPanel x:Name="FavoriteAccountsContainer" Style="{StaticResource FavoriteAccountContainerStyle}">
+                            <!-- QQ 音乐账号与高级 Cookie / QQ Music account and advanced Cookie -->
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Description}"
+                                Icon="{ui:SymbolIcon QrCode24}"
+                                Style="{StaticResource FavoriteAccountRowStyle}"
+                                Title="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Title}" />
+                            <StackPanel Margin="0,0,0,6">
+                                <WrapPanel>
+                                    <ui:Button
+                                        Margin="0,0,8,6"
+                                        Command="{Binding OpenQQMusicQrLoginCommand}"
+                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Button}"
+                                        Icon="{ui:SymbolIcon QrCode24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                    <ui:Button
+                                        Margin="0,0,8,6"
+                                        Command="{Binding OpenQQMusicWeChatQrLoginCommand}"
+                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.WeChatButton}"
+                                        Icon="{ui:SymbolIcon Chat24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                    <ui:Button
+                                        Margin="0,0,0,6"
+                                        AutomationProperties.Name="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.SignOutName}"
+                                        Command="{Binding ViewModel.SignOutQQMusicCommand}"
+                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.SignOut}"
+                                        Icon="{ui:SymbolIcon SignOut24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}"
+                                        Visibility="{Binding ViewModel.HasQQMusicCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                </WrapPanel>
+                                <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource AfSettingsBadgeNeutralBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsExpanded, ElementName=QQMusicAdvanced}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse Width="6.5" Height="6.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Fill" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                                    <Setter Property="Opacity" Value="0.85" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
+                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                            <Setter Property="Opacity" Value="1" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            FontSize="12"
+                                            VerticalAlignment="Center"
+                                            TextWrapping="Wrap"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            Text="{Binding ViewModel.QQMusicFavoriteStatusText}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                                            <Setter Property="FontWeight" Value="Medium" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+
+                            <ui:CardExpander
+                                x:Name="QQMusicAdvanced"
+                                AutomationProperties.Name="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Title}"
+                                Icon="{ui:SymbolIcon Key24}"
+                                Style="{StaticResource AfSettingsExpanderStyle}">
+                                <ui:CardExpander.Header>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Title}" />
+                                        <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Description}" />
+                                    </StackPanel>
+                                </ui:CardExpander.Header>
+                                <StackPanel>
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ViewModel.SaveQQMusicFavoriteCommand.IsRunning}" Value="True">
+                                                    <Setter Property="IsEnabled" Value="False" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock
+                                        x:Name="QQMusicCookieLabel"
+                                        Margin="0,0,0,6"
+                                        Style="{StaticResource AfSettingsRowTitleStyle}"
+                                        Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Label}" />
+                                    <PasswordBox
+                                        x:Name="QQMusicDraft"
+                                        MinHeight="34"
+                                        Padding="11,6"
+                                        VerticalContentAlignment="Center"
+                                        FocusVisualStyle="{x:Null}"
+                                        PasswordChar="•"
+                                        AutomationProperties.Name="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Label}"
+                                        AutomationProperties.LabeledBy="{Binding ElementName=QQMusicCookieLabel}"
+                                        AutomationProperties.HelpText="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Help}"
+                                        Background="{DynamicResource AfSettingsWellBrush}"
+                                        BorderBrush="{DynamicResource AfSettingsStrokeBrush}"
+                                        CaretBrush="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                        SelectionBrush="{DynamicResource AfSettingsSwitchFillBrush}"
+                                        KeyDown="QQMusicDraft_KeyDown"
+                                        PasswordChanged="QQMusicDraft_Changed">
+                                        <PasswordBox.Template>
+                                            <ControlTemplate TargetType="PasswordBox">
+                                                <Border
+                                                    x:Name="DraftBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10">
+                                                    <ScrollViewer
+                                                        x:Name="PART_ContentHost"
+                                                        Focusable="False"
+                                                        HorizontalScrollBarVisibility="Hidden"
+                                                        VerticalScrollBarVisibility="Hidden" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="DraftBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="DraftBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </PasswordBox.Template>
+                                    </PasswordBox>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource AfSettingsHintTextStyle}"
+                                        Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Help}" />
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:Button
+                                            x:Name="QQMusicVerifyButton"
+                                            Click="QQMusicVerifyButton_Click"
+                                            Content="{DynamicResource Loc.Media.QQMusicFavorite.Save}"
+                                            Icon="{ui:SymbolIcon Checkmark24}"
+                                            Style="{StaticResource AfSettingsButtonStyle}" />
+                                        <TextBlock
+                                            x:Name="QQMusicVerificationStatus"
+                                            Grid.Column="1"
+                                            Margin="10,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource MediaFeedback}"
+                                            Text="{Binding ViewModel.QQMusicFavoriteStatusText}" />
+                                        <TextBlock
+                                            x:Name="QQMusicDraftNotice"
+                                            Grid.Column="1"
+                                            Margin="10,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource AfSettingsHintTextStyle}"
+                                            TextWrapping="Wrap"
+                                            Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Replace}"
+                                            Visibility="Collapsed" />
+                                    </Grid>
+                                </StackPanel>
+                            </ui:CardExpander>
+
+                            <Border Height="1" Margin="0,12,0,12" Background="{DynamicResource AfSettingsDividerBrush}" />
+
+                            <!-- 网易云音乐账号 / NetEase Cloud Music account -->
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Description}"
+                                Icon="{ui:SymbolIcon QrCode24}"
+                                Style="{StaticResource FavoriteAccountRowStyle}"
+                                Title="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Title}" />
+                            <StackPanel Margin="0,0,0,4">
+                                <WrapPanel>
+                                    <ui:Button
+                                        Margin="0,0,8,6"
+                                        Command="{Binding OpenNetEaseQrLoginCommand}"
+                                        Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Button}"
+                                        Icon="{ui:SymbolIcon QrCode24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                    <ui:Button
+                                        Margin="0,0,0,6"
+                                        AutomationProperties.Name="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.SignOutName}"
+                                        Command="{Binding ViewModel.SignOutNetEaseCommand}"
+                                        Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.SignOut}"
+                                        Icon="{ui:SymbolIcon SignOut24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}"
+                                        Visibility="{Binding ViewModel.HasNetEaseCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                </WrapPanel>
+                                <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource AfSettingsBadgeNeutralBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse Width="6.5" Height="6.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Fill" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                                    <Setter Property="Opacity" Value="0.85" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
+                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                            <Setter Property="Opacity" Value="1" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            FontSize="12"
+                                            VerticalAlignment="Center"
+                                            TextWrapping="Wrap"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            Text="{Binding ViewModel.NetEaseFavoriteStatusText}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                                            <Setter Property="FontWeight" Value="Medium" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
+                    x:Name="QuickLaunchGroup"
+                    Description="{Binding ViewModel.QuickLaunchSummary}"
+                    Header="{DynamicResource Loc.Common.Group.QuickLaunch}" Icon="{ui:SymbolIcon Rocket24}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.QuickLaunch.FromNote.Description}"
+                            Focusable="False"
+                            Icon="{ui:SymbolIcon Rocket24}"
+                            Title="{DynamicResource Loc.Media.QuickLaunch.FromNote.Title}">
+                            <ui:Button
+                                x:Name="QuickLaunchBrowse"
+                                Click="BrowseQuickLaunch_Click"
+                                Content="{DynamicResource Loc.Media.QuickLaunch.Browse}"
+                                Icon="{ui:SymbolIcon FolderOpen24}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
+
+                        <TextBlock x:Name="QuickLaunchFeedback" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+                                    <Setter Property="Text" Value="{Binding ViewModel.StatusText}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ViewModel.StatusText}" Value="">
+                                            <Setter Property="Text" Value="{DynamicResource Loc.Media.QuickLaunch.Hint}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.QuickLaunchEntriesDescription}"
+                            Focusable="False"
+                            Icon="{ui:SymbolIcon AppsListDetail24}"
+                            Title="{DynamicResource Loc.Media.QuickLaunch.Entries.Title}">
+                            <TextBlock
+                                Width="Auto"
+                                Style="{StaticResource AfSettingsRowValueStyle}"
+                                Text="{Binding ViewModel.QuickLaunchEntryCountText}" />
+                        </components:SettingsRow>
+
+                        <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.QuickLaunchEntries}"
+                                      Focusable="False" ButtonBase.Click="QuickLaunchEntry_Click">
+                            <ItemsControl.Resources>
+                                <Style x:Key="QuickLaunchAction" TargetType="ui:Button" BasedOn="{StaticResource AfSettingsIconButtonStyle}">
+                                    <Setter Property="AutomationProperties.Name">
+                                        <Setter.Value>
+                                            <MultiBinding StringFormat="{}{0} · {1}">
+                                                <Binding Path="ToolTip" RelativeSource="{RelativeSource Self}" />
+                                                <Binding Path="DisplayName" />
+                                            </MultiBinding>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Setter Property="AutomationProperties.HelpText" Value="{Binding Target}" />
+                                </Style>
+                            </ItemsControl.Resources>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <components:SettingsRow
+                                        Description="{Binding Target}"
+                                        Focusable="False"
+                                        IsNested="True"
+                                        Title="{Binding DisplayName}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Button
+                                                x:Name="MoveUp"
+                                                Command="{Binding DataContext.ViewModel.MoveQuickLaunchUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                CommandParameter="{Binding}"
+                                                Icon="{ui:SymbolIcon ArrowUp24}"
+                                                Style="{StaticResource QuickLaunchAction}"
+                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.MoveUp}" />
+                                            <ui:Button
+                                                x:Name="MoveDown"
+                                                Margin="4,0,0,0"
+                                                Command="{Binding DataContext.ViewModel.MoveQuickLaunchDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                CommandParameter="{Binding}"
+                                                Icon="{ui:SymbolIcon ArrowDown24}"
+                                                Style="{StaticResource QuickLaunchAction}"
+                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.MoveDown}" />
+                                            <ui:Button
+                                                Margin="4,0,0,0"
+                                                Command="{Binding DataContext.ViewModel.RemoveQuickLaunchCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                CommandParameter="{Binding}"
+                                                Icon="{ui:SymbolIcon Delete24}"
+                                                Style="{StaticResource QuickLaunchAction}"
+                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.Remove}" />
+                                        </StackPanel>
+                                    </components:SettingsRow>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </components:SettingsGroup>
 
@@ -224,10 +666,11 @@
                             Description="{DynamicResource Loc.Media.Notification.Enabled.Description}"
                             Icon="{ui:SymbolIcon MusicNote220}"
                             Title="{DynamicResource Loc.Media.Notification.Enabled.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.TrackChangeNotificationEnabled, Mode=TwoWay}" />
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.Notification.Enabled.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.TrackChangeNotificationEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
 
                         <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Media.Notification.Details.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon Settings24}"
                             IsExpanded="{Binding ViewModel.TrackChangeNotificationEnabled, Mode=OneWay}">
@@ -238,30 +681,21 @@
                                 </StackPanel>
                             </ui:CardExpander.Header>
                             <StackPanel>
-                                <components:SettingsDiagram Margin="0,0,0,12" Kind="NotificationPlacement" />
-
+                                <components:SettingsRow
+                                    Description="{DynamicResource Loc.Diagram.NotificationPlacement.Caption}"
+                                    Icon="{ui:SymbolIcon Pin24}"
+                                    IsNested="True"
+                                    Stacked="True"
+                                    Title="{DynamicResource Loc.Media.Notification.Position.Title}">
+                                    <components:SettingsDiagram Kind="NotificationPlacement" Focusable="False"
+                                        AutomationProperties.Name="{DynamicResource Loc.Media.Notification.Position.Title}" />
+                                </components:SettingsRow>
                                 <components:SettingsRow
                                     Description="{DynamicResource Loc.Media.Notification.Fullscreen.Description}"
                                     Icon="{ui:SymbolIcon FullScreenMaximize24}"
                                     IsNested="True"
                                     Title="{DynamicResource Loc.Media.Notification.Fullscreen.Title}">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.ShowTrackChangeNotificationWhenFullscreen, Mode=TwoWay}" />
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Icon="{ui:SymbolIcon Pin24}"
-                                    IsNested="True"
-                                    Title="{DynamicResource Loc.Media.Notification.Position.Title}">
-                                    <ComboBox
-                                        MinWidth="140"
-                                        SelectedValue="{Binding ViewModel.TrackChangeNotificationPosition, Mode=TwoWay}"
-                                        SelectedValuePath="Tag">
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.TopLeft}" Tag="{x:Static settings:TrackChangeNotificationPosition.TopLeft}" />
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.TopCenter}" Tag="{x:Static settings:TrackChangeNotificationPosition.TopCenter}" />
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.TopRight}" Tag="{x:Static settings:TrackChangeNotificationPosition.TopRight}" />
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.BottomLeft}" Tag="{x:Static settings:TrackChangeNotificationPosition.BottomLeft}" />
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.BottomCenter}" Tag="{x:Static settings:TrackChangeNotificationPosition.BottomCenter}" />
-                                        <ComboBoxItem Content="{DynamicResource Loc.Media.Notification.Position.BottomRight}" Tag="{x:Static settings:TrackChangeNotificationPosition.BottomRight}" />
-                                    </ComboBox>
+                                    <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.Notification.Fullscreen.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.ShowTrackChangeNotificationWhenFullscreen, Mode=TwoWay}" />
                                 </components:SettingsRow>
                                 <components:SettingsRow
                                     Icon="{ui:SymbolIcon Timer24}"
@@ -283,7 +717,7 @@
                                     Icon="{ui:SymbolIcon ProjectionScreen24}"
                                     IsNested="True"
                                     Title="{DynamicResource Loc.Common.TargetMonitor}">
-                                    <ComboBox
+                                    <ComboBox AutomationProperties.Name="{DynamicResource Loc.Common.TargetMonitor}"
                                         MinWidth="200"
                                         SelectedValue="{Binding ViewModel.TrackChangeNotificationTargetMode, Mode=TwoWay}"
                                         SelectedValuePath="Tag">
@@ -293,104 +727,23 @@
                                 </components:SettingsRow>
                                 <components:SettingsRow
                                     Icon="{ui:SymbolIcon Desktop24}"
+                                    Description="{Binding ViewModel.NotificationMonitorHint}"
                                     IsEnabled="{Binding ViewModel.CanSelectTrackChangeNotificationMonitor}"
                                     IsNested="True"
                                     Title="{DynamicResource Loc.Media.Notification.FixedMonitor.Title}">
-                                    <ComboBox
+                                    <ComboBox AutomationProperties.Name="{DynamicResource Loc.Media.Notification.FixedMonitor.Title}"
                                         DisplayMemberPath="DisplayName"
                                         ItemsSource="{Binding ViewModel.MonitorOptions}"
                                         MinWidth="240"
-                                        SelectedValue="{Binding ViewModel.TrackChangeNotificationFixedMonitorDeviceId, Mode=TwoWay}"
-                                        SelectedValuePath="DeviceId" />
+                                        SelectedItem="{Binding ViewModel.SelectedNotificationMonitor, Mode=TwoWay}" />
                                 </components:SettingsRow>
                             </StackPanel>
                         </ui:CardExpander>
                     </StackPanel>
                 </components:SettingsGroup>
 
-                <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
-                    Header="{DynamicResource Loc.Common.Group.QuickLaunch}" Icon="{ui:SymbolIcon Rocket24}">
-                    <StackPanel>
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.QuickLaunch.FromNote.Description}"
-                            Icon="{ui:SymbolIcon Rocket24}"
-                            Title="{DynamicResource Loc.Media.QuickLaunch.FromNote.Title}">
-                            <ui:Button
-                                Click="BrowseQuickLaunch_Click"
-                                Content="{DynamicResource Loc.Media.QuickLaunch.Browse}"
-                                Icon="{ui:SymbolIcon FolderOpen24}"
-                                Style="{StaticResource AfSettingsButtonStyle}" />
-                        </components:SettingsRow>
-
-                        <TextBlock
-                            Margin="0,0,0,8"
-                            Style="{StaticResource AfSettingsHintTextStyle}"
-                            Text="{DynamicResource Loc.Media.QuickLaunch.Hint}" />
-
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.QuickLaunch.Entries.Description}"
-                            Icon="{ui:SymbolIcon AppsListDetail24}"
-                            Title="{DynamicResource Loc.Media.QuickLaunch.Entries.Title}">
-                            <TextBlock
-                                Style="{StaticResource AfSettingsRowValueStyle}"
-                                Text="{Binding ViewModel.QuickLaunchEntryCountText}" />
-                        </components:SettingsRow>
-
-                        <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.QuickLaunchEntries}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <components:SettingsRow
-                                        Description="{Binding Target}"
-                                        IsNested="True"
-                                        Title="{Binding DisplayName}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <ui:Button
-                                                Command="{Binding DataContext.ViewModel.MoveQuickLaunchUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                CommandParameter="{Binding}"
-                                                Icon="{ui:SymbolIcon ArrowUp24}"
-                                                Style="{StaticResource AfSettingsIconButtonStyle}"
-                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.MoveUp}" />
-                                            <ui:Button
-                                                Margin="4,0,0,0"
-                                                Command="{Binding DataContext.ViewModel.MoveQuickLaunchDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                CommandParameter="{Binding}"
-                                                Icon="{ui:SymbolIcon ArrowDown24}"
-                                                Style="{StaticResource AfSettingsIconButtonStyle}"
-                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.MoveDown}" />
-                                            <ui:Button
-                                                Margin="4,0,0,0"
-                                                Command="{Binding DataContext.ViewModel.RemoveQuickLaunchCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                CommandParameter="{Binding}"
-                                                Icon="{ui:SymbolIcon Delete24}"
-                                                Style="{StaticResource AfSettingsIconButtonStyle}"
-                                                ToolTip="{DynamicResource Loc.Media.QuickLaunch.Remove}" />
-                                        </StackPanel>
-                                    </components:SettingsRow>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <TextBlock
-                            Margin="0,8,0,0"
-                            Text="{Binding ViewModel.StatusText}">
-                            <TextBlock.Style>
-                                <Style BasedOn="{StaticResource AfSettingsHintTextStyle}" TargetType="{x:Type TextBlock}">
-                                    <Style.Triggers>
-                                        <Trigger Property="Text" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </Trigger>
-                                        <Trigger Property="Text" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-                </components:SettingsGroup>
-
                 <components:SettingsGroup
-                    Description="{DynamicResource Loc.Media.RestComponents.Description}"
+                    Description="{Binding ViewModel.SpectrumSummary}"
                     Style="{StaticResource AfSettingsFoldoutStyle}"
                     Header="{DynamicResource Loc.Common.Group.RestLayerComponents}"
                     Icon="{ui:SymbolIcon DataHistogram24}">
@@ -401,10 +754,11 @@
                             Description="{DynamicResource Loc.Media.Spectrum.Visible.Description}"
                             Icon="{ui:SymbolIcon DataHistogram24}"
                             Title="{DynamicResource Loc.Media.Spectrum.Visible.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SpectrumVisible, Mode=TwoWay}" />
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Visible.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SpectrumVisible, Mode=TwoWay}" />
                         </components:SettingsRow>
 
                         <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Parameters.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon DataBarVertical24}"
                             IsExpanded="{Binding ViewModel.SpectrumVisible, Mode=OneWay}">
@@ -421,7 +775,7 @@
                                     IsNested="True"
                                     Style="{StaticResource SpectrumParameterRowStyle}"
                                     Title="{DynamicResource Loc.Media.Spectrum.Style.Title}">
-                                    <ComboBox
+                                    <ComboBox AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Style.Title}"
                                         MinWidth="160"
                                         SelectedValue="{Binding ViewModel.SpectrumStyle, Mode=TwoWay}"
                                         SelectedValuePath="Tag">
@@ -504,231 +858,25 @@
                     </StackPanel>
                 </components:SettingsGroup>
 
-                <!--
-                    播放器「我喜欢」：红心总开关 + QQ 音乐（扫码 + 仅限 QQ 的高级 Cookie 展开器）+ 分隔线 + 网易云音乐扫码。
-                    Cookie 是多行敏感文本，用 AcceptsReturn=false 的单行框（粘贴超长串不会撑高布局），横向滚动而非换行。
-                    Player "I like": master heart toggle + QQ Music (QR sign-in + QQ-only manual Cookie expander) + hairline divider + NetEase QR sign-in.
-                    The cookie is long sensitive text in a single-line box (AcceptsReturn=false so a paste cannot stretch the layout), scrolling horizontally instead of wrapping.
-                -->
-                <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
-                    Header="{DynamicResource Loc.Common.Group.QQMusicFavorite}" Icon="{ui:SymbolIcon Heart24}">
-                    <StackPanel>
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.QQMusicFavorite.Enabled.Description}"
-                            Icon="{ui:SymbolIcon Heart24}"
-                            Title="{DynamicResource Loc.Media.QQMusicFavorite.Enabled.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.QQMusicFavoriteEnabled, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <StackPanel x:Name="FavoriteAccountsContainer" Style="{StaticResource FavoriteAccountContainerStyle}">
-                            <!-- QQ 音乐账号与高级 Cookie / QQ Music account and advanced Cookie -->
-                            <components:SettingsRow
-                                Description="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Description}"
-                                Icon="{ui:SymbolIcon QrCode24}"
-                                Style="{StaticResource FavoriteAccountRowStyle}"
-                                Title="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Title}" />
-                            <StackPanel Margin="0,0,0,6">
-                                <WrapPanel>
-                                    <ui:Button
-                                        Margin="0,0,8,6"
-                                        Command="{Binding OpenQQMusicQrLoginCommand}"
-                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Button}"
-                                        Icon="{ui:SymbolIcon QrCode24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}" />
-                                    <ui:Button
-                                        Margin="0,0,8,6"
-                                        Command="{Binding OpenQQMusicWeChatQrLoginCommand}"
-                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.WeChatButton}"
-                                        Icon="{ui:SymbolIcon Chat24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}" />
-                                    <ui:Button
-                                        Margin="0,0,0,6"
-                                        Command="{Binding ViewModel.SignOutQQMusicCommand}"
-                                        Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.SignOut}"
-                                        Icon="{ui:SymbolIcon SignOut24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}"
-                                        Visibility="{Binding ViewModel.HasQQMusicCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
-                                </WrapPanel>
-                                <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{DynamicResource AfSettingsBadgeNeutralBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Ellipse Width="6.5" Height="6.5" Margin="0,0,7,0" VerticalAlignment="Center">
-                                            <Ellipse.Style>
-                                                <Style TargetType="Ellipse">
-                                                    <Setter Property="Fill" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                                                    <Setter Property="Opacity" Value="0.85" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
-                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
-                                                            <Setter Property="Opacity" Value="1" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Ellipse.Style>
-                                        </Ellipse>
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            FontSize="12"
-                                            VerticalAlignment="Center"
-                                            TextWrapping="Wrap"
-                                            AutomationProperties.LiveSetting="Polite"
-                                            Text="{Binding ViewModel.QQMusicFavoriteStatusText}">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                                                            <Setter Property="FontWeight" Value="Medium" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </Border>
-                            </StackPanel>
-
-                            <ui:CardExpander
-                                Icon="{ui:SymbolIcon Key24}"
-                                Style="{StaticResource AfSettingsExpanderStyle}">
-                                <ui:CardExpander.Header>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Title}" />
-                                        <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Description}" />
-                                    </StackPanel>
-                                </ui:CardExpander.Header>
-                                <StackPanel>
-                                    <TextBox
-                                        MaxWidth="560"
-                                        HorizontalAlignment="Stretch"
-                                        HorizontalScrollBarVisibility="Auto"
-                                        VerticalScrollBarVisibility="Hidden"
-                                        AcceptsReturn="False"
-                                        Text="{Binding ViewModel.QQMusicCookieInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                        TextWrapping="NoWrap" />
-                                    <TextBlock
-                                        Margin="0,8,0,0"
-                                        Style="{StaticResource AfSettingsHintTextStyle}"
-                                        Text="{DynamicResource Loc.Media.QQMusicFavorite.Cookie.Help}" />
-                                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
-                                        <ui:Button
-                                            Command="{Binding ViewModel.SaveQQMusicFavoriteCommand}"
-                                            Content="{DynamicResource Loc.Media.QQMusicFavorite.Save}"
-                                            Icon="{ui:SymbolIcon Checkmark24}"
-                                            Style="{StaticResource AfSettingsButtonStyle}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </ui:CardExpander>
-
-                            <Border Height="1" Margin="0,12,0,12" Background="{DynamicResource AfSettingsDividerBrush}" />
-
-                            <!-- 网易云音乐账号 / NetEase Cloud Music account -->
-                            <components:SettingsRow
-                                Description="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Description}"
-                                Icon="{ui:SymbolIcon QrCode24}"
-                                Style="{StaticResource FavoriteAccountRowStyle}"
-                                Title="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Title}" />
-                            <StackPanel Margin="0,0,0,4">
-                                <WrapPanel>
-                                    <ui:Button
-                                        Margin="0,0,8,6"
-                                        Command="{Binding OpenNetEaseQrLoginCommand}"
-                                        Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Button}"
-                                        Icon="{ui:SymbolIcon QrCode24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}" />
-                                    <ui:Button
-                                        Margin="0,0,0,6"
-                                        Command="{Binding ViewModel.SignOutNetEaseCommand}"
-                                        Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.SignOut}"
-                                        Icon="{ui:SymbolIcon SignOut24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}"
-                                        Visibility="{Binding ViewModel.HasNetEaseCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
-                                </WrapPanel>
-                                <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{DynamicResource AfSettingsBadgeNeutralBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Ellipse Width="6.5" Height="6.5" Margin="0,0,7,0" VerticalAlignment="Center">
-                                            <Ellipse.Style>
-                                                <Style TargetType="Ellipse">
-                                                    <Setter Property="Fill" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                                                    <Setter Property="Opacity" Value="0.85" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
-                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
-                                                            <Setter Property="Opacity" Value="1" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Ellipse.Style>
-                                        </Ellipse>
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            FontSize="12"
-                                            VerticalAlignment="Center"
-                                            TextWrapping="Wrap"
-                                            AutomationProperties.LiveSetting="Polite"
-                                            Text="{Binding ViewModel.NetEaseFavoriteStatusText}">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                                                            <Setter Property="FontWeight" Value="Medium" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </Border>
-                            </StackPanel>
-                        </StackPanel>
-                    </StackPanel>
-                </components:SettingsGroup>
-
                 <components:SettingsGroup Header="{DynamicResource Loc.Media.Spotify.Title}" Icon="{ui:SymbolIcon MusicNote220}"
+                                          Description="{DynamicResource Loc.Media.Spotify.Setup}"
                                           Style="{StaticResource AfSettingsFoldoutStyle}">
                     <StackPanel Loaded="SpotifySettings_Loaded" Unloaded="SpotifySettings_Unloaded">
-                        <components:SettingsRow x:Name="SpotifySetup" Title="{DynamicResource Loc.Media.Spotify.Setup}" Description="{DynamicResource Loc.Media.Spotify.SetupHelp}">
+                        <components:SettingsRow x:Name="SpotifySetup"
+                            Title="{DynamicResource Loc.Media.Spotify.GetClientId}"
+                            Description="{DynamicResource Loc.Media.Spotify.SetupHelp}">
                             <ui:Button Style="{StaticResource AfSettingsButtonStyle}" Click="SpotifyDashboard_Click"
                                        Content="{DynamicResource Loc.Media.Spotify.Dashboard}" />
                         </components:SettingsRow>
-                        <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="Redirect URI" />
-                        <TextBox x:Name="SpotifyRedirectUri" IsReadOnly="True" Margin="0,4,0,10"
-                                 AutomationProperties.Name="Spotify Redirect URI" />
-                        <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="Client ID" />
-                        <TextBox x:Name="SpotifyClientId" MaxLength="32" Margin="0,4,0,10"
-                                 AutomationProperties.Name="Spotify Client ID" />
+                        <components:SettingsRow Title="{DynamicResource Loc.Media.Spotify.RedirectUri}" Stacked="True">
+                            <TextBox x:Name="SpotifyRedirectUri" IsReadOnly="True"
+                                     AutomationProperties.Name="Spotify Redirect URI" />
+                        </components:SettingsRow>
+                        <components:SettingsRow x:Name="SpotifyClientIdRow" Title="{DynamicResource Loc.Media.Spotify.ClientId}" Stacked="True">
+                            <TextBox x:Name="SpotifyClientId" MaxLength="32"
+                                     AutomationProperties.Name="Spotify Client ID"
+                                     AutomationProperties.HelpText="{Binding Description, ElementName=SpotifyClientIdRow}" />
+                        </components:SettingsRow>
                         <WrapPanel>
                             <ui:Button x:Name="SpotifyConnect" Click="SpotifyConnect_Click" Style="{StaticResource AfSettingsButtonStyle}"
                                        Content="{DynamicResource Loc.Media.Spotify.Connect}" Margin="0,0,8,6" />
@@ -746,6 +894,7 @@
                     Margin="0,16,0,40"
                     HorizontalAlignment="Left"
                     Click="ResetButton_Click"
+                    IsEnabled="{DynamicResource AfSettingsResetAvailable}"
                     Content="{DynamicResource Loc.Common.ResetPageDefaults}"
                     Icon="{ui:SymbolIcon ArrowReset24}"
                     Style="{StaticResource AfSettingsButtonStyle}" />

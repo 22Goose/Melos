@@ -23,7 +23,6 @@ public partial class TaskbarFullPanelWindow
     private bool _prevDrumHovered;
     private bool _nextDrumHovered;
     private bool _next2DrumHovered;
-    private double _drumRidgeBaseOpacity = 0.11;
     private PanelLyricGlide? _panelLyricGlide;
     private bool _panelLyricRenderingSubscribed;
     private bool _panelLyricMotionDisposed;
@@ -67,7 +66,7 @@ public partial class TaskbarFullPanelWindow
             PanelDepartingLyricHost.RenderTransformOrigin = new Point(0, 0.5);
 
         // Optical 3D drum depth is driven purely by cylindrical perspective scale, horizontal arc curvature,
-        // optical luminance attenuation, and focal ridge luminescence — zero per-frame BlurEffect render targets.
+        // optical luminance attenuation, and vertical cylinder fade — zero per-frame BlurEffect or clipped ridge bars.
         WireContextLyricHover(PanelPrevLyricButton, PrevLyricHost, PrevLyricDrumScale, PrevLyricShift,
             LyricDrumProjectionPolicy.PreviousRestAngleDegrees, restOpacity: 0.94, hoverOpacity: 1.0,
             setHovered: hovered => _prevDrumHovered = hovered);
@@ -79,7 +78,6 @@ public partial class TaskbarFullPanelWindow
             setHovered: hovered => _next2DrumHovered = hovered);
 
         ApplyRestingDrumGeometry();
-        SyncLyricDrumAccentsTheme(_activeColorField, animate: false, TimeSpan.Zero);
     }
 
     private void LyricRowsHost_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -180,7 +178,7 @@ public partial class TaskbarFullPanelWindow
             return absAngle >= 58.0 ? 0.0 : 0.64;
         return absAngle >= 58.0
             ? Math.Clamp(Math.Max(0.20, poseOpacity * 1.45), 0.18, 0.34)
-            : Math.Clamp(poseOpacity, 0.38, 0.48);
+            : Math.Clamp(poseOpacity * 1.33, 0.58, 0.70);
     }
 
     private void ApplyRestingDrumGeometry()
@@ -215,9 +213,6 @@ public partial class TaskbarFullPanelWindow
                 Next2LyricHost.Opacity = ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.Next2RestAngleDegrees, next2Pose.Opacity, strength);
         }
 
-        if (DrumFocusRidgeGlow is not null)
-            DrumFocusRidgeGlow.Opacity = strength > 0.01 ? _drumRidgeBaseOpacity * Math.Max(0.55, strength) : 0.0;
-
         SyncDrumOpticalVisibility();
     }
 
@@ -238,49 +233,6 @@ public partial class TaskbarFullPanelWindow
             if (Next2LyricHost.Visibility != desiredNext2)
                 Next2LyricHost.Visibility = desiredNext2;
         }
-        if (DrumOpticalAccentsHost is null) return;
-        bool hasLyrics = _panelLyricDocument is { Lines.Count: > 0 } &&
-            (_panelLyricLine is not null || _panelLyricRows.Next is not null || ShowsMelody);
-        bool show = PanelPreferences.LyricsVisible &&
-            MediaControlsSection.Visibility == Visibility.Visible &&
-            hasLyrics &&
-            drumActive;
-        DrumOpticalAccentsHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void SyncLyricDrumAccentsTheme(PanelColorFieldPolicy.ColorFieldPalette field, bool animate, TimeSpan duration)
-    {
-        if (DrumFocusRidgeGlow is null)
-            return;
-
-        bool light = field.IsLightSurface;
-        Color ridgeColor = light
-            ? Mix(field.FieldStart, Colors.White, 0.55)
-            : Mix(field.LyricPeak, Colors.White, 0.42);
-
-        var ridgeBrush = new RadialGradientBrush
-        {
-            Center = new Point(0.26, 0.5),
-            GradientOrigin = new Point(0.22, 0.5),
-            RadiusX = 0.64,
-            RadiusY = 0.58,
-            GradientStops = new GradientStopCollection
-            {
-                new(Alpha(ridgeColor, light ? (byte)0x58 : (byte)0x78), 0.00),
-                new(Alpha(ridgeColor, light ? (byte)0x1E : (byte)0x26), 0.48),
-                new(Alpha(ridgeColor, 0x00), 1.00)
-            }
-        };
-        ridgeBrush.Freeze();
-        DrumFocusRidgeGlow.Background = ridgeBrush;
-
-        _drumRidgeBaseOpacity = light ? 0.30 : 0.26;
-        double strength = EffectiveDrumStrength;
-        if (_panelLyricGlide is null)
-            GlassControlMotion.Animate(DrumFocusRidgeGlow, UIElement.OpacityProperty,
-                strength > 0.01 ? _drumRidgeBaseOpacity * Math.Max(0.55, strength) : 0.0, duration, animate);
-
-        ApplyRestingDrumGeometry();
     }
 
     private bool PanelLyricPlaying => _toggleLatched ? _latchedPlaying : _snapshot.IsPlaying;
@@ -532,8 +484,6 @@ public partial class TaskbarFullPanelWindow
                 ActiveLyricShift.Y = glide.Active.Y * remaining;
             }
             KineticLyricStage.SetFocus(glide.PreviewColor, 1.0, 0.58 + 0.42 * eased);
-            if (DrumFocusRidgeGlow is not null)
-                DrumFocusRidgeGlow.Opacity = 0.0;
 
             if (glide.PreviewEntry)
                 return;
@@ -587,11 +537,6 @@ public partial class TaskbarFullPanelWindow
         }
         double focusIllumination = Math.Clamp(glide.Active.Opacity + (1.0 - glide.Active.Opacity) * activeEase, 0.0, 1.0);
         KineticLyricStage.SetFocus(glide.PreviewColor, activeScale, focusIllumination);
-
-        // Warm luminous focal crest pulse sweeping gently across the 0° focal ridge as the new line settles.
-        double crestPulse = Math.Sin(Math.PI * Math.Clamp((clamped - 0.06) / 0.82, 0.0, 1.0));
-        if (DrumFocusRidgeGlow is not null)
-            DrumFocusRidgeGlow.Opacity = (_drumRidgeBaseOpacity + (glide.PreviewEntry ? 0.0 : 0.26 * crestPulse * crestPulse)) * Math.Max(0.60, drumStrength);
 
         if (glide.Departing is { } departing && PanelDepartingLyricHost is not null)
         {

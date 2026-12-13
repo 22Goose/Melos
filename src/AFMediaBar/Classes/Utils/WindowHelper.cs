@@ -1,6 +1,7 @@
 // Window helpers, ported from FluentFlyout
 // (https://github.com/ManualDinosaur/FluentFlyout, GPL-3.0-or-later).
 using System.Windows.Interop;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
 using static AFMediaBar.Classes.Interop.NativeMethods;
 
@@ -32,10 +33,50 @@ public static class WindowHelper
                 return;
 
             SetWindowLong(helper.Handle, GWL_EXSTYLE, GetWindowLong(helper.Handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+            if (HwndSource.FromHwnd(helper.Handle) is { } source)
+                source.DpiChanged += OnPassiveWindowDpiChanged;
         }
 
         window.SourceInitialized += (sender, e) => ApplyNoActivateStyle();
         ApplyNoActivateStyle();
+    }
+
+    // WPF applies the suggested rectangle during WM_DPICHANGED using its own nested
+    // SetWindowPos without SWP_NOACTIVATE. WS_EX_NOACTIVATE and WINDOWPOSCHANGING alone
+    // do not stop that second call. Veto only this HWND on this UI thread for one dispatch.
+    internal static void OnPassiveWindowDpiChanged(object? sender, HwndDpiChangedEventArgs e)
+    {
+        if (sender is not HwndSource source || source.IsDisposed || source.Dispatcher.HasShutdownStarted)
+            return;
+        nint target = source.Handle;
+        if (target == 0 || (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE) == 0)
+            return;
+
+        const int whCbt = 5;
+        HookProc callback = (code, window, data) => IsPassiveActivation(code, window, target) &&
+            (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0
+            ? 1 : CallNextHookEx(0, code, window, data);
+        nint hook = 0;
+
+        void Release()
+        {
+            var pending = Interlocked.Exchange(ref hook, 0);
+            if (pending != 0)
+                UnhookWindowsHookEx(pending);
+            GC.KeepAlive(callback);
+        }
+
+        // Queue cleanup first. The dispatcher runs it before processing another input.
+        var cleanup = source.Dispatcher.InvokeAsync(Release, DispatcherPriority.Send);
+        cleanup.Aborted += (_, _) => Release();
+        if (cleanup.Status == DispatcherOperationStatus.Pending)
+            hook = SetWindowsHookEx(whCbt, callback, 0, GetCurrentThreadId());
+    }
+
+    internal static bool IsPassiveActivation(int code, nint window, nint target)
+    {
+        const int hcbtActivate = 5;
+        return code == hcbtActivate && target != 0 && window == target;
     }
 
     /// <summary>

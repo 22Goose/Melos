@@ -9,6 +9,11 @@ public partial class TaskbarMonitorSelectionItem : ObservableObject
     public string DisplayName { get; }
     public bool IsPrimary { get; }
     public bool IsAvailable { get; }
+    public int Number { get; init; }
+    public System.Windows.Rect MapBounds { get; init; }
+    public string Label { get; init; } = string.Empty;
+    public string Resolution { get; init; } = string.Empty;
+    public string ShowOnlyLabel { get; init; } = string.Empty;
 
     [ObservableProperty]
     private bool _isSelected;

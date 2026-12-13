@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Resources;
 using System.Diagnostics;
 using Microsoft.Win32;
@@ -16,17 +17,40 @@ public sealed class StartupRegistrationService
 
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    private readonly InstalledApplicationProbe _installation;
+
+    /// <summary>使用本机的安装记录。 / Uses local installation records.</summary>
+    public StartupRegistrationService() : this(new InstalledApplicationProbe()) { }
+
+    /// <summary>只识别与当前程序路径一致的安装。 / Recognizes installations matching the running copy.</summary>
+    public StartupRegistrationService(InstalledApplicationProbe installation) => _installation = installation;
+
+    internal bool IsIsolated => SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
+    internal string? LastFailure { get; private set; }
+    internal (bool Enabled, bool Automatic)? FailedRequest { get; private set; }
+
     /// <summary>
     /// 登记或取消登记开机自动启动。
     /// Registers or unregisters run-at-startup.
     /// </summary>
     /// <param name="enabled">是否随登录启动。/ Whether the application should start with the session.</param>
     /// <returns>失败原因；成功时为 null。/ The failure reason, or null on success.</returns>
-    public string? Apply(bool enabled)
+    public string? Apply(bool enabled) => Apply(enabled, automatic: false);
+
+    internal string? Restore(bool enabled) => Apply(enabled, automatic: true);
+
+    private string? Apply(bool enabled, bool automatic)
+    {
+        LastFailure = ApplyCore(enabled, automatic);
+        FailedRequest = LastFailure is null ? null : (enabled, automatic);
+        return LastFailure;
+    }
+
+    private string? ApplyCore(bool enabled, bool automatic)
     {
         // 沙盒隔离运行期间不得改写用户本机的 HKCU 开机启动项。
         // Never mutate the user's real HKCU Run key when running inside an isolated data-dir sandbox.
-        if (SettingsPersistenceService.HasIsolatedDataDirectoryOverride)
+        if (IsIsolated)
             return null;
 
         var executable = ResolveExecutablePath();
@@ -35,18 +59,26 @@ public sealed class StartupRegistrationService
 
         try
         {
+            // A matching entry (or no entry to remove) needs no write permission.
+            var existing = ReadCommand();
+            if (!StartupRegistrationPolicy.NeedsChange(existing, executable, enabled))
+                return null;
+
+            // An inherited preference is not consent to move an existing entry or register a new portable copy.
+            if (automatic && !StartupRegistrationPolicy.CanRestore(Classify(existing, executable)))
+                return null;
+
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
-                            ?? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
+                            ?? (enabled ? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true) : null);
             if (key is null)
-                return Translations.Get("Service.Startup.RegistryKeyUnavailable");
+                return enabled ? Translations.Get("Service.Startup.RegistryKeyUnavailable") : null;
 
             if (enabled)
             {
-                var command = StartupRegistrationPolicy.BuildCommandLine(executable);
-                if (key.GetValue(ValueName) as string == command)
+                // Another process can change the owner between the read and the writable open.
+                if (automatic && !string.Equals(existing, key.GetValue(ValueName) as string, StringComparison.Ordinal))
                     return null;
-
-                key.SetValue(ValueName, command, RegistryValueKind.String);
+                key.SetValue(ValueName, StartupRegistrationPolicy.BuildCommandLine(executable), RegistryValueKind.String);
             }
             else if (StartupRegistrationPolicy.Matches(key.GetValue(ValueName) as string, executable))
             {
@@ -67,23 +99,51 @@ public sealed class StartupRegistrationService
     /// Reads whether run-at-startup is currently registered. An unreadable registry returns null so callers can keep the stored
     /// intent instead of reporting a state they could not verify.
     /// </summary>
-    public bool? IsRegistered()
+    public bool? IsRegistered() => ReadState() switch
     {
+        StartupRegistrationState.Unknown => null,
+        StartupRegistrationState.Registered => true,
+        _ => false
+    };
+
+    internal bool? ReadRecoveredPreference() => StartupRegistrationPolicy.RecoveredPreference(ReadState());
+
+    private StartupRegistrationState Classify(string? command, string executable) =>
+        StartupRegistrationPolicy.Classify(command, executable,
+            string.IsNullOrWhiteSpace(command) && _installation.Probe().IsInstalled);
+
+    internal StartupRegistrationState ReadState()
+    {
+        if (IsIsolated)
+            return StartupRegistrationState.Unknown;
         var executable = ResolveExecutablePath();
         if (executable is null)
-            return null;
+            return StartupRegistrationState.Unknown;
 
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            var command = key?.GetValue(ValueName) as string;
-            return StartupRegistrationPolicy.Matches(command, executable);
+            var command = ReadCommand();
+            var state = Classify(command, executable);
+            if (FailedRequest is { } requested &&
+                ((requested.Automatic && !StartupRegistrationPolicy.CanRestore(state)) ||
+                 !StartupRegistrationPolicy.NeedsChange(command, executable, requested.Enabled)))
+            {
+                FailedRequest = null;
+                LastFailure = null;
+            }
+            return state;
         }
         catch (Exception exception)
         {
             Debug.WriteLine($"[StartupRegistrationService] Read failed: {exception}");
-            return null;
+            return StartupRegistrationState.Unknown;
         }
+    }
+
+    private static string? ReadCommand()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+        return key?.GetValue(ValueName) as string;
     }
 
     private static string? ResolveExecutablePath()

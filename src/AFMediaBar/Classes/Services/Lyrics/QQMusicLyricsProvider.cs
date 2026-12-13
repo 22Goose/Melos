@@ -1,5 +1,6 @@
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
+using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Providers.Web.QQMusic;
 using Lyricify.Lyrics.Searchers;
 using Lyricify.Lyrics.Searchers.Helpers;
@@ -19,10 +20,32 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 public sealed class QQMusicLyricsProvider : ILyricsProvider
 {
     private readonly Api _api = new();
+    private readonly Func<LyricsRequest, CancellationToken, Task<(QQMusicSearchResult? Candidate, bool Ambiguous)>> _desktopLookup;
+    private readonly Func<LyricsRequest, CancellationToken, Task<QQMusicSearchResult?>> _catalogLookup;
+    private readonly Func<TrackMetadata, CompareHelper.MatchType, CancellationToken, IReadOnlyList<string>?, Task<QQMusicSearchResult?>> _fallbackSearch;
+    private readonly Func<QQMusicSearchResult, bool, CancellationToken, Task<(string? Main, string? Translation)>> _lyricFetcher;
 
     public QQMusicLyricsProvider()
     {
         LyricifyHttpTimeoutConfig.EnsureConfigured(_api);
+        _desktopLookup = static (request, token) => QQMusicDesktopCatalog.FindAsync(request, token);
+        _catalogLookup = (request, token) => QQMusicCatalogLookup.FindAsync(_api, request, token);
+        _fallbackSearch = static async (track, minimumMatch, token, separators) =>
+            await LyricsSearch.MatchWithFallbackAsync(track, Searchers.QQMusic, minimumMatch, token, separators)
+                .ConfigureAwait(false) as QQMusicSearchResult;
+        _lyricFetcher = FetchLyricAsync;
+    }
+
+    internal QQMusicLyricsProvider(
+        Func<LyricsRequest, CancellationToken, Task<(QQMusicSearchResult? Candidate, bool Ambiguous)>> desktopLookup,
+        Func<LyricsRequest, CancellationToken, Task<QQMusicSearchResult?>> catalogLookup,
+        Func<TrackMetadata, CompareHelper.MatchType, CancellationToken, IReadOnlyList<string>?, Task<QQMusicSearchResult?>> fallbackSearch,
+        Func<QQMusicSearchResult, bool, CancellationToken, Task<(string? Main, string? Translation)>> lyricFetcher)
+    {
+        _desktopLookup = desktopLookup;
+        _catalogLookup = catalogLookup;
+        _fallbackSearch = fallbackSearch;
+        _lyricFetcher = lyricFetcher;
     }
 
     public string SourceName => LyricsSourceCatalog.QQMusic;
@@ -40,16 +63,18 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         var minimumMatch = LyricsMatchPolicy.ToMinimumMatch(request.MatchStrictness);
         var nativeSession = LyricsSourcePolicy.ResolvePreferredSourceName(request.SourceAppId) == SourceName;
         var desktop = nativeSession && !string.IsNullOrWhiteSpace(request.Album)
-            ? await QQMusicDesktopCatalog.FindAsync(request, cancellationToken)
+            ? await _desktopLookup(request, cancellationToken).ConfigureAwait(false)
             : default;
-        if (desktop.Ambiguous)
-            return null;
 
-        var qq = desktop.Candidate ?? await QQMusicCatalogLookup.FindAsync(_api, request, cancellationToken);
+        // Standard SDK results lack track numbers. They cannot resolve an ambiguous numbered
+        // recording, but can still disambiguate unnumbered releases using the normal scoring.
+        if (request.QQTrackNumber > 0 && desktop.Ambiguous)
+            return null;
+        var qq = desktop.Candidate ?? await _catalogLookup(request, cancellationToken).ConfigureAwait(false);
         if (desktop.Candidate is null && (qq is null || qq.MatchType < CompareHelper.MatchType.VeryHigh))
         {
-            var searched = await LyricsSearch.MatchWithFallbackAsync(
-                track, Searchers.QQMusic, minimumMatch, cancellationToken, request.ArtistSeparators) as QQMusicSearchResult;
+            var searched = await _fallbackSearch(
+                track, minimumMatch, cancellationToken, request.ArtistSeparators).ConfigureAwait(false);
             if (searched is not null && (!nativeSession || QQMusicCatalogLookup.MatchesRecording(request, searched)) &&
                 (qq is null || searched.MatchType >= qq.MatchType))
                 qq = searched;
@@ -60,7 +85,7 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var (main, translation) = await FetchLyricAsync(qq, eagerLegacy: desktop.Candidate is not null, cancellationToken);
+        var (main, translation) = await _lyricFetcher(qq, desktop.Candidate is not null, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(main))
         {
             return null;

@@ -1,10 +1,17 @@
 using System.Windows.Media;
+using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>根据实际背景计算出的播放器前景决策。/ Player-foreground decision calculated from the actual background.</summary>
-public readonly record struct PlayerForegroundDecision(bool UsesLightText, bool NeedsContrastShadow);
+public readonly record struct PlayerForegroundDecision(bool UsesLightText, bool NeedsContrastShadow)
+{
+    // Only the uncovered taskbar can be composited with a new capsule fill.
+    internal Color? ExposedBackground { get; init; }
+    // A sample from inside the capsule can check clear text, but must never be used as a new fill's backdrop.
+    internal Color? InteriorBackground { get; init; }
+}
 
 /// <summary>播放器最终采用的前景呈现方式。/ Final foreground presentation used by the player.</summary>
 public readonly record struct PlayerForegroundPresentation(
@@ -32,6 +39,14 @@ public static class PlayerForegroundPolicy
     private static readonly double DarkTextLuminance = RelativeLuminance(Color.FromRgb(0x1C, 0x1C, 0x1C));
     private static readonly double SwitchingLuminance =
         Math.Sqrt(1.05 * (DarkTextLuminance + 0.05)) - 0.05;
+
+    // Neutral gray at the edge of each hysteresis band. Use this as the
+    // least favorable same-polarity background for translucent album colors.
+    internal static Color BackdropEdge(bool dark)
+    {
+        byte value = OklchColor.LinearToSrgbByte(SwitchingLuminance + (dark ? Hysteresis : -Hysteresis));
+        return Color.FromRgb(value, value, value);
+    }
 
     /// <summary>
     /// 频谱前景的不透明度。媒体文字用全不透明画刷，而频谱是实心色块，沿用旧观感的 0xDF 才不会在浅色背景下压得比文字还重。
@@ -63,15 +78,18 @@ public static class PlayerForegroundPolicy
     /// <param name="previous">上一次有效决定，用于阈值迟滞。/ Previous valid decision used for threshold hysteresis.</param>
     public static PlayerForegroundDecision? Resolve(
         IReadOnlyList<Color> samples,
-        PlayerForegroundDecision? previous = null)
+        PlayerForegroundDecision? previous = null) => Resolve(samples, previous, exposed: false);
+
+    internal static PlayerForegroundDecision? Resolve(
+        IReadOnlyList<Color> samples, PlayerForegroundDecision? previous, bool exposed)
     {
         if (samples.Count == 0)
             return null;
 
         var luminances = samples
             .Where(color => color.A > 0)
-            .Select(CompositeOnBlackAndCalculateLuminance)
-            .OrderBy(value => value)
+            .Select(color => (Color: color, Value: CompositeOnBlackAndCalculateLuminance(color)))
+            .OrderBy(sample => sample.Value)
             .ToArray();
         if (luminances.Length == 0)
             return null;
@@ -100,7 +118,11 @@ public static class PlayerForegroundPolicy
             ? contrast < ShadowExitContrast
             : contrast < RequiredContrast;
 
-        return new PlayerForegroundDecision(usesLightText, needsContrastShadow);
+        return new PlayerForegroundDecision(usesLightText, needsContrastShadow)
+        {
+            ExposedBackground = exposed ? luminances[luminances.Length / 2].Color : null,
+            InteriorBackground = exposed ? null : luminances[luminances.Length / 2].Color
+        };
     }
 
     /// <summary>
@@ -126,6 +148,13 @@ public static class PlayerForegroundPolicy
         };
     }
 
+    // Windows can use opposite colors for apps and the taskbar. Keep high contrast on the system brush.
+    internal static PlayerForegroundPresentation ResolveForHost(
+        WindowMode host, bool appIsDark, bool taskbarIsDark, PlayerForegroundMode mode,
+        bool highContrast, PlayerForegroundDecision? automaticDecision) =>
+        ResolvePresentation(mode, highContrast,
+            host == WindowMode.Taskbar && !highContrast ? taskbarIsDark : appIsDark, automaticDecision);
+
     private static double CompositeOnBlackAndCalculateLuminance(Color color)
     {
         if (color.A == byte.MaxValue)
@@ -149,17 +178,17 @@ public static class PlayerForegroundPolicy
             : Math.Pow((channel + 0.055) / 1.055, 2.4);
     }
 
-    private static double Percentile(IReadOnlyList<double> sortedValues, double percentile)
+    private static double Percentile(IReadOnlyList<(Color Color, double Value)> sortedValues, double percentile)
     {
         if (sortedValues.Count == 1)
-            return sortedValues[0];
+            return sortedValues[0].Value;
 
         var position = Math.Clamp(percentile, 0, 1) * (sortedValues.Count - 1);
         var lower = (int)Math.Floor(position);
         var upper = (int)Math.Ceiling(position);
         if (lower == upper)
-            return sortedValues[lower];
+            return sortedValues[lower].Value;
         var fraction = position - lower;
-        return sortedValues[lower] + (sortedValues[upper] - sortedValues[lower]) * fraction;
+        return sortedValues[lower].Value + (sortedValues[upper].Value - sortedValues[lower].Value) * fraction;
     }
 }

@@ -39,12 +39,17 @@ public sealed class GlobalInteractionRouter
         switch (action)
         {
             case WheelAction.PreviousNext:
+                // 整次滚轮属于原播放器，切走再切回也不能续发剩余步数。
+                // A wheel gesture belongs to one selection even if the original player returns.
+                var sourceVersion = _mediaSessionService.TransportSourceVersion;
                 for (var index = 0; index < steps; index++)
                 {
                     if (delta > 0)
                         await _mediaSessionService.SkipPreviousAsync();
                     else
                         await _mediaSessionService.SkipNextAsync();
+                    if (sourceVersion != _mediaSessionService.TransportSourceVersion)
+                        return null;
                 }
 
                 // 结果里带上切歌之后的曲名：提示要回答的是"刚才发生了什么"，只写"下一首"等于把用户已经知道的事说了一遍。
@@ -136,6 +141,8 @@ public sealed class GlobalInteractionRouter
         if (current < 0)
             current = 0;
         var target = sessions[WheelInput.MoveCircular(current, signedSteps, sessions.Count)];
+        // Re-selecting the current source would silently turn automatic following into a manual pin.
+        if (target.IsSelected) return null;
         _mediaSessionService.SelectSession(target.Key);
         return new WheelTooltipResult(Translations.Get("Wheel.Action.MediaSource"), target.DisplayName);
     }

@@ -64,6 +64,18 @@ public sealed partial class CapsuleRimLight
     public CapsuleRimLight()
     {
         _tint.Changed += (_, _) => SyncFalloffBrushColors();
+        _primaryOuterLayer = new CometStrokeLayer(_primaryCometDrawing);
+        _primaryMidLayer = new CometStrokeLayer(_primaryCometDrawing);
+        _primaryCoreLayer = new CometStrokeLayer(_primaryCometDrawing);
+        _primarySpecLayer = new CometStrokeLayer(_primaryCometDrawing);
+        _counterOuterLayer = new CometStrokeLayer(_counterCometDrawing);
+        _counterCoreLayer = new CometStrokeLayer(_counterCometDrawing);
+        _headOuterLayer = new CometStrokeLayer(_headCometDrawing);
+        _headCoreLayer = new CometStrokeLayer(_headCometDrawing);
+        _wirePrimaryOuterLayer = new CometStrokeLayer(_wireframeCometDrawing);
+        _wirePrimaryCoreLayer = new CometStrokeLayer(_wireframeCometDrawing);
+        _wireCounterLayer = new CometStrokeLayer(_wireframeCometDrawing);
+        _wireHeadLayer = new CometStrokeLayer(_wireframeCometDrawing);
         SurfaceReflectionDrawing = new DrawingGroup { Opacity = 0 };
         _sheetLayers = CreateLayers(SurfaceReflectionDrawing, _reflectionSheetBrush, SheetSpecs);
         _bevelLayers = CreateLayers(SurfaceReflectionDrawing, _reflectionBevelBrush, BevelSpecs);

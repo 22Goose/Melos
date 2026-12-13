@@ -37,6 +37,7 @@ public static partial class NativeMethods
     public const int WM_SHOWWINDOW = 0x0018;
     public const int WM_WINDOWPOSCHANGING = 0x0046;
     public const int WM_NCCALCSIZE = 0x0083;
+    public const int WM_DESTROY = 0x0002;
     public const int WM_NCDESTROY = 0x0082;
     public const int WM_QUIT = 0x0012;
     public const int WM_IME_SETCONTEXT = 0x0281;
@@ -50,6 +51,9 @@ public static partial class NativeMethods
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_MOUSEHWHEEL = 0x020E;
     public const int MK_SHIFT = 0x0004;
+    public const uint EVENT_OBJECT_SHOW = 0x8002;
+    public const uint EVENT_OBJECT_HIDE = 0x8003;
+    public const uint EVENT_OBJECT_REORDER = 0x8004;
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     public const int OBJID_WINDOW = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0;
@@ -194,8 +198,8 @@ public static partial class NativeMethods
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     /// <summary>监视器枚举回调。/ Monitor-enumeration callback.</summary>
     public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
-    /// <summary>低级鼠标钩子回调。/ Low-level mouse-hook callback.</summary>
-    public delegate IntPtr LowLevelMouseProc(int code, IntPtr wParam, IntPtr lParam);
+    /// <summary>用户界面钩子回调。/ Win32 window hook callback.</summary>
+    public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     /// <summary>WinEvent 回调。/ WinEvent callback.</summary>
     public delegate void WinEventProc(
         IntPtr hook,
@@ -309,6 +313,13 @@ public static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr data);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int ReadWindowClassName(IntPtr window, Span<char> buffer, int length);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumThreadWindows(uint dwThreadId, EnumWindowsProc enumProc, IntPtr lParam);
@@ -390,6 +401,10 @@ public static partial class NativeMethods
     [LibraryImport("user32.dll")]
     public static partial uint GetDpiForWindow(IntPtr hWnd);
 
+    /// <summary>系统逻辑坐标使用的 DPI。 / DPI for system-relative logical coordinates.</summary>
+    [LibraryImport("user32.dll")]
+    public static partial uint GetDpiForSystem();
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
@@ -397,6 +412,15 @@ public static partial class NativeMethods
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetCursorPos(out POINT lpPoint);
+
+    /// <summary>获取当前线程持有鼠标捕获的窗口句柄。 / Gets the handle of the window holding mouse capture on the current thread.</summary>
+    [LibraryImport("user32.dll")]
+    public static partial IntPtr GetCapture();
+
+    /// <summary>释放当前线程的 Win32 鼠标捕获。 / Releases Win32 mouse capture on the current thread.</summary>
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ReleaseCapture();
 
     /// <summary>shell32：查询用户通知状态。QUNS_RUNNING_D3D_FULL_SCREEN（=3）表示前台是 D3D 独占全屏。
     /// shell32: queries the user notification state. QUNS_RUNNING_D3D_FULL_SCREEN (=3) means the foreground
@@ -483,7 +507,7 @@ public static partial class NativeMethods
     public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint cPlanes, uint cBitsPerPel, IntPtr lpvBits);
 
     [DllImport("user32.dll", SetLastError = true)]
-    public static extern IntPtr SetWindowsHookEx(int hookId, LowLevelMouseProc callback, IntPtr module, uint threadId);
+    public static extern IntPtr SetWindowsHookEx(int hookId, HookProc callback, IntPtr module, uint threadId);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

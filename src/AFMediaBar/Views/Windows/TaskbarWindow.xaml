@@ -12,6 +12,7 @@
         WindowStyle="None"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
+        Focusable="False"
         AllowsTransparency="True"
         Background="Transparent"
         ContextMenuOpening="Window_ContextMenuOpening"
@@ -55,7 +56,7 @@
                          Click="CapsuleAlbumBgMenuItem_Click" />
             <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
-                         Icon="{ui:SymbolIcon ArrowSync24}"
+                         Icon="{ui:SymbolIcon PlugConnected24}"
                          Command="{Binding ReconnectMediaSessionCommand}" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReloadTaskbarHost}"
                          Icon="{ui:SymbolIcon ArrowSync24}"
@@ -69,7 +70,7 @@
                          Command="{Binding ExitApplicationCommand}" />
         </ContextMenu>
     </Window.ContextMenu>
-    <Canvas Name="WidgetCanvas" Background="Transparent">
+    <Canvas Name="WidgetCanvas" Background="{x:Null}">
         <controls:TaskBarMediaControl x:Name="MediaControl"
                                       PreviewMouseLeftButtonDown="MediaControl_PreviewMouseLeftButtonDown"
                                       PreviewMouseMove="MediaControl_PreviewMouseMove"

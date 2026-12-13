@@ -123,19 +123,28 @@ public static class TaskbarFreeRangeCalculator
         TaskbarBarPosition position,
         int requiredPrimaryPixels,
         TaskbarPrimaryRange? previousSelection,
-        ref IReadOnlyList<TaskbarPrimaryRange>? expansionProbe)
+        ref IReadOnlyList<TaskbarPrimaryRange>? expansionProbe,
+        double? preferredCenterPixel = null)
     {
         var previous = previousSelection.GetValueOrDefault();
         bool previousSafe = previousSelection.HasValue &&
             (previous.Length == 0 || TryKeepSelection(ranges, previous, 0, out _));
-        var selected = Select(ranges, position, requiredPrimaryPixels);
-        if (previousSafe && previous.Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
+        // A drag can choose a middle gap that is not the largest. The saved point is
+        // only a preference among measured ranges, never permission to cover icons.
+        static bool Contains(TaskbarPrimaryRange range, double? point) =>
+            point >= range.Start && point < range.End;
+        var preferred = position == TaskbarBarPosition.Center && preferredCenterPixel.HasValue
+            ? ranges.FirstOrDefault(range => range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel))
+            : default;
+        var selected = preferred.Length > 0 ? preferred : Select(ranges, position, requiredPrimaryPixels);
+        bool returning = preferred.Length > 0 && !Contains(previous, preferredCenterPixel);
+        if (!returning && previousSafe && previous.Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
         {
             expansionProbe = null;
             return previous;
         }
 
-        if (previousSafe && selected.Length > previous.Length)
+        if (previousSafe && (returning || selected.Length > previous.Length))
         {
             // Only space independently seen clear twice qualifies. Explorer can report
             // slightly different endpoints while buttons settle.
@@ -143,7 +152,9 @@ public static class TaskbarFreeRangeCalculator
             {
                 var shared = expansionProbe.Select(range => new TaskbarPrimaryRange(
                         Math.Max(range.Start, selected.Start), Math.Min(range.End, selected.End)))
-                    .Where(range => range.Length > previous.Length)
+                    .Where(range => returning
+                        ? range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel)
+                        : range.Length > previous.Length)
                     .ToArray();
                 if (shared.Length > 0)
                 {
@@ -159,7 +170,40 @@ public static class TaskbarFreeRangeCalculator
         return selected;
     }
 
-    private static IEnumerable<TaskbarPrimaryRange> MergeRanges(IEnumerable<TaskbarPrimaryRange> ranges)    {
+    // Match the worker's hard timeout. One transient UIA miss may keep the last placement,
+    // but an unverified position cannot stay interactive indefinitely, even across drag frames.
+    internal struct PendingProbe
+    {
+        private long? _since;
+        private long _lastCompletedProbeId;
+
+        // A cold UIA tree often reports zero controls once. Only the first miss of
+        // a missing or changed placement deserves a fast recheck, never steady polling.
+        internal readonly bool ShouldRecheck(bool confirmed, bool stable) =>
+            !confirmed && !stable && !_since.HasValue;
+
+        internal bool CanKeepPosition(bool confirmed, long now, long lastCompletedProbeId = 0)
+        {
+            // Identical results refresh silently. Only a newer *completed* measurement
+            // breaks a run of misses. Queuing work or failing it never extends hit testing.
+            if (lastCompletedProbeId > _lastCompletedProbeId)
+            {
+                _lastCompletedProbeId = lastCompletedProbeId;
+                _since = null;
+            }
+            if (confirmed)
+            {
+                _since = null;
+                return true;
+            }
+
+            _since ??= now;
+            return now - _since.Value < TaskbarOccupiedAreaProbe.WorkerHardTimeoutMilliseconds;
+        }
+    }
+
+    private static IEnumerable<TaskbarPrimaryRange> MergeRanges(IEnumerable<TaskbarPrimaryRange> ranges)
+    {
         TaskbarPrimaryRange? current = null;
         foreach (var range in ranges)
         {

@@ -34,6 +34,7 @@ public sealed partial class MediaSessionService
 
     private bool IsDisplayedRecording(MediaSnapshot expected) => !_isDisposed && CurrentSnapshot is { } actual &&
         expected.SourceId == actual.SourceId && expected.Title == actual.Title && expected.Artist == actual.Artist &&
+        expected.NetEaseRecordingId == actual.NetEaseRecordingId &&
         (expected.Duration <= 0 || actual.Duration <= 0 || Math.Abs(actual.Duration - expected.Duration) < 2);
 
     private void OnSpotifyConnectionChanged() => _dispatcher.BeginInvoke(() =>
@@ -120,18 +121,23 @@ public sealed partial class MediaSessionService
 
     internal async Task CycleRepeatModeAsync(string displayedSource)
     {
-        if (_isDisposed || CurrentSnapshot is not { IsConnected: true, CanChangeRepeat: true } current ||
-            current.SourceId != displayedSource) return;
+        var sourceVersion = _transportSourceVersion;
+        bool StillSelected() => !_isDisposed && sourceVersion == _transportSourceVersion &&
+            CurrentSnapshot is { IsConnected: true, CanChangeRepeat: true } latest && latest.SourceId == displayedSource;
+        if (CurrentSnapshot is not { } current || !StillSelected()) return;
 
-        var repeatProvider = GetActiveDisplayedStandaloneProvider(current)
-            ?? FindMatchingControlProvider(current, sample => sample.CanChangeRepeat);
+        // Native-mode sources (NetEase standalone "cloudmusic" or SMTC "cloudmusic.exe", QQ, Kugou) route to their dedicated
+        // native playback-mode controller instead of falling into the default IMediaSourceProvider.TryCycleRepeatModeAsync() no-op.
+        var repeatProvider = MediaRepeatAvailability.ShouldUseProviderRepeatControl(displayedSource)
+            ? GetActiveDisplayedStandaloneProvider(current)
+                ?? FindMatchingControlProvider(current, sample => sample.CanChangeRepeat)
+            : null;
         if (repeatProvider is not null)
         {
             await _nativeModeAccess.WaitAsync();
             try
             {
-                if (_isDisposed || CurrentSnapshot is not { IsConnected: true, CanChangeRepeat: true } latest ||
-                    latest.SourceId != displayedSource) return;
+                if (!StillSelected()) return;
                 var providerChanged = await repeatProvider.TryCycleRepeatModeAsync();
                 AppLogService.Current?.Info("Transport",
                     $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
@@ -150,7 +156,7 @@ public sealed partial class MediaSessionService
         await _nativeModeAccess.WaitAsync();
         try
         {
-            if (_isDisposed || CurrentSnapshot is not { CanChangeRepeat: true } latest || latest.SourceId != displayedSource) return;
+            if (!StillSelected()) return;
             if (KugouClientControls.IsSource(displayedSource))
             {
                 if (displayed is null || !IsDisplayedRecording(displayed) ||
@@ -169,14 +175,15 @@ public sealed partial class MediaSessionService
             {
                 if (displayed is null || !IsDisplayedRecording(displayed)) return;
                 var expected = _spotifyTrack ?? await RefreshSpotifyTrackAsync(displayed);
-                if (expected is null) return;
-                var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => IsDisplayedRecording(displayed));
-                PublishSpotifyTrack(displayed, actual);
+                if (expected is null || !StillSelected()) return;
+                var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => StillSelected() && IsDisplayedRecording(displayed));
+                if (StillSelected()) PublishSpotifyTrack(displayed, actual);
                 return;
             }
             var changed = MediaRepeatAvailability.IsQQMusic(displayedSource)
                 ? await QQMusicPlaybackMode.CycleAsync()
                 : await NetEasePlaybackMode.CycleAsync();
+            if (!StillSelected()) return;
             var mode = await ReadNativeModeAsync(displayedSource);
             AppLogService.Current?.Info("Transport", $"playback mode source={displayedSource} changed={changed} mode={mode}");
         }

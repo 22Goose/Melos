@@ -25,6 +25,12 @@ public sealed class KugouLyricsProvider : ILyricsProvider
     private readonly Api _api = new();
     private readonly KugouSearcher _searcher = new();
 
+    public KugouLyricsProvider()
+    {
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_api);
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_searcher);
+    }
+
     public string SourceName => LyricsSourceCatalog.Kugou;
 
     public async Task<LyricsResult?> GetLyricsAsync(
@@ -59,10 +65,10 @@ public sealed class KugouLyricsProvider : ILyricsProvider
     }
 
     internal async Task<LyricsResult?> GetLyricsForShareAsync(
-        LyricsRequest request, string? link, CancellationToken cancellationToken)
+        LyricsRequest request, string? link, CancellationToken cancellationToken,
+        System.Net.Http.HttpClient? shareClient = null)
     {
         if (!KugouShareLyrics.IsKugouSource(request.SourceAppId) ||
-            !KugouShareLyrics.TryGetHash(link, out var hash) ||
             request.DurationSeconds is not double duration || !double.IsFinite(duration) || duration <= 0)
             return null;
 
@@ -71,17 +77,18 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         deadline.CancelAfter(TimeSpan.FromSeconds(6));
         try
         {
-            var response = await _api.GetSearchLyrics(hash: hash).WaitAsync(deadline.Token);
+            var hash = await KugouShareLyrics.ResolveHashAsync(link, deadline.Token, shareClient).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(hash))
+                return null;
+
+            var response = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(_api.GetSearchLyrics(hash: hash), deadline.Token)
+                .ConfigureAwait(false);
             var candidate = SelectSharedCandidate(request, response?.Candidates ?? []);
             return candidate is null ? null :
-                await BuildResultAsync(request, hash, candidate, 100, deadline.Token);
+                await BuildResultAsync(request, hash, candidate, 100, deadline.Token, fromShare: true).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException
-                                   or Newtonsoft.Json.JsonException)
+        catch (Newtonsoft.Json.JsonException)
         {
             return null;
         }
@@ -102,20 +109,23 @@ public sealed class KugouLyricsProvider : ILyricsProvider
 
     private async Task<LyricsResult?> BuildResultAsync(
         LyricsRequest request, string hash, SearchLyricsResponse.Candidate candidate, int score,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool fromShare = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string? krc;
         try
         {
-            krc = await Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(candidate.Id, candidate.AccessKey)
-                .WaitAsync(cancellationToken);
+            krc = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(
+                    Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(candidate.Id, candidate.AccessKey),
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch
+        catch (Exception ex) when (!fromShare || ex is not (System.Net.Http.HttpRequestException or System.IO.IOException))
         {
             return null;
         }
@@ -145,7 +155,9 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         SearchLyricsResponse? response;
         try
         {
-            response = await _api.GetSearchLyrics(hash: recording.Hash).WaitAsync(cancellationToken);
+            response = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(_api.GetSearchLyrics(hash: recording.Hash), cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -170,10 +182,15 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         return candidates
             .Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.AccessKey) &&
                         !string.IsNullOrWhiteSpace(c.Singer))
-            // The lookup used this recording's hash alone. Its album supplies the release
-            // context when a lyric title omits a generic "(Live)" suffix.
-            .Where(c => LyricsMatchPolicy.Evaluate(track, new KugouSearchResult(
-                c.Song, [c.Singer], recording.Album, null, c.Duration, recording.Hash)) >= CompareHelper.MatchType.High)
+            // The lookup used this recording's exact file hash. Its album supplies the release context,
+            // and for variety/live albums without "Live" in the album name (e.g. "明日之子 第十三期"),
+            // allow an omitted generic "(Live)" suffix only when artists and timing (<= 1.5s) strictly agree.
+            .Where(c =>
+            {
+                var candidate = new KugouSearchResult(c.Song, [c.Singer], recording.Album, null, c.Duration, recording.Hash);
+                return LyricsMatchPolicy.Evaluate(track, candidate) >= CompareHelper.MatchType.High ||
+                       LyricsMatchPolicy.MatchesSameHashOmittedGenericLiveSuffix(track, candidate);
+            })
             .OrderBy(c => recording.DurationMs is > 0 ? Math.Abs((long)c.Duration - recording.DurationMs.Value) : 0)
             .ThenByDescending(c => c.Score)
             .FirstOrDefault();

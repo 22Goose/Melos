@@ -12,7 +12,7 @@ internal static class QQMusicClientFavorite
     // QQ's /favor and /unfavor act on its current recording, even when the window
     // is minimized. The resolved catalog ID is used by the caller for account readback.
     internal static async Task<bool> TrySetResolvedAsync(
-        MediaSnapshot snapshot, int songId, bool liked, CancellationToken token, Action? confirmationRequested = null)
+        MediaSnapshot snapshot, int songId, bool liked, CancellationToken token, Action<bool>? confirmationChanged = null)
     {
         token.ThrowIfCancellationRequested();
         if (songId <= 0 || !snapshot.IsConnected || !QQMusicFavoriteResolveKey.IsQqMusicSource(snapshot.SourceId))
@@ -37,7 +37,7 @@ internal static class QQMusicClientFavorite
             }, onStarted: () =>
             {
                 if (!liked) confirmation = ObserveRemovalAsync(snapshot, player, processId,
-                    previousDialogs, inputAtDispatch, confirmationRequested, token);
+                    previousDialogs, inputAtDispatch, confirmationChanged, token);
             }).ConfigureAwait(false);
         await confirmation.ConfigureAwait(false);
         return helper.HasValue;
@@ -63,7 +63,7 @@ internal static class QQMusicClientFavorite
     }
 
     private static async Task ObserveRemovalAsync(MediaSnapshot snapshot, nint player, int processId,
-        nint[] previousDialogs, uint? lastInput, Action? requested, CancellationToken token)
+        nint[] previousDialogs, uint? lastInput, Action<bool>? confirmationChanged, CancellationToken token)
     {
         var start = Stopwatch.GetTimestamp();
         bool interveningInput = !lastInput.HasValue;
@@ -110,11 +110,8 @@ internal static class QQMusicClientFavorite
                         }
                     }
                     if (IsStillOpen())
-                    {
-                        requested?.Invoke();
-                        // Minimizing QQ hides an owned dialog without resolving it.
-                        while (IsStillOpen()) await Task.Delay(180, token).ConfigureAwait(false);
-                    }
+                        await WaitForConfirmationAsync(IsStillOpen, confirmationChanged, token, TimeSpan.FromSeconds(30))
+                            .ConfigureAwait(false);
                     return;
 
                     bool IsStillOpen() => !IsWindowEnabled(player) &&
@@ -124,6 +121,19 @@ internal static class QQMusicClientFavorite
             await Task.Delay(90, token).ConfigureAwait(false);
         }
         while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(2));
+    }
+
+    internal static async Task WaitForConfirmationAsync(Func<bool> isStillOpen, Action<bool>? confirmationChanged,
+        CancellationToken token, TimeSpan timeout)
+    {
+        // Minimizing QQ hides an owned dialog without resolving it. A timeout only ends observation.
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+        wait.CancelAfter(timeout);
+        token.ThrowIfCancellationRequested();
+        confirmationChanged?.Invoke(true);
+        while (isStillOpen()) await Task.Delay(180, wait.Token).ConfigureAwait(false);
+        wait.Token.ThrowIfCancellationRequested();
+        confirmationChanged?.Invoke(false);
     }
 
     private static IEnumerable<nint> OwnedDialogs(nint player, int processId)

@@ -77,6 +77,9 @@ public interface ITaskbarDockService
     /// </summary>
     bool TryGetTaskbarRect(IntPtr taskbarHandle, out RECT rect);
 
+    /// <summary>获取任务栏所属屏的物理边界，包括跨屏自动隐藏时。/ Gets physical bounds of the owning screen even while the bar slides across displays.</summary>
+    Rect GetTaskbarMonitorBounds(IntPtr taskbarHandle, RECT rect);
+
     /// <summary>
     /// 获取任务栏当前停靠的屏幕边缘（底部、顶部、左侧或右侧）。
     /// Gets the screen edge to which the taskbar is currently docked (bottom, top, left, or right).

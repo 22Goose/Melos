@@ -10,7 +10,7 @@ using AFMediaBar.Components;
 
 namespace AFMediaBar.Views.Windows;
 
-/// <summary>缩放舞台内倍率胶囊的停靠锚点（与宿主卡片 4 种样式对齐）。/ Scale badge anchor inside the resize stage aligned with the host card's 4 styles.</summary>
+/// <summary>缩放舞台内倍率胶囊的停靠锚点（与宿主卡片 各款样式对齐）。/ Scale badge anchor inside the resize stage aligned with the host card styles.</summary>
 internal enum DesktopCardStageBadgeAnchor
 {
     /// <summary>顶部居中（方形黑胶封面）。/ Top-center (SquareSleeve).</summary>

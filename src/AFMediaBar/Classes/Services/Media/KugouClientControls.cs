@@ -314,7 +314,7 @@ internal static partial class KugouClientControls
 
                 var duration = beforeState.Duration;
                 var target = Math.Clamp(positionSeconds, 0, duration);
-                if (Math.Abs(beforeState.Position - target) < 0.75)
+                if (beforeState.Position == target)
                     return beforeState with { UpdatedAt = DateTimeOffset.UtcNow };
 
                 ClearPercentFallbackAnchor();
@@ -405,14 +405,8 @@ internal static partial class KugouClientControls
         if (Math.Abs(observedPosition - expected) > tolerance)
             return false;
 
-        var signedDelta = clampedTarget - initialPosition;
-        var requestedDelta = Math.Abs(signedDelta);
-        if (requestedDelta <= 1.25)
-            return true;
-
         var unseekedProjected = Math.Clamp(initialPosition + (isPlaying ? elapsedSeconds : 0), 0, duration);
-        var directionalMovement = (observedPosition - unseekedProjected) * Math.Sign(signedDelta);
-        return directionalMovement >= Math.Min(1.5, requestedDelta * 0.4);
+        return SeekMovement.IsProven(initialPosition, clampedTarget, unseekedProjected, observedPosition, maximumThreshold: 1.5);
     }
 
     private static async Task<bool> DispatchSliderClickAsync(

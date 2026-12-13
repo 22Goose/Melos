@@ -27,7 +27,16 @@ public static class QQMusicFavoriteLikedAliasPolicy
         string? title,
         string? artist,
         double? durationSeconds,
-        IReadOnlyList<string>? artistSeparators = null)
+        IReadOnlyList<string>? artistSeparators = null) =>
+        FindDirectMatch(liked, title, artist, durationSeconds, artistSeparators, default);
+
+    internal static QQMusicFavoriteLikedTrack? FindDirectMatch(
+        IReadOnlyList<QQMusicFavoriteLikedTrack> liked,
+        string? title,
+        string? artist,
+        double? durationSeconds,
+        IReadOnlyList<string>? artistSeparators,
+        QQMusicFavoriteEdition edition)
     {
         if (liked.Count == 0 || string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist))
         {
@@ -40,7 +49,7 @@ public static class QQMusicFavoriteLikedAliasPolicy
 
         foreach (var entry in liked)
         {
-            if (entry.Id is <= 0 or > int.MaxValue ||
+            if (entry.Id is <= 0 or > int.MaxValue || !edition.Accepts(entry) ||
                 string.IsNullOrWhiteSpace(entry.Mid) ||
                 string.IsNullOrWhiteSpace(entry.Title) ||
                 !seenMids.Add(entry.Mid))
@@ -138,7 +147,16 @@ public static class QQMusicFavoriteLikedAliasPolicy
         string? title,
         string? artist,
         double? durationSeconds,
-        IReadOnlyList<string>? artistSeparators = null)
+        IReadOnlyList<string>? artistSeparators = null) =>
+        FindBestAlias(liked, title, artist, durationSeconds, artistSeparators, default);
+
+    internal static QQMusicFavoriteLikedTrack? FindBestAlias(
+        IReadOnlyList<QQMusicFavoriteLikedTrack> liked,
+        string? title,
+        string? artist,
+        double? durationSeconds,
+        IReadOnlyList<string>? artistSeparators,
+        QQMusicFavoriteEdition edition)
     {
         if (liked.Count == 0 || string.IsNullOrWhiteSpace(title))
         {
@@ -157,7 +175,7 @@ public static class QQMusicFavoriteLikedAliasPolicy
 
         foreach (var entry in liked)
         {
-            if (!string.Equals(NormalizeTitle(entry.Title), titleKey, StringComparison.Ordinal))
+            if (!string.Equals(NormalizeTitle(entry.Title), titleKey, StringComparison.Ordinal) || !edition.Accepts(entry))
             {
                 continue;
             }
@@ -287,7 +305,7 @@ public static class QQMusicFavoriteLikedAliasPolicy
             Title: entry.Title,
             Artists: artists,
             Album: null,
-            DurationMs: entry.IntervalSeconds is > 0 ? entry.IntervalSeconds.Value * 1000 : null);
+            DurationMs: entry.IntervalSeconds is > 0 and <= int.MaxValue / 1000 ? entry.IntervalSeconds.Value * 1000 : null);
     }
 
     private static string StripParentheticals(string text)

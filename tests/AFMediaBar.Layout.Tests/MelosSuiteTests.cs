@@ -1,0 +1,80 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>原生胶囊与面板的视觉约束。 / Visual invariants for the native capsule and expanded player.</summary>
+[TestClass]
+public sealed class MelosSuiteTests
+{
+    [TestMethod]
+    [DataRow(1600, 800, 512, 256)]
+    [DataRow(100, 200, 100, 200)]
+    [DataRow(768, 1024, 384, 512)]
+    public void FocusCoverIsBoundedAndKeepsItsAspectRatio(int width, int height, int expectedWidth, int expectedHeight)
+    {
+        var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,
+            new byte[width * height * 4], width * 4);
+        source.Freeze();
+        var data = FocusLyricsWindow.EncodeSleeve(source);
+        const string prefix = "data:image/jpeg;base64,";
+        StringAssert.StartsWith(data, prefix);
+        using var bytes = new System.IO.MemoryStream(Convert.FromBase64String(data[prefix.Length..]));
+        var decoded = BitmapFrame.Create(bytes, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        Assert.AreEqual(expectedWidth, decoded.PixelWidth);
+        Assert.AreEqual(expectedHeight, decoded.PixelHeight);
+    }
+
+    [TestMethod]
+    public void RevealStartsAtCapsuleEvenOnClampedSecondaryMonitors()
+    {
+        foreach (var edge in Enum.GetValues<TaskbarEdge>())
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        foreach (double position in new[] { 0, .12, .5, .8, 1 })
+        {
+            bool side = edge is TaskbarEdge.Left or TaskbarEdge.Right;
+            var card = new Rect(-2304, -432, 636 * scale, 224 * scale);
+            var seed = new Rect(card.Left + (side ? 0 : 332 * scale * position),
+                                card.Top + (side ? 188 * scale * position : 0),
+                                (side ? 36 : 304) * scale, 36 * scale);
+            var pivot = TaskbarPopupPlacement.PanelPivot(seed, card, edge);
+            Assert.AreEqual(side ? (edge == TaskbarEdge.Left ? 0 : 1) : position, pivot.X, .00001);
+            Assert.AreEqual(side ? position : (edge == TaskbarEdge.Top ? 0 : 1), pivot.Y, .00001);
+        }
+    }
+
+    [TestMethod]
+    public void CompanionCalmsWithoutDimmingPastTenMinutes()
+    {
+        Assert.AreEqual(0d, TaskBarMediaControl.CompanionDepth(30));
+        Assert.AreEqual(.2, TaskBarMediaControl.CompanionDepth(60), 1e-8);
+        Assert.AreEqual(1d, TaskBarMediaControl.CompanionDepth(600));
+        Assert.AreEqual(1d, TaskBarMediaControl.CompanionDepth(28800));
+        double previous = 0;
+        for (int s = 0; s <= 600; s++)
+        {
+            double value = TaskBarMediaControl.CompanionDepth(s);
+            Assert.IsTrue(value >= previous && value - previous < .011);
+            previous = value;
+        }
+    }
+
+    [TestMethod]
+    public void PrimaryActionHasLegibleInkOnBothPaperAndNightCovers()
+    {
+        foreach (var color in new[] { Colors.Wheat, Colors.OrangeRed, Colors.Teal, Colors.Black, Colors.White })
+        foreach (bool day in new[] { false, true })
+        {
+            var raw = PanelColorFieldPolicy.BuildFromColor(color, null, day, true);
+            var surface = PanelColorFieldPolicy.FinishAlbumSurface(raw);
+            Assert.AreEqual(raw.IsLightSurface, surface.IsLightSurface);
+            foreach (var stop in new[] { surface.OrbButtonStart, surface.OrbButtonEnd })
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(stop, surface.OrbButtonInk) >= 7);
+        }
+    }
+}

@@ -13,6 +13,9 @@ namespace AFMediaBar.Classes.Services;
 public sealed class MediaSessionCatalog : IDisposable
 {
     private const int SnapshotRetryCount = 4;
+    private readonly object _nativeSessionCacheLock = new();
+    private readonly Dictionary<Func<string?, bool>, GlobalSystemMediaTransportControlsSession?> _uniqueNativeSessionCache = new();
+    private int _nativeSessionCacheVersion;
     private MediaManager? _mediaManager;
     private Task _connection = Task.CompletedTask;
     private int _connectionVersion;
@@ -90,6 +93,7 @@ public sealed class MediaSessionCatalog : IDisposable
         }
 
         _lastRecoveryAt = now;
+        InvalidateNativeSessionCache();
         _ = ReconnectAsync();
         return true;
     }
@@ -102,6 +106,7 @@ public sealed class MediaSessionCatalog : IDisposable
     internal Task ReconnectAsync()
     {
         if (_isDisposed) return Task.CompletedTask;
+        InvalidateNativeSessionCache();
         _connectionVersion++;
         if (_connection.IsCompleted)
             _connection = ConnectAsync();
@@ -221,13 +226,131 @@ public sealed class MediaSessionCatalog : IDisposable
     /// 请求底层媒体管理器立即重新枚举会话。
     /// Requests an immediate session enumeration from the underlying media manager.
     /// </summary>
-    public void ForceUpdate() => _mediaManager?.ForceUpdate();
+    public void ForceUpdate()
+    {
+        InvalidateNativeSessionCache();
+        _mediaManager?.ForceUpdate();
+    }
+
+    // Generic web sessions are never auto-selected. Use their playing state as a discovery hint
+    // and read their properties on demand only to verify matching YouTube Music web tracks.
+    internal HashSet<string> GetPlayingBrowserFamilies()
+    {
+        var families = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (_mediaManager?.WindowsSessionManager?.GetSessions() is not { } sessions) return families;
+            foreach (var session in sessions)
+            {
+                if (MediaSourceKindPolicy.GetBrowserFamily(session.SourceAppUserModelId) is not { } family ||
+                    !YouTubeMusicFavorite.WebBrowsers.Contains(family, StringComparer.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                        families.Add(family);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        return families;
+    }
+
+    /// <summary>
+    /// 使用现有的长生命周期 SMTC 管理器按需读取指定浏览器家族的实时会话元数据与缩略图引用（绝不调用 RequestAsync，遵守 RULE-01）。
+    /// Reads live SMTC metadata and thumbnail references for a browser family through the existing long-lived session manager
+    /// (never calling RequestAsync, complying with RULE-01).
+    /// </summary>
+    internal async Task<IReadOnlyList<BrowserSmtcSnapshot>> ReadBrowserSmtcSessionsAsync(
+        string browserFamily,
+        CancellationToken cancellationToken)
+    {
+        if (_isDisposed || string.IsNullOrWhiteSpace(browserFamily))
+            return Array.Empty<BrowserSmtcSnapshot>();
+
+        IReadOnlyList<GlobalSystemMediaTransportControlsSession>? nativeSessions;
+        try
+        {
+            nativeSessions = _mediaManager?.WindowsSessionManager?.GetSessions();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return Array.Empty<BrowserSmtcSnapshot>();
+        }
+
+        if (nativeSessions is null || nativeSessions.Count == 0)
+            return Array.Empty<BrowserSmtcSnapshot>();
+
+        var results = new List<BrowserSmtcSnapshot>();
+        foreach (var session in nativeSessions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!string.Equals(MediaSourceKindPolicy.GetBrowserFamily(session.SourceAppUserModelId ?? string.Empty), browserFamily, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            try
+            {
+                var playback = session.GetPlaybackInfo();
+                var timeline = session.GetTimelineProperties();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                var properties = await session.TryGetMediaPropertiesAsync()
+                    .AsTask(timeout.Token)
+                    .WaitAsync(timeout.Token)
+                    .ConfigureAwait(false);
+                var duration = timeline is null ? 0 : Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
+                var position = timeline is null
+                    ? 0
+                    : Math.Clamp((timeline.Position - timeline.StartTime).TotalSeconds, 0, duration > 0 ? duration : double.MaxValue);
+                results.Add(new BrowserSmtcSnapshot(
+                    session.SourceAppUserModelId ?? string.Empty,
+                    properties?.Title?.Trim() ?? string.Empty,
+                    properties?.Artist?.Trim() ?? string.Empty,
+                    properties?.AlbumTitle?.Trim() ?? string.Empty,
+                    playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                    position,
+                    duration,
+                    timeline?.LastUpdatedTime ?? default,
+                    properties?.Thumbnail));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException or TimeoutException or OperationCanceledException)
+            {
+                // Transient browser SMTC close or read timeout; skip this session safely.
+            }
+
+            if (results.Count >= 4)
+                break;
+        }
+
+        return results;
+    }
+
+    internal void InvalidateNativeSessionCache()
+    {
+        lock (_nativeSessionCacheLock)
+        {
+            _nativeSessionCacheVersion++;
+            _uniqueNativeSessionCache.Clear();
+        }
+    }
 
     internal bool HasUniqueNativeSession(Func<string?, bool> belongsToPlayer) =>
         GetUniqueNativeSession(belongsToPlayer) is not null;
 
     internal GlobalSystemMediaTransportControlsSession? GetUniqueNativeSession(Func<string?, bool> belongsToPlayer)
     {
+        int observedVersion;
+        lock (_nativeSessionCacheLock)
+        {
+            if (_uniqueNativeSessionCache.TryGetValue(belongsToPlayer, out var cached))
+                return cached;
+            observedVersion = _nativeSessionCacheVersion;
+        }
+
         try
         {
             if (_mediaManager?.WindowsSessionManager?.GetSessions() is not { } sessions) return null;
@@ -235,13 +358,26 @@ public sealed class MediaSessionCatalog : IDisposable
             foreach (var session in sessions)
             {
                 if (!belongsToPlayer(session.SourceAppUserModelId)) continue;
-                if (match is not null) return null;
+                if (match is not null)
+                {
+                    match = null;
+                    break;
+                }
                 match = session;
+            }
+            lock (_nativeSessionCacheLock)
+            {
+                if (_nativeSessionCacheVersion == observedVersion && !_isDisposed &&
+                    belongsToPlayer.Target is null && _uniqueNativeSessionCache.Count < 16)
+                {
+                    _uniqueNativeSessionCache[belongsToPlayer] = match;
+                }
             }
             return match;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
+            InvalidateNativeSessionCache();
             return null;
         }
     }
@@ -258,11 +394,13 @@ public sealed class MediaSessionCatalog : IDisposable
         }
 
         _isDisposed = true;
+        InvalidateNativeSessionCache();
         ReleaseManager(Interlocked.Exchange(ref _mediaManager, null));
     }
 
     private void ReleaseManager(MediaManager? manager)
     {
+        InvalidateNativeSessionCache();
         if (manager is null) return;
         manager.OnAnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
         manager.OnAnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
@@ -293,9 +431,17 @@ public sealed class MediaSessionCatalog : IDisposable
         GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo) =>
         AnyPlaybackStateChanged?.Invoke(session, playbackInfo);
 
-    private void OnAnySessionOpened(MediaSession session) => AnySessionOpened?.Invoke(session);
+    private void OnAnySessionOpened(MediaSession session)
+    {
+        InvalidateNativeSessionCache();
+        AnySessionOpened?.Invoke(session);
+    }
 
-    private void OnAnySessionClosed(MediaSession session) => AnySessionClosed?.Invoke(session);
+    private void OnAnySessionClosed(MediaSession session)
+    {
+        InvalidateNativeSessionCache();
+        AnySessionClosed?.Invoke(session);
+    }
 
     private void OnFocusedSessionChanged(MediaSession session) => FocusedSessionChanged?.Invoke(session);
 

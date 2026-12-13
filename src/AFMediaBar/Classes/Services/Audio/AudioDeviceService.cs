@@ -23,14 +23,37 @@ public sealed class AudioDeviceService
     private IReadOnlyList<AudioDeviceOption>? _cachedDevices;
     private string? _cachedDefaultId;
     private long _cacheExpiresTick;
+    private int _cacheVersion;
+
+    internal bool IsCurrentRenderList(IReadOnlyList<AudioDeviceOption> devices)
+    {
+        lock (_cacheGate)
+            return _cachedDevices is not null && Environment.TickCount64 < _cacheExpiresTick &&
+                devices.SequenceEqual(_cachedDevices);
+    }
+
+    internal void InvalidateRenderList()
+    {
+        lock (_cacheGate)
+        {
+            _cacheVersion++;
+            _cachedDevices = null;
+        }
+    }
+
+    internal static string? ReadDefaultId() => MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
 
     /// <summary>
     /// 异步枚举活动渲染设备，并返回可安全绑定到 UI 的不可变选项列表（带短周期缓存并在默认端点变化时自动失效，避免高频触发 WinRT PnP 枚举）。
     /// Asynchronously enumerates active render devices and returns an immutable option list safe for UI binding, with short-TTL caching invalidated on default-device changes.
     /// </summary>
-    public async Task<IReadOnlyList<AudioDeviceOption>> GetRenderDevicesAsync()
+    public Task<IReadOnlyList<AudioDeviceOption>> GetRenderDevicesAsync() => Task.Run(EnumerateRenderDevicesAsync);
+
+    // The default endpoint lookup is synchronous. Keep it off the input dispatcher, including on cache misses.
+    private async Task<IReadOnlyList<AudioDeviceOption>> EnumerateRenderDevicesAsync()
     {
-        var defaultId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
+        var defaultId = ReadDefaultId();
+        int version;
         var nowTick = Environment.TickCount64;
         lock (_cacheGate)
         {
@@ -40,6 +63,7 @@ public sealed class AudioDeviceService
             {
                 return _cachedDevices;
             }
+            version = ++_cacheVersion;
         }
 
         var devices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioRenderSelector());
@@ -58,6 +82,7 @@ public sealed class AudioDeviceService
 
         lock (_cacheGate)
         {
+            if (version != _cacheVersion) return resolved;
             _cachedDevices = resolved;
             _cachedDefaultId = defaultId;
             _cacheExpiresTick = Environment.TickCount64 + DeviceCacheTtlMilliseconds;
@@ -81,7 +106,7 @@ public sealed class AudioDeviceService
     /// </summary>
     public bool IsDefaultRenderDevice(string deviceId) =>
         string.Equals(
-            MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default),
+            ReadDefaultId(),
             deviceId,
             StringComparison.OrdinalIgnoreCase);
 
@@ -100,14 +125,10 @@ public sealed class AudioDeviceService
             var policy = (IPolicyConfig)client;
             Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(policyDeviceId, ERole.Console));
             Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(policyDeviceId, ERole.Multimedia));
-            lock (_cacheGate)
-            {
-                _cacheExpiresTick = 0;
-                _cachedDevices = null;
-            }
         }
         finally
         {
+            InvalidateRenderList();
             if (client is not null && Marshal.IsComObject(client))
             {
                 Marshal.ReleaseComObject(client);

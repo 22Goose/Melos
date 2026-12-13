@@ -3,10 +3,12 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
@@ -21,11 +23,26 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 {
     private static readonly Duration CapsulePreviewFadeDuration = TimeSpan.FromMilliseconds(200);
 
+    // WPF invalidates system resources on the view's dispatcher without a static event holding the page.
+    private static readonly DependencyProperty PreviewHighContrastProperty = DependencyProperty.Register(
+        nameof(PreviewHighContrast), typeof(bool), typeof(DisplayModesPage), new PropertyMetadata(false, static (sender, _) =>
+        {
+            var page = (DisplayModesPage)sender;
+            if (page._isSubscribed) page.UpdateCapsuleBackgroundPreview(animate: false);
+        }));
+    private bool PreviewHighContrast => (bool)GetValue(PreviewHighContrastProperty);
+
     private readonly StackPanel[] _modeSections;
+    private readonly SliderGesture _sliderGesture = new();
     private string _currentSectionName = string.Empty;
     private bool _isSubscribed;
+    private SettingsPreviewState _previewState;
+    private (ImageSource? Cover, string Hex, bool Follow, bool Focus)? _solidInput;
     private bool _syncingDesktopCardControls;
     private bool? _lastPreviewLightSurface;
+    private (ImageSource? Artwork, bool Dark, FullPanelPresentationSettings Presentation, PlayerForegroundMode Ink, int Opacity)? _albumInput;
+    private (Brush Backdrop, Brush Border, Brush Ink, Brush Bar, bool IsLightSurface, double Opacity) _albumSample;
+    private (bool Dark, int Frost, string Solid, int Opacity, bool Contrast, PlayerForegroundMode Ink)? _materialInput;
 
     /// <summary>显示模式页视图模型。 / View model for the display-mode settings page.</summary>
     public DisplayModesViewModel ViewModel { get; }
@@ -40,43 +57,99 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         Preview = preview;
         DataContext = this;
         InitializeComponent();
+        PreviewLight.Background = PreviewBrush(CapsuleContrastPolicy.ReferenceTaskbar(false));
+        PreviewDark.Background = PreviewBrush(CapsuleContrastPolicy.ReferenceTaskbar(true));
+        WindowsThemeDetector.GetWindowsTheme(out _, out var systemTheme);
+        (systemTheme == WindowsThemeDetector.ThemeMode.Dark ? PreviewDark : PreviewLight).IsChecked = true;
+        SizeChanged += (_, e) =>
+        {
+            // Keep settings reachable when display scaling or the recovery banner reduces the viewport.
+            CardPreview.FitPageHeight(e.NewSize.Height);
+            SizePreviewTrack();
+            FitPreview();
+        };
+        EditorHeader.SizeChanged += (_, _) => FitPreview();
+        PreviewStage.SizeChanged += (_, _) => FitPreview();
+        CardPreview.SizeChanged += (_, _) => FitPreview();
+        PageScroll.PreviewGotKeyboardFocus += (_, _) => ReturnToSettings();
+        PageScroll.ScrollChanged += KeepFocusedSettingVisible;
+        PreviewMouseWheel += (_, _) =>
+        {
+            if (!_previewState.Temporary) return;
+            if (PreviewStage.IsKeyboardFocusWithin || CardPreview.IsKeyboardFocusWithin)
+                TogglePreview.Focus();
+            ReturnToSettings();
+        };
+        HoverGroup.GotKeyboardFocus += (_, _) => HoverSample.IsChecked = true;
+        IdleGroup.GotKeyboardFocus += (_, _) => IdleSample.IsChecked = true;
+        PageRoot.AddHandler(Keyboard.KeyUpEvent, new KeyEventHandler((_, e) =>
+        {
+            if (_sliderGesture.Release(SliderInputBehavior.ReleasedKey(e))) History.End();
+        }), true);
+        PageRoot.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is Thumb { TemplatedParent: Slider })
+            {
+                _sliderGesture.StartDrag();
+                History.Begin(Scope);
+            }
+        }), true);
+        PageRoot.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is Thumb { TemplatedParent: Slider } && _sliderGesture.FinishDrag())
+                History.End();
+        }), true);
+        PageRoot.LostKeyboardFocus += (_, e) =>
+        {
+            if (e.OldFocus is Slider && _sliderGesture.LoseFocus()) History.End();
+        };
 
         // 用名字而不是页面里的字段声明顺序来配模式与分区，顺序变化时不会静默错配。
         // Sections are matched to modes by name rather than by declaration order, so reordering the page cannot
         // silently pair a mode with the wrong section.
-        _modeSections = [TaskbarModeSection, DynamicIslandModeSection, DesktopCardModeSection, FloatingBallModeSection];
+        _modeSections = [TaskbarModeSection, FullPanelModeSection, DesktopCardModeSection];
     }
 
     /// <summary>
     /// 页面首次加载时执行入场揭示，并跟随页面内模式的切换。
     ///
     /// 切换模式换的是整块内容，因此三件事必须一起做：分组标签条重建（否则会列出另一个模式的分组）、
-    /// 新显示出来的分区重放一次入场揭示（否则内容瞬间替换）、滚动回到顶部（否则会停在上一段内容的位置）。
+    /// 新显示出来的分区重放一次入场揭示（否则内容瞬间替换）、各自保留上次滚动位置。
     /// Reveals the page on first load and follows in-page mode switches.
     ///
     /// A mode switch swaps the whole content block, so three things happen together: the group strip is rebuilt
     /// (or it would list the other mode's groups), the newly visible section replays its entrance reveal (or the
-    /// content would simply snap), and the scroller returns to the top (or it would land inside the previous
-    /// content).
+    /// content would simply snap), and the scroller restores the last position for this mode.
     /// </summary>
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        if (Window.GetWindow(this) is Windows.SettingsWindow settings)
+            settings.TrackSurfaceEdits(History);
         SettingsRevealAnimator.Play(sender as Panel);
         ApplyModeSection();
+        UpdateEditorActions();
         if (!_isSubscribed)
         {
+            SetResourceReference(PreviewHighContrastProperty, SystemParameters.HighContrastKey);
+            History.Edited += UpdateEditorActions;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             Preview.PropertyChanged += OnPreviewPropertyChanged;
             SettingsManager.TaskbarExperienceSettingsChanged += OnTaskbarExperienceSettingsChanged;
             SettingsManager.DesktopCardSettingsChanged += OnDesktopCardSettingsChanged;
             SettingsManager.SettingsChanged += OnSettingsChanged;
+            SettingsManager.UserDefaultsChanged += DefaultsChanged;
             _isSubscribed = true;
         }
 
         SyncDesktopCardControls();
+        RefreshPreviewTitle();
+        ViewModel.SetPreviewTimeline(Preview.PreviewHasTimeline);
+        RefreshPreviewParts();
         UpdateCapsuleBackgroundPreview(animate: false);
         UpdateCapsuleSolidSwatchSelection();
     }
+
+    private void RestoreCapsule_Click(object sender, RoutedEventArgs e) => ViewModel.IsCapsuleEnabled = true;
 
     private void OpenPanelPreferences_Click(object sender, RoutedEventArgs e)
     {
@@ -89,25 +162,62 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (!_isSubscribed)
             return;
 
+        History.Edited -= UpdateEditorActions;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Preview.PropertyChanged -= OnPreviewPropertyChanged;
         SettingsManager.TaskbarExperienceSettingsChanged -= OnTaskbarExperienceSettingsChanged;
         SettingsManager.DesktopCardSettingsChanged -= OnDesktopCardSettingsChanged;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
+        SettingsManager.UserDefaultsChanged -= DefaultsChanged;
+        EndSurfaceEdit();
+        _previewState = _previewState.ReturnToSettings();
+        CardPreview.ReleaseMedia();
+        ReleaseCapsulePreviewMedia();
+        _solidInput = null;
+        _albumInput = null;
+        _albumSample = default;
         _isSubscribed = false;
+        ClearValue(PreviewHighContrastProperty);
+    }
+
+    private void ReleaseCapsulePreviewMedia()
+    {
+        WidthPreviewAlbumBackdrop.BeginAnimation(UIElement.OpacityProperty, null);
+        ApplyPreviewCover(PreviewCover, TrackVinyl, null, PreviewDark.IsChecked == true, PreviewHighContrast);
+        PreviewTrackTitle.SetResourceReference(TextBlock.TextProperty, "Loc.Settings.Preview.Track");
+        VerticalTrackTitle.SetResourceReference(TextBlock.TextProperty, "Loc.Settings.Preview.Track");
+        VerticalTrackArtist.Text = string.Empty;
+    }
+
+    private void FixedWidthRow_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        // When the focused control collapses, WPF falls back to the parent row. Let both
+        // visibility bindings settle and forward focus only if the user is still here.
+        if (sender is not SettingsRow row || e.OriginalSource != row) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!row.IsKeyboardFocused) return;
+            UIElement target = ViewModel.CanAdjustFixedTaskbarLength ? FixedWidthSlider : WidthPlacement;
+            if (target.IsVisible) target.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(DisplayModesViewModel.SelectedMode)
             or nameof(DisplayModesViewModel.IsTaskbarMode)
-            or nameof(DisplayModesViewModel.IsDynamicIslandMode)
+            or nameof(DisplayModesViewModel.IsFullPanelMode)
             or nameof(DisplayModesViewModel.IsDesktopCardMode)
             or nameof(DisplayModesViewModel.IsFloatingBallMode))
         {
+            if (e.PropertyName == nameof(DisplayModesViewModel.SelectedMode))
+                EndSurfaceEdit();
             ApplyModeSection();
+            UpdateEditorActions();
         }
 
+        if (e.PropertyName is nameof(DisplayModesViewModel.TaskbarWidthPreviewDip) or nameof(DisplayModesViewModel.PreviewTitleSize))
+            RefreshPreviewParts();
         if (string.IsNullOrEmpty(e.PropertyName) ||
             e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode)
                 or nameof(DisplayModesViewModel.CapsuleFrostedIntensityPercent)
@@ -138,20 +248,146 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         }
     }
 
+    private void TogglePreview_Click(object sender, RoutedEventArgs e)
+    {
+        _previewState = _previewState.Toggle();
+        UpdatePreviewVisibility();
+    }
+
+    private void FitPreview()
+    {
+        FrameworkElement preview = ViewModel.IsTaskbarMode ? PreviewStage : CardPreview;
+        if (ActualHeight <= 0 || EditorHeader.DesiredSize.Height <= 0 || preview.DesiredSize.Height <= 0)
+            return;
+
+        var margin = PageScroll.Margin;
+        var padding = PageScroll.Padding;
+        double remaining = ActualHeight - EditorHeader.DesiredSize.Height - preview.DesiredSize.Height
+            - margin.Top - margin.Bottom - padding.Top - padding.Bottom;
+        var next = _previewState.Fit(remaining, preview.IsKeyboardFocusWithin);
+        if (next == _previewState) return;
+        _previewState = next;
+        UpdatePreviewVisibility();
+    }
+
+    private void KeepFocusedSettingVisible(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.OriginalSource != PageScroll || e.ViewportHeightChange >= 0 ||
+            Keyboard.FocusedElement is not FrameworkElement owner || !PageRoot.IsAncestorOf(owner))
+            return;
+
+        // 仅修正刚刚被裁掉的焦点，不把已手动滚走的内容拉回来。
+        // Only restore a newly clipped control. Respect intentional scrolling away from the focus.
+        double bottom = owner.TranslatePoint(new Point(0, owner.ActualHeight), PageScroll).Y;
+        if (bottom > e.ViewportHeight && bottom <= e.ViewportHeight - e.ViewportHeightChange + 1)
+            owner.BringIntoView();
+    }
+
+    private void ReturnToSettings()
+    {
+        if (!_previewState.Temporary) return;
+        _previewState = _previewState.ReturnToSettings();
+        UpdatePreviewVisibility();
+        // 搜索定位在焦点切换后立即读取视口。 / Search reads the viewport immediately after focusing.
+        PageScroll.UpdateLayout();
+    }
+
+    private void UpdatePreviewVisibility()
+    {
+        // 收起时仍能测量预览高度。 / Keep measuring the preview while the scroller spans both rows.
+        var visibility = _previewState.Visible ? Visibility.Visible : Visibility.Hidden;
+        PreviewStage.Visibility = ViewModel.IsTaskbarMode ? visibility : Visibility.Collapsed;
+        CardPreview.Visibility = ViewModel.IsDesktopCardMode || ViewModel.IsFullPanelMode ? visibility : Visibility.Collapsed;
+        Grid.SetRow(PageScroll, _previewState.Visible ? 2 : 1);
+        Grid.SetRowSpan(PageScroll, _previewState.Visible ? 1 : 2);
+        string action = _previewState.Visible ? "Loc.Settings.Preview.Collapse" : "Loc.Settings.Preview.Expand";
+        TogglePreview.SetResourceReference(ToolTipProperty, action);
+        TogglePreview.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, action);
+        PreviewIcon.Symbol = _previewState.Visible ? Wpf.Ui.Controls.SymbolRegular.Eye24 : Wpf.Ui.Controls.SymbolRegular.EyeOff24;
+        if (CardPreview.Visibility != Visibility.Visible)
+        {
+            CardPreview.ReleaseMedia();
+            if (!ViewModel.IsFullPanelMode) _solidInput = null;
+        }
+        RefreshCardSample();
+    }
+
+    private void RefreshCardSample()
+    {
+        if (!ViewModel.IsFullPanelMode && !ViewModel.IsDesktopCardMode) return;
+        var app = SettingsManager.Current;
+        var settings = app.FullPanelPresentation;
+        if (ViewModel.IsFullPanelMode)
+            PanelCoverRow.SetResourceReference(SettingsRow.DescriptionProperty, app.TaskbarExperience.FullPanel.MediaInfoVisible
+                ? "Loc.Settings.Panel.CoverHint" : "Loc.Settings.Panel.CoverNeedsInfo");
+        if (ViewModel.IsDesktopCardMode && !_previewState.Visible) return;
+
+        var input = (Preview.PreviewArtwork, settings.SolidBackgroundColor, settings.SolidFollowArtwork,
+            Focus: settings.UseFocusPalette && !SystemParameters.HighContrast);
+        if (input != _solidInput)
+        {
+            _solidInput = input;
+            var color = SolidCardThemePalette.ResolveEffectiveSolidColor(Preview.PreviewArtwork, settings, input.Focus);
+            var fill = new SolidColorBrush(color);
+            var ink = new SolidColorBrush(SolidCardThemePalette.ResolvePrimaryInk(color));
+            fill.Freeze();
+            ink.Freeze();
+            SolidCardSwatch.Background = fill;
+            SolidCardSwatchInk.Background = ink;
+        }
+        if (!_previewState.Visible) return;
+        var layout = ViewModel.IsFullPanelMode
+            ? CardPreviewLayout.ForPanel(app.TaskbarExperience.FullPanel, settings, app.TaskbarExperience.FullLayerEnabled)
+            : CardPreviewLayout.ForDesktop(app.DesktopCard);
+        CardPreview.Update(layout, settings.VisualTheme, SolidCardSwatch.Background, SolidCardSwatchInk.Background,
+            Preview.PreviewArtwork, Preview.PreviewTitle, Preview.PreviewArtist);
+    }
+
     private void OnPreviewPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName) ||
-            e.PropertyName is nameof(SettingsWindowViewModel.PreviewArtwork))
-        {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SettingsWindowViewModel.PreviewHasTimeline))
+            ViewModel.SetPreviewTimeline(Preview.PreviewHasTimeline);
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(SettingsWindowViewModel.PreviewTitle)
+            or nameof(SettingsWindowViewModel.PreviewArtist))
+            RefreshPreviewTitle();
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(SettingsWindowViewModel.PreviewArtwork)
+            or nameof(SettingsWindowViewModel.PreviewTitle) or nameof(SettingsWindowViewModel.PreviewArtist))
+            RefreshCardSample();
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(SettingsWindowViewModel.PreviewArtwork)
+            or nameof(SettingsWindowViewModel.PreviewTitle))
             UpdateCapsuleBackgroundPreview(animate: true);
+    }
+
+    private void RefreshPreviewTitle()
+    {
+        if (Preview.PreviewTitle is { } title)
+        {
+            PreviewTrackTitle.Text = TaskBarMediaControl.ResolveHorizontalTitleText(title, Preview.PreviewArtist);
+            VerticalTrackTitle.Text = title;
         }
+        else
+        {
+            PreviewTrackTitle.SetResourceReference(TextBlock.TextProperty, "Loc.Settings.Preview.Track");
+            VerticalTrackTitle.SetResourceReference(TextBlock.TextProperty, "Loc.Settings.Preview.Track");
+        }
+        VerticalTrackArtist.Text = Preview.PreviewArtist ?? string.Empty;
+        RefreshVerticalArtist();
+    }
+
+    private void RefreshVerticalArtist()
+    {
+        VerticalTrackArtist.Visibility = ViewModel.PreviewDirection.TitleOnly || string.IsNullOrWhiteSpace(Preview.PreviewArtist)
+            ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnTaskbarExperienceSettingsChanged(object? sender, EventArgs e)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => RefreshCapsuleBackgroundFromExternalChange());
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isSubscribed) RefreshCapsuleBackgroundFromExternalChange();
+            });
             return;
         }
 
@@ -179,200 +415,274 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
-        if (e.ResetScope is null &&
-            e.PropertyName is not (nameof(AppSettings.Appearance) or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.FullPanelPresentation)))
-        {
-            return;
-        }
-
-        bool animate = e.PropertyName is nameof(AppSettings.TaskbarExperience);
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => UpdateCapsuleBackgroundPreview(animate));
+            // A queued refresh can outlive the page. Dispatch once so every affected preview sees
+            // the same subscription state, including the editor and the two cover samples.
+            Dispatcher.BeginInvoke(() => OnSettingsChanged(null, e));
             return;
         }
+        if (!_isSubscribed) return;
 
-        UpdateCapsuleBackgroundPreview(animate);
+        UpdateEditorActions();
+        if (e.PropertyName is nameof(AppSettings.LayoutOrientationMode) or nameof(AppSettings.LayoutThicknessScalePercent)
+            or nameof(AppSettings.TaskbarBarEnabled) or null)
+            RefreshPreviewParts();
+        if (e.ResetScope != null || e.PropertyName is nameof(AppSettings.TaskbarExperience)
+            or nameof(AppSettings.DesktopCard) or nameof(AppSettings.FullPanelPresentation) or nameof(AppSettings.Appearance))
+            RefreshCardSample();
+        if (e.ResetScope != null || e.PropertyName is nameof(AppSettings.Appearance)
+            or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.FullPanelPresentation))
+            UpdateCapsuleBackgroundPreview(animate: e.PropertyName is nameof(AppSettings.TaskbarExperience));
+    }
+
+    // Use the same material rules as the large preview. Do not resample the album on slider or layout changes.
+    private void RefreshMaterialSamples(bool dark, bool lightText)
+    {
+        var next = (dark, ViewModel.CapsuleFrostedIntensityPercent, ViewModel.CapsuleSolidColorHex,
+            ViewModel.CapsuleSolidOpacityPercent, HighContrast: PreviewHighContrast, SettingsManager.Current.Appearance.PlayerForegroundMode);
+        if (next != _materialInput)
+        {
+            if (_materialInput?.Dark != dark || _materialInput?.Contrast != next.HighContrast)
+                MaterialOptions.Resources["CapsuleSampleTaskbarBrush"] = PreviewTaskbar.Background;
+            _materialInput = next;
+            foreach (var sample in new[] { SampleTransparent, SampleFrosted, SampleAlbumColor, SampleSolidColor })
+                sample.Visibility = next.HighContrast ? Visibility.Collapsed : Visibility.Visible;
+            var frost = TaskBarMediaControl.ResolveFrostedCapsuleStyle(!lightText, next.CapsuleFrostedIntensityPercent, true, false);
+            var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(next.CapsuleSolidColorHex, next.CapsuleSolidOpacityPercent, true, false);
+            static void SetSample(Control control, Color fill, Color edge, Color text)
+            {
+                control.Background = PreviewBrush(fill);
+                control.BorderBrush = PreviewBrush(edge);
+                control.Foreground = PreviewBrush(text);
+            }
+            var clear = lightText == dark ? Colors.Transparent
+                : CapsuleContrastPolicy.ReferenceTaskbar(lightText) with { A = 224 };
+            var plainInk = lightText ? Colors.White : CapsuleContrastPolicy.DarkText;
+            SetSample(SampleTransparent, clear, CapsuleGlowPolicy.ResolveBorderGradientStops(true, true, false, dark).Mid, plainInk);
+            SetSample(SampleFrosted, frost.MidFill, frost.BorderMid, plainInk);
+            var ink = CapsuleContrastPolicy.SolidInk(solid.FillColor, CapsuleContrastPolicy.ReferenceTaskbar(dark), next.PlayerForegroundMode);
+            SetSample(SampleSolidColor, solid.FillColor, solid.BorderStart, ink);
+        }
+
+        var album = (Preview.PreviewArtwork, dark, SettingsManager.Current.FullPanelPresentation,
+            SettingsManager.Current.Appearance.PlayerForegroundMode, ViewModel.CapsuleAlbumOpacityPercent);
+        if (album != _albumInput)
+        {
+            _albumInput = album;
+            _albumSample = CapsuleAlbumPreview.Create(album.PreviewArtwork, dark, album.CapsuleAlbumOpacityPercent);
+            var thumbnail = _albumSample.Backdrop.Clone();
+            thumbnail.Opacity = _albumSample.Opacity;
+            thumbnail.Freeze();
+            SampleAlbumColor.Background = thumbnail;
+            SampleAlbumColor.BorderBrush = _albumSample.Border;
+            SampleAlbumColor.Foreground = _albumSample.Ink;
+        }
+    }
+
+    private void ChooseSampleBackdrop(object sender, RoutedEventArgs e)
+    {
+        if (_isSubscribed) UpdateCapsuleBackgroundPreview(animate: false);
+    }
+
+    private void OpenInk_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is Windows.SettingsWindow settings)
+            settings.NavigateToSetting("Appearance.Row.TextColor.Title");
+    }
+
+    private static SolidColorBrush PreviewBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private string _previewHintKey = "Loc.Settings.Edit.Hint";
+    private bool _previewNeedsContrast;
+
+    private CapsulePreviewLayout.HoverState? _hoverState;
+
+    private void UpdatePreviewGuidance()
+    {
+        bool enabled = SettingsManager.Current.TaskbarBarEnabled;
+        bool warn = enabled && _previewNeedsContrast && IdleSample.IsChecked != true &&
+            (TextPart.Visibility == Visibility.Visible || VerticalTrackPart.Visibility == Visibility.Visible ||
+             HoverPreview.Visibility == Visibility.Visible ||
+             PlaybackPart.Visibility == Visibility.Visible ||
+             DevicePart.Visibility == Visibility.Visible || VolumePart.Visibility == Visibility.Visible);
+        ContrastHint.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+        string? jump = _hoverState switch
+        {
+            CapsulePreviewLayout.HoverState.Off => "DisplayModes.Hover.Row.Enable.Title",
+            CapsulePreviewLayout.HoverState.Vertical => "DisplayModes.Placement.Row.Orientation.Title",
+            CapsulePreviewLayout.HoverState.Tight => "DisplayModes.Placement.Row.Position.Title",
+            CapsulePreviewLayout.HoverState.Empty or CapsulePreviewLayout.HoverState.NoTimeline => "Common.PlayPause",
+            _ => null
+        };
+        HoverAction.Visibility = enabled && !warn && jump != null ? Visibility.Visible : Visibility.Collapsed;
+        if (jump != null)
+        {
+            HoverAction.Tag = jump;
+            string action = _hoverState == CapsulePreviewLayout.HoverState.Off && HoverEntryPart.Visibility == Visibility.Visible
+                ? "Loc.Settings.Preview.HoverEntryOnly" : "Loc.Settings.Preview.Hover" + _hoverState;
+            HoverActionText.SetResourceReference(TextBlock.TextProperty, action);
+            HoverAction.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, action);
+        }
+        PreviewHint.Visibility = enabled && !warn && jump == null ? Visibility.Visible : Visibility.Collapsed;
+        RestoreCapsule.Visibility = !enabled ? Visibility.Visible : Visibility.Collapsed;
+        string key = _previewHintKey;
+        if (key == "Loc.Settings.Edit.Hint" && ViewModel.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+            Preview.PreviewArtwork is null && !PreviewHighContrast)
+            key = Preview.PreviewTitle is null ? "Loc.Settings.Preview.DemoCover" : "Loc.Settings.Preview.WaitCover";
+        PreviewHint.SetResourceReference(TextBlock.TextProperty, key);
+    }
+
+    // The idle launcher and a track without a cover use the same drawing. A real cover,
+    // including one with transparent pixels, must never show grooves underneath it.
+    internal static void ApplyPreviewCover(Border frame, VinylPlaceholder record, ImageSource? artwork,
+        bool lightText, bool highContrast)
+    {
+        frame.BorderBrush = VinylPlaceholder.RimBrush(lightText, highContrast, artwork is not null);
+        record.Visibility = artwork is null ? Visibility.Visible : Visibility.Collapsed;
+        // The previous drawing can outlive its element while the page is cached off screen.
+        if (frame.Background is ImageBrush previous)
+        {
+            if (artwork is not null && ReferenceEquals(previous.ImageSource, artwork)) return;
+            if (!previous.IsFrozen) previous.ImageSource = null;
+        }
+        frame.Background = artwork is null ? null : new ImageBrush(artwork) { Stretch = Stretch.UniformToFill };
+        if (artwork is null) record.ApplyAppearance(highContrast);
     }
 
     /// <summary>
-    /// 根据当前胶囊背景模式与实时封面更新顶部预览胶囊的底色、描边、文字对比度与频谱色。
-    /// Updates the live preview capsule's backdrop, border, ink contrast, and spectrum tint from the active background mode and artwork.
+    /// 预览底色独立于应用主题，仅在本次设置窗口里生效。
+    /// The simulated taskbar is independent of the application theme and scoped to this settings window.
     /// </summary>
     private void UpdateCapsuleBackgroundPreview(bool animate)
     {
-        if (WidthPreviewAlbumBackdrop is null || WidthPreview is null ||
-            PreviewTrackTitle is null || PreviewTrackArtist is null || PreviewSpectrumBars is null)
+        if (PreviewDark is null || SampleSolidColor is null || PreviewPlayed is null) return;
+        bool highContrast = PreviewHighContrast;
+        bool dark = PreviewDark.IsChecked == true;
+        bool idle = IdleSample.IsChecked == true;
+        bool hovered = HoverSample.IsChecked == true;
+        var mode = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        bool lightText = mode switch
         {
-            return;
-        }
+            PlayerForegroundMode.DarkText => false,
+            PlayerForegroundMode.LightText => true,
+            _ => dark
+        };
+        var bgMode = CapsulePreviewLayout.ResolveBackground(ViewModel.CapsuleBackgroundMode, idle, highContrast,
+            hasSong: Preview.PreviewTitle is not null, hasArtwork: Preview.PreviewArtwork is not null);
+        var surface = CapsuleContrastPolicy.ReferenceTaskbar(dark);
+        // Move before collapsing the focused button, or WPF falls back to the page presenter.
+        if (highContrast && (PreviewLight.IsKeyboardFocused || PreviewDark.IsKeyboardFocused))
+            (idle ? IdleSample : hovered ? HoverSample : PlayingSample).Focus();
+        SampleBackdrops.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
+        PreviewTaskbar.Background = highContrast ? SystemColors.WindowBrush : dark ? PreviewDark.Background : PreviewLight.Background;
+        EmptyPreviewLabel.Foreground = highContrast ? SystemColors.WindowTextBrush : dark ? Brushes.White : PreviewBrush(CapsuleContrastPolicy.DarkText);
+        RefreshMaterialSamples(dark, lightText);
 
-        var bgMode = ViewModel.CapsuleBackgroundMode;
-        bool useAlbumColor = bgMode == CapsuleBackgroundMode.AlbumColor && !SystemParameters.HighContrast;
-        bool useSolidColor = bgMode == CapsuleBackgroundMode.SolidColor && !SystemParameters.HighContrast;
-        bool useFrostedGlass = bgMode == CapsuleBackgroundMode.FrostedGlass && !SystemParameters.HighContrast;
-        bool appIsDark = SettingsGlassPalette.ResolveAppDarkMode();
+        WidthPreviewFrostedSheen.Visibility = WidthPreviewFrostedGrain.Visibility = Visibility.Collapsed;
+        WidthPreview.Background = Brushes.Transparent;
+        Brush fill = Brushes.Transparent;
+        Brush edge = Brushes.Transparent;
+        Brush text = highContrast ? SystemColors.WindowTextBrush : lightText ? Brushes.White : PreviewBrush(CapsuleContrastPolicy.DarkText);
+        Brush bars = text;
+        double opacity = 0;
 
-        if (!useFrostedGlass)
+        switch (bgMode)
         {
-            if (WidthPreviewFrostedSheen is not null)
-            {
-                WidthPreviewFrostedSheen.Visibility = Visibility.Collapsed;
-                WidthPreviewFrostedSheen.Opacity = 0;
-            }
-            if (WidthPreviewFrostedGrain is not null)
-            {
-                WidthPreviewFrostedGrain.Visibility = Visibility.Collapsed;
-                WidthPreviewFrostedGrain.Opacity = 0;
-            }
-        }
-
-        if (useFrostedGlass)
-        {
-            var frosted = TaskBarMediaControl.ResolveFrostedCapsuleStyle(
-                isLightSurface: !appIsDark,
-                ViewModel.CapsuleFrostedIntensityPercent,
-                isPlaying: true,
-                isHovered: false);
-            bool effectiveLightSurface = frosted.IsLightSurface;
-            bool canFadeFrosted = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
-                                  (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveLightSurface);
-            _lastPreviewLightSurface = effectiveLightSurface;
-
-            var frostedBg = new SolidColorBrush(frosted.MidFill);
-            frostedBg.Freeze();
-            var frostedBorder = new LinearGradientBrush(
-                new GradientStopCollection
+            case CapsuleBackgroundMode.FrostedGlass:
+                var frost = TaskBarMediaControl.ResolveFrostedCapsuleStyle(!lightText,
+                    ViewModel.CapsuleFrostedIntensityPercent, isPlaying: true, isHovered: hovered);
+                fill = PreviewBrush(frost.MidFill);
+                edge = new LinearGradientBrush(
+                    new GradientStopCollection { new(frost.BorderStart, 0), new(frost.BorderMid, 0.5), new(frost.BorderEnd, 1) },
+                    new Point(0, 0), new Point(1, 1));
+                edge.Freeze();
+                if (frost.SheenOpacity > 0.001)
                 {
-                    new(frosted.BorderStart, 0.0),
-                    new(frosted.BorderMid, 0.48),
-                    new(frosted.BorderEnd, 1.0)
-                },
-                new Point(0, 0),
-                new Point(1, 1));
-            frostedBorder.Freeze();
+                    WidthPreviewFrostedSheen.Background = TaskBarMediaControl.CreateFrostedSheenBrush(!lightText);
+                    WidthPreviewFrostedSheen.Opacity = frost.SheenOpacity;
+                    WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
+                }
+                WidthPreviewFrostedGrain.Background = lightText ? BlueNoiseDitherBrush.DarkSurface : BlueNoiseDitherBrush.LightSurface;
+                WidthPreviewFrostedGrain.Opacity = frost.GrainOpacity;
+                WidthPreviewFrostedGrain.Visibility = Visibility.Visible;
+                opacity = 1;
+                break;
 
-            var inkColor = effectiveLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF);
-            var inkBrush = new SolidColorBrush(inkColor);
-            inkBrush.Freeze();
-            var frostedBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
-            frostedBarBrush.Freeze();
-
-            WidthPreview.Background = Brushes.Transparent;
-            WidthPreviewAlbumBackdrop.Background = frostedBg;
-            if (WidthPreviewFrostedSheen is not null)
-            {
-                if (frosted.SheenOpacity <= 0.001)
+            case CapsuleBackgroundMode.SolidColor:
+                if (hovered)
                 {
-                    WidthPreviewFrostedSheen.Visibility = Visibility.Collapsed;
-                    WidthPreviewFrostedSheen.Opacity = 0;
+                    var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(ViewModel.CapsuleSolidColorHex,
+                        ViewModel.CapsuleSolidOpacityPercent, true, true);
+                    fill = PreviewBrush(solid.FillColor);
+                    edge = PreviewBrush(solid.BorderStart);
+                    text = PreviewBrush(CapsuleContrastPolicy.SolidInk(solid.FillColor, CapsuleContrastPolicy.ReferenceTaskbar(dark), mode));
                 }
                 else
                 {
-                    WidthPreviewFrostedSheen.Background = TaskBarMediaControl.CreateFrostedSheenBrush(effectiveLightSurface);
-                    WidthPreviewFrostedSheen.Opacity = frosted.SheenOpacity;
-                    WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
+                    fill = SampleSolidColor.Background;
+                    edge = SampleSolidColor.BorderBrush;
+                    text = SampleSolidColor.Foreground;
                 }
-            }
-            if (WidthPreviewFrostedGrain is not null)
-            {
-                WidthPreviewFrostedGrain.Background = effectiveLightSurface ? BlueNoiseDitherBrush.LightSurface : BlueNoiseDitherBrush.DarkSurface;
-                WidthPreviewFrostedGrain.Opacity = frosted.GrainOpacity;
-                WidthPreviewFrostedGrain.Visibility = Visibility.Visible;
-            }
-            WidthPreview.BorderBrush = frostedBorder;
-            PreviewTrackTitle.Foreground = inkBrush;
-            PreviewTrackArtist.Foreground = inkBrush;
-            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
-            {
-                bar.Background = frostedBarBrush;
-            }
+                lightText = ((SolidColorBrush)text).Color == Colors.White;
+                opacity = 1;
+                break;
 
-            AnimatePreviewBackdropOpacity(1.0, canFadeFrosted);
-            return;
+            case CapsuleBackgroundMode.AlbumColor:
+                (fill, edge, text, bars, bool lightSurface, opacity) = _albumSample;
+                lightText = !lightSurface;
+                break;
+
+            default:
+                if (!highContrast && !idle)
+                {
+                    var stroke = CapsuleGlowPolicy.ResolveBorderGradientStops(true, true, hovered, dark).Mid;
+                    edge = PreviewBrush(stroke);
+                    // Forced white text on a light bar (or vice versa) gets a
+                    // contrasting underlay, matching the live capsule.
+                    if (lightText != dark)
+                    {
+                        fill = PreviewBrush(CapsuleContrastPolicy.ReferenceTaskbar(lightText));
+                        opacity = 0.88;
+                    }
+                }
+                break;
         }
 
-        if (useSolidColor)
+        // Solid and album surfaces can reverse the simulated taskbar's foreground.
+        if (idle)
+            ApplyPreviewCover(PreviewVinylRim, PreviewVinyl, null, lightText, highContrast);
+        ApplyPreviewCover(PreviewCover, TrackVinyl, Preview.PreviewArtwork, lightText, highContrast);
+        if (bgMode != CapsuleBackgroundMode.AlbumColor && text is SolidColorBrush ink)
+            bars = highContrast ? text : PreviewBrush(PlayerForegroundPolicy.ToSpectrumForeground(ink.Color));
+        WidthPreviewAlbumBackdrop.Background = fill;
+        WidthPreview.BorderBrush = edge;
+        PreviewPlayed.Background = bars;
+        PreviewTrackTitle.Foreground = text;
+        foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>()) bar.Background = bars;
+        bool canFade = animate && !highContrast && IsLoaded && SystemParameters.ClientAreaAnimation &&
+                       _lastPreviewLightSurface == !lightText;
+        _lastPreviewLightSurface = !lightText;
+        AnimatePreviewBackdropOpacity(opacity, canFade);
+        _previewNeedsContrast = !idle && !highContrast && mode != PlayerForegroundMode.Automatic &&
+            text is SolidColorBrush manual && NeedsContrastHint(manual.Color, fill, opacity, surface);
+        UpdatePreviewGuidance();
+    }
+
+    private static bool NeedsContrastHint(Color ink, Brush fill, double opacity, Color surface)
+    {
+        bool IsFaint(Color pigment) => !CapsuleContrastPolicy.Legible(ink, pigment, surface, opacity);
+        return fill switch
         {
-            int solidOpacity = ViewModel.CapsuleSolidOpacityPercent;
-            var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(
-                ViewModel.CapsuleSolidColorHex,
-                solidOpacity,
-                isPlaying: true,
-                isHovered: false);
-            bool effectiveLightSurface = solidOpacity >= 45 ? solid.IsLightSurface : !appIsDark;
-            bool canFadeSolid = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
-                                (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveLightSurface);
-            _lastPreviewLightSurface = effectiveLightSurface;
-
-            var solidBg = new SolidColorBrush(solid.FillColor);
-            solidBg.Freeze();
-            var solidBorder = new SolidColorBrush(solid.BorderStart);
-            solidBorder.Freeze();
-            var inkColor = effectiveLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF);
-            var inkBrush = new SolidColorBrush(inkColor);
-            inkBrush.Freeze();
-            var solidBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
-            solidBarBrush.Freeze();
-
-            WidthPreview.Background = Brushes.Transparent;
-            WidthPreviewAlbumBackdrop.Background = solidBg;
-            WidthPreview.BorderBrush = solidBorder;
-            PreviewTrackTitle.Foreground = inkBrush;
-            PreviewTrackArtist.Foreground = inkBrush;
-            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
-            {
-                bar.Background = solidBarBrush;
-            }
-
-            AnimatePreviewBackdropOpacity(1.0, canFadeSolid);
-            return;
-        }
-
-        if (!useAlbumColor)
-        {
-            bool targetLightSurface = !appIsDark;
-            bool allowFade = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
-                             (_lastPreviewLightSurface is null || _lastPreviewLightSurface == targetLightSurface);
-            _lastPreviewLightSurface = targetLightSurface;
-
-            AnimatePreviewBackdropOpacity(0.0, allowFade);
-            WidthPreview.SetResourceReference(Border.BackgroundProperty, "AfSettingsCapsuleBrush");
-            WidthPreview.SetResourceReference(Border.BorderBrushProperty, "AfSettingsSelectionStrokeBrush");
-            PreviewTrackTitle.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
-            PreviewTrackArtist.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
-            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
-            {
-                bar.ClearValue(Border.BackgroundProperty);
-            }
-            return;
-        }
-
-        int albumOpacityPercent = ViewModel.CapsuleAlbumOpacityPercent;
-        double albumPreviewOpacity = Math.Clamp(albumOpacityPercent / 100.0, 0.22, 0.98);
-        var (backdrop, border, ink, barBrush, isLightSurface) = BuildAlbumPreviewPalette(Preview.PreviewArtwork, appIsDark);
-        bool effectiveAlbumLightSurface = albumOpacityPercent >= 45 ? isLightSurface : !appIsDark;
-        if (effectiveAlbumLightSurface != isLightSurface)
-        {
-            var fallbackInk = new SolidColorBrush(effectiveAlbumLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF));
-            fallbackInk.Freeze();
-            ink = fallbackInk;
-        }
-        bool canFade = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
-                       (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveAlbumLightSurface);
-        _lastPreviewLightSurface = effectiveAlbumLightSurface;
-
-        WidthPreview.Background = Brushes.Transparent;
-        WidthPreviewAlbumBackdrop.Background = backdrop;
-        WidthPreview.BorderBrush = border;
-        PreviewTrackTitle.Foreground = ink;
-        PreviewTrackArtist.Foreground = ink;
-        foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
-        {
-            bar.Background = barBrush;
-        }
-
-        AnimatePreviewBackdropOpacity(albumPreviewOpacity, canFade);
+            SolidColorBrush solid => IsFaint(solid.Color),
+            GradientBrush gradient => gradient.GradientStops.Any(stop => IsFaint(stop.Color)),
+            _ => false
+        };
     }
 
     private void AnimatePreviewBackdropOpacity(double targetOpacity, bool animate)
@@ -391,116 +701,11 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         WidthPreviewAlbumBackdrop.BeginAnimation(UIElement.OpacityProperty, animation);
     }
 
-    private static (Brush Backdrop, Brush Border, Brush Ink, Brush Bar, bool IsLightSurface) BuildAlbumPreviewPalette(
-        ImageSource? artwork,
-        bool appIsDark)
-    {
-        bool focus = SettingsManager.Current.FullPanelPresentation.UseFocusPalette;
-        bool lightSurface;
-        Color start;
-        Color mid;
-        Color end;
-        Color glow;
-        Color borderBase;
-        Color barColor;
-
-        if (artwork is not null)
-        {
-            var accent = PanelArtworkPalettePolicy.Resolve(artwork).Accent;
-            Color? secondary = ArtworkColorSampler.TrySample(artwork, out var sample) ? sample.RawSecondary : null;
-            var field = PanelColorFieldPolicy.Resolve(artwork, accent, secondary, followArtwork: true, useAlbumLights: true);
-            lightSurface = field.IsLightSurface;
-
-            var pigment = OklchColor.FromColor(field.FieldMid);
-            var accentOk = OklchColor.FromColor(accent);
-            var secondaryOk = OklchColor.FromColor(secondary ?? accent);
-            double richChroma = focus ? accentOk.C * 0.55 : Math.Max(pigment.C, accentOk.C * 0.82);
-
-            Color RichTint(double lightness, double strength, double limit, double hue) =>
-                new OklchColor(lightness, Math.Min(richChroma * strength, limit), hue).ToColor();
-
-            start = RichTint(lightSurface ? 0.84 : 0.42, 1.0, lightSurface ? 0.12 : 0.15, accentOk.H);
-            mid = RichTint(lightSurface ? 0.88 : 0.31, 0.78, lightSurface ? 0.085 : 0.11, pigment.H);
-            end = RichTint(lightSurface ? 0.92 : 0.23, 0.60, lightSurface ? 0.06 : 0.08, secondaryOk.H);
-            glow = RichTint(lightSurface ? 0.95 : 0.56, 1.0, lightSurface ? 0.10 : 0.15, accentOk.H);
-            borderBase = RichTint(lightSurface ? 0.58 : 0.74, 0.72, 0.10, accentOk.H);
-            barColor = RichTint(lightSurface ? 0.40 : 0.84, 0.95, 0.14, accentOk.H);
-        }
-        else
-        {
-            // 无封面待机预览：柔和海洋青灰渐变，直观体现封面取色胶囊与透明玻璃的差异。
-            // Standby preview without live artwork: curated ocean-teal/slate gradient showing the tinted pill cleanly.
-            lightSurface = !appIsDark;
-            double chromaScale = focus ? 0.65 : 1.0;
-            start = new OklchColor(lightSurface ? 0.83 : 0.41, (lightSurface ? 0.072 : 0.095) * chromaScale, 204.0).ToColor();
-            mid = new OklchColor(lightSurface ? 0.88 : 0.31, (lightSurface ? 0.052 : 0.072) * chromaScale, 212.0).ToColor();
-            end = new OklchColor(lightSurface ? 0.92 : 0.23, (lightSurface ? 0.036 : 0.050) * chromaScale, 222.0).ToColor();
-            glow = new OklchColor(lightSurface ? 0.95 : 0.56, (lightSurface ? 0.045 : 0.105) * chromaScale, 200.0).ToColor();
-            borderBase = new OklchColor(lightSurface ? 0.54 : 0.74, 0.075 * chromaScale, 206.0).ToColor();
-            barColor = new OklchColor(lightSurface ? 0.42 : 0.84, 0.095 * chromaScale, 202.0).ToColor();
-        }
-
-        var gradient = new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new(start, 0.0),
-                new(mid, 0.52),
-                new(end, 1.0)
-            },
-            new Point(0.0, 0.15),
-            new Point(1.0, 0.85));
-        gradient.Freeze();
-
-        var coverGlow = new RadialGradientBrush(
-            new GradientStopCollection
-            {
-                new(Color.FromArgb(lightSurface ? (byte)0x54 : (byte)0x48, glow.R, glow.G, glow.B), 0.0),
-                new(Color.FromArgb(0x00, glow.R, glow.G, glow.B), 1.0)
-            })
-        {
-            Center = new Point(0.12, 0.22),
-            GradientOrigin = new Point(0.12, 0.22),
-            RadiusX = 0.65,
-            RadiusY = 1.2
-        };
-        coverGlow.Freeze();
-
-        var bounds = new RectangleGeometry(new Rect(0, 0, 1, 1));
-        var drawing = new DrawingGroup();
-        drawing.Children.Add(new GeometryDrawing(gradient, null, bounds));
-        drawing.Children.Add(new GeometryDrawing(coverGlow, null, bounds));
-        var backdrop = new DrawingBrush(drawing);
-        backdrop.Freeze();
-
-        var borderBrush = new SolidColorBrush(Color.FromArgb(lightSurface ? (byte)0x5C : (byte)0x70, borderBase.R, borderBase.G, borderBase.B));
-        borderBrush.Freeze();
-
-        var lightInk = Color.FromRgb(0xFA, 0xFC, 0xFF);
-        var darkInk = Color.FromRgb(0x16, 0x1C, 0x22);
-        var preferredInk = lightSurface ? darkInk : lightInk;
-        var alternateInk = lightSurface ? lightInk : darkInk;
-        double preferredContrast = Math.Min(
-            PanelArtworkPalettePolicy.ContrastRatio(preferredInk, start),
-            PanelArtworkPalettePolicy.ContrastRatio(preferredInk, mid));
-        double alternateContrast = Math.Min(
-            PanelArtworkPalettePolicy.ContrastRatio(alternateInk, start),
-            PanelArtworkPalettePolicy.ContrastRatio(alternateInk, mid));
-        var chosenInk = preferredContrast >= 4.5 || preferredContrast >= alternateContrast
-            ? preferredInk
-            : alternateInk;
-        var inkBrush = new SolidColorBrush(chosenInk);
-        inkBrush.Freeze();
-
-        var barBrush = new SolidColorBrush(barColor);
-        barBrush.Freeze();
-
-        return (backdrop, borderBrush, inkBrush, barBrush, lightSurface);
-    }
-
-    /// <summary>重建标签条、重放揭示并回到顶部，让页面与当前选择的模式一致。/ Rebuilds the tabs, replays the reveal, and returns to the top so the page matches the selected mode.</summary>
+    /// <summary>切换分区时恢复各自的滚动位置。 / Restore the scroll position for each surface separately.</summary>
     private void ApplyModeSection()
     {
         Strip.Rebuild();
+        UpdatePreviewVisibility();
 
         var visible = _modeSections.FirstOrDefault(section => section.Visibility == Visibility.Visible);
         if (visible is null || string.Equals(_currentSectionName, visible.Name, StringComparison.Ordinal))
@@ -508,9 +713,13 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             return;
         }
 
+        if (_currentSectionName.Length > 0)
+            _scrollBySection[_currentSectionName] = PageScroll.VerticalOffset;
         _currentSectionName = visible.Name;
+        // 重用已测量的预览不会再次触发 SizeChanged。 / A previously measured preview may not raise SizeChanged again.
+        Dispatcher.InvokeAsync(() => { if (_isSubscribed) FitPreview(); }, System.Windows.Threading.DispatcherPriority.Loaded);
         SettingsRevealAnimator.Replay(visible);
-        PageScroll.ScrollToTop();
+        PageScroll.ScrollToVerticalOffset(_scrollBySection.GetValueOrDefault(visible.Name));
     }
 
     /// <summary>
@@ -525,14 +734,11 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     {
         switch (mode)
         {
-            case SettingsSearchMode.DynamicIsland:
-                ViewModel.SwitchToDynamicIslandModeCommand.Execute(null);
+            case SettingsSearchMode.FullPanel:
+                ViewModel.SwitchToFullPanelModeCommand.Execute(null);
                 break;
             case SettingsSearchMode.DesktopCard:
                 ViewModel.SwitchToDesktopCardModeCommand.Execute(null);
-                break;
-            case SettingsSearchMode.FloatingBall:
-                ViewModel.SwitchToFloatingBallModeCommand.Execute(null);
                 break;
             default:
                 ViewModel.SwitchToTaskbarModeCommand.Execute(null);
@@ -541,7 +747,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     }
 
     private void OnDesktopCardSettingsChanged(object? sender, EventArgs e) =>
-        Dispatcher.BeginInvoke(SyncDesktopCardControls);
+        Dispatcher.BeginInvoke(() => { if (_isSubscribed) SyncDesktopCardControls(); });
 
     private void SyncDesktopCardControls()
     {
@@ -555,23 +761,11 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             DesktopCardOpenToggle.IsChecked = card.IsOpen;
             DesktopCardTopmostToggle.IsChecked = card.Topmost;
             DesktopCardLyricsToggle.IsChecked = card.LyricsVisible;
-            if (DesktopCardStyleCombo is not null)
-                DesktopCardStyleCombo.SelectedValue = card.Style;
         }
         finally
         {
             _syncingDesktopCardControls = false;
         }
-    }
-
-    private void DesktopCardStyleCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
-    {
-        if (_syncingDesktopCardControls || DesktopCardStyleCombo?.SelectedValue is not DesktopCardStyle selected)
-            return;
-
-        var current = SettingsManager.Current.DesktopCard;
-        if (current.Style == selected) return;
-        SettingsManager.SetDesktopCardSettings(current with { Style = selected });
     }
 
     private void DesktopCardToggle_Changed(object sender, RoutedEventArgs e)
@@ -580,32 +774,499 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             return;
 
         var current = SettingsManager.Current.DesktopCard;
-        SettingsManager.SetDesktopCardSettings(current with
-        {
-            IsOpen = DesktopCardOpenToggle.IsChecked == true,
-            Topmost = DesktopCardTopmostToggle.IsChecked == true,
-            LyricsVisible = DesktopCardLyricsToggle.IsChecked == true
-        });
+        if (sender == DesktopCardOpenToggle)
+            ViewModel.EditDesktop(current with { IsOpen = DesktopCardOpenToggle.IsChecked == true });
+        else if (sender == DesktopCardTopmostToggle)
+            ViewModel.EditDesktop(current with { Topmost = DesktopCardTopmostToggle.IsChecked == true });
+        else if (sender == DesktopCardLyricsToggle)
+            ViewModel.EditDesktop(current with { LyricsVisible = DesktopCardLyricsToggle.IsChecked == true });
     }
 
     private void DesktopCardResetPosButton_Click(object sender, RoutedEventArgs e)
     {
         var current = SettingsManager.Current.DesktopCard;
-        SettingsManager.SetDesktopCardSettings(current with
+        ViewModel.EditDesktop(current with
         {
             Left = null,
             Top = null,
             Scale = DesktopCardSettings.DefaultScale,
-            Size = DesktopCardSize.Medium,
-            IsOpen = true
+            Size = DesktopCardSize.Medium
         });
+    }
+
+    private readonly Dictionary<string, double> _scrollBySection = new();
+    private SurfaceEditHistory History => ViewModel.Edits;
+
+    private SettingsResetScope Scope => ViewModel.SelectedMode switch
+    {
+        DisplayModeSelection.FullPanel => SettingsResetScope.FullPanel,
+        DisplayModeSelection.DesktopCard => SettingsResetScope.DesktopCard,
+        _ => SettingsResetScope.DisplayModes
+    };
+
+    private void OnPlayingOptionFocused(object sender, KeyboardFocusChangedEventArgs e) =>
+        ShowPlayingOption(e.NewFocus);
+
+    // 禁用项可能定位到已有焦点的总开关。 / A disabled row can redirect to an already focused master switch.
+    private void EntryOption_Click(object sender, RoutedEventArgs e) => ShowPlayingOption(sender);
+
+    private void ShowPlayingOption(object? option)
+    {
+        if (option == FullPanelEntryRow.Content || (option == FullLayerToggle && ViewModel.FullPanelEntryVisible))
+            HoverSample.IsChecked = true;
+        else
+            PlayingSample.IsChecked = true;
+    }
+
+    private void ChooseSample(object sender, RoutedEventArgs e)
+    {
+        if (!_isSubscribed) return;
+        RefreshPreviewParts();
+        UpdateCapsuleBackgroundPreview(animate: false);
+    }
+
+    internal void ShowSampleFor(string group)
+    {
+        if (group == "Settings.Capsule.Idle") IdleSample.IsChecked = true;
+        else if (group == "Common.HoverLayer") HoverSample.IsChecked = true;
+        else if (group is "Settings.Capsule.Taskbar" or "Settings.Capsule.Progress" or "Settings.Capsule.Content" or "Settings.Capsule.Arrangement")
+            PlayingSample.IsChecked = true;
+    }
+
+    private void SizePreviewTrack()
+    {
+        bool tall = VerticalTrackPart.Visibility == Visibility.Visible;
+        WidthPreviewTrack.Height = ActualHeight switch
+        {
+            < 330 => tall ? 88 : 54,
+            < 440 => tall ? 112 : 70,
+            _ => tall ? 138 : 88
+        };
+    }
+
+    private void RefreshPreviewParts()
+    {
+        var settings = SettingsManager.Current;
+        var bar = settings.TaskbarExperience;
+        double width = ViewModel.TaskbarWidthPreviewDip;
+        var sample = ViewModel.CreateCapsulePreview(IdleSample.IsChecked == true);
+        static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+        bool showDisc = sample.Parts.Contains(TaskbarRestComponent.Artwork);
+        bool single = sample.Parts.Count == 1 && showDisc;
+        bool fixedWidth = ViewModel.UsesFixedTaskbarLength && !sample.Vertical && !sample.Idle;
+        // Include the preview margin and border. Reserve fixed widths for all three states.
+        PreviewStage.ReserveStage(ViewModel.UsesFixedTaskbarLength && !sample.Vertical
+            ? CapsulePreviewLayout.MaximumDisplayWidthDip + 22 : 0);
+        double gap = TaskbarExperiencePolicy.ResolveSectionGap(bar.Density, bar.ComponentSpacingDip);
+        bool hasText = sample.Parts.Contains(TaskbarRestComponent.MediaText);
+        bool hasWidgets = sample.Parts.Count > (showDisc ? 1 : 0) + (hasText ? 1 : 0);
+
+        WidthPreview.Visibility = Show(sample.Parts.Count > 0);
+        EmptyPreview.Visibility = Show(sample.Parts.Count == 0);
+        bool tall = sample.Vertical && hasText;
+        if (tall != (VerticalTrackPart.Visibility == Visibility.Visible))
+        {
+            VerticalTrackPart.Visibility = Show(tall);
+            WidthPreview.Height = tall ? 146 : 70;
+            ArtPart.Margin = new Thickness(0, tall ? 10 : 0, 0, 0);
+            WidthPreview.CornerRadius = new CornerRadius(tall ? 16 : 35);
+            WidthPreviewAlbumBackdrop.CornerRadius = WidthPreviewFrostedSheen.CornerRadius =
+                WidthPreviewFrostedGrain.CornerRadius = new CornerRadius(tall ? 15 : 34);
+            Grid.SetColumnSpan(ArtPart, tall ? 3 : 1);
+            Grid.SetColumn(HoverEntryPart, tall ? 0 : 1);
+            Grid.SetColumnSpan(HoverEntryPart, tall ? 3 : 1);
+            ProgressPart.Margin = new Thickness(tall ? 10 : 48, 0, tall ? 10 : 48, 0);
+            SizePreviewTrack();
+        }
+        if (tall)
+        {
+            RefreshVerticalArtist();
+            double scale = bar.MediaFontSizePercent / 100d;
+            VerticalTrackTitle.FontSize = 12 * scale;
+            VerticalTrackArtist.FontSize = 11 * scale;
+        }
+        WidthPreview.Width = tall ? 94 : sample.Vertical || (sample.Idle && single) ? 74 : sample.DisplayWidthDip;
+        WidthPreview.MinWidth = sample.Idle || sample.Vertical ? 70 : fixedWidth ? 0 : sample.Trimmed ? 208 : 296;
+        WidthPreview.MaxWidth = CapsulePreviewLayout.MaximumDisplayWidthDip;
+        PreviewContent.Margin = tall || (!hasText && !sample.Idle) || single ? new Thickness(0) : new Thickness(showDisc ? 8 : 18, 0, 18, 0);
+        PreviewContent.HorizontalAlignment = !hasText ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        ArtPart.Visibility = Show(showDisc && !sample.Idle);
+        NotePart.Visibility = Show(showDisc && sample.Idle);
+        // 保留两种状态的共同宽度。 / Reserve the same title slot in both views so the cover and fixed buttons stay put.
+        var hover = sample.Idle ? CapsulePreviewLayout.HoverState.Off
+            : sample.ResolveHover(settings, Preview.PreviewHasTimeline, width, ViewModel.AvailableTaskbarLengthDip);
+        _hoverState = HoverSample.IsChecked == true && sample.Parts.Count > 0 ? hover : null;
+        // 密集组合先压缩示意图的留白，保留可点的图标。/ Compress illustrated gaps before shrinking click targets.
+        if (hover == CapsulePreviewLayout.HoverState.Ready && sample.Parts.Count >= 5 && gap > 6)
+            gap = 6 + (gap - 6) / 3;
+        bool reveal = _hoverState == CapsulePreviewLayout.HoverState.Ready;
+        bool progress = sample.ShowProgress && Preview.PreviewHasTimeline && !reveal;
+        TextPart.Visibility = reveal ? Visibility.Hidden : Show(hasText && !tall);
+        TextPart.Margin = new Thickness(0, 0, 0, progress ? 9 : 0);
+        ProgressPart.Visibility = Show(progress);
+        HoverPreview.Visibility = reveal ? Visibility.Visible : hover == CapsulePreviewLayout.HoverState.Ready
+            ? Visibility.Hidden : Visibility.Collapsed;
+        HoverPreview.Margin = new Thickness(showDisc ? gap : 2, 0, hasWidgets ? gap : 2, 0);
+        var entry = ResolvePanelEntry(settings, sample, _hoverState != null);
+        HoverEntryPart.Visibility = Show(entry.Visible);
+        FullPanelEntryRow.SetResourceReference(SettingsRow.DescriptionProperty, "Loc." + entry.Description);
+        if (hover == CapsulePreviewLayout.HoverState.Ready) ShowHoverParts(bar.HoverControls, gap);
+        PreviewPrevious.Visibility = PreviewNext.Visibility = Show(!sample.PlayOnly);
+        PreviewTrackTitle.Margin = new Thickness(showDisc && hasText ? gap + 3 : 2, 0, hasWidgets ? gap + 3 : 2, 0);
+        bool noRoom = sample.Trimmed && sample.Parts.Count == 0;
+        _previewHintKey = sample switch
+        {
+            _ when reveal && bar.HoverControls.ProgressVisible && !Preview.PreviewHasTimeline => "Loc.Settings.Preview.HoverStream",
+            _ when reveal => "Loc.Settings.Preview.HoverHint",
+            _ when noRoom => "Loc.Settings.Preview.SpaceReturns",
+            _ when tall => "Loc.Settings.Preview.VerticalWide",
+            { Vertical: true, Idle: true } => "Loc.Settings.Preview.VerticalIdle",
+            { Vertical: true } => "Loc.Settings.Preview.Vertical",
+            { Trimmed: true } => "Loc.Settings.Preview.Trimmed",
+            { IsRecordOnly: true } => "Loc.Settings.Preview.IdleRecordHint",
+            { Idle: true } => "Loc.Settings.Preview.IdleHint",
+            _ => "Loc.Settings.Edit.Hint"
+        };
+        UpdatePreviewContext(sample.Vertical, noRoom, sample.Idle);
+        SpectrumPart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Spectrum));
+        PlaybackPart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.MediaControls));
+        DevicePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.OutputDevice));
+        VolumePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Volume));
+        UpdatePreviewGuidance();
+        int slot = 0;
+        foreach (var part in sample.Parts)
+        {
+            var control = part switch
+            {
+                TaskbarRestComponent.Spectrum => SpectrumPart,
+                TaskbarRestComponent.MediaControls => PlaybackPart,
+                TaskbarRestComponent.OutputDevice => DevicePart,
+                TaskbarRestComponent.Volume => VolumePart,
+                _ => null
+            };
+            if (control is null) continue;
+            bool afterIcon = slot > 0 || (!hasText && showDisc);
+            control.Margin = new Thickness(afterIcon ? gap : 0, 0, 0, 0);
+            Grid.SetColumn(control, slot);
+            KeyboardNavigation.SetTabIndex(control, slot++);
+        }
+    }
+
+    // 横杆能独立于悬停控件显示。用示例中的文字区判断，暂停或缺少歌名并不等于待机。
+    // The handle works without the toolbar. A pause or missing title does not remove the text slot.
+    internal static (bool Visible, string Description) ResolvePanelEntry(AppSettings settings, CapsulePreviewLayout sample, bool hovering)
+    {
+        var bar = settings.TaskbarExperience;
+        if (!bar.FullLayerEnabled) return (false, "DisplayModes.Rest.Row.Entry.Disabled");
+        if (!settings.TaskbarBarEnabled) return (false, "DisplayModes.Rest.Row.Entry.Hidden");
+        if (sample.Idle) return (false, "DisplayModes.Rest.Row.Entry.Idle");
+        if (!sample.Parts.Contains(TaskbarRestComponent.MediaText)) return (false, "DisplayModes.Rest.Row.Entry.NoText");
+        return (hovering && bar.FullPanelEntryVisible,
+            sample.Vertical ? "DisplayModes.Rest.Row.Entry.Vertical" : "DisplayModes.Rest.Row.Entry.Description");
+    }
+
+    // 预览按实际顺序排布，按钮只跳转到设置。/ These buttons edit the corresponding option without controlling playback.
+    private void ShowHoverParts(TaskbarHoverControlsSettings controls, double gap)
+    {
+        bool first = true;
+        void Place(Button button, bool show)
+        {
+            button.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            button.Margin = new Thickness(first ? 0 : gap, 0, 0, 0);
+            first = false;
+        }
+
+        Place(HoverPreviousPart, controls.PreviousNextVisible);
+        Place(HoverPlayPart, controls.PlayPauseVisible);
+        Place(HoverNextPart, controls.PreviousNextVisible);
+        Place(HoverDevicePart, controls.OutputDeviceVisible);
+        Place(HoverVolumePart, controls.AudioControlVisible);
+        HoverProgressPart.Width = controls.PreviousNextVisible ? 52 : 72;
+        Place(HoverProgressPart, controls.ProgressVisible && Preview.PreviewHasTimeline);
+    }
+
+    private void HoverPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string key } && Window.GetWindow(this) is Windows.SettingsWindow window)
+            window.NavigateToSetting(key, SettingsSearchMode.Taskbar);
+    }
+
+    private bool? _previewVertical;
+    private bool _previewHasNoRoom;
+    private bool _previewIdle;
+
+    private void UpdatePreviewContext(bool vertical, bool noRoom, bool idle)
+    {
+        if (_previewVertical == vertical && _previewHasNoRoom == noRoom && _previewIdle == idle) return;
+        _previewVertical = vertical;
+        _previewHasNoRoom = noRoom;
+        _previewIdle = idle;
+        static void Label(Button button, string key)
+        {
+            button.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, key);
+            button.SetResourceReference(ToolTipProperty, key);
+        }
+        if (vertical)
+            WidthModeRow.SetResourceReference(SettingsRow.DescriptionProperty, "Loc.Settings.Capsule.VerticalWidth");
+        else
+            WidthModeRow.ClearValue(SettingsRow.DescriptionProperty);
+        RestContentGroup.SetResourceReference(SettingsGroup.DescriptionProperty,
+            vertical ? "Loc.Settings.Capsule.VerticalContent" : "Loc.Search.DisplayModes.RestLayer.Description");
+        SetContentHints(vertical, MediaAlignmentRow, PlaybackControlsRow, OutputDeviceRow, VolumeButtonRow);
+        RestArrangementGroup.SetResourceReference(SettingsGroup.DescriptionProperty,
+            vertical ? "Loc.Settings.Capsule.VerticalOrder" : "Loc.Settings.Capsule.ArrangementHint");
+        Label(ArtPart, vertical ? "Loc.DisplayModes.Placement.Row.Orientation.Title" : "Loc.DisplayModes.Rest.Row.HideArtwork.Title");
+        Label(ProgressPart, vertical ? "Loc.DisplayModes.Rest.Row.Progress.Title" : "Loc.DisplayModes.Row.CapsuleProgressSeek.Title");
+        Label(SpectrumPart, idle ? "Loc.Settings.Preview.IdleSpectrum" : "Loc.Media.Spectrum.Visible.Title");
+        Label(PlaybackPart, idle ? "Loc.Settings.Preview.IdleControls" : "Loc.DisplayModes.Rest.Row.Controls.Title");
+        Label(DevicePart, idle ? "Loc.Settings.Preview.IdleDevice" : "Loc.DisplayModes.Rest.Row.DeviceButton.Title");
+        Label(VolumePart, idle ? "Loc.Settings.Preview.IdleVolume" : "Loc.DisplayModes.Rest.Row.VolumeButton.Title");
+        string empty = noRoom ? "Loc.Settings.Preview.NoRoom" : vertical ? "Loc.Settings.Preview.VerticalEmpty" : "Loc.Settings.Preview.Empty";
+        EmptyPreviewLabel.SetResourceReference(TextBlock.TextProperty, empty);
+        EmptyPreview.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, empty);
+        IdleGroup.SetResourceReference(SettingsGroup.DescriptionProperty,
+            vertical ? "Loc.Settings.Preview.VerticalIdleOptions" : "Loc.Settings.Capsule.IdleHint");
+        IdleNotice.SetResourceReference(SettingsCallout.TextProperty,
+            vertical ? "Loc.Settings.Preview.VerticalIdleNotice" : "Loc.DisplayModes.Rest.Idle.Notice");
+    }
+
+    // 搜索会直接定位到行，组标题可能已滚出视口。 / Search can land below the group hint.
+    internal static void SetContentHints(bool vertical, SettingsRow alignment, SettingsRow playback, SettingsRow device, SettingsRow volume)
+    {
+        alignment.SetResourceReference(SettingsRow.DescriptionProperty,
+            vertical ? "Loc.DisplayModes.Rest.Row.Alignment.Vertical" : "Loc.DisplayModes.Rest.Row.Alignment.Description");
+        playback.SetResourceReference(SettingsRow.DescriptionProperty,
+            vertical ? "Loc.DisplayModes.Rest.Row.Controls.Vertical" : "Loc.DisplayModes.Rest.Row.Controls.Description");
+        device.SetResourceReference(SettingsRow.DescriptionProperty,
+            vertical ? "Loc.DisplayModes.Rest.Row.DeviceButton.Vertical" : "Loc.DisplayModes.Rest.Row.DeviceButton.Description");
+        volume.SetResourceReference(SettingsRow.DescriptionProperty,
+            vertical ? "Loc.DisplayModes.Rest.Row.VolumeButton.Vertical" : "Loc.DisplayModes.Rest.Row.VolumeButton.Description");
+    }
+
+    // 待机列表顺序固定，预览按用户排序。按组件定位，避免点击后落在另一个开关上。
+    // Idle options have a fixed order while the preview can be reordered. Match by component.
+    internal static TaskbarRestComponent? IdlePreviewTarget(string? tag, bool vertical) => tag switch
+    {
+        "note" => TaskbarRestComponent.Artwork,
+        "idle" when vertical => TaskbarRestComponent.Artwork,
+        "spectrum" => TaskbarRestComponent.Spectrum,
+        "controls" => TaskbarRestComponent.MediaControls,
+        "device" => TaskbarRestComponent.OutputDevice,
+        "volume" => TaskbarRestComponent.Volume,
+        _ => null
+    };
+
+    private bool FocusIdleOption(TaskbarRestComponent component)
+    {
+        var entry = ViewModel.IdleComponentEntries.FirstOrDefault(item => item.Component == component);
+        if (entry is null) return false;
+        IdleGroup.Expand();
+        IdleGroup.UpdateLayout();
+        if (IdleOptions.ItemContainerGenerator.ContainerFromItem(entry) is not ContentPresenter row ||
+            row.ContentTemplate?.FindName("IdleComponentToggle", row) is not UIElement toggle || !toggle.Focus())
+            return false;
+        row.BringIntoView();
+        return true;
+    }
+
+    private void PreviewPart_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement part || Window.GetWindow(this) is not Windows.SettingsWindow settings) return;
+        if (part == WidthPlacement || part == EmptyPreview && _previewHasNoRoom)
+        {
+            settings.NavigateToSetting("DisplayModes.Placement.Row.Position.Title");
+            return;
+        }
+        if (PreviewStage.IsAncestorOf(part))
+        {
+            if (IdleSample.IsChecked == true)
+            {
+                var target = IdlePreviewTarget(part.Tag as string, !ViewModel.CanHideCapsuleArtwork);
+                if (target is null || !FocusIdleOption(target.Value))
+                    settings.NavigateToSetting("Settings.Capsule.Idle");
+                return;
+            }
+            if (!ViewModel.CanHideCapsuleArtwork && part != VerticalTrackPart)
+            {
+                settings.NavigateToSetting(part == ProgressPart
+                    ? "DisplayModes.Rest.Row.Progress.Title" : "DisplayModes.Placement.Row.Orientation.Title", SettingsSearchMode.Taskbar);
+                return;
+            }
+        }
+        switch (part.Tag)
+        {
+            case "device": settings.NavigateToSetting("DisplayModes.Rest.Row.DeviceButton.Title"); break;
+            case "volume": settings.NavigateToSetting("DisplayModes.Rest.Row.VolumeButton.Title"); break;
+            case "controls": settings.NavigateToSetting("DisplayModes.Rest.Row.Controls.Title"); break;
+            case "art": settings.NavigateToSetting("DisplayModes.Rest.Row.HideArtwork.Title"); break;
+            case "progress": settings.NavigateToSetting("DisplayModes.Row.CapsuleProgressSeek.Title"); break;
+            case "text": settings.NavigateToSetting("Appearance.Row.MediaFontSize.Title"); break;
+            case "spectrum": settings.NavigateToSetting("Media.Spectrum.Visible.Title"); break;
+        }
+    }
+
+    private void OrderEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ItemsControl list ||
+            e.OriginalSource is not Button { DataContext: TaskbarRestComponentSettingItem entry } button) return;
+        if (button.Name == "OrderVisibility")
+        {
+            if (entry.OrderSettingKey is { } key && Window.GetWindow(this) is Windows.SettingsWindow window)
+                window.NavigateToSetting(key);
+            return;
+        }
+
+        // 到达首尾时原方向已禁用，焦点留在同一项可操作的箭头上。
+        // At either end keep focus on the same part's remaining available direction.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!list.IsVisible || list.ItemContainerGenerator.ContainerFromItem(entry) is not ContentPresenter row) return;
+            string action = !entry.CanMoveUp ? "OrderDown" : !entry.CanMoveDown ? "OrderUp" : button.Name;
+            if (row.ContentTemplate?.FindName(action, row) is Button { IsEnabled: true } next)
+            {
+                next.Focus();
+                row.BringIntoView();
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OpenTiming_Click(object sender, RoutedEventArgs e)
+    {
+        OpenPanelPreferences_Click(sender, e);
+        var sheet = Application.Current.Windows.OfType<Windows.FullPanelPreferencesWindow>().FirstOrDefault(w => w.IsVisible);
+        if (sheet is null) return;
+        sheet.Dispatcher.InvokeAsync(() =>
+        {
+            if (sheet.IsVisible && sheet.FindName("LyricTimingControl") is FrameworkElement control)
+            {
+                control.BringIntoView();
+                control.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    internal static bool IsEditorUndoKey(Key key, ModifierKeys modifiers, object source) =>
+        key == Key.Z && modifiers == ModifierKeys.Control &&
+        source is not System.Windows.Controls.Primitives.TextBoxBase and not PasswordBox;
+
+    private void OnEditorKeyDown(object sender, KeyEventArgs e)
+    {
+        if (UndoEdit.IsEnabled && IsEditorUndoKey(e.Key, Keyboard.Modifiers, e.OriginalSource))
+        {
+            if (!e.IsRepeat) UndoEdit_Click(this, e);
+            e.Handled = true;
+        }
+    }
+
+    // The thumb ends its own gesture, including capture cancellation. Clicking the track is
+    // a single binding edit. A key release may belong to another shortcut or an old direction.
+    internal sealed class SliderGesture
+    {
+        private Key _key;
+        private bool _dragging;
+
+        internal bool Press(Key key)
+        {
+            if (key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End))
+                return false;
+            _key = key;
+            return true;
+        }
+
+        internal bool Release(Key key) => key != Key.None && _key == key && LoseFocus();
+
+        internal bool LoseFocus()
+        {
+            bool held = _key != Key.None;
+            _key = Key.None;
+            return held && !_dragging;
+        }
+
+        internal void StartDrag() => _dragging = true;
+
+        internal bool FinishDrag()
+        {
+            bool wasDragging = _dragging;
+            _dragging = false;
+            return wasDragging && _key == Key.None;
+        }
+
+        internal void Reset() => (_key, _dragging) = (Key.None, false);
+    }
+
+    private void OnSliderKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.IsRepeat || e.OriginalSource is not Slider || !_sliderGesture.Press(e.Key)) return;
+        History.Begin(Scope);
+    }
+
+    private void DefaultsChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(ObserveEdit);
+
+    private void EndSurfaceEdit()
+    {
+        _sliderGesture.Reset();
+        History.End();
+        ResetNotice.Visibility = Visibility.Collapsed;
+    }
+
+    private void ObserveEdit()
+    {
+        if (!_isSubscribed) return;
+        UpdateEditorActions();
+    }
+
+    private void UpdateEditorActions()
+    {
+        UndoEdit.IsEnabled = History.CanUndo(Scope);
+        ResetEdit.IsEnabled = SettingsManager.CanReset(Scope);
+    }
+
+    internal static bool LostUndoTarget(Visual editorRoot, FrameworkElement previous, IInputElement? current) =>
+        (!previous.IsVisible || !previous.IsEnabled) &&
+        (current is null || current == previous || current is Visual container && container.IsAncestorOf(editorRoot));
+
+    private void UndoEdit_Click(object sender, RoutedEventArgs e)
+    {
+        var scope = Scope;
+        var previous = IsKeyboardFocusWithin ? Keyboard.FocusedElement as FrameworkElement : null;
+        History.Undo(scope);
+        UpdateEditorActions();
+        if (previous is null) return;
+
+        // 绑定生效后若原控件消失或禁用，接回落到滚动区或页面容器的焦点。
+        // Wait for bindings to settle. Do not override an intentional focus or page change.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || Scope != scope || Window.GetWindow(this)?.IsActive != true ||
+                !LostUndoTarget(PageRoot, previous, Keyboard.FocusedElement)) return;
+            if ((previous == FixedWidthSlider || previous == WidthPlacement) &&
+                AutomaticWidthOption.IsVisible && AutomaticWidthOption.IsChecked == true)
+                AutomaticWidthOption.Focus();
+            else
+                TogglePreview.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private async void ResetButton_Click(object sender, RoutedEventArgs e)
     {
-        // 传的是作用域名称的文案键而不是名称本身：句子由语言文件拼装，页面不参与翻译。
-        // The argument is the localization key of the scope name rather than the name itself: the language file composes
-        // the sentence and the page never takes part in translation.
-        if (await SettingsResetDialog.ConfirmAsync(this, "Common.Page.DisplayModes")) ViewModel.ResetDisplayModes();
+        ResetNotice.Visibility = Visibility.Collapsed;
+        var plan = new SurfaceResetPlan(Scope);
+        if (!await SettingsResetDialog.ConfirmSurfaceAsync(this, plan) || !IsLoaded || Scope != plan.Scope) return;
+        bool restored = History.Reset(plan);
+        if (!restored)
+        {
+            ResetNotice.Visibility = Visibility.Visible;
+            ResetNotice.BringIntoView();
+        }
+        UpdateEditorActions();
+        // 对话框会自行还原焦点，除非恢复了最后一项，原按钮已禁用。
+        // The dialog returns focus to Reset unless restoring the final option disabled it.
+        if (ResetEdit.IsEnabled || Window.GetWindow(this)?.IsActive != true) return;
+        if (restored && UndoEdit.IsEnabled)
+            UndoEdit.Focus();
+        else if (!IsKeyboardFocusWithin)
+            TogglePreview.Focus();
     }
 }

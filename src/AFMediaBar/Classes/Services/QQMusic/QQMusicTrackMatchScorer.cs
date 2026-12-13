@@ -111,6 +111,8 @@ public sealed record QQMusicTrackCandidate(
     string? Subtitle = null,
     int SearchRank = 0)
 {
+    internal long TrackNumber { get; init; }
+
     /// <summary>从 Lyricify 的 <see cref="QQMusicSearchResult"/> 转换为统一候选。/ Converts a Lyricify <see cref="QQMusicSearchResult"/> into a unified candidate.</summary>
     public static QQMusicTrackCandidate? FromSearchResult(QQMusicSearchResult? result, int searchRank = 0)
     {

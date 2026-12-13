@@ -43,6 +43,12 @@ namespace AFMediaBar.Views.Pages
         /// <summary>设置投喂按钮是否处于选中状态。 / Sets whether a treat button is currently selected.</summary>
         public static void SetIsSelected(DependencyObject target, bool value) => target.SetValue(IsSelectedProperty, value);
 
+        internal static readonly DependencyProperty TreatHighContrastProperty =
+            DependencyProperty.Register(nameof(TreatHighContrast), typeof(bool), typeof(SponsorPage), new PropertyMetadata(false));
+
+        /// <summary>选中的口味使用系统高亮前景。 / Applies the system highlight text to the selected treat.</summary>
+        public bool TreatHighContrast => (bool)GetValue(TreatHighContrastProperty);
+
         private static readonly KeySpline FallbackEaseOut = new(0.23d, 1d, 0.32d, 1d);
         private static readonly TimeSpan HoverDuration = TimeSpan.FromMilliseconds(180);
         private static readonly TimeSpan PressDuration = TimeSpan.FromMilliseconds(95);
@@ -115,6 +121,7 @@ namespace AFMediaBar.Views.Pages
         {
             bool highContrast = SystemParameters.HighContrast;
             bool dark = SettingsGlassPalette.ResolveAppDarkMode();
+            SetValue(TreatHighContrastProperty, highContrast);
 
             if (highContrast)
             {
@@ -126,7 +133,6 @@ namespace AFMediaBar.Views.Pages
                 Resources["SponsorEmblemBorderBrush"] = SystemColors.WindowTextBrush;
                 Resources["SponsorEmblemFgBrush"] = SystemColors.HighlightBrush;
                 Resources["SponsorTreatActiveBorderBrush"] = SystemColors.HighlightBrush;
-                Resources["SponsorTreatActiveTintBrush"] = Brushes.Transparent;
                 Resources["SponsorWhisperBorderBrush"] = SystemColors.WindowTextBrush;
                 Resources["SponsorWeChatTintBrush"] = SystemColors.ControlBrush;
                 Resources["SponsorWeChatBorderBrush"] = SystemColors.WindowTextBrush;
@@ -146,22 +152,21 @@ namespace AFMediaBar.Views.Pages
                     new Point(0.90, 0.08),
                     0.78,
                     0.96,
-                    new GradientStop(Color.FromArgb(0x28, 0xF5, 0x9E, 0x56), 0.0),
-                    new GradientStop(Color.FromArgb(0x14, 0xEC, 0x70, 0x9B), 0.48),
-                    new GradientStop(Color.FromArgb(0x00, 0xEC, 0x70, 0x9B), 1.0));
-                Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x22, 0xF5, 0xA2, 0x5D));
-                Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x4C, 0xF5, 0xA2, 0x5D));
-                Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0xFF, 0xD2, 0x9D));
+                    new GradientStop(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), 0.0),
+                    new GradientStop(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF), 0.48),
+                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
+                Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+                Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+                Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0xEE, 0xEE, 0xEE));
                 Resources["SponsorEmblemBgBrush"] = CreateLinearBrush(
                     new Point(0, 0),
                     new Point(1, 1),
-                    new GradientStop(Color.FromArgb(0x30, 0xF5, 0x9E, 0x56), 0.0),
-                    new GradientStop(Color.FromArgb(0x20, 0xE9, 0x6D, 0x9A), 1.0));
-                Resources["SponsorEmblemBorderBrush"] = FrozenBrush(Color.FromArgb(0x52, 0xF5, 0xA2, 0x5D));
-                Resources["SponsorEmblemFgBrush"] = FrozenBrush(Color.FromRgb(0xFF, 0xC6, 0x8A));
-                Resources["SponsorTreatActiveBorderBrush"] = FrozenBrush(Color.FromArgb(0x88, 0xF5, 0xA2, 0x5D));
-                Resources["SponsorTreatActiveTintBrush"] = FrozenBrush(Color.FromArgb(0x16, 0xF5, 0xA2, 0x5D));
-                Resources["SponsorWhisperBorderBrush"] = FrozenBrush(Color.FromArgb(0x36, 0xF5, 0xA2, 0x5D));
+                    new GradientStop(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), 0.0),
+                    new GradientStop(Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF), 1.0));
+                Resources["SponsorEmblemBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+                Resources["SponsorEmblemFgBrush"] = FrozenBrush(Color.FromRgb(0xEE, 0xEE, 0xEE));
+                Resources["SponsorTreatActiveBorderBrush"] = FrozenBrush(Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF));
+                Resources["SponsorWhisperBorderBrush"] = FrozenBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
 
                 Resources["SponsorWeChatTintBrush"] = FrozenBrush(Color.FromArgb(0x1E, 0x07, 0xC1, 0x60));
                 Resources["SponsorWeChatBorderBrush"] = FrozenBrush(Color.FromArgb(0x46, 0x07, 0xC1, 0x60));
@@ -186,22 +191,21 @@ namespace AFMediaBar.Views.Pages
                     new Point(0.90, 0.08),
                     0.78,
                     0.96,
-                    new GradientStop(Color.FromArgb(0x26, 0xF5, 0x9E, 0x56), 0.0),
-                    new GradientStop(Color.FromArgb(0x14, 0xEC, 0x70, 0x9B), 0.48),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
-                Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x1C, 0xD9, 0x6B, 0x2B));
-                Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x42, 0xD9, 0x6B, 0x2B));
-                Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0xA6, 0x42, 0x12));
+                    new GradientStop(Color.FromArgb(0x09, 0x00, 0x00, 0x00), 0.0),
+                    new GradientStop(Color.FromArgb(0x04, 0x00, 0x00, 0x00), 0.48),
+                    new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 1.0));
+                Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+                Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0x00, 0x00, 0x00));
+                Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0x2C, 0x2C, 0x2C));
                 Resources["SponsorEmblemBgBrush"] = CreateLinearBrush(
                     new Point(0, 0),
                     new Point(1, 1),
-                    new GradientStop(Color.FromArgb(0x26, 0xF5, 0x9E, 0x56), 0.0),
-                    new GradientStop(Color.FromArgb(0x18, 0xE9, 0x6D, 0x9A), 1.0));
-                Resources["SponsorEmblemBorderBrush"] = FrozenBrush(Color.FromArgb(0x46, 0xD9, 0x6B, 0x2B));
-                Resources["SponsorEmblemFgBrush"] = FrozenBrush(Color.FromRgb(0xB8, 0x4A, 0x16));
-                Resources["SponsorTreatActiveBorderBrush"] = FrozenBrush(Color.FromArgb(0x7C, 0xD9, 0x6B, 0x2B));
-                Resources["SponsorTreatActiveTintBrush"] = FrozenBrush(Color.FromArgb(0x14, 0xE0, 0x72, 0x32));
-                Resources["SponsorWhisperBorderBrush"] = FrozenBrush(Color.FromArgb(0x34, 0xD9, 0x6B, 0x2B));
+                    new GradientStop(Color.FromArgb(0x16, 0x00, 0x00, 0x00), 0.0),
+                    new GradientStop(Color.FromArgb(0x0B, 0x00, 0x00, 0x00), 1.0));
+                Resources["SponsorEmblemBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0x00, 0x00, 0x00));
+                Resources["SponsorEmblemFgBrush"] = FrozenBrush(Color.FromRgb(0x2C, 0x2C, 0x2C));
+                Resources["SponsorTreatActiveBorderBrush"] = FrozenBrush(Color.FromArgb(0xA8, 0x00, 0x00, 0x00));
+                Resources["SponsorWhisperBorderBrush"] = FrozenBrush(Color.FromArgb(0x24, 0x00, 0x00, 0x00));
 
                 Resources["SponsorWeChatTintBrush"] = FrozenBrush(Color.FromArgb(0x16, 0x07, 0xC1, 0x60));
                 Resources["SponsorWeChatBorderBrush"] = FrozenBrush(Color.FromArgb(0x3E, 0x07, 0xC1, 0x60));
@@ -364,10 +368,10 @@ namespace AFMediaBar.Views.Pages
 
             var palette = new[]
             {
-                Color.FromRgb(0xF5, 0x9E, 0x56),
-                Color.FromRgb(0xF4, 0x72, 0xB6),
-                Color.FromRgb(0xFB, 0xBF, 0x24),
-                Color.FromRgb(0xFB, 0x71, 0x85),
+                Color.FromRgb(0x68, 0x68, 0x68),
+                Color.FromRgb(0x88, 0x88, 0x88),
+                Color.FromRgb(0xA4, 0xA4, 0xA4),
+                Color.FromRgb(0xBC, 0xBC, 0xBC),
             };
 
             const int burstCount = 6;

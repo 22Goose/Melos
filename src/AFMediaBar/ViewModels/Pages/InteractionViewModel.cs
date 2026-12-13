@@ -1,4 +1,6 @@
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Resources;
 using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.ViewModels.Pages;
@@ -7,6 +9,8 @@ namespace AFMediaBar.ViewModels.Pages;
 public partial class InteractionViewModel : ObservableObject
 {
     private readonly LocalizationService _localization;
+    private readonly IDisplayMonitorService _monitors;
+    private readonly TaskbarLengthConstraintsService _taskbar;
 
     public PlayerClickAction ArtworkClickAction
     {
@@ -69,25 +73,70 @@ public partial class InteractionViewModel : ObservableObject
         set => Update(Current with { TrayChordWheelAction = value });
     }
 
+    internal static string? FindHiddenTarget(AppSettings settings, LayoutOrientationMode? direction = null,
+        bool wideVertical = false, bool noRoom = false)
+    {
+        if (!settings.TaskbarBarEnabled) return "DisplayModes.Placement.Row.Enabled.Title";
+        if (noRoom) return "DisplayModes.Placement.Row.Position.Title";
+        // 竖向连接时封面始终显示。 / Connected vertical layouts always show artwork.
+        if ((direction ?? settings.LayoutOrientationMode) == LayoutOrientationMode.Vertical)
+            return wideVertical ? null : "DisplayModes.Placement.Row.Orientation.Title";
+        return settings.TaskbarExperience.HideCapsuleArtwork ? "DisplayModes.Rest.Row.HideArtwork.Title" : null;
+    }
+
+    internal string? HiddenTargetKey { get; private set; }
+    public bool HasHiddenTarget => HiddenTargetKey != null;
+    public string HiddenTargetLabel => HiddenTargetKey switch
+    {
+        "DisplayModes.Placement.Row.Enabled.Title" => Translations.Get("Interaction.Hidden.Capsule"),
+        "DisplayModes.Placement.Row.Position.Title" => Translations.Get("Interaction.Hidden.NoRoom"),
+        "DisplayModes.Placement.Row.Orientation.Title" => Translations.Get("Interaction.Hidden.Text"),
+        "DisplayModes.Rest.Row.HideArtwork.Title" => Translations.Get("Interaction.Hidden.Cover"),
+        _ => string.Empty
+    };
+
+    public string PrimaryWheelGuide => DescribeWheel(PrimaryWheelAction);
+    public string ChordWheelGuide => DescribeWheel(ChordWheelAction);
+    public string TrayPrimaryWheelGuide => DescribeWheel(TrayPrimaryWheelAction);
+    public string TrayChordWheelGuide => DescribeWheel(TrayChordWheelAction);
+
+    internal static string DescribeWheel(TrayWheelBehavior action) => DescribeWheel(action switch
+    {
+        TrayWheelBehavior.SwitchOutputDevice => WheelAction.OutputDevice,
+        TrayWheelBehavior.AdjustVolume => WheelAction.CurrentApplicationVolume,
+        _ => WheelAction.Disabled
+    });
+
+    internal static string DescribeWheel(WheelAction action) => action switch
+    {
+        WheelAction.PreviousNext => Translations.Get("Interaction.Guide.Track"),
+        WheelAction.SwitchMediaSource => Translations.Get("Interaction.Guide.Player"),
+        WheelAction.OutputDevice => Translations.Format("Interaction.Guide.Device",
+            AudioApplyPolicy.OutputDevicePreviewDelayMilliseconds / 1000d),
+        WheelAction.CurrentApplicationVolume => Translations.Format("Interaction.Guide.Volume",
+            AudioApplyPolicy.MediaVolumeStepPercent),
+        _ => Translations.Get("Interaction.Guide.None")
+    };
+
     private static GlobalInteractionSettings Current => SettingsManager.Current.Interaction;
 
     /// <summary>
-    /// 创建交互页视图模型，并订阅设置变更与界面语言变化。
-    ///
-    /// 本页的下拉框选项名由 XAML 的动态资源提供，切换语言时页面自己就会换字；订阅语言变化是为了让绑定与
-    /// 这些设置派生属性在同一时机重新求值，避免留下半页旧文案。视图模型是单例，因此两个订阅都与进程同寿命。
-    /// Creates the interaction view model and subscribes to settings changes and interface-language changes.
-    ///
-    /// The drop-down option names on this page come from XAML dynamic resources and follow a language change on their own;
-    /// subscribing here makes the bindings re-evaluate on the same cue as these setting-derived properties, so no half of the
-    /// page is left in the old text. The view model is a singleton, so both subscriptions live as long as the process.
+    /// 单例随设置、界面语言、目标屏和任务栏方向的变化更新操作提示。
+    /// The singleton refreshes action hints when settings, language, target displays or taskbar orientation change.
     /// </summary>
     /// <param name="localization">界面语言服务：本页在它变化后刷新自己产出的文案。/ The interface-language service, whose change this page follows to refresh its own text.</param>
-    public InteractionViewModel(LocalizationService localization)
+    /// <param name="monitors">目标显示器及可用状态。/ Available taskbar targets.</param>
+    /// <param name="taskbar">实际任务栏方向及宽度。/ Reported taskbar orientation and width.</param>
+    public InteractionViewModel(LocalizationService localization, IDisplayMonitorService monitors, TaskbarLengthConstraintsService taskbar)
     {
         _localization = localization;
+        _monitors = monitors;
+        _taskbar = taskbar;
         SettingsManager.SettingsChanged += OnSettingsChanged;
         _localization.LanguageChanged += OnLanguageChanged;
+        _monitors.MonitorsChanged += (_, _) => RefreshHiddenTarget();
+        _taskbar.DirectionChanged += (_, _) => RefreshHiddenTarget();
+        RefreshHiddenTarget();
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => OnPropertyChanged(string.Empty);
@@ -104,6 +153,21 @@ public partial class InteractionViewModel : ObservableObject
     {
         if (e.ResetScope is SettingsResetScope.Interaction or SettingsResetScope.All)
             RaiseAll();
+        if (e.PropertyName is null or nameof(AppSettings.TaskbarBarEnabled) or nameof(AppSettings.LayoutOrientationMode)
+            or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.TaskbarTargetMonitorDeviceIds)
+            or nameof(AppSettings.TaskbarTargetMonitorDeviceId))
+            RefreshHiddenTarget();
+    }
+
+    private void RefreshHiddenTarget()
+    {
+        var settings = SettingsManager.Current;
+        var layout = _taskbar.ResolveDirection(settings, _monitors.GetMonitors());
+        var key = FindHiddenTarget(settings, layout.Orientation, layout.WideVertical, layout.NoRoom);
+        if (key == HiddenTargetKey) return;
+        HiddenTargetKey = key;
+        OnPropertyChanged(nameof(HasHiddenTarget));
+        OnPropertyChanged(nameof(HiddenTargetLabel));
     }
 
     private void RaiseAll()
@@ -117,5 +181,9 @@ public partial class InteractionViewModel : ObservableObject
         OnPropertyChanged(nameof(TrayClickAction));
         OnPropertyChanged(nameof(TrayPrimaryWheelAction));
         OnPropertyChanged(nameof(TrayChordWheelAction));
+        OnPropertyChanged(nameof(PrimaryWheelGuide));
+        OnPropertyChanged(nameof(ChordWheelGuide));
+        OnPropertyChanged(nameof(TrayPrimaryWheelGuide));
+        OnPropertyChanged(nameof(TrayChordWheelGuide));
     }
 }

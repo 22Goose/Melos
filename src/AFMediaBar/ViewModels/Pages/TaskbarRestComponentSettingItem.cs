@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Resources;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -29,6 +30,14 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
     /// <summary>这一项能不能被上移/下移；封面与媒体文字固定在媒体栏最前面，因此为假。/ Whether this row can move up or down; the artwork and the media text are pinned to the front of the bar, so it is false for them.</summary>
     public bool CanMove { get; }
 
+    /// <summary>上方还有可交换的部件。/ There is a movable part above this one.</summary>
+    [ObservableProperty]
+    private bool _canMoveUp;
+
+    /// <summary>下方还有可交换的部件。/ There is a movable part below this one.</summary>
+    [ObservableProperty]
+    private bool _canMoveDown;
+
     /// <summary>当前语言下的组件名。/ The component's name in the active language.</summary>
     [ObservableProperty]
     private string _displayName;
@@ -36,6 +45,55 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
     /// <summary>当前语言下的一句话说明。/ The one-line description in the active language.</summary>
     [ObservableProperty]
     private string _description;
+
+    /// <summary>播放时未显示的原因，独立于待机开关。/ Why this part is missing during playback, independent of idle switches.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOrderStatus))]
+    private string _orderStatus = string.Empty;
+
+    public bool HasOrderStatus => OrderStatus.Length > 0;
+
+    /// <summary>仅用于定位，选择提示不改变显隐状态。/ Navigation only. Selecting a hint never changes visibility.</summary>
+    internal string? OrderSettingKey { get; private set; }
+
+    [ObservableProperty]
+    private string _orderSettingName = string.Empty;
+
+    [ObservableProperty]
+    private string _orderPosition = string.Empty;
+
+    /// <summary>先解释未启用的开关，再指出已启用部件的布局限制。/ Explain disabled parts before layout limits on enabled parts.</summary>
+    internal void RefreshOrderStatus(TaskbarExperienceSettings bar, CapsulePreviewLayout playing, int position, int count)
+    {
+        const string orientation = "DisplayModes.Placement.Row.Orientation.Title";
+        const string width = "DisplayModes.Width.Row.Fixed.Title";
+        const string placement = "DisplayModes.Placement.Row.Position.Title";
+        OrderSettingKey = playing.Parts.Contains(Component) ? null : Component switch
+        {
+            TaskbarRestComponent.OutputDevice when !bar.OutputDeviceVisible => "DisplayModes.Rest.Row.DeviceButton.Title",
+            TaskbarRestComponent.Volume when !bar.VolumeVisible => "DisplayModes.Rest.Row.VolumeButton.Title",
+            TaskbarRestComponent.MediaControls when !bar.MediaControlsVisible => "DisplayModes.Rest.Row.Controls.Title",
+            TaskbarRestComponent.Spectrum when !bar.SpectrumVisible => "Media.Spectrum.Visible.Title",
+            _ when playing.Vertical && playing.Trimmed => placement,
+            TaskbarRestComponent.Artwork when bar.HideCapsuleArtwork => "DisplayModes.Rest.Row.HideArtwork.Title",
+            _ when playing.Vertical => orientation,
+            _ when bar.LengthMode == TaskbarLengthMode.FollowContent => placement,
+            _ => width
+        };
+        OrderStatus = OrderSettingKey switch
+        {
+            null => string.Empty,
+            orientation when Component == TaskbarRestComponent.MediaText => Translations.Get("DisplayModes.Rest.Order.NarrowSidebar"),
+            orientation => Translations.Get("DisplayModes.Rest.Order.Vertical"),
+            placement when playing.Vertical => Translations.Get("DisplayModes.Rest.Order.NoRoom"),
+            width or placement => Translations.Get("DisplayModes.Rest.Order.Width"),
+            _ => Translations.Get("DisplayModes.Rest.Order.Off")
+        };
+        OrderSettingName = OrderSettingKey is null ? string.Empty : Translations.Format(
+            "DisplayModes.Rest.Order.Open", DisplayName, OrderStatus, Translations.Get(OrderSettingKey));
+        var positionText = Translations.Format("DisplayModes.Rest.Order.Position", DisplayName, position, count);
+        OrderPosition = HasOrderStatus ? positionText + " · " + OrderStatus : positionText;
+    }
 
     /// <summary>没有媒体（没有 SMTC 来源）时是否显示这个组件。/ Whether this component is shown while there is no media (no SMTC source).</summary>
     [ObservableProperty]

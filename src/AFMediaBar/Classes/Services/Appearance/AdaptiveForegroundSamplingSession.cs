@@ -10,13 +10,16 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 internal sealed class AdaptiveForegroundSamplingSession : IDisposable
 {
+    internal readonly record struct Region(
+        Int32Rect Bounds, bool Exposed = false, ScreenBackgroundSampler.TaskbarSurface? Taskbar = null);
+
     private readonly ScreenBackgroundSampler _sampler;
     private readonly Dispatcher _dispatcher;
-    private readonly Func<Int32Rect?> _boundsProvider;
+    private readonly Func<Region?> _boundsProvider;
     private readonly Action<PlayerForegroundDecision?> _apply;
     private CancellationTokenSource _cancellation = new();
     private PlayerForegroundDecision? _lastDecision;
-    private Int32Rect? _lastBounds;
+    private Region? _lastRegion;
     private int _generation;
     private bool _sampling;
     private bool _refreshPending;
@@ -25,7 +28,7 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
     internal AdaptiveForegroundSamplingSession(
         ScreenBackgroundSampler sampler,
         Dispatcher dispatcher,
-        Func<Int32Rect?> boundsProvider,
+        Func<Region?> boundsProvider,
         Action<PlayerForegroundDecision?> apply)
     {
         _sampler = sampler;
@@ -44,12 +47,12 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
             return;
         }
 
-        if (_boundsProvider() is not { } bounds || bounds.Width <= 0 || bounds.Height <= 0)
+        if (_boundsProvider() is not { } region || region.Bounds.Width <= 0 || region.Bounds.Height <= 0)
             return;
 
-        if (_lastBounds is not { } previousBounds || !previousBounds.Equals(bounds))
+        if (_lastRegion is not { } previousRegion || !previousRegion.Equals(region))
         {
-            _lastBounds = bounds;
+            _lastRegion = region;
             AdvanceGeneration();
         }
 
@@ -60,7 +63,18 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
         }
 
         _sampling = true;
-        _ = SampleAndApplyAsync(bounds, _generation, _lastDecision, _cancellation.Token);
+        _ = SampleAndApplyAsync(region, _generation, _lastDecision, _cancellation.Token);
+    }
+
+    // Drop the old generation even if no measurement has completed yet. A null-to-null
+    // decision does not repaint the control, so explicitly refresh its fallback in that case.
+    internal void ResetForThemeChange(Action reapplyFallback)
+    {
+        if (_disposed) return;
+        bool hadSample = _lastDecision.HasValue;
+        Invalidate(clearDecision: true);
+        if (!hadSample) reapplyFallback();
+        RequestRefresh();
     }
 
     internal void Invalidate(bool clearDecision)
@@ -68,7 +82,7 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
         if (_disposed)
             return;
         AdvanceGeneration();
-        _lastBounds = null;
+        _lastRegion = null;
         _refreshPending = false;
         if (!clearDecision)
             return;
@@ -78,14 +92,14 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
     }
 
     private async Task SampleAndApplyAsync(
-        Int32Rect bounds,
+        Region region,
         int generation,
         PlayerForegroundDecision? previousDecision,
         CancellationToken cancellationToken)
     {
         try
         {
-            var samples = await _sampler.SampleAsync(bounds, cancellationToken).ConfigureAwait(false);
+            var samples = await _sampler.SampleAsync(region.Bounds, region.Taskbar, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested ||
                 !PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) ||
                 _dispatcher.HasShutdownStarted ||
@@ -94,18 +108,10 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
                 return;
             }
 
-            var decision = PlayerForegroundPolicy.Resolve(samples, previousDecision);
+            var decision = PlayerForegroundPolicy.Resolve(samples, previousDecision, region.Exposed);
             // AdvanceGeneration 在调整胶囊尺寸时会同步释放旧 CancellationTokenSource；此处切勿将已可能释放的 token 传给 InvokeAsync。
             // AdvanceGeneration disposes the previous CancellationTokenSource synchronously on resize; do not pass its token into InvokeAsync.
-            await _dispatcher.InvokeAsync(() =>
-            {
-                if (!PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) || decision is null)
-                    return;
-                if (_lastDecision == decision)
-                    return;
-                _lastDecision = decision;
-                _apply(decision);
-            }, DispatcherPriority.Background);
+            await _dispatcher.InvokeAsync(() => ApplyIfCurrent(generation, decision), DispatcherPriority.Background);
         }
         catch (OperationCanceledException)
         {
@@ -134,6 +140,14 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
                 }
             }
         }
+    }
+
+    internal void ApplyIfCurrent(int generation, PlayerForegroundDecision? decision)
+    {
+        if (!PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) ||
+            decision is null || _lastDecision == decision) return;
+        _lastDecision = decision;
+        _apply(decision);
     }
 
     private void AdvanceGeneration()

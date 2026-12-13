@@ -21,8 +21,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>1.4.3</Version>
-    <ReleaseDisplayVersion>V1.4.3</ReleaseDisplayVersion>
+    <Version>2.0.0</Version>
+    <ReleaseDisplayVersion>V2.0</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>AmorFate</Authors>
@@ -62,7 +62,6 @@
   <ItemGroup>
     <PackageReference Include="Dubya.WindowsMediaController" Version="2.5.6" />
     <PackageReference Include="Lyricify.Lyrics.Helper" Version="0.2.1" />
-    <PackageReference Include="MicaWPF" Version="7.1.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
     <PackageReference Include="WPF-UI" Version="4.2.0" />
     <PackageReference Include="WPF-UI.DependencyInjection" Version="4.2.0" />
@@ -128,6 +127,43 @@
     <Resource Include="Resources\Fonts\*.otf" />
     <Resource Include="Resources\Fonts\*.ttf" />
   </ItemGroup>
+
+  <!--
+    将原生库直接列入发布清单，使增量发布也会校验和复制每一项。否则跳过单文件打包时，
+    SDK 可能把上次由打包器返回的原生库判作孤立文件并删除。
+    Keep native libraries in the publish list even when the SDK skips the up-to-date bundler.
+    Incremental clean would otherwise remove native dependencies returned only by the previous bundle run.
+  -->
+  <Target Name="KeepNativeRuntimeFilesInPublishList"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true' and '$(IncludeNativeLibrariesForSelfExtract)' == 'false'">
+    <ItemGroup>
+      <!-- Both WebView2 items share a source path. Excluding only the native item lets the
+           SDK remove the root copy together with the duplicate during bundle selection. -->
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.AssetType)' == 'native' or
+                                        '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'WebView2Loader.dll'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+        <!-- An interrupted copy may have a newer timestamp and an incomplete length. -->
+        <CopyToPublishDirectory>IfDifferent</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!-- 打包、重启和崩溃诊断共用的 win-x64 布局。 / Flat win-x64 layout checked before distribution or relaunch. -->
+  <ItemGroup>
+    <MelosNativeRuntime Include="D3DCompiler_47_cor3.dll" />
+    <MelosNativeRuntime Include="PenImc_cor3.dll" />
+    <MelosNativeRuntime Include="PresentationNative_cor3.dll" />
+    <MelosNativeRuntime Include="vcruntime140_cor3.dll" />
+    <MelosNativeRuntime Include="WebView2Loader.dll" />
+    <MelosNativeRuntime Include="wpfgfx_cor3.dll" />
+  </ItemGroup>
+  <Target Name="VerifyFlatNativeRuntime"
+          AfterTargets="Publish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true'">
+    <Error Condition="!Exists('$(PublishDir)%(MelosNativeRuntime.Identity)')"
+           Text="Missing native runtime file: $(PublishDir)%(MelosNativeRuntime.Identity)" />
+  </Target>
 
   <!--
     Microsoft.Web.WebView2 在 IncludeNativeLibrariesForSelfExtract=false 时除在发布根目录输出 WebView2Loader.dll 外，

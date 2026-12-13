@@ -1,0 +1,54 @@
+using AFMediaBar.Classes.Utils;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>跨屏移动不能让被动窗口接管键盘。 / Passive windows must not take the keyboard when moving across screens.</summary>
+[TestClass]
+public sealed class PassiveWindowDpiTests
+{
+    private static string Source(string path) => File.ReadAllText(Path.Combine(
+        AppContext.BaseDirectory, "../../../../../src/AFMediaBar", path));
+
+    [TestMethod]
+    public void Bug183_OnlyThePassiveWindowsActivationMayBeVetoed()
+    {
+        const int activate = 5;
+        Assert.IsTrue(WindowHelper.IsPassiveActivation(activate, 12, 12));
+        Assert.IsFalse(WindowHelper.IsPassiveActivation(activate, 13, 12));
+        Assert.IsFalse(WindowHelper.IsPassiveActivation(activate, 0, 0));
+        foreach (int code in new[] { -1, 0, 1, 2, 3, 4, 6, 7, 8, 9 })
+            Assert.IsFalse(WindowHelper.IsPassiveActivation(code, 12, 12));
+    }
+
+    [TestMethod]
+    public void Bug183_DpiProtectionIsLocalToTheCurrentDispatchAndDoesNotInterceptInput()
+    {
+        string helper = Source("Classes/Utils/WindowHelper.cs");
+        StringAssert.Contains(helper, "source.DpiChanged += OnPassiveWindowDpiChanged");
+        StringAssert.Contains(helper, "GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE");
+        StringAssert.Contains(helper, "SetWindowsHookEx(whCbt, callback, 0, GetCurrentThreadId())");
+        StringAssert.Contains(helper, "CallNextHookEx(0, code, window, data)");
+        StringAssert.Contains(helper, "UnhookWindowsHookEx(pending)");
+        StringAssert.Contains(helper, "InvokeAsync(Release, DispatcherPriority.Send)");
+        StringAssert.Contains(helper, "cleanup.Aborted +=");
+        StringAssert.Contains(Source("Views/Windows/TrackChangeNotificationWindow.xaml.cs"), "WindowHelper.SetNoActivate(this)");
+    }
+
+    [TestMethod]
+    public void Bug184_SecondaryCardInstallsProtectionBeforeItsFirstMixedDpiMove()
+    {
+        string card = Source("Views/Windows/DesktopMusicCardWindow.xaml.cs");
+        string opening = card[card.IndexOf("private void ShowAutoSecondary(", StringComparison.Ordinal)..];
+        int handle = opening.IndexOf("interop.EnsureHandle()", StringComparison.Ordinal);
+        int passive = opening.IndexOf("ApplyAutoSecondaryNoActivateStyle(noActivate: true)", StringComparison.Ordinal);
+        int placement = opening.IndexOf("ApplyDesktopCardSettings(", StringComparison.Ordinal);
+        int show = opening.IndexOf("Show();", StringComparison.Ordinal);
+        Assert.IsTrue(handle > 0 && handle < passive && passive < placement && placement < show);
+        Assert.IsFalse(opening[..handle].Contains("PlaceForAutoSecondarySession(", StringComparison.Ordinal));
+        StringAssert.Contains(opening[..handle], "ShowActivated = false");
+        StringAssert.Contains(card, "source.DpiChanged += WindowHelper.OnPassiveWindowDpiChanged");
+        StringAssert.Contains(card, "_hwndSource.DpiChanged -= WindowHelper.OnPassiveWindowDpiChanged");
+        StringAssert.Contains(opening, "ApplyAutoSecondaryNoActivateStyle(noActivate: false)");
+    }
+}

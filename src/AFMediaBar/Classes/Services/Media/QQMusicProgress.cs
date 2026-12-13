@@ -298,7 +298,7 @@ internal static class QQMusicProgress
             : QQMusicSeekConfirmation.Project(position, timeline.LastUpdatedTime, dispatchedAt, !paused, duration);
         var nativePosition = usedCachedBar ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
         if (!snapshotNewerThanSmtc && timeline.LastUpdatedTime != default && nativePosition == projectedPosition &&
-            Math.Abs(projectedPosition - target) < 0.2 && HasTrack())
+            projectedPosition == target && HasTrack())
         {
             onConfirmed?.Invoke(new(position, duration, timeline.LastUpdatedTime));
             return true;

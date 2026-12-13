@@ -202,7 +202,7 @@
                 <Setter Property="BorderBrush" Value="#2CFFFFFF" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Height" Value="32" />
-                <Setter Property="Padding" Value="13,0,14,0" />
+                <Setter Property="Padding" Value="11,0" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="Medium" />
                 <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
@@ -217,20 +217,10 @@
                                     CornerRadius="16">
                                 <Grid>
                                     <Border x:Name="HoverWash" Background="{DynamicResource HiFiDockHoverBrush}" CornerRadius="15" Opacity="0" IsHitTestVisible="False" />
-                                    <StackPanel Margin="{TemplateBinding Padding}" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Ellipse x:Name="StatusDot" Width="5.5" Height="5.5" Margin="0,0,7,0"
-                                                 VerticalAlignment="Center" Fill="{TemplateBinding Foreground}" Opacity="0.28" />
-                                        <ContentPresenter VerticalAlignment="Center" />
-                                    </StackPanel>
+                                    <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="Tag" Value="Active">
-                                    <Setter TargetName="StatusDot" Property="Opacity" Value="1" />
-                                </Trigger>
-                                <Trigger Property="Tag" Value="Recommended">
-                                    <Setter TargetName="StatusDot" Property="Opacity" Value="0.58" />
-                                </Trigger>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="HoverWash" Property="Opacity" Value="1" />
                                 </Trigger>
@@ -513,7 +503,8 @@
                                                                           Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                     </Border>
-                                    <Button x:Name="ArtworkPlaybackButton" Background="Transparent" BorderThickness="0" Padding="0"
+                                    <Button x:Name="ArtworkPlaybackButton" FocusVisualStyle="{StaticResource HiFiCoverFocusVisual}" Background="Transparent" BorderThickness="0" Padding="0"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                             IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" Click="PlayButton_Click"
                                             MouseEnter="ArtworkActionInputChanged" MouseLeave="ArtworkActionInputChanged"
                                             GotKeyboardFocus="ArtworkActionInputChanged" LostKeyboardFocus="ArtworkActionInputChanged"
@@ -553,7 +544,7 @@
                         </Grid>
 
                         <!-- Editorial Track Title & Artist anchored crisp inside the 1:1 album jacket -->
-                        <StackPanel x:Name="MediaTextPanel" VerticalAlignment="Bottom" Margin="16,0,16,16">
+                        <StackPanel x:Name="MediaTextPanel" VerticalAlignment="Bottom" Margin="18,0,18,16">
                             <Canvas x:Name="TitleViewport" Height="22" HorizontalAlignment="Stretch" ClipToBounds="True">
                                 <TextBlock x:Name="TitleText" Width="{Binding ActualWidth, ElementName=TitleViewport}"
                                            components:HoverTitleMarquee.Enabled="True"
@@ -564,8 +555,8 @@
                                     <TextBlock.Foreground><SolidColorBrush x:Name="SleeveTitleInk" Color="#FCFDFF" /></TextBlock.Foreground>
                                 </TextBlock>
                             </Canvas>
-                            <TextBlock x:Name="ArtistText" Margin="0,2,0,0" Height="17"
-                                       FontSize="11.5" Opacity="0.88"
+                            <TextBlock x:Name="ArtistText" Margin="0,2,0,0" Height="18"
+                                       FontSize="12.6" Opacity="0.88"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
                                 <TextBlock.Foreground><SolidColorBrush x:Name="SleeveArtistInk" Color="#E2E9F4" /></TextBlock.Foreground>
@@ -642,16 +633,7 @@
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </Grid>
                             <Border DockPanel.Dock="Bottom" IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsOpen, ElementName=AudioFlyoutPopup}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock x:Name="AudioFeedbackText" Visibility="Collapsed"
+                                <TextBlock x:Name="AudioFeedbackText" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
                                            Style="{StaticResource AfSettingsHintTextStyle}" FontFamily="{DynamicResource AfSettingsTypeface}"
                                            Foreground="{DynamicResource HiFiDockInkBrush}" AutomationProperties.LiveSetting="Polite" />
                             </Border>
@@ -704,19 +686,6 @@
                                                TextWrapping="Wrap" LineHeight="17.5" MaxWidth="336" />
                                 </StackPanel>
 
-                                <!-- Subtle 3D Optical Drum Focal Ridge Luminescence -->
-                                <Grid x:Name="DrumOpticalAccentsHost" IsHitTestVisible="False" VerticalAlignment="Stretch" ClipToBounds="False">
-                                    <Border x:Name="DrumFocusRidgeGlow" Height="48" VerticalAlignment="Center" Margin="-12,-8,8,0" Opacity="0.10" CornerRadius="24">
-                                        <Border.Background>
-                                            <RadialGradientBrush Center="0.28,0.5" GradientOrigin="0.24,0.5" RadiusX="0.62" RadiusY="0.58">
-                                                <GradientStop Color="#72FFFFFF" Offset="0.00" />
-                                                <GradientStop Color="#22FFFFFF" Offset="0.48" />
-                                                <GradientStop Color="#00FFFFFF" Offset="1.00" />
-                                            </RadialGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                </Grid>
-
                                 <Grid x:Name="LyricLinesFadeHost" VerticalAlignment="Stretch"
                                       OpacityMask="{StaticResource DrumCylinderFadeMask}">
                                     <!-- Departing top-line ghost rolling back over the upper 3D drum crest -->
@@ -754,7 +723,7 @@
                                         <Button x:Name="PanelPrevLyricButton" MinHeight="20" Style="{StaticResource HiFiContextLyricButton}"
                                                 Opacity="0.88" Click="PanelPrevLyricButton_Click">
                                             <StackPanel x:Name="PanelPrevLyricStack" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
-                                                <TextBlock x:Name="PanelPrevLyric" FontSize="13" FontWeight="Medium"
+                                                <TextBlock x:Name="PanelPrevLyric" FontSize="15.75" FontWeight="Medium"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock x:Name="PanelPrevSubLyric" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.72"
@@ -816,7 +785,7 @@
                                         <Button x:Name="PanelNextLyricButton" MinHeight="20" Style="{StaticResource HiFiContextLyricButton}"
                                                 Opacity="0.90" Click="PanelNextLyricButton_Click">
                                             <StackPanel x:Name="PanelNextLyricStack" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
-                                                <TextBlock x:Name="PanelNextLyric" FontSize="13" FontWeight="Medium"
+                                                <TextBlock x:Name="PanelNextLyric" FontSize="15.75" FontWeight="Medium"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock x:Name="PanelNextSubLyric" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.72"
@@ -936,7 +905,7 @@
                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
                                           Checked="PanelLyricsToggle_Changed" Unchecked="PanelLyricsToggle_Changed" />
 
-                                <!-- Quiet Whisper Audio Trigger (scroll wheel adjusts volume directly; click opens frosted Device + Volume popover) -->
+                                <!-- Wheel adjusts volume directly. Click exchanges the dock contents. -->
                                 <Grid x:Name="AudioTriggerHost" Margin="2,0,0,0" VerticalAlignment="Center">
                                     <ui:Button x:Name="AudioPopoverButton" Width="28" Height="28"
                                                Style="{StaticResource HiFiColorFieldButton}" Opacity="0.84"
@@ -947,115 +916,111 @@
                                         <ui:SymbolIcon x:Name="AudioTriggerIcon" Symbol="Speaker220" FontSize="14" />
                                     </ui:Button>
 
-                                    <!-- Sleek Dual-Polarity Album-Tinted Frosted Audio Popover -->
-                                     <Popup x:Name="AudioFlyoutPopup" PlacementTarget="{Binding ElementName=AudioPopoverButton}"
-                                            Placement="Top" HorizontalOffset="-184" VerticalOffset="-10"
-                                            AllowsTransparency="True" StaysOpen="False">
-                                         <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto">
-                                             <!-- Zero-VRAM layered popover shadow (avoids GPU DropShadowEffect offscreen target) -->
-                                             <Border Margin="-3,6,-3,-6" CornerRadius="16" Background="#0D000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
-                                             <Border Margin="-1.5,4,-1.5,-4" CornerRadius="14.5" Background="#16000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
-                                             <Border Margin="0,2,0,-2" CornerRadius="13.5" Background="#22000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
-                                             <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
-                                                     BorderThickness="1" CornerRadius="13" Padding="13,10"
-                                                     SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled"
-                                                     TextElement.FontFamily="{DynamicResource AfSettingsTypeface}" PreviewKeyDown="AudioFlyout_PreviewKeyDown">
-                                                <Border x:Name="AudioControlsSection" Width="232" VerticalAlignment="Center" Focusable="True"
-                                                        KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.IsTabStop="False">
-                                                <StackPanel>
-                                                    <Grid Margin="0,0,0,7" VerticalAlignment="Center">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="20" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <Button x:Name="DeviceIconButton" Width="20" Height="24"
-                                                                IsEnabled="{Binding HasItems, ElementName=DeviceCombo}"
-                                                                AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                                                Style="{StaticResource HiFiAudioButton}" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                Click="DeviceIconButton_Click" ToolTip="{DynamicResource Loc.Common.SwitchOutputDevice}">
-                                                            <ui:SymbolIcon Symbol="Headphones24" FontSize="12.5" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                                                        </Button>
-                                                        <ComboBox x:Name="DeviceCombo" Grid.Column="1"
-                                                                  AutomationProperties.Name="{DynamicResource Loc.Common.SwitchOutputDevice}"
-                                                                  FontSize="11.5" Height="24"
-                                                                  HorizontalAlignment="Stretch" MaxDropDownHeight="220"
-                                                                  DisplayMemberPath="DisplayName"
-                                                                  VerticalContentAlignment="Center" VerticalAlignment="Center"
-                                                                  ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
-                                                                  DropDownOpened="DeviceCombo_DropDownOpened"
-                                                                  SelectionChanged="DeviceCombo_SelectionChanged"
-                                                                  PreviewMouseWheel="DeviceCombo_PreviewMouseWheel">
-                                                            <ComboBox.Style>
-                                                                <Style TargetType="ComboBox" BasedOn="{StaticResource HiFiDeviceCombo}">
-                                                                    <Style.Triggers>
-                                                                        <Trigger Property="HasItems" Value="False">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                            <Setter Property="IsEnabled" Value="False" />
-                                                                        </Trigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </ComboBox.Style>
-                                                        </ComboBox>
-                                                        <TextBlock x:Name="EmptyDeviceNote" Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center"
-                                                                   Text="{DynamicResource Loc.Audio.Device.NoneAvailable}" AutomationProperties.LiveSetting="Polite">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding HasItems, ElementName=DeviceCombo}" Value="True">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </Grid>
-                                                    <Grid VerticalAlignment="Center">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="20" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <Button x:Name="MuteIconButton" Width="20" Height="24"
-                                                                AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.ToggleMute}"
-                                                                ToolTip="{DynamicResource Loc.Panel.FullPanel.ToggleMute}"
-                                                                Style="{StaticResource HiFiAudioButton}" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                Click="MuteIconButton_Click">
-                                                            <ui:SymbolIcon x:Name="MuteIcon" Symbol="Speaker220" FontSize="13" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                                                        </Button>
-                                                        <Grid x:Name="VolumeAvailableControls" Grid.Column="1" VerticalAlignment="Center">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="28" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Slider x:Name="VolumeSlider" AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.Volume}"
-                                                                    Minimum="0" Maximum="100" Height="20" Style="{StaticResource AfAudioFlyoutSliderStyle}"
-                                                                    VerticalAlignment="Center" IsMoveToPointEnabled="True" SmallChange="2" LargeChange="10"
-                                                                    PreviewMouseLeftButtonDown="VolumeSlider_PreviewMouseLeftButtonDown"
-                                                                    PreviewMouseLeftButtonUp="VolumeSlider_MouseLeftButtonUp"
-                                                                    LostMouseCapture="VolumeSlider_LostMouseCapture"
-                                                                    PreviewMouseWheel="VolumeSlider_PreviewMouseWheel"
-                                                                    ValueChanged="VolumeSlider_ValueChanged" />
-                                                            <TextBlock x:Name="VolumeText" Grid.Column="1" FontSize="10" FontWeight="Normal"
-                                                                       Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" TextAlignment="Right" VerticalAlignment="Center" />
-                                                        </Grid>
-                                                        <TextBlock x:Name="VolumeUnavailableText" Grid.Column="1"
-                                                                   Text="{DynamicResource Loc.Panel.FullPanel.VolumeUnavailable}"
-                                                                   Style="{StaticResource AfSettingsHintTextStyle}" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" Margin="6,0,0,0"
-                                                                   VerticalAlignment="Center" Visibility="Collapsed" />
-                                                    </Grid>
-                                                    <TextBlock x:Name="FlyoutFeedbackText" Margin="4,7,0,0"
-                                                               Style="{StaticResource AfSettingsHintTextStyle}" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
-                                                               Text="{Binding Text, ElementName=AudioFeedbackText}" Opacity="{Binding Opacity, ElementName=AudioFeedbackText}"
-                                                               Visibility="{Binding Visibility, ElementName=AudioFeedbackText}" AutomationProperties.LiveSetting="Polite" />
-                                                </StackPanel>
-                                                </Border>
-                                            </Border>
-                                            <Border Margin="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AfSettingsPopupSheenBrush}"
-                                                    CornerRadius="13" IsHitTestVisible="False" />
-                                        </Grid>
-                                    </Popup>
                                 </Grid>
                             </StackPanel>
+
+                            <!-- Audio occupies the same dock, without a second window or a change in card size. -->
+                            <Grid x:Name="AudioFlyoutPopup" Grid.ColumnSpan="3" Panel.ZIndex="4"
+                                  Background="Transparent" Visibility="Collapsed" Opacity="0"
+                                  PreviewKeyDown="AudioFlyout_PreviewKeyDown">
+                                <Grid.RenderTransform><TranslateTransform x:Name="AudioSlide" /></Grid.RenderTransform>
+                                <Border x:Name="AudioControlsSection" VerticalAlignment="Center" Focusable="True"
+                                        KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.IsTabStop="False">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="0.85*" MaxWidth="210" />
+                                            <ColumnDefinition Width="1.15*" />
+                                            <ColumnDefinition Width="32" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Margin="0,0,8,0" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="DeviceIconButton" Width="20" Height="24"
+                                                    IsEnabled="{Binding HasItems, ElementName=DeviceCombo}"
+                                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                    Style="{StaticResource HiFiAudioButton}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                    Click="DeviceIconButton_Click" ToolTip="{DynamicResource Loc.Common.SwitchOutputDevice}">
+                                                <ui:SymbolIcon Symbol="Headphones24" FontSize="12.5" Foreground="{DynamicResource HiFiDockInkBrush}" />
+                                            </Button>
+                                            <ComboBox x:Name="DeviceCombo" Grid.Column="1"
+                                                      AutomationProperties.Name="{DynamicResource Loc.Common.SwitchOutputDevice}"
+                                                      FontSize="11.5" Height="24"
+                                                      HorizontalAlignment="Stretch" MaxDropDownHeight="220"
+                                                      DisplayMemberPath="DisplayName"
+                                                      VerticalContentAlignment="Center" VerticalAlignment="Center"
+                                                      ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
+                                                      DropDownOpened="DeviceCombo_DropDownOpened"
+                                                      SelectionChanged="DeviceCombo_SelectionChanged"
+                                                      PreviewMouseWheel="DeviceCombo_PreviewMouseWheel">
+                                                <ComboBox.Style>
+                                                    <Style TargetType="ComboBox" BasedOn="{StaticResource HiFiDeviceCombo}">
+                                                        <Style.Triggers>
+                                                            <Trigger Property="HasItems" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Setter Property="IsEnabled" Value="False" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ComboBox.Style>
+                                            </ComboBox>
+                                            <TextBlock x:Name="EmptyDeviceNote" Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" Text="{DynamicResource Loc.Audio.Device.NoneAvailable}" AutomationProperties.LiveSetting="Polite">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasItems, ElementName=DeviceCombo}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="MuteIconButton" Width="20" Height="24"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.ToggleMute}"
+                                                    ToolTip="{DynamicResource Loc.Panel.FullPanel.ToggleMute}"
+                                                    Style="{StaticResource HiFiAudioButton}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                    Click="MuteIconButton_Click">
+                                                <ui:SymbolIcon x:Name="MuteIcon" Symbol="Speaker220" FontSize="13" Foreground="{DynamicResource HiFiDockInkBrush}" />
+                                            </Button>
+                                            <Grid x:Name="VolumeAvailableControls" Grid.Column="1" VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="35" />
+                                                </Grid.ColumnDefinitions>
+                                                <Slider x:Name="VolumeSlider" AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.Volume}"
+                                                        Minimum="0" Maximum="100" Height="20" Style="{StaticResource AfAudioFlyoutSliderStyle}" Margin="6,0,1,0" Foreground="{DynamicResource HiFiDockInkStrongBrush}" Background="{DynamicResource HiFiDockHoverBrush}"
+                                                        VerticalAlignment="Center" IsMoveToPointEnabled="True" SmallChange="2" LargeChange="10"
+                                                        PreviewMouseLeftButtonDown="VolumeSlider_PreviewMouseLeftButtonDown"
+                                                        PreviewMouseLeftButtonUp="VolumeSlider_MouseLeftButtonUp"
+                                                        LostMouseCapture="VolumeSlider_LostMouseCapture"
+                                                        PreviewMouseWheel="VolumeSlider_PreviewMouseWheel"
+                                                        ValueChanged="VolumeSlider_ValueChanged" />
+                                                <TextBlock x:Name="VolumeText" Grid.Column="1" FontSize="11" FontWeight="Normal"
+                                                           Foreground="{DynamicResource HiFiDockInkBrush}" TextAlignment="Right" VerticalAlignment="Center" />
+                                            </Grid>
+                                            <TextBlock x:Name="VolumeUnavailableText" TextTrimming="CharacterEllipsis" Grid.Column="1"
+                                                       Text="{DynamicResource Loc.Panel.FullPanel.VolumeUnavailable}"
+                                                       Style="{StaticResource AfSettingsHintTextStyle}" Foreground="{DynamicResource HiFiDockInkBrush}" Margin="6,0,0,0"
+                                                       VerticalAlignment="Center" Visibility="Collapsed" />
+                                        </Grid>
+                                        <ui:Button Grid.Column="2" Width="28" Height="28" HorizontalAlignment="Right"
+                                                   Style="{StaticResource HiFiColorFieldButton}" Click="AudioPopoverButton_Click"
+                                                   AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
+                                                   ToolTip="{DynamicResource Loc.Common.Close}">
+                                            <ui:SymbolIcon Symbol="ChevronRight24" FontSize="13" />
+                                        </ui:Button>
+                                    </Grid>
+                                </Border>
+                            </Grid>
                         </Grid>
                     </Grid>
 
@@ -1072,6 +1037,7 @@
                                 <TextBlock x:Name="ConnectionHeadlineText" FontSize="16" FontWeight="SemiBold"
                                            Foreground="{DynamicResource HiFiDockInkStrongBrush}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="ConnectionBodyText" Margin="0,6,0,0" FontSize="12"
+                                           AutomationProperties.LiveSetting="Polite"
                                            LineHeight="18" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.82" TextWrapping="Wrap" />
                                 <WrapPanel x:Name="ConnectionChipsPanel" Margin="0,9,0,0" Orientation="Horizontal"
                                            Visibility="Collapsed" />
@@ -1079,6 +1045,17 @@
                                     <Button x:Name="ConnectionPrimaryActionButton" Margin="0,0,8,6"
                                             Style="{StaticResource HiFiConnectPrimaryPillButton}"
                                             Click="ConnectionPrimaryActionButton_Click" />
+                                    <Button x:Name="ConnectionRestoreAutoFollowButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectPrimaryPillButton}"
+                                            Content="{DynamicResource Loc.Panel.Connect.RestoreAutoFollow}"
+                                            Click="ConnectionRestoreAutoFollowButton_Click" />
+                                    <Button x:Name="ConnectionAllowListButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            Padding="8,4.5"
+                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Connect.OpenAllowListLabel}"
+                                            ToolTip="{DynamicResource Loc.Panel.Connect.OpenAllowListLabel}"
+                                            Content="{DynamicResource Loc.Panel.Connect.OpenAllowList}"
+                                            Click="ConnectionAllowListButton_Click" />
                                     <Button x:Name="ConnectionCopyFlagsButton" Margin="0,0,8,6" Visibility="Collapsed"
                                             Style="{StaticResource HiFiConnectSecondaryPillButton}"
                                             Content="{DynamicResource Loc.Panel.Connect.CopyFlagsUrl}"
@@ -1087,6 +1064,10 @@
                                             Style="{StaticResource HiFiConnectSecondaryPillButton}"
                                             Content="{DynamicResource Loc.Panel.Connect.ShowSteps}"
                                             Click="ConnectionShowStepsButton_Click" />
+                                    <Button x:Name="ConnectionOtherPlayersButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}"
+                                            Click="ConnectionOtherPlayersButton_Click" />
                                     <Button x:Name="ConnectionOpenMusicAppButton" Margin="0,0,8,6" Visibility="Collapsed"
                                             Style="{StaticResource HiFiConnectSecondaryPillButton}"
                                             Content="{DynamicResource Loc.Panel.Connect.OpenMusicApp}"
@@ -1112,11 +1093,15 @@
                                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel VerticalAlignment="Center">
                             <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Grid Grid.Column="0" VerticalAlignment="Center">
+                                <Grid x:Name="FirstRunGuideEyebrow" Grid.Column="0" VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
@@ -1133,17 +1118,36 @@
                                         Style="{StaticResource HiFiOnboardingDismissButton}"
                                         Content="{DynamicResource Loc.Onboarding.FirstRun.GotIt}"
                                         Click="FirstRunGuideDismissButton_Click" />
+                                <TextBlock x:Name="FirstRunGuideTitleText" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0"
+                                           FontSize="17" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource HiFiDockInkStrongBrush}"
+                                           TextWrapping="Wrap"
+                                           Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
+                                <Grid x:Name="PostUpdateCapsulePreview" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed" Height="38" MaxWidth="340"
+                                      HorizontalAlignment="Stretch" Margin="0,6,0,0" IsHitTestVisible="False">
+                                    <Border x:Name="PostUpdateCapsuleBackground" CornerRadius="19" BorderThickness="1" />
+                                    <Grid Margin="6,0,14,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="PostUpdatePreviewArtwork" Height="26" />
+                                        <Ellipse x:Name="PostUpdatePreviewSpindle" Width="8" Height="8" Visibility="Collapsed" />
+                                        <TextBlock x:Name="PostUpdatePreviewTrack" Grid.Column="1" Margin="8,0"
+                                                   FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <Path x:Name="PostUpdatePreviewBars" Grid.Column="2" VerticalAlignment="Center"
+                                              StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Data="M 1,6 L 1,11 M 6,2 L 6,15 M 11,4 L 11,13 M 16,7 L 16,10" />
+                                    </Grid>
+                                </Grid>
                             </Grid>
-                            <TextBlock x:Name="FirstRunGuideTitleText" Margin="0,6,0,0"
-                                       FontSize="17" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}"
-                                       TextTrimming="CharacterEllipsis"
-                                       Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
-                            <WrapPanel x:Name="FirstRunGuideActionsPanel" Margin="0,13,0,0" Orientation="Horizontal"
+                            <WrapPanel x:Name="FirstRunGuideActionsPanel" Margin="0,9,0,0" Orientation="Horizontal"
                                        Visibility="Collapsed" />
-                            <TextBlock x:Name="FirstRunGuideBodyText" Margin="0,11,0,0" FontSize="11" LineHeight="16"
-                                       Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.66"
-                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34"
+                            <TextBlock x:Name="FirstRunGuideBodyText" Margin="0,5,0,0" FontSize="12" LineHeight="17"
+                                       Foreground="{DynamicResource HiFiDockInkBrush}" AutomationProperties.LiveSetting="Polite"
+                                       TextWrapping="Wrap"
                                        Text="{DynamicResource Loc.Onboarding.FirstRun.CardGestures}" />
                         </StackPanel>
                         </ScrollViewer>

@@ -1,3 +1,5 @@
+using AFMediaBar.Classes.Models;
+
 namespace AFMediaBar.Classes.Services.QQMusic;
 
 /// <summary>
@@ -18,6 +20,18 @@ public static class QQMusicFavoriteResolveKey
         var durationBucket = durationSeconds > 0.5 ? (int)Math.Round(durationSeconds) : 0;
         return $"{sourceId}\u001f{title}\u001f{artist}\u001f{durationBucket}";
     }
+
+    internal static string Build(MediaSnapshot snapshot)
+    {
+        var key = Build(snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.Duration);
+        return snapshot.QQRecordingVersion is null && string.IsNullOrWhiteSpace(snapshot.QQAlbumTitle) && snapshot.QQTrackNumber <= 0
+            ? key : $"{key}\u001f{snapshot.QQRecordingVersion}\u001f{snapshot.QQAlbumTitle}\u001f{snapshot.QQTrackNumber}";
+    }
+
+    internal static bool SameRecording(MediaSnapshot before, MediaSnapshot now) =>
+        PlaybackIdentity.From(before) == PlaybackIdentity.From(now) &&
+        (before.QQTrackNumber <= 0 || now.QQTrackNumber <= 0 || before.QQTrackNumber == now.QQTrackNumber) &&
+        RecordingAlbum.From(before.QQAlbumTitle).Accepts(now.QQAlbumTitle);
 
     /// <summary>
     /// 当前 SMTC 来源是否就是 QQ 音乐客户端（正在 QQ 里播的歌必然在其曲库里）。

@@ -35,7 +35,15 @@ public static class TaskbarBarPlacementCalculator
             TaskbarBarPosition.End => rangeEnd - primarySize,
             _ => rangeStart + (rangeEnd - rangeStart - primarySize) / 2
         } + manualPadding;
-        var crossPosition = (crossLength - crossSize) / 2 +
+        // 当任务栏与胶囊横轴像素差为奇数（如 125% DPI 下 60-45=15px、175% DPI 下 84-63=21px）时，
+        // 向下整除会把余数压到底部、令顶部比底部少 1px，叠合 Win11 任务栏顶部 1px 分隔线后会表现为肉眼可见的“偏高”。
+        // 正余量采用向上取半（(slack + 1) / 2），偶数余量不变，奇数余量把多出的 1px 留给顶部呼吸感，溢出仍夹回 0。
+        // When the cross-axis pixel slack is odd (e.g. 60-45=15 px at 125% DPI, 84-63=21 px at 175% DPI),
+        // integer floor division leaves 1 px less above than below, making the capsule sit visibly high against
+        // the Win11 top taskbar hairline. Rounding positive slack upward preserves even cases while preventing upward bias.
+        var crossSlack = crossLength - crossSize;
+        var centeredCross = crossSlack > 0 ? (crossSlack + 1) / 2 : crossSlack / 2;
+        var crossPosition = centeredCross +
                             (int)Math.Round(crossAxisOffsetDip * Math.Max(0, dpiScale));
 
         primaryPosition = Math.Clamp(primaryPosition, rangeStart, Math.Max(rangeStart, rangeEnd - primarySize));
@@ -147,7 +155,12 @@ public static class TaskbarBarPlacementCalculator
             _ => chosen.Start + (chosen.End - chosen.Start - primarySize) / 2
         };
 
-        return new TaskbarDragPlacement(position, bestClamped - anchorBase, chosen);
+        return new TaskbarDragPlacement(position, bestClamped - anchorBase, chosen)
+        {
+            SlotCenter = position == TaskbarBarPosition.Center && primaryLength > 0
+                ? (chosen.Start + chosen.Length * 0.5) / primaryLength
+                : null
+        };
     }
 
     private static int ClampToRange(int desiredPrimary, TaskbarPrimaryRange range, int primarySize)
@@ -164,7 +177,10 @@ public static class TaskbarBarPlacementCalculator
 public readonly record struct TaskbarDragPlacement(
     TaskbarBarPosition Position,
     int ManualPadding,
-    TaskbarPrimaryRange SelectedRange);
+    TaskbarPrimaryRange SelectedRange)
+{
+    internal double? SlotCenter { get; init; }
+}
 
 /// <summary>
 /// 任务栏媒体栏的主轴和横轴物理像素位置。

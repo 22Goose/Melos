@@ -54,6 +54,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         new("00000003-0000-0010-8000-00AA00389B71");
 
     private readonly float[] _sampleRing = new float[SampleRingSize];
+    // A single short FFT window. Keep the original mono samples for the light and melody meters.
+    private float[] _spectrumChannels = [];
     private readonly double[] _fftReal = new double[FftSize];
     private readonly double[] _fftImaginary = new double[FftSize];
     private readonly double[] _fftWindow = CreateFftWindow(FftSize);
@@ -74,6 +76,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private bool _melodyFftReady;
     private int _consecutiveSilentFrames;
     private bool _isStreamSilent;
+    private long _lastDrainTick = long.MinValue;
+    internal bool IsStreamSilent => _isStreamSilent;
     private double _melodyFrameRms;
     private float _melodyFramePeak;
     // 这些 COM 对象跨采样复用；切换设备或 Dispose 时必须按依赖逆序释放。
@@ -97,6 +101,15 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private int _captureFailureCount;
     private int _defaultRenderDeviceChanged;
     private bool _watchingDefaultRenderDevice;
+    private readonly object _outputGate = new();
+    private string? _defaultOutputId;
+    private int _defaultOutputVersion;
+    internal int DefaultOutputVersion => Volatile.Read(ref _defaultOutputVersion);
+    internal (int Version, string? Id) DefaultOutput
+    {
+        get { lock (_outputGate) return (_defaultOutputVersion, _defaultOutputId); }
+    }
+    internal event Action? DefaultOutputChanged;
     // 低音量自动增益的峰值保持与单帧带峰值暂存（见 SpectrumAutoGainPolicy）。
     // Peak hold and per-frame band maxima scratch for the low-volume auto gain (see SpectrumAutoGainPolicy).
     private float _spectrumPeakHold;
@@ -395,11 +408,51 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         GC.SuppressFinalize(this);
     }
 
+    // 任务栏和托盘在频谱关闭时也需要设备通知。只复用监听，不启动采集。
+    // Observe the same endpoint when the spectrum is off, without opening a capture.
+    internal void WatchDefaultRenderDevice()
+    {
+        lock (_outputGate)
+        {
+            if (_disposed || _watchingDefaultRenderDevice) return;
+            try
+            {
+                MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultAudioRenderDeviceChanged;
+                _watchingDefaultRenderDevice = true;
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine($"[AudioMonitorService] Output notifications unavailable: {exception}");
+            }
+        }
+    }
+
+    internal void ReportDefaultOutput(string? deviceId, int? versionBeforeSwitch = null)
+    {
+        lock (_outputGate)
+        {
+            // 系统切走的通知可能还没到。若切换期间未收到事件，应用确认切回同一 ID 也属于一次新的切换。
+            // A confirmed switch can return to the last reported ID before the intervening notification arrives.
+            if (_defaultOutputVersion == 0 || versionBeforeSwitch == _defaultOutputVersion ||
+                !string.Equals(deviceId, _defaultOutputId, StringComparison.OrdinalIgnoreCase))
+            {
+                _defaultOutputId = deviceId;
+                Interlocked.Increment(ref _defaultOutputVersion);
+            }
+            else if (!versionBeforeSwitch.HasValue) return;
+        }
+        // WinRT may already have posted the change to a busy dispatcher. A local confirmation
+        // also notifies synchronously, with the same version so each window resets at most once.
+        DefaultOutputChanged?.Invoke();
+    }
+
     private void OnDefaultAudioRenderDeviceChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs args)
     {
         // Reopen on the sampling dispatcher, which owns the capture COM objects.
         if (args.Role is AudioDeviceRole.Default or AudioDeviceRole.Communications)
             Interlocked.Exchange(ref _defaultRenderDeviceChanged, 1);
+        if (!_disposed && args.Role == AudioDeviceRole.Default)
+            ReportDefaultOutput(args.Id);
     }
 
     private void NotifyMultimediaEndpointChanged()
@@ -444,11 +497,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         nint mixFormatPointer = nint.Zero;
         try
         {
-            if (!_watchingDefaultRenderDevice)
-            {
-                MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultAudioRenderDeviceChanged;
-                _watchingDefaultRenderDevice = true;
-            }
+            WatchDefaultRenderDevice();
             if (_deviceEnumerator is null)
             {
                 _deviceEnumerator = (IMMDeviceEnumerator)Activator.CreateInstance(
@@ -545,6 +594,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             _sampleCount = 0;
             _consecutiveSilentFrames = 0;
             _isStreamSilent = false;
+            _lastDrainTick = long.MinValue;
             _lastPacketTick = Environment.TickCount64;
             _captureFailureCount = 0;
             _nextCaptureAttemptTick = 0;
@@ -633,11 +683,21 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
     private void DrainCapturePackets()
     {
-        while (true)
+        // 同一个 1 ms 节拍内多个消费者（频谱 + 声光剧场 + 三段响度）共享一次 WASAPI 抽包，避免单帧 3 次 COM 往返。
+        // Multiple consumers sampling in the same tick share one WASAPI packet drain instead of 3 redundant COM roundtrips.
+        long nowTick = Environment.TickCount64;
+        if (_lastDrainTick == nowTick)
+            return;
+        _lastDrainTick = nowTick;
+
+        const int MaxDrainPacketsPerTick = 24;
+        var drainedPackets = 0;
+        while (drainedPackets < MaxDrainPacketsPerTick)
         {
             Marshal.ThrowExceptionForHR(_captureClient!.GetNextPacketSize(out var frameCount));
             if (frameCount == 0)
                 return;
+            drainedPackets++;
 
             Marshal.ThrowExceptionForHR(_captureClient.GetBuffer(
                     out var data,
@@ -659,6 +719,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                         var zerosToPush = Math.Min(frameCountInt, SampleRingSize - _consecutiveSilentFrames);
                         for (var frame = 0; frame < zerosToPush; frame++)
                         {
+                            if (_spectrumChannels.Length != 0)
+                                _spectrumChannels.AsSpan(_sampleWriteIndex % FftSize * _channelCount, _channelCount).Clear();
                             PushSample(0);
                         }
 
@@ -706,44 +768,147 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         }
     }
 
+    /// <summary>
+    /// 将交错排列的 IEEE Float 音频帧（兼容立体声与 5.1/7.1 游戏环绕声道）降混写入环形缓冲，
+    /// 并在单包帧数超出环形容量时只解码尾部有效帧，避免游戏音频突发拖慢 UI 线程。
+    /// Downmixes interleaved IEEE Float frames (stereo and 5.1/7.1 surround gaming audio) into the sample ring,
+    /// slicing to the trailing ring capacity whenever a burst packet exceeds ring size.
+    /// 可选短窗保留分声道采样，非有限值按静音处理。 / The optional short window keeps individual channels, using zero for invalid samples.
+    /// </summary>
+    internal static bool MixFloatInterleavedToRing(
+        ReadOnlySpan<float> interleaved,
+        int channelCount,
+        float[] ring,
+        ref int writeIndex,
+        ref int sampleCount,
+        float silenceEpsilon = 1e-5f,
+        Span<float> spectrumChannels = default)
+    {
+        if (channelCount <= 0 || ring.Length == 0)
+            return false;
+
+        int totalFrames = interleaved.Length / channelCount;
+        if (totalFrames <= 0)
+            return false;
+
+        int startFrame = totalFrames > ring.Length ? totalFrames - ring.Length : 0;
+        int framesToDecode = totalFrames - startFrame;
+        bool hasAudibleSample = false;
+        bool invalid = false;
+        int write = writeIndex;
+        int ringSize = ring.Length;
+
+        if (channelCount == 2)
+        {
+            int startIndex = startFrame * 2;
+            int endIndex = startIndex + framesToDecode * 2;
+            for (int i = startIndex; i < endIndex; i += 2)
+            {
+                float sum = interleaved[i] + interleaved[i + 1];
+                if (!float.IsFinite(sum))
+                {
+                    invalid = true;
+                    sum = FiniteSample(interleaved[i]) + FiniteSample(interleaved[i + 1]);
+                }
+                float mixed = Math.Clamp(sum * 0.5f, -1f, 1f);
+                if (MathF.Abs(mixed) > silenceEpsilon)
+                    hasAudibleSample = true;
+                ring[write] = mixed;
+                write = (write + 1) % ringSize;
+            }
+        }
+        else
+        {
+            float invChannels = 1f / channelCount;
+            int offset = startFrame * channelCount;
+            for (int frame = 0; frame < framesToDecode; frame++)
+            {
+                float sum = 0f;
+                for (int ch = 0; ch < channelCount; ch++)
+                {
+                    sum += interleaved[offset + ch];
+                }
+                if (!float.IsFinite(sum))
+                {
+                    invalid = true;
+                    sum = 0;
+                    for (int ch = 0; ch < channelCount; ch++)
+                        sum += FiniteSample(interleaved[offset + ch]);
+                }
+                offset += channelCount;
+                float mono = Math.Clamp(sum * invChannels, -1f, 1f);
+                if (MathF.Abs(mono) > silenceEpsilon)
+                    hasAudibleSample = true;
+                ring[write] = mono;
+                write = (write + 1) % ringSize;
+            }
+        }
+
+        writeIndex = write;
+        sampleCount = Math.Min(sampleCount + framesToDecode, ringSize);
+        int capacity = spectrumChannels.Length / channelCount;
+        if (capacity == 0) return hasAudibleSample;
+
+        // Keep the short FFT tail aligned even when the packet exceeds either ring.
+        int frames = Math.Min(framesToDecode, capacity);
+        var tail = interleaved.Slice((totalFrames - frames) * channelCount, frames * channelCount);
+        int start = (write + capacity - frames) % capacity * channelCount;
+        int first = Math.Min(tail.Length, spectrumChannels.Length - start);
+        tail[..first].CopyTo(spectrumChannels[start..]);
+        tail[first..].CopyTo(spectrumChannels);
+        if (invalid)
+        {
+            // A single NaN can invalidate every FFT bin and permanently poison the panel's light animation.
+            // Only scrub the private copy. The capture packet belongs to the audio driver.
+            for (int i = 0; i < spectrumChannels.Length; i++)
+                spectrumChannels[i] = FiniteSample(spectrumChannels[i]);
+        }
+        if (hasAudibleSample) return true;
+        foreach (float value in tail)
+            if (float.IsFinite(value) && MathF.Abs(value) > silenceEpsilon) return true;
+        return false;
+    }
+
+    private static float FiniteSample(float value) => float.IsFinite(value) ? value : 0f;
+
     private unsafe bool DecodeFrames(nint data, int frameCount)
     {
         const float DigitalSilenceEpsilon = 1e-5f;
         var hasAudibleSample = false;
         // GetBuffer owns this memory until the enclosing finally releases the packet.
         var packet = new ReadOnlySpan<byte>((void*)data, checked(frameCount * _blockAlign));
-        if (_formatTag == WaveFormatIeeeFloat && _channelCount == 2 && _blockAlign == 2 * sizeof(float))
+        if (_channelCount > 1 && _spectrumChannels.Length != FftSize * _channelCount)
+            _spectrumChannels = new float[FftSize * _channelCount];
+        if (_formatTag == WaveFormatIeeeFloat && _blockAlign == _channelCount * sizeof(float))
         {
-            var stereo = MemoryMarshal.Cast<byte, float>(packet);
-            var write = _sampleWriteIndex;
-            for (int i = 0; i < stereo.Length; i += 2)
-            {
-                var mixed = Math.Clamp((stereo[i] + stereo[i + 1]) * 0.5f, -1f, 1f);
-                if (MathF.Abs(mixed) > DigitalSilenceEpsilon)
-                    hasAudibleSample = true;
-                _sampleRing[write] = mixed;
-                write = (write + 1) % SampleRingSize;
-            }
-            _sampleWriteIndex = write;
-            _sampleCount = Math.Min(_sampleCount + frameCount, SampleRingSize);
-            return hasAudibleSample;
+            var floatSamples = MemoryMarshal.Cast<byte, float>(packet);
+            return MixFloatInterleavedToRing(
+                floatSamples,
+                _channelCount,
+                _sampleRing,
+                ref _sampleWriteIndex,
+                ref _sampleCount,
+                DigitalSilenceEpsilon,
+                _spectrumChannels);
         }
 
+        var startFrame = frameCount > SampleRingSize ? frameCount - SampleRingSize : 0;
         var bytesPerSample = _bitsPerSample / 8;
-        for (var frame = 0; frame < frameCount; frame++)
+        for (var frame = startFrame; frame < frameCount; frame++)
         {
             var frameOffset = frame * _blockAlign;
+            int channelStart = _sampleWriteIndex % FftSize * _channelCount;
             var sum = 0f;
             for (var channel = 0; channel < _channelCount; channel++)
             {
                 var offset = frameOffset + channel * bytesPerSample;
-                sum += ReadSample(packet[offset..]);
+                float value = ReadSample(packet[offset..]);
+                sum += value;
+                if (_channelCount > 1) _spectrumChannels[channelStart + channel] = value;
+                if (MathF.Abs(value) > DigitalSilenceEpsilon) hasAudibleSample = true;
             }
 
-            var mono = Math.Clamp(sum / _channelCount, -1f, 1f);
-            if (MathF.Abs(mono) > DigitalSilenceEpsilon)
-                hasAudibleSample = true;
-            PushSample(mono);
+            PushSample(Math.Clamp(sum / _channelCount, -1f, 1f));
         }
 
         return hasAudibleSample;
@@ -753,7 +918,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         if (_formatTag == WaveFormatIeeeFloat)
         {
-            return BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(sample));
+            return FiniteSample(BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(sample)));
         }
 
         return _bitsPerSample switch
@@ -784,6 +949,48 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         ComputeFftBands(bands.AsSpan(0, bandCount), bandCount, edges, ref _bandMaxima, ref _spectrumPeakHold);
     }
 
+    // Recover only a near-null mix of much stronger opposing channels. Compare a whole FFT
+    // window, not individual packets or samples, so the display is independent of packet sizes.
+    private void RecoverCancelledSpectrum(double monoPower)
+    {
+        const double quiet = SpectrumAutoGainPolicy.SilenceFloor * 4;
+        if (_spectrumChannels.Length == 0 || monoPower >= FftSize * quiet * quiet) return;
+
+        Span<double> power = stackalloc double[_channelCount];
+        power.Clear();
+        for (int start = 0; start < _spectrumChannels.Length; start += _channelCount)
+            for (int channel = 0; channel < _channelCount; channel++)
+            {
+                double sample = _spectrumChannels[start + channel];
+                power[channel] += sample * sample;
+            }
+
+        int strongest = 0;
+        for (int channel = 1; channel < power.Length; channel++)
+            if (power[channel] > power[strongest]) strongest = channel;
+
+        // A cancelling pair should read like the same pair in phase, also on 5.1 and 7.1 outputs.
+        double pairScale = 2d / _channelCount;
+        double pairRms = Math.Sqrt(power[strongest] / FftSize) * pairScale;
+        double limit = Math.Min(quiet, pairRms / 8);
+        double rms = Math.Sqrt(monoPower / FftSize);
+        if (!(rms < limit)) return;
+
+        // Fade continuously at both ends. Align polarity once for the window, never rectify samples.
+        double t = 1 - rms / limit;
+        double weight = t * t * (3 - 2 * t);
+        int first = _sampleWriteIndex % FftSize;
+        double dot = 0;
+        for (int i = 0; i < FftSize; i++)
+            dot += _fftReal[i] * _spectrumChannels[(first + i) % FftSize * _channelCount + strongest];
+        double scale = Math.CopySign(pairScale * weight, dot);
+        for (int i = 0; i < FftSize; i++)
+        {
+            double sample = _spectrumChannels[(first + i) % FftSize * _channelCount + strongest];
+            _fftReal[i] = _fftReal[i] * (1 - weight) + sample * scale * _fftWindow[i];
+        }
+    }
+
     private void ComputeFftBands(
         Span<float> bands,
         int bandCount,
@@ -796,12 +1003,16 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         if (!_shortFftReady)
         {
             var start = (_sampleWriteIndex - FftSize + SampleRingSize) % SampleRingSize;
+            double monoPower = 0;
             for (var index = 0; index < FftSize; index++)
             {
-                _fftReal[index] = _sampleRing[(start + index) % SampleRingSize] * _fftWindow[index];
+                double sample = _sampleRing[(start + index) % SampleRingSize];
+                monoPower += sample * sample;
+                _fftReal[index] = sample * _fftWindow[index];
                 _fftImaginary[index] = 0;
             }
 
+            RecoverCancelledSpectrum(monoPower);
             TransformFft();
             _shortFftReady = true;
         }
@@ -1108,10 +1319,12 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         ReleaseComObject(ref _captureClient);
         ReleaseComObject(ref _audioClient);
         ReleaseComObject(ref _device);
+        _spectrumChannels = [];
         _sampleWriteIndex = 0;
         _sampleCount = 0;
         _consecutiveSilentFrames = 0;
         _isStreamSilent = false;
+        _lastDrainTick = long.MinValue;
         _shortFftReady = false;
         _melodyFftReady = false;
         _melodyFrameRms = 0;

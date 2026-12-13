@@ -143,6 +143,7 @@ public partial class TaskbarFullPanelWindow
     {
         _pruneCoordinator.LevelChanged -= PanelPruneLevelChanged;
         _surfaceDisposed = true;
+        PanelStack.Clip = null;
         StopPlaybackMotion();
         if (StandbySleeveVisual is not null)
             GlassControlMotion.Cancel(StandbySleeveVisual, StandbySleeveArt.TonearmEngagementProperty);

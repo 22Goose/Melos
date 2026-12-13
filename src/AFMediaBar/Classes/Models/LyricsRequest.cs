@@ -30,4 +30,8 @@ public sealed record LyricsRequest(
     LyricsMatchStrictness MatchStrictness = LyricsMatchStrictness.Balanced,
     bool FilterInfoLines = true,
     string? SourceAppId = null,
-    IReadOnlyList<string>? ArtistSeparators = null);
+    IReadOnlyList<string>? ArtistSeparators = null)
+{
+    // Positive only when the QQ Music session supplied a track number.
+    internal long QQTrackNumber { get; init; }
+}

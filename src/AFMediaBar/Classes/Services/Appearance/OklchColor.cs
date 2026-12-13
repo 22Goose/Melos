@@ -145,7 +145,7 @@ internal readonly record struct OklchColor(double L, double C, double H)
         return lut;
     }
 
-    private static byte LinearToSrgbByte(double linear)
+    internal static byte LinearToSrgbByte(double linear)
     {
         double c = Math.Clamp(linear, 0.0, 1.0);
         double srgb = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.Pow(c, 1.0 / 2.4) - 0.055;

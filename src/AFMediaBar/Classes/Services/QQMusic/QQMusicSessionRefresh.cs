@@ -80,12 +80,13 @@ public static class QQMusicSessionRefresh
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("req", out var req) || req.ValueKind != JsonValueKind.Object)
+        if (document.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("req", out var req) || req.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        if (!req.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code) || code != 0)
+        if (MusicJsonNumber.ReadInt(req, "code") != 0)
         {
             return null;
         }

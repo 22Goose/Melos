@@ -51,12 +51,10 @@ internal static class NetEaseTransport
         var matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
             (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
                 StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
-        if (matches.Length == 0 && selectedSourceId is null)
-            return null;
         if (matches is not [var match])
-            return false;
+            return null;
 
-        var result = await NativeMediaTransport.SendAndReadBackAsync(name, match, current =>
+        var result = await NativeMediaTransport.SendAndReadBackWithStatusAsync(name, match, current =>
             SendSystemCommandAsync(expectedPlaying, () => send(current), target =>
         {
             var playback = current.GetPlaybackInfo();
@@ -66,7 +64,21 @@ internal static class NetEaseTransport
                 controls?.IsPlayPauseToggleEnabled == true);
         }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
         if (result.Observed is { } observed && canDispatch()) await publish(observed);
-        return result.Confirmed;
+        return ResolveSystemCommandResult(name, result.Accepted, result.Confirmed);
+    }
+
+    internal static bool? ResolveSystemCommandResult(string commandName, bool accepted, bool confirmed)
+    {
+        if (confirmed)
+            return true;
+
+        if (!accepted)
+            return null;
+
+        // Play/Pause/Toggle background MSAA checks live icon state (alreadyInDesiredState), so fallback is idempotent.
+        // Next/Previous are non-idempotent: once SMTC accepted them, never blindly dispatch a second MSAA skip click
+        // (avoids double-skipping during lossless buffering or restarting a track from <1s).
+        return commandName is "previous" or "next" ? false : null;
     }
 
     // A manually pinned standalone provider can gain a native session without becoming the catalog selection.
@@ -256,7 +268,7 @@ internal static class NetEaseTransport
         try
         {
             using var player = Process.GetProcessById(playerId);
-            if (!player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) || player.HasExited)
+            if (!player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase))
                 return null;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
@@ -298,7 +310,7 @@ internal static class NetEaseTransport
                             continue;
                         }
 
-                        var anchor = NetEaseClientFavorite.Descendants(document, 18, token, acquired).Take(420)
+                        var anchor = NetEaseClientFavorite.Descendants(document, 18, token, acquired).Take(900)
                             .FirstOrDefault(node =>
                                 IsTransportButtonRole(NetEaseClientFavorite.Role(node)) &&
                                 ClassifyTransportButton(NetEaseClientFavorite.Name(node)) is NetEaseTransportButtonKind.Previous or NetEaseTransportButtonKind.Next);

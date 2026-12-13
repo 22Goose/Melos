@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http;
@@ -36,16 +35,13 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     private const int NotRunningPollMilliseconds = 10_000;
     private const int ApiDisabledBackoffMilliseconds = 10_000;
     private const int IdlePollMilliseconds = 2_500;
-    private const int ArtworkCacheCapacity = 4;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMilliseconds(900) };
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
-    private readonly object _artworkCacheGate = new();
-    private LruCache<string, ImageSource?>? _artworkCache;
-    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
+    private readonly ProviderArtworkCache _artworkCache = new();
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -53,10 +49,9 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
-    private MediaSnapshot? _currentSnapshot;
+    private readonly ProviderSnapshotState _snapshots = new();
     private string? _lastLiveLyricKey;
     private LyricsResult? _lastLiveLyricResult;
-    private bool _hasReportedAvailability;
     private readonly Dictionary<int, long> _nonLxChromiumPids = [];
     private int _version;
     private volatile int _cachedProcessId;
@@ -75,16 +70,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     /// <inheritdoc />
     public string PruneParticipantName => "lxmusic-source";
 
-    internal int CachedArtworkCount
-    {
-        get
-        {
-            lock (_artworkCacheGate)
-            {
-                return _artworkCache?.Count ?? 0;
-            }
-        }
-    }
+    internal int CachedArtworkCount => _artworkCache.Count;
 
     /// <summary>
     /// 创建洛雪音乐官方开放 API 媒体来源提供器。
@@ -136,7 +122,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
         if (level >= MemoryPruneLevel.Idle)
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             CancelLyricsLookup();
             _lyricsCache.Clear();
             _lastLiveLyricKey = null;
@@ -166,16 +152,16 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         }
 
         var activeKey = _currentTrackKey;
-        if (string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        if (string.IsNullOrEmpty(activeKey) || _snapshots.Current is not { IsConnected: true })
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             _lyricsCache.Clear();
             _lastLiveLyricKey = null;
             _lastLiveLyricResult = null;
             return;
         }
 
-        TrimArtworkCache(activeKey);
+        _artworkCache.TrimToActive(activeKey);
         _lyricsCache.TryGetValue(activeKey, out _);
         _lyricsCache.TrimToCount(1);
     }
@@ -183,7 +169,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
-        var currentPlaying = _currentSnapshot?.IsPlaying == true;
+        var currentPlaying = _snapshots.Current?.IsPlaying == true;
         var path = command switch
         {
             MediaTransportCommand.Play => "/play",
@@ -265,7 +251,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
         _cancellation?.Cancel();
         _cancellation = null;
@@ -394,72 +380,15 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
     private void ClearActiveTrack()
     {
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
         _lastLiveLyricKey = null;
         _lastLiveLyricResult = null;
-        if (_currentTrackKey is not null || _currentSnapshot is not null)
+        if (_currentTrackKey is not null || _snapshots.Current is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
-        }
-    }
-
-    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
-            {
-                return true;
-            }
-        }
-
-        artwork = null;
-        return false;
-    }
-
-    private void SetCachedArtwork(string key, ImageSource? artwork)
-    {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        lock (_artworkCacheGate)
-        {
-            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
-        }
-    }
-
-    private void ClearArtworkCache()
-    {
-        lock (_artworkCacheGate)
-        {
-            _artworkCache?.Clear();
-            _artworkCache = null;
-        }
-    }
-
-    private void TrimArtworkCache(string activeKey)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is null)
-            {
-                return;
-            }
-
-            if (_artworkCache.TryGetValue(activeKey, out _))
-            {
-                _artworkCache.TrimToCount(1);
-            }
-            else
-            {
-                _artworkCache.Clear();
-                _artworkCache = null;
-            }
         }
     }
 
@@ -474,11 +403,11 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         }
 
         var version = _version;
-        var hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
+        var artwork = _artworkCache.Get(trackKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
-            lyrics = _currentSnapshot?.Lyrics;
+            lyrics = _snapshots.Current?.Lyrics;
         }
 
         if (lyrics is null && !string.IsNullOrWhiteSpace(status.LyricLineText))
@@ -508,7 +437,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
         PublishSnapshot(snapshot);
 
-        if (!hasCachedArtwork && _pendingArtwork.TryAdd(trackKey, 0))
+        if (artwork is null && _artworkCache.TryBeginLoad(trackKey))
         {
             _ = LoadArtworkAsync(trackKey, status, version, token);
         }
@@ -576,30 +505,30 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             }
 
             image ??= await _onlineArtworkService.GetArtworkAsync(status.Name, status.Singer, status.AlbumName, token).ConfigureAwait(false);
-            if (!_isDisposed && version == _version &&
+            var current = _snapshots.Current;
+            if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, image);
-                if (image is not null && _currentSnapshot is { } current)
+                if (_artworkCache.Record(trackKey, image) && image is not null && current is not null)
                 {
-                    PublishSnapshot(current with { Artwork = image });
+                    PublishSnapshot(current with { Artwork = image }, current);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch
         {
-            if (!_isDisposed && version == _version &&
+            if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, null);
+                _artworkCache.Record(trackKey, null);
             }
         }
         finally
         {
-            _pendingArtwork.TryRemove(trackKey, out _);
+            _artworkCache.EndLoad(trackKey);
         }
     }
 
@@ -616,9 +545,9 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
         void ShowLyrics(LyricsResult? result)
         {
-            if (IsCurrentLookup() && _currentSnapshot is { } current && !ReferenceEquals(result, current.Lyrics))
+            if (_snapshots.Current is { } current && IsCurrentLookup() && !ReferenceEquals(result, current.Lyrics))
             {
-                PublishSnapshot(current with { Lyrics = result });
+                PublishSnapshot(current with { Lyrics = result }, current);
             }
         }
 
@@ -661,7 +590,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         {
             if (IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _currentSnapshot?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
             }
         }
         finally
@@ -735,23 +664,18 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
-    private void PublishSnapshot(MediaSnapshot? snapshot)
+    private void PublishSnapshot(MediaSnapshot? snapshot, MediaSnapshot? expected = null)
     {
-        if (_isDisposed || _dispatcher.HasShutdownStarted)
-        {
+        if (_isDisposed || _dispatcher.HasShutdownStarted || !_snapshots.TryCommit(snapshot, expected))
             return;
+
+        void Notify()
+        {
+            if (!_isDisposed && ReferenceEquals(_snapshots.Current, snapshot))
+                SnapshotChanged?.Invoke(this, snapshot);
         }
 
-        if (_hasReportedAvailability && snapshot is null && _currentSnapshot is null)
-        {
-            return;
-        }
-
-        _hasReportedAvailability = true;
-        _currentSnapshot = snapshot;
-        _dispatcher.BeginInvoke(
-            () => SnapshotChanged?.Invoke(this, snapshot),
-            DispatcherPriority.Background);
+        _dispatcher.BeginInvoke(Notify, DispatcherPriority.Background);
     }
 
     private bool IsProcessRunning()

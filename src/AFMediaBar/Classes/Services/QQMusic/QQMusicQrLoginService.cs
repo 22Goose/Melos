@@ -785,7 +785,7 @@ public sealed class QQMusicQrLoginService
                 return null;
             }
 
-            if (root.TryGetProperty("code", out var topCode) && topCode.TryGetInt32(out var c) && c != 0)
+            if (root.TryGetProperty("code", out _) && MusicJsonNumber.ReadInt(root, "code") is not 0)
             {
                 return null;
             }
@@ -795,7 +795,7 @@ public sealed class QQMusicQrLoginService
                 return null;
             }
 
-            if (!req.TryGetProperty("code", out var reqCode) || !reqCode.TryGetInt32(out var rc) || rc != 0)
+            if (MusicJsonNumber.ReadInt(req, "code") is not 0)
             {
                 return null;
             }
@@ -814,11 +814,11 @@ public sealed class QQMusicQrLoginService
             var strMusicId = ReadJsonString(data, "str_musicid");
             var musicId = !string.IsNullOrEmpty(strMusicId)
                 ? QQMusicCookiePolicy.NormalizeUin(strMusicId)
-                : ReadJsonInt64(data, "musicid") is > 0 and var idNum
+                : MusicJsonNumber.ReadLong(data, "musicid") is > 0 and var idNum
                     ? idNum.ToString(CultureInfo.InvariantCulture)
                     : QQMusicCookiePolicy.NormalizeUin(ReadJsonString(data, "wxuin"));
 
-            var loginTypeNum = ReadJsonInt32(data, "loginType");
+            var loginTypeNum = MusicJsonNumber.ReadInt(data, "loginType");
             var loginType = loginTypeNum is > 0
                 ? loginTypeNum.Value.ToString(CultureInfo.InvariantCulture)
                 : defaultLoginType;
@@ -836,7 +836,7 @@ public sealed class QQMusicQrLoginService
                 AccessToken: ReadJsonString(data, "access_token"),
                 RefreshToken: ReadJsonString(data, "refresh_token"),
                 RefreshKey: ReadJsonString(data, "refresh_key"),
-                ExpiredAt: ReadJsonInt64(data, "expired_at") ?? 0,
+                ExpiredAt: MusicJsonNumber.ReadLong(data, "expired_at") ?? 0,
                 LoginType: loginType,
                 Nick: ReadJsonString(data, "nick"));
         }
@@ -951,30 +951,6 @@ public sealed class QQMusicQrLoginService
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? string.Empty
             : string.Empty;
-
-    private static int? ReadJsonInt32(JsonElement element, string propertyName)
-    {
-        if (!element.TryGetProperty(propertyName, out var value))
-        {
-            return null;
-        }
-
-        if (value.TryGetInt32(out var num)) return num;
-        if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), CultureInfo.InvariantCulture, out var parsed)) return parsed;
-        return null;
-    }
-
-    private static long? ReadJsonInt64(JsonElement element, string propertyName)
-    {
-        if (!element.TryGetProperty(propertyName, out var value))
-        {
-            return null;
-        }
-
-        if (value.TryGetInt64(out var num)) return num;
-        if (value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), CultureInfo.InvariantCulture, out var parsed)) return parsed;
-        return null;
-    }
 
     private static string ExtractUin(string rawCookie, CookieContainer container, string? fallbackMusicId = null)
     {

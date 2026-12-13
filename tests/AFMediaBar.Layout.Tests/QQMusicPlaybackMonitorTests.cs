@@ -15,6 +15,110 @@ public sealed class QQMusicPlaybackMonitorTests
     };
 
     [TestMethod]
+    public async Task Bug121_FourHourReplayIncludesStalePausesSeekRacesAndSourceSwitches()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var clock = new TestClock(start);
+        Sample? report = null;
+        TaskCompletionSource<Sample?>? late = null;
+        using var monitor = new QQMusicPlaybackMonitor(() => late?.Task ?? Task.FromResult(report), clock);
+        var session = new object();
+        int pauses = 0, resumes = 0, seeks = 0, switches = 0, frames = 0;
+        for (int recording = 0; recording < 80; recording++)
+        {
+            var trackStart = start.AddSeconds(recording * 180);
+            clock.Now = trackStart;
+            var track = Track with
+            {
+                Title = $"Test {recording}", Duration = 200 + recording, Position = 0, TimelineUpdatedAt = trackStart
+            };
+            monitor.Select(session, track);
+            for (int sec = 0; sec < 180; sec++)
+            {
+                clock.Now = trackStart.AddSeconds(sec);
+                var playing = sec < 40 || sec >= 45;
+                var expected = sec - Math.Clamp(sec - 40, 0, 5) + (sec >= 80 ? 15 : 0) - (sec >= 125 ? 30 : 0);
+                if (sec is 40 or 45)
+                {
+                    monitor.Invalidate();
+                    if (playing) resumes++; else pauses++;
+                }
+                if (sec is 80 or 125 or 155)
+                {
+                    var stale = late = new TaskCompletionSource<Sample?>();
+                    var pending = monitor.RefreshAsync();
+                    if (sec == 155)
+                    {
+                        monitor.Select(null, MediaSnapshot.Disconnected);
+                        session = new object();
+                        monitor.Select(session, track);
+                        switches++;
+                    }
+                    else
+                    {
+                        Assert.IsTrue(monitor.ApplyConfirmedSeek(track, new(expected, track.Duration, clock.Now)));
+                        seeks++;
+                    }
+                    stale.SetResult(report!.Value with { Playing = false });
+                    Assert.IsFalse(await pending);
+                    late = null;
+                }
+
+                report = sec is >= 40 and <= 45
+                    ? new(playing, 38, track.Duration, trackStart.AddSeconds(38), track.Title, track.Artist)
+                    : new(playing, expected, track.Duration, clock.Now, track.Title, track.Artist);
+                await monitor.RefreshAsync();
+                var displayed = monitor.Apply(track);
+                Assert.AreEqual(playing, displayed.IsPlaying);
+                Assert.AreEqual((double)expected, displayed.Position, 0.001);
+                frames++;
+            }
+        }
+
+        Console.WriteLine($"QQEvents={frames}, pauses={pauses}, resumes={resumes}, verifiedSeeks={seeks}, sourceSwitches={switches}");
+        Assert.AreEqual(14_400, frames);
+        Assert.AreEqual(160, seeks);
+        Assert.AreEqual(80, switches);
+    }
+
+    [TestMethod]
+    public async Task Bug121_ReconnectRetiresPendingSamplesBeforeTheNewDirectoryArrives()
+    {
+        var pending = new TaskCompletionSource<Sample?>();
+        using var monitor = new QQMusicPlaybackMonitor(() => pending.Task);
+        monitor.Select(new object(), Track);
+        var read = monitor.RefreshAsync();
+        monitor.ResetNativeConnection();
+        pending.SetResult(new(false, 25, Track.Duration, Track.TimelineUpdatedAt, Track.Title, Track.Artist));
+        Assert.IsFalse(await read);
+        Assert.IsNull(monitor.Latest);
+        Assert.AreEqual(Track, monitor.Apply(Track));
+    }
+
+    [TestMethod]
+    public async Task Bug121_PreSeekPollCannotChangePlaybackAfterAConfirmedJump()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var clock = new TestClock(start);
+        var track = Track with { TimelineUpdatedAt = start };
+        var stale = new TaskCompletionSource<Sample?>();
+        var initial = new Sample(true, 10, track.Duration, start, track.Title, track.Artist);
+        var reads = new Queue<Task<Sample?>>([Task.FromResult<Sample?>(initial), stale.Task]);
+        using var monitor = new QQMusicPlaybackMonitor(() => reads.Dequeue(), clock);
+        monitor.Select(new object(), track);
+        await monitor.RefreshAsync();
+        var read = monitor.RefreshAsync();
+
+        clock.Now = start.AddSeconds(1);
+        Assert.IsTrue(monitor.ApplyConfirmedSeek(track, new(121, track.Duration, clock.Now)));
+        stale.SetResult(initial with { Playing = false });
+        Assert.IsFalse(await read);
+        Assert.IsTrue(monitor.Apply(track).IsPlaying);
+        Assert.AreEqual(121, monitor.Apply(track).Position);
+        Assert.AreEqual(121, monitor.Latest!.Value.Position);
+    }
+
+    [TestMethod]
     public async Task VerifiedSeekReplacesTheOldClockAndSurvivesALatePreSeekReport()
     {
         var stale = new Sample(true, 147, Track.Duration, Track.TimelineUpdatedAt, Track.Title, Track.Artist);
@@ -499,5 +603,112 @@ public sealed class QQMusicPlaybackMonitorTests
         Assert.IsFalse(await first);
         Assert.IsFalse(monitor.Apply(Track).IsPlaying);
         Assert.AreEqual(41d, monitor.Apply(Track).Position);
+    }
+
+    [TestMethod]
+    public async Task PauseAfterSeek_WithStalePrePauseSmtcReading_DoesNotRewindClockBackwards_Bug101()
+    {
+        // Reproduces real-world QQ Music pause/resume desync (BUG-101):
+        // After a verified seek to 47.25s, playback runs 7.6s to ~54.85s, then user pauses and resumes.
+        // Long-lived SMTC still reports a stale pre-pause reading (48.3s stamped 6.5s ago) with Playing=false.
+        // The paused clock must freeze near ~54.8s instead of rewinding 6.5s back to 48.3s.
+        var t0 = DateTimeOffset.Parse("2026-12-12T04:39:57.223+08:00");
+        var clock = new TestClock(t0);
+        var timeline = new QQMusicTrackTimeline(clock);
+        var baseline = Track with
+        {
+            Title = "巴音布鲁克没有海",
+            Artist = "沙一汀EL",
+            IsPlaying = true,
+            Position = 41.8,
+            Duration = 187.7,
+            TimelineUpdatedAt = t0.AddSeconds(-5)
+        };
+        Sample? report = new(true, 41.8, baseline.Duration, baseline.TimelineUpdatedAt, baseline.Title, baseline.Artist);
+        var monitor = new QQMusicPlaybackMonitor(() => Task.FromResult(report), clock, timeline);
+        var session = new object();
+        monitor.Select(session, baseline);
+        await monitor.RefreshAsync();
+
+        // Seek confirmed to 47.25s at t0.
+        Assert.IsTrue(monitor.ApplyConfirmedSeek(baseline, new(47.25, baseline.Duration, t0)));
+
+        // 7.6s later user pauses; stale SMTC flips Playing=false but carries 48.3s stamped 6.5s earlier.
+        clock.Now = t0.AddSeconds(7.6);
+        var staleStamp = t0.AddSeconds(1.1);
+        report = new(false, 48.3, baseline.Duration, staleStamp, baseline.Title, baseline.Artist);
+        await monitor.RefreshAsync();
+
+        var paused = monitor.Apply(baseline);
+        Assert.IsFalse(paused.IsPlaying);
+        Assert.IsTrue(paused.Position >= 54.0 && paused.Position <= 55.2,
+            $"BUG-101 regression: pause rewound clock to stale pre-pause SMTC reading {paused.Position:F2}s instead of freezing near ~54.8s.");
+
+        // 0.7s later user resumes; stale SMTC still holds 48.3s @ staleStamp — must resume from ~54.8s, never 48.3s!
+        clock.Now = clock.Now.AddSeconds(0.7);
+        report = report.Value with { Playing = true };
+        await monitor.RefreshAsync();
+
+        var resumed = monitor.Apply(baseline);
+        Assert.IsTrue(resumed.IsPlaying);
+        Assert.IsTrue(resumed.Position >= 54.0 && resumed.Position <= 55.2,
+            $"BUG-101 regression: resume jumped back to stale {resumed.Position:F2}s instead of continuing from paused ~54.8s.");
+    }
+
+    [TestMethod]
+    public async Task StalePauseHeartbeatsAndLateResumeKeepTheFrozenClock_Bug105()
+    {
+        var now = DateTimeOffset.Parse("2026-12-12T04:39:57.223+08:00");
+        var clock = new TestClock(now);
+        var baseline = Track with { Position = 20, TimelineUpdatedAt = now, PlaybackRate = 1.5 };
+        Sample? report = new(true, 20, Track.Duration, now, Track.Title, Track.Artist);
+        using var monitor = new QQMusicPlaybackMonitor(() => Task.FromResult(report), clock);
+        monitor.Select(new object(), baseline);
+        await monitor.RefreshAsync();
+
+        clock.Now = now.AddSeconds(6);
+        monitor.Invalidate();
+        report = report.Value with { Playing = false, Position = 21.5, UpdatedAt = now.AddSeconds(1) };
+        await monitor.RefreshAsync();
+        Assert.AreEqual(29, monitor.Apply(baseline).Position, .001);
+        clock.Now = now.AddSeconds(7);
+        report = report.Value with { Position = 23, UpdatedAt = now.AddSeconds(2) };
+        await monitor.RefreshAsync();
+        Assert.AreEqual(29, monitor.Apply(baseline).Position, .001);
+
+        clock.Now = now.AddSeconds(8);
+        monitor.Invalidate();
+        report = report.Value with { Playing = true, Position = 24.5, UpdatedAt = now.AddSeconds(3) };
+        await monitor.RefreshAsync();
+        Assert.AreEqual(29, monitor.Apply(baseline).Position, .001);
+        clock.Now = now.AddSeconds(9);
+        report = report.Value with { Position = 30.5, UpdatedAt = clock.Now };
+        await monitor.RefreshAsync();
+        Assert.AreEqual(30.5, monitor.Apply(baseline).Position, .001);
+    }
+
+    [TestMethod]
+    public void InvalidateAndPlaybackInfoChanged_ReuseSubscribedManagerWithoutDroppingSkipEvents_Bug101_Bug105()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "AFMediaBar.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir);
+
+        var monitorCode = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicPlaybackMonitor.cs"));
+        var serviceCode = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Classes", "Services", "Media", "MediaSessionService.cs"));
+
+        // The earlier source test required a second manager on every transport transition.
+        // Check the actual lifetime and keep BUG-101 pause/resume guarantees in the clock tests above.
+        const string request = "GlobalSystemMediaTransportControlsSessionManager.RequestAsync()";
+        var init = monitorCode.IndexOf("GetOrCreateManagerAsync()", StringComparison.Ordinal);
+        var create = monitorCode.IndexOf(request, StringComparison.Ordinal);
+        Assert.IsTrue(init >= 0 && create > init);
+        Assert.AreEqual(create, monitorCode.LastIndexOf(request, StringComparison.Ordinal));
+        var invalidate = monitorCode.IndexOf("public void Invalidate(", StringComparison.Ordinal);
+        var reset = monitorCode.IndexOf("internal void ResetNativeConnection(", StringComparison.Ordinal);
+        Assert.IsFalse(monitorCode[invalidate..reset].Contains("DetachActiveSession", StringComparison.Ordinal));
+        Assert.IsFalse(monitorCode[invalidate..reset].Contains("ResetNativeManager", StringComparison.Ordinal));
+        StringAssert.Contains(serviceCode, "_qqPlayback.Invalidate();");
     }
 }

@@ -18,6 +18,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
     private const int TimelineScoreCeiling = 70;
 
     private static readonly TimeSpan ExactLookupBudget = TimeSpan.FromMilliseconds(1700);
+    private static readonly TimeSpan SearchQueryBudget = TimeSpan.FromMilliseconds(1600);
     private readonly HttpClient _client;
 
     public LrclibLyricsProvider() : this(BaseApi.HttpClient) { }
@@ -90,13 +91,13 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         var searchTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(title));
         var queries = new List<(string Title, string Artist, string? Album)>();
         if (!string.IsNullOrEmpty(album))
-        {
             queries.Add((title, artist, album));
+        // Always include clean album-free queries early so dirty local albums and OST suffixes
+        // never starve album-free fallback retrieval.
+        queries.Add((searchTitle, primary, null));
+        if (!string.IsNullOrEmpty(album))
             queries.Add((searchTitle, primary, album));
-        }
         queries.Add((title, artist, null));
-        if (string.IsNullOrEmpty(album) || title == searchTitle)
-            queries.Add((searchTitle, primary, null));
         if (LyricsSearch.ExtractArtistAlias(artist) is { Length: > 0 } alias)
             queries.Add((searchTitle, alias, null));
 
@@ -109,13 +110,19 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
                 url += $"&album_name={Uri.EscapeDataString(query.Album)}";
 
             SearchResultItem[]? items;
+            using var queryBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            queryBudget.CancelAfter(SearchQueryBudget);
             try
             {
                 using var lookup = new HttpRequestMessage(HttpMethod.Get, url);
                 lookup.Headers.UserAgent.ParseAdd("AFMediaBar");
-                using var response = await _client.SendAsync(lookup, cancellationToken);
+                using var response = await _client.SendAsync(lookup, queryBudget.Token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
-                items = await response.Content.ReadFromJsonAsync<SearchResultItem[]>(cancellationToken);
+                items = await response.Content.ReadFromJsonAsync<SearchResultItem[]>(queryBudget.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                continue;
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException)
             {

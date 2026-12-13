@@ -3,6 +3,7 @@ using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.ViewModels.Windows;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Updates;
@@ -11,6 +12,7 @@ using AFMediaBar.Resources;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -29,7 +31,7 @@ namespace AFMediaBar.Views.Windows
     /// 显示应用设置页面并承载 WPF-UI 导航。
     /// Displays application settings pages and hosts WPF-UI navigation.
     /// </summary>
-    public partial class SettingsWindow : INavigationWindow, INotifyPropertyChanged
+    public partial class SettingsWindow : INavigationWindow, INotifyPropertyChanged, ISettingsBackdropHost
     {
         internal static readonly DependencyProperty IsCaptionPressedProperty =
             DependencyProperty.RegisterAttached("IsCaptionPressed", typeof(bool), typeof(SettingsWindow), new PropertyMetadata(false));
@@ -49,23 +51,6 @@ namespace AFMediaBar.Views.Windows
         /// <summary>设置导航项是否显示更新状态点。 / Sets whether a navigation item displays the update status dot.</summary>
         public static void SetHasUpdateBadge(DependencyObject target, bool value) => target.SetValue(HasUpdateBadgeProperty, value);
 
-        /// <summary>
-        /// 标记导航项在悬停与激活时是否使用柔和的暖色调图标点缀（用于赞赏页入口）。
-        /// Marks whether a navigation item uses a subtle warm icon accent on hover and active states (for the Sponsor entry).
-        /// </summary>
-        public static readonly DependencyProperty IsWarmAccentProperty =
-            DependencyProperty.RegisterAttached("IsWarmAccent", typeof(bool), typeof(SettingsWindow), new PropertyMetadata(false));
-
-        /// <summary>获取导航项是否启用暖色调点缀。 / Gets whether a navigation item uses the warm accent tint.</summary>
-        public static bool GetIsWarmAccent(DependencyObject target) => (bool)target.GetValue(IsWarmAccentProperty);
-
-        /// <summary>设置导航项是否启用暖色调点缀。 / Sets whether a navigation item uses the warm accent tint.</summary>
-        public static void SetIsWarmAccent(DependencyObject target, bool value) => target.SetValue(IsWarmAccentProperty, value);
-
-        private static readonly SolidColorBrush UpdateBadgeDotBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x4D, 0x4F));
-        private static readonly SolidColorBrush SponsorDarkAccentBrush = CreateFrozenBrush(Color.FromRgb(0xF5, 0xA2, 0x5D));
-        private static readonly SolidColorBrush SponsorLightAccentBrush = CreateFrozenBrush(Color.FromRgb(0xC9, 0x57, 0x2A));
-
         private HwndSource? _captionSource;
         private readonly Size _normalMinimum;
         private IntPtr _sizingMonitor;
@@ -73,9 +58,22 @@ namespace AFMediaBar.Views.Windows
         private readonly AppIconService _appIconService;
         private readonly MediaSessionService _media;
         private readonly UpdateService _updates;
+        private readonly SettingsPersistenceService _store;
+        private DispatcherTimer? _defaultsRetry;
+        private int _defaultsReadAttempts;
         private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _lastPalette;
         private bool _closed;
         private readonly IServiceScope _pageScope;
+        private SurfaceEditHistory? _surfaceEdits;
+
+        // The editor view model survives windows. Observe its edits even when navigation unloads the page.
+        internal void TrackSurfaceEdits(SurfaceEditHistory history)
+        {
+            if (ReferenceEquals(_surfaceEdits, history)) return;
+            history.Clear();
+            _surfaceEdits = history;
+        }
+
         /// <summary>
         /// 搜索命中到页面类型的映射。搜索索引刻意不引用任何 View 类型，
         /// 因此这层映射留在视图侧，索引只使用与视图解耦的页面键。
@@ -108,6 +106,18 @@ namespace AFMediaBar.Views.Windows
 
         /// <summary>属性变化通知：目前只有标题栏图标会在窗口存活期间改变。/ Property change notifications; only the title bar icon changes while the window lives.</summary>
         public event PropertyChangedEventHandler? PropertyChanged;
+        internal bool CanRestoreDefaults => _store.CanRestoreDefaults;
+
+        internal SettingsBackdrop AppliedBackdrop { get; private set; }
+        internal event Action<SettingsBackdrop>? BackdropChanged;
+
+        void ISettingsBackdropHost.SetBackdrop(SettingsBackdrop backdrop)
+        {
+            if (AppliedBackdrop == backdrop) return;
+            AppliedBackdrop = backdrop;
+            SettingsCanvas.Opacity = backdrop.CanvasOpacity;
+            BackdropChanged?.Invoke(backdrop);
+        }
 
         /// <summary>
         /// 创建设置窗口并连接导航和外观服务。
@@ -119,32 +129,50 @@ namespace AFMediaBar.Views.Windows
             WindowAppearanceService appearanceService,
             AppIconService appIconService,
             MediaSessionService media,
-            UpdateService updates
+            UpdateService updates,
+            SettingsPersistenceService store
         )
         {
             ViewModel = viewModel;
             _appIconService = appIconService;
             _media = media;
             _updates = updates;
+            _store = store;
             DataContext = this;
 
             InitializeComponent();
             ApplyUpdateNavBadge(_updates.CurrentState);
             _normalMinimum = new Size(MinWidth, MinHeight);
             SourceInitialized += (_, _) => FitToMonitor();
-            LocationChanged += (_, _) => FitToMonitor();
-            DpiChanged += (_, _) => Dispatcher.InvokeAsync(() => FitToMonitor(force: true));
+            // WPF centers the requested 840 × 640 before applying our per-monitor size limits.
+            Loaded += (_, _) => FitToMonitor(keepVisible: true);
+            LocationChanged += (_, _) =>
+            {
+                FitToMonitor();
+                QueueSearchPlacement();
+            };
+            DpiChanged += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                FitToMonitor(force: true);
+                QueueSearchPlacement();
+            });
+            SearchSurface.SizeChanged += (_, _) => QueueSearchPlacement();
+            SearchPopup.Closed += (_, _) => SearchPopup.PlacementRectangle = Rect.Empty;
             SizeChanged += (_, e) =>
             {
                 double scale = Math.Min(1, e.NewSize.Width / _normalMinimum.Width);
                 if (scale > 0)
                     NarrowWorkAreaScale.ScaleX = NarrowWorkAreaScale.ScaleY = scale;
+                QueueSearchPlacement();
             };
             OnApplicationIconChanged();
             ViewModel.UpdatePreview(_media.CurrentSnapshot);
             RefreshGlass();
             _media.SnapshotChanged += OnPreviewChanged;
             SettingsManager.SettingsChanged += OnSettingsChanged;
+            _store.SaveStatusChanged += SaveStatusChanged;
+            _store.RetryUserDefaultsRead();
+            RefreshSaveStatus();
             ApplicationThemeManager.Changed += OnThemeChanged;
             SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
             appearanceService.Attach(this);
@@ -252,37 +280,219 @@ namespace AFMediaBar.Views.Windows
 
         #region Search
 
+        private bool _searchPlacementPending;
+
+        private void QueueSearchPlacement()
+        {
+            if (_searchPlacementPending || !SearchPopup.IsOpen) return;
+            _searchPlacementPending = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                _searchPlacementPending = false;
+                if (_closed || !SearchPopup.IsOpen) return;
+                // Popup 独立于窗口布局。空矩形和目标完整区域等价，切换可原地刷新定位。
+                // Re-anchor the popup in place. Both rectangles describe the entire target.
+                SearchPopup.PlacementRectangle = SearchPopup.PlacementRectangle.IsEmpty
+                    ? new Rect(SearchSurface.RenderSize) : Rect.Empty;
+            }, DispatcherPriority.Loaded);
+        }
+
         private void FocusSearch(object sender, ExecutedRoutedEventArgs e)
         {
-            SearchInput.Focus();
+            if (!SearchInput.IsKeyboardFocusWithin) SearchInput.Focus();
+            else if (!SearchPopup.IsOpen) RefreshSearchResults();
             SearchInput.SelectAll();
             e.Handled = true;
         }
 
-        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => RefreshSearchResults();
+        private int _searchRequest;
+        private FrameworkElement? _focusBeforeSearch;
 
-        private void RefreshSearchResults()
+        private IReadOnlyList<SettingsSearchHit> VisibleSections()
         {
-            if (SearchResults is null) return;
-            var hits = SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries);
-            SearchResults.ItemsSource = hits.Select(hit => new SettingsSearchSuggestion(hit)).ToArray();
-            SearchResults.SelectedIndex = hits.Count > 0 ? 0 : -1;
-            SearchPopup.IsOpen = !string.IsNullOrWhiteSpace(SearchInput.Text) && SearchInput.IsKeyboardFocusWithin;
+            if (RootNavigation?.SelectedItem?.TargetPageType is not { } pageType ||
+                FindDescendant<SettingsGroupStrip>(RootNavigation) is not { } strip) return [];
+            var surface = FindDescendant<DisplayModesPage>(RootNavigation)?.ViewModel.SelectedMode switch
+            {
+                DisplayModeSelection.DesktopCard => SettingsSearchMode.DesktopCard,
+                DisplayModeSelection.FullPanel => SettingsSearchMode.FullPanel,
+                _ => SettingsSearchMode.Taskbar
+            };
+            strip.Rebuild();
+            foreach (var pair in SearchPageTypes)
+                if (pair.Value == pageType)
+                    return SettingsSearchPolicy.BrowseGroups(SettingsSearchIndex.Entries, pair.Key, surface,
+                        strip.Groups.Select(group => group.Name));
+            return [];
         }
 
-        private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e) => RefreshSearchResults();
+        private void BrowseSections_Click(object sender, RoutedEventArgs e)
+        {
+            bool empty = string.IsNullOrEmpty(SearchInput.Text);
+            if (SearchPopup.IsOpen && empty)
+            {
+                CancelSearch();
+                return;
+            }
+            if (!empty) SearchInput.Clear();
+            if (!SearchInput.IsKeyboardFocusWithin) SearchInput.Focus();
+            else if (empty) RefreshSearchResults(retainSelection: false);
+        }
 
-        private void OnSearchLostFocus(object sender, KeyboardFocusChangedEventArgs e) => SearchPopup.IsOpen = false;
+        private void OnSearchInputPressed(object sender, MouseButtonEventArgs e)
+        {
+            if (SearchInput.IsKeyboardFocusWithin && !SearchPopup.IsOpen) RefreshSearchResults();
+        }
+
+        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            bool empty = string.IsNullOrEmpty(SearchInput.Text);
+            if (BrowseGlyph != null)
+            {
+                BrowseGlyph.Symbol = empty ? SymbolRegular.ChevronDown20 : SymbolRegular.Dismiss20;
+                BrowseSections.SetResourceReference(ToolTipProperty, empty ? "Loc.Settings.Search.Sections" : "Loc.Settings.Search.Clear");
+            }
+            if (SearchInput.IsKeyboardFocusWithin) RefreshSearchResults(retainSelection: false);
+        }
+
+        private void RefreshSearchResults(bool retainSelection = true)
+        {
+            if (SearchResults is null) return;
+            // 立即重开时输入框可能还没失焦，上一条定位请求不能抢回焦点。
+            // Reopening before the last jump finishes may not raise GotKeyboardFocus again.
+            if (SearchInput.IsKeyboardFocusWithin) ++_searchRequest;
+            var last = retainSelection ? (SearchResults.SelectedItem as SettingsSearchSuggestion)?.Hit : null;
+            bool browsing = string.IsNullOrWhiteSpace(SearchInput.Text);
+            var hits = browsing ? VisibleSections()
+                : SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries, _updates.IsPortable);
+            GroupListTitle.Visibility = browsing && hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (GroupListTitle.Visibility == Visibility.Visible)
+                GroupListTitle.Text = Translations.Format("Settings.Search.SectionsTitle", hits[0].PageTitle);
+            AutomationProperties.SetName(SearchResults, GroupListTitle.Visibility == Visibility.Visible
+                ? GroupListTitle.Text : Translations.Get("Settings.Search.Placeholder"));
+            SearchResults.ItemsSource = hits.Select(hit => new SettingsSearchSuggestion(hit, browsing)).ToArray();
+            int index = 0;
+            if (last is { } old)
+            {
+                for (int i = 0; i < hits.Count; ++i)
+                    if (hits[i].GroupKey == old.GroupKey && hits[i].TargetKey == old.TargetKey &&
+                        hits[i].Mode == old.Mode && hits[i].Page == old.Page)
+                    {
+                        index = i;
+                        break;
+                    }
+            }
+            SearchResults.SelectedIndex = hits.Count > 0 ? index : -1;
+            _alternative = null;
+            if (hits.Count == 0 && !browsing)
+            {
+                if (SettingsSearchPolicy.AsksForTwoLineLyrics(SearchInput.Text))
+                    _alternative = SettingsSearchIndex.FindTarget("Lyrics.Row.CapsuleNextLine.Title");
+
+                bool offerPreview = _alternative.HasValue;
+                SearchEmpty.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty,
+                    offerPreview ? "Loc.Settings.Search.TwoLineUnavailable" : "Loc.Settings.Search.NoResults");
+                SearchRecovery.SetResourceReference(ContentControl.ContentProperty,
+                    offerPreview ? "Loc.Settings.Search.PreviewNextLine" : "Loc.Settings.Search.Sections");
+                SearchRecovery.SetResourceReference(AutomationProperties.NameProperty,
+                    offerPreview ? "Loc.Settings.Search.PreviewNextLine" : "Loc.Settings.Search.Clear");
+            }
+            SearchPopup.IsOpen = (!browsing || hits.Count > 0) && SearchInput.IsKeyboardFocusWithin;
+            if (SearchPopup.IsOpen && hits.Count > 0)
+                SearchResults.ScrollIntoView(SearchResults.SelectedItem);
+        }
+
+        private SettingsSearchHit? _alternative;
+
+        private void SearchRecovery_Click(object sender, RoutedEventArgs e) => RecoverSearch();
+
+        private void RecoverSearch()
+        {
+            if (!SearchPopup.IsOpen || SearchResults.HasItems) return;
+            if (_alternative is not { } hit)
+            {
+                SearchInput.Clear();
+                return;
+            }
+
+            // A related control is not a match. Only follow it on explicit request, never on Enter.
+            SearchPopup.IsOpen = false;
+            OpenSearchHit(hit);
+        }
+
+        private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _focusBeforeSearch = e.OldFocus as FrameworkElement;
+            SearchNotice.Visibility = Visibility.Collapsed;
+            RefreshSearchResults();
+        }
+
+        private void OnSearchLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _focusBeforeSearch = null;
+            SearchPopup.IsOpen = false;
+        }
+
+        private void CancelSearch()
+        {
+            var previous = _focusBeforeSearch;
+            SearchPopup.IsOpen = false;
+            // A row can disappear or become unavailable while the search menu is open.
+            if (previous is { IsVisible: true, IsEnabled: true } && RootNavigation.IsAncestorOf(previous))
+            {
+                if (previous.Focusable && previous.Focus()) return;
+                if (FindDescendant<SettingsGroupStrip>(RootNavigation)?.RestoreGroupTitle(previous) == true) return;
+            }
+            // On first open there may be no prior editor. Return to the current page's named tab.
+            if (RootNavigation.SelectedItem is UIElement { IsVisible: true, IsEnabled: true } tab && tab.Focus()) return;
+            RootNavigation.Focus();
+        }
+
+        private void OnSearchViewportChanged(object sender, ScrollChangedEventArgs e)
+        {
+            // 字体或换行重新测量时，保住之前可见的选中项，不干预用户滚动。
+            // Keep the selection visible after text reflows without undoing a manual scroll.
+            if (!SearchPopup.IsOpen || e.ViewportHeightChange >= 0 || e.VerticalChange != 0) return;
+            double row = SearchResults.SelectedIndex - e.VerticalOffset;
+            if (row >= e.ViewportHeight && row < e.ViewportHeight - e.ViewportHeightChange)
+                SearchResults.ScrollIntoView(SearchResults.SelectedItem);
+        }
+
+        internal static bool PageSearchResults(System.Windows.Controls.ListBox list, Key key,
+            ModifierKeys modifiers, bool isOpen)
+        {
+            if (!isOpen || list.Items.Count < 2 || modifiers != ModifierKeys.None ||
+                key is not (Key.PageUp or Key.PageDown)) return false;
+
+            // 模板按项滚动，ViewportHeight 是当前能放下的完整结果数。
+            // The list scrolls in items. Its viewport reflects the current font and wrapped labels.
+            var viewer = FindDescendant<System.Windows.Controls.ScrollViewer>(list);
+            int page = Math.Max(1, (int)(viewer?.ViewportHeight ?? 1));
+            int step = key == Key.PageDown ? page : -page;
+            int index = Math.Clamp(list.SelectedIndex + step, 0, list.Items.Count - 1);
+            if (list.SelectedIndex != index)
+            {
+                list.SelectedIndex = index;
+                viewer?.ScrollToVerticalOffset(viewer.VerticalOffset + step);
+            }
+            list.ScrollIntoView(list.SelectedItem);
+            return true;
+        }
 
         private void OnSearchKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape)
             {
-                SearchPopup.IsOpen = false;
-                RootNavigation.Focus();
+                CancelSearch();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && SearchResults.SelectedItem is SettingsSearchSuggestion selected)
+            else if ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.Down && Keyboard.Modifiers == ModifierKeys.Alt &&
+                SearchPopup.IsOpen && !SearchResults.HasItems && SearchRecovery.IsVisible)
+            {
+                RecoverSearch();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter && SearchPopup.IsOpen && SearchResults.SelectedItem is SettingsSearchSuggestion selected)
             {
                 ChooseSearchResult(selected);
                 e.Handled = true;
@@ -295,6 +505,8 @@ namespace AFMediaBar.Views.Windows
                 SearchPopup.IsOpen = true;
                 e.Handled = true;
             }
+            else if (PageSearchResults(SearchResults, e.Key, Keyboard.Modifiers, SearchPopup.IsOpen))
+                e.Handled = true;
         }
 
         private void OnSearchResultPressed(object sender, MouseButtonEventArgs e)
@@ -310,20 +522,25 @@ namespace AFMediaBar.Views.Windows
         private void ChooseSearchResult(SettingsSearchSuggestion selected)
         {
             SearchPopup.IsOpen = false;
-            SearchInput.Clear();
+            // Keep the query and selection when the user returns by clicking search or pressing Ctrl+F.
+            SearchResults.SelectedItem = selected;
             OpenSearchHit(selected.Hit);
+        }
+
+        /// <summary>从预览直达选项，不改写搜索记录。/ Open a control from a preview without changing search history.</summary>
+        internal void NavigateToSetting(string titleKey, SettingsSearchMode? surface = null)
+        {
+            if (SettingsSearchIndex.FindTarget(titleKey, surface) is { } hit)
+                OpenSearchHit(hit);
         }
 
         private void OpenSearchHit(SettingsSearchHit hit)
         {
-            if (hit.Page == SettingsPageKey.PanelPreferences)
-            {
-                System.Windows.Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenPanelPreferencesFromSettings(this);
-                return;
-            }
-            if (!SearchPageTypes.TryGetValue(hit.Page, out var pageType))
+            if (_closed || !SearchPageTypes.TryGetValue(hit.Page, out var pageType))
                 return;
 
+            int request = ++_searchRequest;
+            SearchNotice.Visibility = Visibility.Collapsed;
             if (RootNavigation.SelectedItem?.TargetPageType != pageType && !Navigate(pageType))
             {
                 return;
@@ -333,45 +550,66 @@ namespace AFMediaBar.Views.Windows
                 DispatcherPriority.Loaded,
                 new Action(() =>
                 {
-                    // 显示模式页的分组序号只在该模式的分区内成立，因此必须先切到命中所属的模式，
-                    // 再让标签条跳到该分区内的分组序号。模式选择是页面自己的状态，因此交给页面处理，
-                    // 而不是在这里从容器里取视图模型。
-                    // A display-mode group index only holds inside its own mode's section, so the hit's mode is
-                    // selected first and only then does the strip jump to that index within the section. Mode
-                    // selection is the page's own state, so the page handles it rather than this window reaching
-                    // into the container for a view model.
-                    if (pageType == typeof(DisplayModesPage))
-                        FindDescendant<DisplayModesPage>(RootNavigation)?.SelectMode(hit.Mode);
+                    if (!IsCurrent()) return;
+                    if (pageType == typeof(DisplayModesPage) && FindDescendant<DisplayModesPage>(RootNavigation) is { } editor)
+                    {
+                        editor.SelectMode(hit.Mode);
+                        editor.ShowSampleFor(hit.GroupKey);
+                    }
 
-                    var strip = FindDescendant<SettingsGroupStrip>(RootNavigation);
-                    strip?.Target?.UpdateLayout();
-                    strip?.RevealGroup(hit.GroupIndex);
+                    // Let page bindings, mode visibility and the scroll reset settle before positioning.
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Reveal));
                 }));
+
+            void Reveal()
+            {
+                if (!IsCurrent() || RootContentDialog.Content is ContentDialog) return;
+                var strip = FindDescendant<SettingsGroupStrip>(RootNavigation);
+                if (strip?.RevealSearchHit(hit, OnPrerequisiteFinished) is { } notice)
+                {
+                    SearchNotice.Text = notice;
+                    SearchNotice.Visibility = Visibility.Visible;
+                }
+            }
+
+            void OnPrerequisiteFinished(bool confirmed)
+            {
+                if (!IsCurrent()) return;
+                SearchNotice.Visibility = Visibility.Collapsed;
+                if (confirmed) Reveal();
+            }
+
+            bool IsCurrent() => !_closed && IsVisible && IsActive && request == _searchRequest &&
+                                RootNavigation.SelectedItem?.TargetPageType == pageType;
         }
 
-        /// <summary>
-        /// 搜索候选项：主文案是「页面 › 分组」，副文案说明该分组能改什么。
-        ///
-        /// 主文案的拼装样式（分隔符与两侧顺序）取自语言文件，两个名称则已经分别是当前
-        /// 语言的页面名与分组名，因此候选行不会拼出半句旧语言。
-        /// Search suggestion: the primary line is "page › group" and the secondary line says what it changes.
-        ///
-        /// The pattern of the primary line, its separator and the order of its two sides, comes from the language file,
-        /// while each name is already a page name and a group name in the active language, so a suggestion line can
-        /// never be composed half in the old language.
-        /// </summary>
+        protected override void OnPreviewGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnPreviewGotKeyboardFocus(e);
+            if (SearchNotice is { Visibility: Visibility.Visible })
+                SearchNotice.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>显示设置原名和所在路径。/ Shows the setting title and its location.</summary>
         private sealed class SettingsSearchSuggestion
         {
-            public SettingsSearchSuggestion(SettingsSearchHit hit) => Hit = hit;
+            public SettingsSearchSuggestion(SettingsSearchHit hit, bool browsing)
+            {
+                Hit = hit;
+                SubtitleVisibility = browsing ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            public Visibility SubtitleVisibility { get; }
 
             /// <summary>命中的分组。/ The matched group.</summary>
             public SettingsSearchHit Hit { get; }
 
             /// <summary>主文案。/ Primary line.</summary>
-            public string Title => Translations.Format("Settings.Search.Suggestion.Title", Hit.PageTitle, Hit.Title);
+            public string Title => Hit.Title;
 
             /// <summary>副文案。/ Secondary line.</summary>
-            public string Subtitle => Hit.Description;
+            public string Subtitle => string.IsNullOrWhiteSpace(Hit.Description) ? Hit.PageTitle
+                : Translations.Format("Settings.Search.Suggestion.Title", Hit.PageTitle, Hit.Description);
         }
 
         /// <summary>按深度优先在可视树中查找第一个指定类型后代。/ Finds the first descendant of a type, depth first.</summary>
@@ -398,12 +636,58 @@ namespace AFMediaBar.Views.Windows
 
         #endregion Search
 
-        private void FitToMonitor(bool force = false)
+        protected override Size ArrangeOverride(Size bounds)
+        {
+            // 窗口变窄时换行也会推走按钮。先确认它原本完整可见，避免拉回主动滚走的页面。
+            // Wrapping alone can push a button out. Ignore focus already scrolled away before layout.
+            if ((bounds.Width >= RenderSize.Width && bounds.Height >= RenderSize.Height) ||
+                !IsActive || !IsKeyboardFocusWithin || Keyboard.FocusedElement is not FrameworkElement owner ||
+                VisiblePageViewport(owner) is not { } viewport)
+                return base.ArrangeOverride(bounds);
+
+            var offset = viewport.VerticalOffset;
+            var result = base.ArrangeOverride(bounds);
+            if (owner.IsKeyboardFocused && owner.IsVisible)
+                RevealClippedFocus(owner, viewport, offset);
+            return result;
+        }
+
+        internal static ScrollContentPresenter? VisiblePageViewport(FrameworkElement owner)
+        {
+            for (var parent = VisualTreeHelper.GetParent(owner); parent != null; parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is ScrollContentPresenter viewport)
+                    return viewport.TemplatedParent is System.Windows.Controls.ScrollViewer { Name: "PageScroll" } &&
+                           FitsViewport(owner, viewport) ? viewport : null;
+            }
+            return null;
+        }
+
+        internal static void RevealClippedFocus(FrameworkElement owner, ScrollContentPresenter viewport, double previousOffset)
+        {
+            if (viewport.VerticalOffset != previousOffset || !viewport.IsAncestorOf(owner) ||
+                owner.ActualHeight > viewport.ActualHeight || FitsViewport(owner, viewport))
+                return;
+
+            // 单个操作和说明一起显示。大行和嵌套编辑器只保证控件本身可见。
+            // Keep a single action with its label. Tall rows and nested editors use the control alone.
+            var target = owner.Parent is SettingsRow row && row.ActualHeight <= viewport.ActualHeight
+                ? row : owner;
+            viewport.MakeVisible(target, new Rect(target.RenderSize));
+        }
+
+        private static bool FitsViewport(FrameworkElement owner, ScrollContentPresenter viewport)
+        {
+            var top = owner.TranslatePoint(new Point(), viewport).Y;
+            return top >= -1 && top + owner.ActualHeight <= viewport.ActualHeight + 1;
+        }
+
+        private void FitToMonitor(bool force = false, bool keepVisible = false)
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (_closed || hwnd == IntPtr.Zero) return;
             var monitorHandle = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-            if (!force && _sizingMonitor == monitorHandle) return;
+            if (!force && !keepVisible && _sizingMonitor == monitorHandle) return;
             var monitor = MonitorUtil.GetMonitor(hwnd);
             if (monitor.workArea.Width <= 0 || monitor.workArea.Height <= 0 || monitor.dpiX == 0 || monitor.dpiY == 0) return;
             _sizingMonitor = monitorHandle;
@@ -413,6 +697,24 @@ namespace AFMediaBar.Views.Windows
             MinHeight = Math.Min(_normalMinimum.Height, height);
             MaxWidth = width;
             MaxHeight = height;
+
+            // Both rectangles are in physical screen pixels, even on negative-origin and mixed-DPI monitors.
+            // Only correct on first show and work-area changes. Never pull a window back during a drag.
+            if (!keepVisible || WindowState != WindowState.Normal ||
+                !NativeMethods.GetWindowRect(hwnd, out var bounds)) return;
+            var (x, y) = FitOrigin(bounds, monitor.workArea);
+            if (x != bounds.Left || y != bounds.Top)
+                NativeMethods.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        }
+
+        internal static (int X, int Y) FitOrigin(NativeMethods.RECT bounds, Rect work)
+        {
+            int rightmost = (int)work.Right - (bounds.Right - bounds.Left);
+            int lowest = (int)work.Bottom - (bounds.Bottom - bounds.Top);
+            // A size reduction may still be pending. Pin the oversized axis to the nearest work-area start.
+            return (Math.Max((int)work.Left, Math.Min(bounds.Left, rightmost)),
+                    Math.Max((int)work.Top, Math.Min(bounds.Top, lowest)));
         }
 
         protected override void OnContentRendered(EventArgs e)
@@ -427,7 +729,7 @@ namespace AFMediaBar.Views.Windows
         private IntPtr ObserveCaptionPress(IntPtr hwnd, int message, IntPtr hit, IntPtr position, ref bool handled)
         {
             if (message == NativeMethods.WM_DISPLAYCHANGE)
-                Dispatcher.InvokeAsync(() => FitToMonitor(force: true));
+                Dispatcher.InvokeAsync(() => FitToMonitor(keepVisible: true));
             const int nonClientDown = 0xA1, nonClientUp = 0xA2, nonClientLeave = 0x2A2;
             const int cancelMode = 0x1F, captureChanged = 0x215, activateApp = 0x1C;
             if (message == nonClientDown)
@@ -456,19 +758,139 @@ namespace AFMediaBar.Views.Windows
             if (button != null) SetIsCaptionPressed(button, true);
         }
 
+        private void SaveStatusChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(RefreshSaveStatus);
+
+        internal async Task<SettingsPersistenceService.UserExitChoice> ConfirmUnsavedExitAsync(bool pendingRead)
+        {
+            var dialog = new ContentDialog(RootContentDialog)
+            {
+                Title = Translations.Get("Settings.Exit.Unsaved"),
+                Content = new System.Windows.Controls.TextBlock
+                {
+                    Text = Translations.Get(pendingRead ? "Settings.Exit.ReadPending" : "Settings.Exit.WriteFailed"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = Translations.Get("Settings.Exit.Retry"),
+                SecondaryButtonText = Translations.Get("Settings.Exit.Anyway"),
+                CloseButtonText = Translations.Get("Settings.Exit.Stay"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            dialog.SetResourceReference(StyleProperty, "AfSettingsDialogStyle");
+            var choice = await dialog.ShowAsync(CancellationToken.None);
+            if (_closed) return SettingsPersistenceService.UserExitChoice.KeepOpen;
+            return choice switch
+            {
+                ContentDialogResult.Primary => SettingsPersistenceService.UserExitChoice.Retry,
+                ContentDialogResult.Secondary => SettingsPersistenceService.UserExitChoice.ExitAnyway,
+                _ => SettingsPersistenceService.UserExitChoice.KeepOpen
+            };
+        }
+
+        private void RefreshSaveStatus()
+        {
+            if (_closed) return;
+            bool waiting = _store.IsStartupReadPending;
+            bool defaultsPending = _store.IsUserDefaultsReadPending;
+            // Navigation pages skip the window's resource scope, just as for the shared palette.
+            Application.Current.Resources["AfSettingsResetAvailable"] = CanRestoreDefaults;
+            bool needsRetry = _store.SaveFailed || defaultsPending || waiting;
+            string? recovery = ViewModel.RecoveryNoticeKey(_store.RecoverySource, waiting);
+            if (recovery is not null)
+                RecoveryNotice.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "Loc." + recovery);
+            if (needsRetry)
+                SaveWarningText.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty,
+                    waiting ? "Loc.Settings.Save.ReadPending" :
+                    !defaultsPending ? "Loc.Settings.Save.Failed" :
+                    _store.IsUserDefaultsDamaged ? (_store.SaveFailed
+                        ? "Loc.Settings.Save.DefaultsDamagedAndWritePending" : "Loc.Settings.Save.DefaultsDamaged") :
+                    _store.SaveFailed ? "Loc.Settings.Save.DefaultsAndWritePending" : "Loc.Settings.Save.DefaultsPending");
+            RetrySave.SetResourceReference(ContentControl.ContentProperty,
+                waiting || defaultsPending ? "Loc.Settings.Save.RetryRead" : "Loc.Settings.Save.Retry");
+            SaveWarningRow.Visibility = needsRetry ? Visibility.Visible : Visibility.Collapsed;
+            SaveWarningRow.Margin = recovery is null ? default : new Thickness(0, 0, 0, 6);
+            ReviewDefaults.Visibility = !waiting && _store.IsUserDefaultsDamaged ? Visibility.Visible : Visibility.Collapsed;
+            RecoveryActions.Visibility = recovery is not null ? Visibility.Visible : Visibility.Collapsed;
+            SaveWarning.Visibility = needsRetry || recovery is not null ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!defaultsPending)
+            {
+                _defaultsRetry?.Stop();
+                _defaultsReadAttempts = 0;
+            }
+            else if (_defaultsRetry is not { IsEnabled: true } &&
+                     SettingsPersistenceService.RetryDelay(_defaultsReadAttempts) is { } delay)
+            {
+                // Only an open settings session needs the defaults. Bound the retry budget as for settings.json.
+                _defaultsReadAttempts++;
+                if (_defaultsRetry is null)
+                {
+                    _defaultsRetry = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+                    _defaultsRetry.Tick += RetryDefaults;
+                }
+                _defaultsRetry.Interval = delay;
+                _defaultsRetry.Start();
+            }
+        }
+
+        private void ReviewDefaults_Click(object sender, RoutedEventArgs e) =>
+            NavigateToSetting("About.Row.ClearDefaults.Title");
+
+        private void ReviewAccounts_Click(object sender, RoutedEventArgs e) =>
+            NavigateToSetting("Media.QQMusicFavorite.QrLogin.Title");
+
+        private void ReviewShortcuts_Click(object sender, RoutedEventArgs e) =>
+            NavigateToSetting("Media.QuickLaunch.Browse");
+
+        private void DismissRecovery_Click(object sender, RoutedEventArgs e)
+        {
+            ViewModel.DismissRecovery();
+            RefreshSaveStatus();
+            if (!RetrySave.IsVisible || !RetrySave.Focus()) RootNavigation.Focus();
+        }
+
+        private void RetryDefaults(object? sender, EventArgs e)
+        {
+            _defaultsRetry?.Stop();
+            if (_closed) return;
+            _store.RetryUserDefaultsRead();
+            RefreshSaveStatus();
+        }
+
+        private async void RetrySave_Click(object sender, RoutedEventArgs e)
+        {
+            RetrySave.IsEnabled = false;
+            try
+            {
+                _store.RetryUserDefaultsRead();
+                if (_store.SaveFailed) await _store.FlushAsync();
+            }
+            finally
+            {
+                if (!_closed)
+                {
+                    RetrySave.IsEnabled = true;
+                    RefreshSaveStatus();
+                }
+            }
+        }
+
         private void OnSettingsClosed(object? sender, EventArgs e)
         {
             _closed = true;
+            _defaultsRetry?.Stop();
             if (RootContentDialog.Content is ContentDialog dialog) dialog.Hide();
             _captionSource?.RemoveHook(ObserveCaptionPress);
             _captionSource = null;
             _media.SnapshotChanged -= OnPreviewChanged;
             SettingsManager.SettingsChanged -= OnSettingsChanged;
+            _store.SaveStatusChanged -= SaveStatusChanged;
             ApplicationThemeManager.Changed -= OnThemeChanged;
             SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
             _appIconService.IconChanged -= OnApplicationIconChanged;
             _updates.UpdateStateChanged -= OnUpdateStateChanged;
             Translations.LanguageChanged -= OnLanguageChanged;
+            _surfaceEdits?.Clear();
+            _surfaceEdits = null;
             ViewModel.UpdatePreview(null);
             _pageScope.Dispose();
         }
@@ -490,7 +912,10 @@ namespace AFMediaBar.Views.Windows
             if (_closed) return;
             Dispatcher.BeginInvoke(() =>
             {
-                if (!_closed) ApplyUpdateNavBadge(_updates.CurrentState);
+                if (_closed) return;
+                ApplyUpdateNavBadge(_updates.CurrentState);
+                SearchNotice.Visibility = Visibility.Collapsed;
+                RefreshSearchResults();
             });
         }
 
@@ -502,13 +927,6 @@ namespace AFMediaBar.Views.Windows
             SetHasUpdateBadge(AboutNavigationItem, showBadge);
             var notice = showBadge ? UpdatePresentationPolicy.ResolveNavigationNoticeText(state) : null;
             AboutNavigationItem.ToolTip = string.IsNullOrWhiteSpace(notice) ? null : notice;
-        }
-
-        private static SolidColorBrush CreateFrozenBrush(Color color)
-        {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
         }
 
         private void OnPreviewChanged(object? sender, MediaSnapshot snapshot)
@@ -528,6 +946,7 @@ namespace AFMediaBar.Views.Windows
 
         private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
         {
+            DispatcherHelper.Run(Dispatcher, () => _surfaceEdits?.ObserveExternalChange(e));
             if (e.PropertyName is null or nameof(AppSettings.Appearance) or nameof(AppSettings.FullPanelPresentation))
                 Dispatcher.InvokeAsync(RefreshGlass);
         }
@@ -537,7 +956,7 @@ namespace AFMediaBar.Views.Windows
         private void OnSystemParameterChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(SystemParameters.HighContrast)) Dispatcher.InvokeAsync(RefreshGlass);
-            if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(() => FitToMonitor(force: true));
+            if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(() => FitToMonitor(keepVisible: true));
         }
 
         private void RefreshGlass()
@@ -545,10 +964,6 @@ namespace AFMediaBar.Views.Windows
             if (_closed) return;
             var theme = SettingsGlassPalette.ResolveSurfaceTheme(ViewModel.PreviewArtwork, followCardPolarity: false);
             var highContrast = SystemParameters.HighContrast;
-            Resources["AfSettingsUpdateDotBrush"] = highContrast ? SystemColors.HighlightBrush : UpdateBadgeDotBrush;
-            Resources["AfSettingsSponsorAccentBrush"] = highContrast
-                ? SystemColors.HighlightBrush
-                : (theme.IsDark ? SponsorDarkAccentBrush : SponsorLightAccentBrush);
             if (_lastPalette == (theme.Surface, theme.Accent, theme.IsDark, highContrast)) return;
 
             _lastPalette = (theme.Surface, theme.Accent, theme.IsDark, highContrast);

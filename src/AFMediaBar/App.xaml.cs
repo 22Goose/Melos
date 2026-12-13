@@ -272,7 +272,7 @@ namespace AFMediaBar
             // Load user settings first, then run one-shot hardware probing and tier resolution before applying WPF's
             // global animation frame-rate default so Efficiency PCs lock the clock at 60 Hz from frame 0.
             var settingsPersistenceService = Services.GetRequiredService<SettingsPersistenceService>();
-            settingsPersistenceService.Initialize();
+            settingsPersistenceService.Initialize(Services.GetRequiredService<StartupRegistrationService>().ReadRecoveredPreference);
 
             var powerStateMonitor = Services.GetRequiredService<PowerStateMonitor>();
             var perfBudget = HardwarePerformanceTierPolicy.Initialize(powerStateMonitor, log);
@@ -293,25 +293,43 @@ namespace AFMediaBar
             // from the user's own file.
             Services.GetRequiredService<LocalizationService>().Start();
 
-            Services.GetRequiredService<InstallCoordinatorMutex>().Acquire();
             _updates = Services.GetRequiredService<UpdateService>();
-            if (await _updates.TryLaunchPendingInstallOnStartupAsync())
+            if (!_updates.IsIsolated || !_updates.IsPortable)
+                Services.GetRequiredService<InstallCoordinatorMutex>().Acquire();
+            // Never interpret temporary defaults as consent to install an update the user skipped.
+            if (!settingsPersistenceService.IsStartupReadPending && await _updates.TryLaunchPendingInstallOnStartupAsync())
             {
                 Shutdown();
                 return;
             }
 
             _updates.RestartRequested += OnUpdateInstallerStarted;
-            _updates.Start();
+            if (settingsPersistenceService.IsStartupReadPending)
+                settingsPersistenceService.SaveStatusChanged += OnStartupSettingsAvailable;
+            else
+                ApplyStartupPreferences();
 
-            // 开机自动启动：设置是意图，注册表 Run 项是它的执行结果，因此启动时按设置核对一次。
-            // 只写 HKCU，不提权；写失败只记录原因，不影响启动链。
-            // Run-at-startup: the setting is the intent and the registry Run entry is its effect, so startup reconciles them once.
-            // Only HKCU is written and no elevation is requested; a failure is only logged and never disturbs startup.
-            var startupRegistration = Services.GetRequiredService<StartupRegistrationService>();
-            var startupFailure = startupRegistration.Apply(SettingsManager.Current.LaunchAtStartup);
-            if (startupFailure is not null)
-                Debug.WriteLine($"[App] Run-at-startup registration failed: {startupFailure}");
+            void OnStartupSettingsAvailable(object? source, EventArgs args)
+            {
+                if (settingsPersistenceService.IsStartupReadPending) return;
+                settingsPersistenceService.SaveStatusChanged -= OnStartupSettingsAvailable;
+                if (_exitHandled == 0 && !Dispatcher.HasShutdownStarted)
+                    _ = Dispatcher.InvokeAsync(ApplyStartupPreferences);
+            }
+
+            void ApplyStartupPreferences()
+            {
+                if (_exitHandled != 0) return;
+                // After a delayed recovery, resume normal scheduling and manual update offers.
+                // Never surprise the user by automatically closing an already running app.
+                _updates.Start();
+                if (!settingsPersistenceService.ShouldApplyStartupRegistration) return;
+                var registration = Services.GetRequiredService<StartupRegistrationService>();
+                var failure = registration.Restore(SettingsManager.Current.LaunchAtStartup);
+                if (failure is not null)
+                    Debug.WriteLine($"[App] Run-at-startup registration failed: {failure}");
+            }
+
             // 目标显示器直接按设备标识解析：设置文件只读取当前 schema，旧的"排序索引"不会再出现在内存里，
             // 因此这里不需要（也没有）等待显示器拓扑就绪再迁移一次的启动路径。
             // The target display resolves straight from its device identifier: the settings file only reads the current schema, so a
@@ -319,7 +337,14 @@ namespace AFMediaBar
             var displayMonitorService = Services.GetRequiredService<IDisplayMonitorService>();
             displayMonitorService.Refresh();
 
-            _themeCoordinator = new ApplicationThemeCoordinator(Dispatcher, UpdateAppearanceResources);
+            _themeCoordinator = new ApplicationThemeCoordinator(Dispatcher, UpdateAppearanceResources)
+            {
+                TaskbarThemeChanged = () =>
+                {
+                    foreach (var window in Windows.OfType<TaskbarWindow>())
+                        window.RefreshTaskbarTheme();
+                }
+            };
             SettingsManager.SettingsChanged += OnPopupSettingsChanged;
             SystemParameters.StaticPropertyChanged += OnPopupSystemChanged;
             _themeCoordinator.Start();
@@ -335,7 +360,8 @@ namespace AFMediaBar
             {
                 var hostWindow = Services.GetRequiredService<MainWindowViewModel>();
                 activation.Listen(() => Dispatcher.BeginInvoke(new Action(
-                    () => hostWindow.OpenSettingsCommand.Execute(null))));
+                    () => hostWindow.OpenSettingsCommand.Execute(null))),
+                    () => _ = ExitForLocalUpdateAsync(settingsPersistenceService));
             }
 
             // 后台剪枝最后启动：它要等媒体会话目录已经就绪才判得准"现在有没有在播"，而且电源消息窗口必须在 UI 线程上建立
@@ -358,6 +384,23 @@ namespace AFMediaBar
             if (mediaSessionService.CurrentSnapshot is not null)
             {
                 OnMediaSnapshotChanged(this, mediaSessionService.CurrentSnapshot);
+            }
+        }
+
+        private async Task ExitForLocalUpdateAsync(SettingsPersistenceService preferences)
+        {
+            try
+            {
+                if (Dispatcher.HasShutdownStarted || !await preferences.TryFlushForUpdateAsync().ConfigureAwait(false)) return;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    // A last edit may have arrived while the request was crossing to the UI thread.
+                    if (preferences.CanExitForUpdate && !Dispatcher.HasShutdownStarted) Shutdown();
+                });
+            }
+            catch (Exception error)
+            {
+                Debug.WriteLine($"[Update] Could not exit for local update: {error.Message}");
             }
         }
 

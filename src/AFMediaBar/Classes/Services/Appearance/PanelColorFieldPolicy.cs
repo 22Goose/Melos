@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -56,7 +57,19 @@ public static partial class PanelColorFieldPolicy
         public Color? AccentHighlight { get; init; }
         /// <summary>从封面提取的深部暗影底色，用于暗部景深与冷暖反差。 / Genuine deep shadow undertone extracted from the artwork for atmospheric depth.</summary>
         public Color? ShadowUndertone { get; init; }
+        // Manual gray and the default empty sleeve share neutral overlays. Album-derived gray keeps its accent.
+        internal bool UsesNeutralSolidInk { get; init; }
+
+        internal Color OverlayInk(Color color) => UsesNeutralSolidInk
+            ? Color.FromArgb(color.A, color.G, color.G, color.G)
+            : color;
     }
+
+    internal static ColorFieldPalette ResolveCardStage(ImageSource? artwork, Color accent, Color? secondary,
+        PlayerVisualTheme theme, bool highContrast) =>
+        artwork is null && theme == PlayerVisualTheme.Default && !highContrast
+            ? ProjectStandbyStage() with { UsesNeutralSolidInk = true }
+            : Resolve(artwork, accent, secondary);
 
     public static ColorFieldPalette Resolve(ImageSource? artwork, Color fallbackAccent, Color? secondaryHint = null, bool followArtwork = true,
         bool useAlbumLights = true)
@@ -85,52 +98,51 @@ public static partial class PanelColorFieldPolicy
     }
 
     /// <summary>
-    /// 缺封面或待机无媒体时使用的统一深黑曜石画廊色域：与左侧哑光黑胶封套保持同源明度与冷暖底色，
-    /// 彻底消除左黑右灰的割裂断层，并保留克制的月银主光与极微弱暖香槟折射底韵。
-    /// Unified deep obsidian gallery stage for missing-artwork and disconnected standby states:
-    /// matches the matte vinyl placeholder sleeve in tonal depth, avoiding the abrupt black-vs-gray split
-    /// while carrying soft moonlit-slate washes and a whisper-warm champagne undertone.
+    /// 无封面时，默认舞台与待机唱盘使用同一组中性灰阶。
+    /// The default stage matches the monochrome sleeve when there is no cover.
     /// </summary>
     internal static ColorFieldPalette ProjectStandbyStage()
     {
-        var fieldStart = Color.FromRgb(0x10, 0x13, 0x19);
-        var fieldMid = Color.FromRgb(0x17, 0x1B, 0x24);
-        var fieldEnd = Color.FromRgb(0x11, 0x14, 0x1C);
-        var orb1 = Color.FromRgb(0x26, 0x2D, 0x3B);
-        var orb2 = Color.FromRgb(0x1F, 0x26, 0x35);
-        var orb3 = Color.FromRgb(0x26, 0x21, 0x22);
+        static Color Gray(byte level, byte alpha = 255) => Color.FromArgb(alpha, level, level, level);
+
+        var fieldStart = Gray(0x13);
+        var fieldMid = Gray(0x1B);
+        var fieldEnd = Gray(0x14);
+        var orb1 = Gray(0x2D);
+        var orb2 = Gray(0x26);
+        var orb3 = Gray(0x22);
 
         return new ColorFieldPalette(
             IsLightSurface: false,
             FieldStart: fieldStart,
             FieldMid: fieldMid,
             FieldEnd: fieldEnd,
-            SeamColor: Color.FromRgb(0x14, 0x18, 0x20),
+            SeamColor: Gray(0x18),
             Orb1Core: orb1,
             Orb2Core: orb2,
             Orb3Core: orb3,
-            OuterAura: Color.FromArgb(0x3E, 0x32, 0x3E, 0x52),
-            CardBorder: Color.FromArgb(0x2A, 0xE0, 0xE8, 0xF5),
-            CardTopSheen: Color.FromArgb(0x32, 0xDC, 0xE6, 0xF8),
+            OuterAura: Gray(0x3D, 0x3E),
+            CardBorder: Gray(0xE7, 0x2A),
+            CardTopSheen: Gray(0xE5, 0x32),
             LyricSung: Colors.White,
-            LyricPeak: Color.FromRgb(0xFF, 0xF4, 0xDE),
-            LyricUnsung: Color.FromArgb(0x9A, 0xE2, 0xE8, 0xF2),
-            LyricContext: Color.FromArgb(0xE8, 0xDD, 0xE4, 0xF0),
-            LyricHalo: Color.FromArgb(0x4A, 0xE6, 0xCA, 0x96),
+            LyricPeak: Gray(0xF5),
+            LyricUnsung: Gray(0xE7, 0x9A),
+            LyricContext: Gray(0xE3, 0xE8),
+            LyricHalo: Gray(0xCC, 0x4A),
             DockBackground: Color.FromArgb(0x00, fieldEnd.R, fieldEnd.G, fieldEnd.B),
-            DockBorder: Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF),
-            DockInk: Color.FromArgb(0xD8, 0xE4, 0xEC, 0xF8),
+            DockBorder: Gray(0xFF, 0x24),
+            DockInk: Gray(0xEB, 0xD8),
             DockInkStrong: Colors.White,
-            DockHover: Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF),
-            OrbButtonStart: Color.FromArgb(0x28, 0xF2, 0xF6, 0xFC),
-            OrbButtonEnd: Color.FromArgb(0x12, 0xE2, 0xEA, 0xF6),
-            OrbButtonBorder: Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF),
+            DockHover: Gray(0xFF, 0x1E),
+            OrbButtonStart: Gray(0xF6, 0x28),
+            OrbButtonEnd: Gray(0xE9, 0x12),
+            OrbButtonBorder: Gray(0xFF, 0x42),
             OrbButtonInk: Colors.White,
-            ProgressTrack: Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
-            ProgressTail: Color.FromArgb(0xCC, 0xB6, 0xC2, 0xD4),
-            ProgressTip: Color.FromRgb(0xF5, 0xF7, 0xFA),
-            ProgressGlow: Color.FromArgb(0x7A, 0xD0, 0xDD, 0xF0),
-            HeartActive: Color.FromRgb(0xF5, 0x67, 0x76));
+            ProgressTrack: Gray(0xFF, 0x22),
+            ProgressTail: Gray(0xC1, 0xCC),
+            ProgressTip: Gray(0xF7),
+            ProgressGlow: Gray(0xDC, 0x7A),
+            HeartActive: Colors.White);
     }
 
     // Per-hue chroma ratios (dark gallery vs luminous daylight) and WCAG-calibrated daylight
@@ -1193,6 +1205,29 @@ public static partial class PanelColorFieldPolicy
     }
 
     private static Color Alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
+
+    internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field)
+    {
+        // Keep the artwork hue. High-key covers carry their paper through to the
+        // far edge, while deep covers lose excess pigment away from the sleeve.
+        bool paper = field.IsLightSurface;
+        var baseInk = paper ? Color.FromRgb(35, 32, 29) : Color.FromRgb(246, 246, 244);
+        var ground = paper ? Color.FromRgb(255, 254, 251) : Color.FromRgb(22, 22, 24);
+        var face = Mix(baseInk, field.LyricSung, .18);
+        return field with
+        {
+            FieldStart = Mix(field.FieldStart, ground, paper ? .35 : .10),
+            FieldMid = Mix(field.FieldMid, ground, paper ? .48 : .29),
+            FieldEnd = Mix(field.FieldEnd, ground, paper ? .57 : .40),
+            Orb1Core = Mix(field.Orb1Core, ground, paper ? .30 : .15),
+            Orb2Core = Mix(field.Orb2Core, ground, paper ? .34 : .16),
+            Orb3Core = Mix(field.Orb3Core, ground, paper ? .38 : .22),
+            LyricContext = Mix(field.LyricContext, baseInk, .62),
+            OrbButtonStart = face,
+            OrbButtonEnd = Mix(face, field.LyricSung, .18),
+            OrbButtonInk = ground
+        };
+    }
 
     private static Color Mix(Color a, Color b, double t) => Color.FromRgb(
         (byte)Math.Clamp(Math.Round(a.R + (b.R - a.R) * t), 0, 255),

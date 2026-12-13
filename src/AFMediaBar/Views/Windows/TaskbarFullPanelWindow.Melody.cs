@@ -14,6 +14,7 @@ public partial class TaskbarFullPanelWindow
 {
     private readonly float[] _melodySpectrumBuffer = new float[PanelMelodyPolicy.MelodyBandCount];
     private (double Start, double End) _melodyInterval;
+    private double _unattendedMelodySeconds;
     private PanelMelodyStageMode _melodyMode = PanelMelodyStageMode.Hidden;
     private PanelMelodyStyle _melodyEffectiveStyle = PanelMelodyStyle.VelvetFilaments;
     private PanelMelodyStyle _melodyStyleCacheConfigured = (PanelMelodyStyle)(-1);
@@ -311,7 +312,14 @@ public partial class TaskbarFullPanelWindow
         if (_melodyMode == PanelMelodyStageMode.Interlude)
             MelodyStage.SetInterludeTiming(_melodyInterval.End - _melodyInterval.Start,
                 _melodyInterval.End - ResolvePanelLyricPosition(DateTimeOffset.UtcNow));
-        MelodyStage.UpdateFrame(_melodySpectrumBuffer, _melodyAudioAvailable, playing, dt, PanelMotionStrength);
+        var experience = SettingsManager.Current.TaskbarExperience;
+        if (IsMouseOver || IsKeyboardFocusWithin || experience.RhythmModeEnabled ||
+            experience.CapsuleMotionMode == CapsuleMotionMode.KineticStage)
+            _unattendedMelodySeconds = 0;
+        else if (playing)
+            _unattendedMelodySeconds = Math.Min(600, _unattendedMelodySeconds + dt);
+        var calm = TaskBarMediaControl.CompanionDepth(_unattendedMelodySeconds);
+        MelodyStage.UpdateFrame(_melodySpectrumBuffer, _melodyAudioAvailable, playing, dt, PanelMotionStrength * (1 - .21 * calm));
 
         if (!playing && (EmphasizesNextLyric || !MelodyStage.HasPendingMotion))
         {

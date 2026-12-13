@@ -229,6 +229,123 @@ public sealed class TaskbarOccupiedAreaServiceTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void Bug435_OneColdRecheckSurvivesEitherFailureOrder(bool lateFailure, bool retryFails)
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe);
+        var owner = new ColdCheckQueue();
+        var check = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        var pending = new TaskbarFreeRangeCalculator.PendingProbe();
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => updates++;
+        bool Read(long now)
+        {
+            var confirmed = service.TryGetSafePrimaryRanges((IntPtr)1, CreateRect(0, 0, 1000, 48),
+                LayoutOrientation.Horizontal, 1, 20, out _, out long id, coldCheck: check);
+            if (pending.ShouldRecheck(confirmed, stable: false))
+                check.Schedule();
+            return pending.CanKeepPosition(confirmed, now, id);
+        }
+
+        Assert.IsTrue(Read(0));
+        if (!lateFailure)
+            probe.FailNext();
+        check.Tick();
+        Assert.IsTrue(Read(220));
+        if (lateFailure)
+        {
+            Assert.AreEqual(1, probe.StartCount);
+            probe.FailNext();
+            Assert.AreEqual(1, probe.StartCount);
+            owner.Flush();
+        }
+        Assert.AreEqual(2, probe.StartCount);
+        Assert.AreEqual(0, updates);
+        if (retryFails)
+        {
+            probe.FailNext();
+            owner.Flush();
+            Assert.AreEqual(2, probe.StartCount);
+            Assert.IsFalse(Read(4000));
+            probe.FailNext();
+            owner.Flush();
+            Assert.AreEqual(3, probe.StartCount);
+            Assert.AreEqual(0, updates);
+            return;
+        }
+
+        probe.SucceedNext([new(20, 920)]);
+        Assert.IsTrue(Read(4000));
+        Assert.AreEqual(1, updates);
+        Assert.AreEqual(2, probe.StartCount);
+    }
+
+    [TestMethod]
+    [DataRow("close")]
+    [DataRow("tray")]
+    [DataRow("generation")]
+    [DataRow("resize")]
+    [DataRow("other-monitor")]
+    [DataRow("cancel-during-retry")]
+    public void Bug435_CancelledOrReplacedColdProbeCannotRetryOrPublishItsRetry(string change)
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe);
+        var owner = new ColdCheckQueue();
+        var check = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => updates++;
+        void Read(int handle = 1, int width = 1000) =>
+            service.TryGetSafePrimaryRanges((IntPtr)handle, CreateRect(0, 0, width, 48),
+                LayoutOrientation.Horizontal, 1, 20, out _, out _, coldCheck: check);
+        Read();
+        check.Schedule();
+        check.Tick();
+        Read();
+        probe.FailNext();
+        switch (change)
+        {
+            case "close": check.Cancel(); break;
+            case "tray": service.InvalidateCache((IntPtr)1); break;
+            case "generation": service.InvalidateCache(); break;
+            case "resize": Read(width: 900); break;
+            case "other-monitor": Read(handle: 2); break;
+            case "cancel-during-retry":
+                owner.Flush();
+                check.Cancel();
+                Read(handle: 2);
+                check.Schedule();
+                check.Tick();
+                Read(handle: 2);
+                probe.SucceedNext([new(20, 920)]);
+                Assert.AreEqual(0, updates);
+                probe.SucceedNext([new(25, 900)]);
+                Assert.AreEqual(1, updates);
+                Assert.AreEqual(3, probe.StartCount);
+                return;
+        }
+
+        int starts = probe.StartCount;
+        owner.Flush();
+        Assert.AreEqual(starts, probe.StartCount);
+        Assert.AreEqual(0, updates);
+    }
+
+    private sealed class ColdCheckQueue : SynchronizationContext
+    {
+        private readonly Queue<Action> _queue = new();
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Enqueue(() => d(state));
+        public void Flush()
+        {
+            while (_queue.TryDequeue(out var callback))
+                callback();
+        }
+    }
+
+    [TestMethod]
     public void FailedProbeAllowsLaterRetry()
     {
         var probe = new FakeTaskbarOccupiedAreaProbe();
@@ -511,6 +628,53 @@ public sealed class TaskbarOccupiedAreaServiceTests
         Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
             CreateRect(0, 900, 62, 1080), verticalTaskbar, LayoutOrientation.Vertical, isVisible: true, out var verticalTray));
         Assert.AreEqual(new TaskbarPrimaryRange(900, 1080), verticalTray);
+    }
+
+    [TestMethod]
+    public void Bug135_DragIntoAnInnerGapStaysThereAcrossIndependentProbes()
+    {
+        TaskbarPrimaryRange[] gaps = [new(20, 680), new(770, 1080), new(1420, 1850)];
+        var drag = TaskbarBarPlacementCalculator.ResolveDragPlacement(840, gaps, 180, 1920, 20);
+        Assert.AreEqual(TaskbarBarPosition.Center, drag.Position);
+        Assert.AreEqual(gaps[1], drag.SelectedRange);
+        Assert.AreEqual(925d / 1920, drag.SlotCenter);
+        var anchor = drag.SlotCenter * 1920;
+        IReadOnlyList<TaskbarPrimaryRange>? confirmation = null;
+        var slot = drag.SelectedRange;
+        for (int i = 0; i < 3; i++)
+            slot = TaskbarFreeRangeCalculator.SelectStable(gaps.ToArray(), drag.Position, 180, slot, ref confirmation, anchor);
+        var final = TaskbarBarPlacementCalculator.Calculate(1920, 180, 48, 36, slot,
+            drag.Position, drag.ManualPadding, 0, 1, 20);
+        Assert.AreEqual(840, final.Primary, "A larger, unrelated gap is not an expansion of the chosen slot.");
+
+        // An occupied slot must still be surrendered immediately.
+        var shifted = TaskbarFreeRangeCalculator.SelectStable([gaps[0], gaps[2]], drag.Position, 180, slot, ref confirmation, anchor);
+        Assert.AreEqual(gaps[0], shifted);
+        // A single uncorroborated report must not restore the old slot over icons.
+        var probe = TaskbarFreeRangeCalculator.SelectStable(gaps, drag.Position, 180, shifted, ref confirmation, anchor);
+        Assert.AreEqual(shifted, probe);
+        Assert.AreEqual(shifted, TaskbarFreeRangeCalculator.SelectStable(gaps, drag.Position, 180, probe, ref confirmation, anchor));
+        Assert.AreEqual(slot, TaskbarFreeRangeCalculator.SelectStable(gaps.ToArray(), drag.Position, 180, probe, ref confirmation, anchor));
+    }
+
+    [TestMethod]
+    public void Bug135_SlotPreferenceScalesAndIsNeverUsedAsFreeSpace()
+    {
+        TaskbarPrimaryRange[] gaps = [new(20, 680), new(770, 1080), new(1420, 1850)];
+        var drag = TaskbarBarPlacementCalculator.ResolveDragPlacement(835, gaps, 180, 1920, 20);
+        Assert.AreEqual(0, drag.ManualPadding);
+        var scaled = gaps.Select(g => new TaskbarPrimaryRange(g.Start * 2, g.End * 2)).ToArray();
+        IReadOnlyList<TaskbarPrimaryRange>? confirmation = null;
+        var anchor = drag.SlotCenter * 3840;
+        TaskbarPrimaryRange Pick(int width, TaskbarBarPosition position = TaskbarBarPosition.Center) =>
+            TaskbarFreeRangeCalculator.SelectStable(scaled, position, width, null, ref confirmation, anchor);
+        Assert.AreEqual(scaled[1], Pick(360));
+        Assert.AreEqual(scaled[0], Pick(700));
+        Assert.AreEqual(scaled[2], Pick(360, TaskbarBarPosition.End));
+        Assert.AreEqual(scaled[0], TaskbarFreeRangeCalculator.SelectStable(scaled, drag.Position, 360, null, ref confirmation));
+        Assert.AreEqual(default(TaskbarPrimaryRange),
+            TaskbarFreeRangeCalculator.SelectStable([], drag.Position, 360, null, ref confirmation, anchor));
+        Assert.IsNull(TaskbarBarPlacementCalculator.ResolveDragPlacement(1600, gaps, 180, 1920, 20).SlotCenter);
     }
 
     [TestMethod]

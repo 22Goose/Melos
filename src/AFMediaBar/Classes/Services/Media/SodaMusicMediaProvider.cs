@@ -10,6 +10,8 @@ namespace AFMediaBar.Classes.Services;
 internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
+    private readonly Func<CancellationToken, SodaClientReading?> _read;
+    private readonly Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> _invoke;
     private readonly SemaphoreSlim _access = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private MediaSnapshot? _current;
@@ -19,6 +21,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     private DateTimeOffset _intentExpires;
     private bool? _intent;
     private bool? _playing;
+    private volatile int _recordingVersion;
     private bool _native;
     private bool _disposed;
     private MemoryPruneLevel _pruneLevel;
@@ -28,7 +31,15 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public string PruneParticipantName => "soda-source";
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
 
-    public SodaMusicMediaProvider() => _timer.Tick += OnTick;
+    public SodaMusicMediaProvider() : this(SodaClientControls.Read, SodaClientControls.Invoke) { }
+
+    internal SodaMusicMediaProvider(Func<CancellationToken, SodaClientReading?> read,
+        Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> invoke)
+    {
+        _read = read;
+        _invoke = invoke;
+        _timer.Tick += OnTick;
+    }
 
     public bool CanHandle(string sourceId) =>
         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.SodaMusicIdFragments);
@@ -70,7 +81,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             var token = _lifetime.Token;
             bool allowed = MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
             var read = allowed
-                ? await Task.Run(() => SodaClientControls.Read(token), token)
+                ? await Task.Run(() => _read(token), token)
                 : null;
             if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff) return;
             var now = DateTimeOffset.UtcNow;
@@ -94,12 +105,17 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         finally { _access.Release(); }
     }
 
-    private void Observe(SodaClientReading read, DateTimeOffset now)
+    internal void Observe(SodaClientReading read, DateTimeOffset now)
     {
         var previous = _previous;
-        bool sameTrack = previous?.Title == read.Title && previous?.Artist == read.Artist;
+        // Reuse unchanged credits so an identical poll still compares equal as a record.
+        var credits = _current?.ArtistCredits is { } prior && read.ArtistCredits is { } next && prior.SequenceEqual(next)
+            ? prior : read.ArtistCredits;
+        bool sameTrack = previous?.Title == read.Title && previous?.Artist == read.Artist &&
+                         ReferenceEquals(_current?.ArtistCredits, credits);
         if (!sameTrack)
         {
+            _recordingVersion++;
             _lastMovement = now;
             _playing = null;
             _intent = null;
@@ -127,7 +143,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         {
             IsConnected = true, IsPlaying = playing == true, CanPlayPause = playing.HasValue,
             CanSkipNext = true, CanSkipPrevious = true,
-            Title = read.Title, Artist = read.Artist, SourceId = PrimarySourceId,
+            Title = read.Title, Artist = read.Artist, ArtistCredits = credits, SourceId = PrimarySourceId,
             SourceName = Translations.Get("Service.MediaSource.SodaMusic"),
             Position = read.Position ?? 0, Duration = read.Duration ?? 0,
             TimelineUpdatedAt = now
@@ -137,17 +153,48 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         SnapshotChanged?.Invoke(this, snapshot);
     }
 
-    public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
+    public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default) =>
+        TryExecuteCommandAsync(command, null, null, cancellationToken);
+
+    internal async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, Func<bool>? stillSelected,
+        Func<bool>? canSend, CancellationToken cancellationToken = default)
     {
         if (_disposed) return false;
-        if (!_timer.Dispatcher.CheckAccess())
-            return await _timer.Dispatcher.InvokeAsync(() => TryExecuteCommandAsync(command, cancellationToken)).Task.Unwrap();
+        CancellationTokenSource linked;
+        try { linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token); }
+        catch (ObjectDisposedException) when (_disposed) { return false; }
+
+        using (linked)
+        {
+            Task<bool> Execute() => ExecuteOnDispatcherAsync(command, stillSelected, canSend, linked.Token);
+            try
+            {
+                if (!_timer.Dispatcher.CheckAccess())
+                    return await _timer.Dispatcher.InvokeAsync(Execute, DispatcherPriority.Normal, linked.Token).Task.Unwrap();
+                return await Execute();
+            }
+            catch (OperationCanceledException) when (_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+        }
+    }
+
+    private async Task<bool> ExecuteOnDispatcherAsync(MediaTransportCommand command, Func<bool>? stillSelected,
+        Func<bool>? canSend, CancellationToken token)
+    {
         var target = _current;
-        if (_disposed || _native || target is null) return false;
-        await _access.WaitAsync(cancellationToken);
+        if (_disposed || _native || target is null || canSend?.Invoke() == false) return false;
+        int recording = _recordingVersion;
+        bool Current() => recording == _recordingVersion && canSend?.Invoke() != false;
+
+        // Match the 800 ms admission budget used by Kuwo and Kugou. Never time out
+        // an operation already inside MSAA or let another command overlap it.
+        if (!await _access.WaitAsync(TimeSpan.FromMilliseconds(800), token)) return false;
         try
         {
-            if (_disposed || _native || _current?.Title != target.Title || _current.Artist != target.Artist) return false;
+            token.ThrowIfCancellationRequested();
+            if (_disposed || _native || !Current() || stillSelected?.Invoke() == false) return false;
             bool? wanted = command switch
             {
                 MediaTransportCommand.Play => true,
@@ -161,14 +208,8 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
                 if (known is null) return false;
                 if (known == wanted) return true;
             }
-            CancellationTokenSource linked;
-            try { linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token); }
-            catch (ObjectDisposedException) when (_disposed) { return false; }
-            using (linked)
-            {
-                var sent = await Task.Run(() => SodaClientControls.Invoke(command, target.Title, linked.Token), linked.Token);
-                if (!sent || _disposed || _native) return false;
-            }
+            var sent = await Task.Run(() => _invoke(command, target, token, Current), token);
+            if (!sent || _disposed || _native || recording != _recordingVersion || stillSelected?.Invoke() == false) return false;
             if (wanted.HasValue)
             {
                 _intent = wanted;
@@ -189,6 +230,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         _intent = null;
         _playing = null;
         if (_current is null) return;
+        _recordingVersion++;
         _current = null;
         SnapshotChanged?.Invoke(this, null);
     }

@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Xml.Linq;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
@@ -21,6 +25,39 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class FullPanelResizeTests
 {
     private static readonly XNamespace WpfXNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [STATestMethod]
+    public void Bug412_ExpandedPanelScaleBadgeKeepsManualGrayAndOriginalArtworkColors()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(TaskbarFullPanelWindow);
+        var panel = (TaskbarFullPanelWindow)RuntimeHelpers.GetUninitializedObject(type);
+        typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(panel, null);
+        panel.PanelResizeScaleBadge = new Border();
+        panel.PanelResizeScaleGaugeBg = new Border();
+        panel.PanelResizeBarRight = new Border();
+        var sync = type.GetMethod("SyncPanelResizeBadgeSurface", flags)!;
+        foreach (var hex in new[] { "#232323", "#DDDDDD" })
+        {
+            foreach (var (art, contrast) in new[] { (false, false), (true, false), (false, true), (false, false) })
+            {
+                var field = SolidCardThemePalette.BuildColorFieldPalette(
+                    SolidCardThemePalette.ParseSolidColor(hex), art, contrast);
+                bool neutral = !art && !contrast;
+                Assert.AreEqual(neutral, field.UsesNeutralSolidInk);
+                type.GetField("_activeColorField", flags)!.SetValue(panel, field);
+                sync.Invoke(panel, null);
+                static bool Gray(Color c) => c.R == c.G && c.G == c.B;
+                Assert.AreEqual(neutral, Gray(((SolidColorBrush)panel.PanelResizeScaleBadge.Background).Color));
+                foreach (var brush in new[] { panel.PanelResizeScaleBadge.BorderBrush, panel.PanelResizeBarRight.Background })
+                    Assert.AreEqual(neutral, ((GradientBrush)brush).GradientStops.All(stop => Gray(stop.Color)));
+                var gauge = (SolidColorBrush)type.GetField("_panelGaugeFillBrush", flags)!.GetValue(panel)!;
+                Assert.AreEqual(neutral, Gray(gauge.Color));
+                sync.Invoke(panel, null);
+                Assert.AreSame(gauge, type.GetField("_panelGaugeFillBrush", flags)!.GetValue(panel));
+            }
+        }
+    }
 
     [TestMethod]
     public void PanelScale_Normalize_HandlesDefaultLegacyZeroNonFiniteClampingAndRounding()
@@ -477,6 +514,18 @@ public sealed class FullPanelResizeTests
         var escape100 = FullPanelResizePolicy.ComputeInteractiveDraggedScale(1.0, "Right", +3.18, 0, 636, 224, 1.35, 2.0, detentArmed: false, wasAtDetent: true);
         Assert.IsFalse(escape100.SnappedToDefault, "Starting drag from 100% must move immediately with zero deadzone.");
         Assert.AreEqual(1.01, escape100.Scale, 0.001);
+    }
+
+    [TestMethod]
+    public void Bug034_AutoHideWorkAreaStopsAboveTheRevealedCapsule()
+    {
+        var work = new Rect(-1920, -120, 1920, 1080);
+        var capsule = new Rect(-500, 912, 260, 48);
+        var available = FullPanelResizePolicy.ResolveEffectiveWorkArea(work, capsule, TaskbarEdge.Bottom);
+        Assert.AreEqual(new Size(1920, 1024), available);
+        var reserved = new Rect(-1920, -120, 1920, 1000);
+        Assert.AreEqual(reserved.Size, FullPanelResizePolicy.ResolveEffectiveWorkArea(reserved, capsule, TaskbarEdge.Bottom));
+        Assert.AreEqual(work.Size, FullPanelResizePolicy.ResolveEffectiveWorkArea(work, capsule, TaskbarEdge.Left));
     }
 
     [TestMethod]

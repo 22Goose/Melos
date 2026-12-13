@@ -4,6 +4,7 @@ using System.Windows.Media;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Components;
 
@@ -28,7 +29,7 @@ public partial class TaskBarMediaControl
         var text = SongLyrics;
         var key = new MarqueeMeasureKey(pair, text.FontFamily, text.FontStyle,
             text.FontWeight, text.FontStretch, text.FontSize, VisualTreeHelper.GetDpi(text).PixelsPerDip,
-            System.Globalization.CultureInfo.CurrentUICulture.Name);
+            Translations.ActiveCulture.Name);
         if (_inlinePreviewMeasureKey != key || _inlinePrimaryLength != _activeLyric.Length)
         {
             _inlinePreviewMeasureKey = key;

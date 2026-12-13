@@ -1,5 +1,6 @@
 // Taskbar docking engine, ported from FluentFlyout
 // (https://github.com/ManualDinosaur/FluentFlyout, GPL-3.0-or-later).
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using AFMediaBar.Classes.Utils;
@@ -40,14 +41,17 @@ public class TaskbarDockService : ITaskbarDockService
     private const uint WM_NULL = 0x0000;
     private const uint SMTO_BLOCK = 0x0001;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
-    private const uint ExplorerResponsiveTimeoutMs = 120;
     private const int WS_EX_NOPARENTNOTIFY = 0x00000004;
+    private const uint GW_OWNER = 4;
 
     private readonly IDisplayMonitorService _displayMonitorService;
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint command);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -67,7 +71,7 @@ public class TaskbarDockService : ITaskbarDockService
         uint timeout,
         out UIntPtr result);
 
-    private static bool IsTargetWindowResponsive(IntPtr handle) =>
+    internal static bool IsTargetWindowResponsive(IntPtr handle) =>
         handle != IntPtr.Zero &&
         IsWindow(handle) &&
         SendMessageTimeout(
@@ -76,7 +80,7 @@ public class TaskbarDockService : ITaskbarDockService
             UIntPtr.Zero,
             IntPtr.Zero,
             SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            ExplorerResponsiveTimeoutMs,
+            TaskbarRecoveryPolicy.ExplorerResponsiveTimeoutMs,
             out _) != IntPtr.Zero;
 
     /// <summary>创建使用共享显示器目录的任务栏停靠服务。 / Creates a taskbar docking service using the shared display catalog.</summary>
@@ -113,23 +117,23 @@ public class TaskbarDockService : ITaskbarDockService
         if (selectedMonitor is null)
             return mainHwnd;
 
-        if (mainHwnd != IntPtr.Zero && string.Equals(
-                MonitorUtil.GetMonitor(mainHwnd).deviceId,
-                selectedMonitor.DeviceId,
-                StringComparison.OrdinalIgnoreCase))
-            return mainHwnd;
+        bool Matches(IntPtr hwnd, bool main)
+        {
+            var owner = TryGetTaskbarRect(hwnd, out var rect)
+                ? TaskbarMonitorPolicy.ResolveOwner(monitors, rect, main)
+                : null;
+            return string.Equals(owner?.DeviceId ?? MonitorUtil.GetMonitor(hwnd).deviceId,
+                selectedMonitor.DeviceId, StringComparison.OrdinalIgnoreCase);
+        }
 
-        if (monitors.Count == 1)
+        if (monitors.Count == 1 || mainHwnd != IntPtr.Zero && Matches(mainHwnd, true))
             return mainHwnd;
 
         isMainTaskbarSelected = false;
         if (monitors.Count == 2)
         {
             var hwnd = FindWindow("Shell_SecondaryTrayWnd", null);
-            if (hwnd != IntPtr.Zero && string.Equals(
-                    MonitorUtil.GetMonitor(hwnd).deviceId,
-                    selectedMonitor.DeviceId,
-                    StringComparison.OrdinalIgnoreCase))
+            if (hwnd != IntPtr.Zero && Matches(hwnd, false))
                 return hwnd;
 
             isMainTaskbarSelected = true;
@@ -145,11 +149,7 @@ public class TaskbarDockService : ITaskbarDockService
         IntPtr CheckWindowClass(IntPtr wnd)
         {
             GetClassName(wnd, className, className.Capacity);
-            if (className.ToString() == "Shell_SecondaryTrayWnd" &&
-                string.Equals(
-                    MonitorUtil.GetMonitor(wnd).deviceId,
-                    selectedMonitor.DeviceId,
-                    StringComparison.OrdinalIgnoreCase))
+            if (className.ToString() == "Shell_SecondaryTrayWnd" && Matches(wnd, false))
             {
                 return wnd;
             }
@@ -210,6 +210,24 @@ public class TaskbarDockService : ITaskbarDockService
         return taskbarHandle != IntPtr.Zero && GetWindowRect(taskbarHandle, out rect);
     }
 
+    /// <inheritdoc />
+    public Rect GetTaskbarMonitorBounds(IntPtr taskbarHandle, RECT rect)
+    {
+        var monitors = _displayMonitorService.GetMonitors();
+        if (monitors.Count == 1)
+            return monitors[0].MonitorArea;
+        var name = new StringBuilder(64);
+        GetClassName(taskbarHandle, name, name.Capacity);
+        bool? main = name.ToString() switch
+        {
+            "Shell_TrayWnd" => true,
+            "Shell_SecondaryTrayWnd" => false,
+            _ => null
+        };
+        return TaskbarMonitorPolicy.ResolveOwner(monitors, rect, main)?.MonitorArea ??
+               MonitorUtil.GetMonitor(taskbarHandle).monitorArea;
+    }
+
     /// <summary>
     /// 获取任务栏停靠的屏幕边缘；优先按任务栏矩形与所在显示器边界计算，缺失时回退到系统 AppBar 查询。
     /// Gets the screen edge to which the taskbar is docked, preferring taskbar-vs-monitor geometry with an AppBar query fallback.
@@ -222,11 +240,11 @@ public class TaskbarDockService : ITaskbarDockService
         if (!TryGetTaskbarRect(taskbarHandle, out var rect))
             return TryQueryPrimaryAppBarEdge() ?? TaskbarEdge.Bottom;
 
-        var monitor = MonitorUtil.GetMonitor(taskbarHandle);
-        TaskbarEdge? appBarFallback = monitor.monitorArea.IsEmpty || monitor.monitorArea.Width <= 0 || monitor.monitorArea.Height <= 0
+        var monitor = GetTaskbarMonitorBounds(taskbarHandle, rect);
+        TaskbarEdge? appBarFallback = monitor.IsEmpty || monitor.Width <= 0 || monitor.Height <= 0
             ? TryQueryPrimaryAppBarEdge()
             : null;
-        return ResolveEdge(rect, monitor.monitorArea, appBarFallback);
+        return ResolveEdge(rect, monitor, appBarFallback);
     }
 
     /// <summary>
@@ -313,7 +331,7 @@ public class TaskbarDockService : ITaskbarDockService
         int style = GetWindowLong(windowHandle, GWL_STYLE);
         int exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
         SetWindowLong(windowHandle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
-        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle | WS_EX_NOPARENTNOTIFY);
+        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle | WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE);
         SetParent(windowHandle, taskbarHandle);
         // SetParent can return NULL on success when the previous parent was the desktop.
         if (GetParent(windowHandle) == taskbarHandle)
@@ -342,6 +360,9 @@ public class TaskbarDockService : ITaskbarDockService
             if (!IsTargetWindowResponsive(taskbarHandle))
                 return;
 
+            // 直接转成顶层窗后，旧托盘的输入关联可能仍在。没有合适的本地 owner 时沿用原流程。
+            // Moving straight to the desktop can keep the old tray's input link. Fall back if no local owner is usable.
+            TryMoveToLocalOwner(windowHandle, taskbarHandle);
             SetParent(windowHandle, IntPtr.Zero);
         }
 
@@ -350,8 +371,81 @@ public class TaskbarDockService : ITaskbarDockService
         SetWindowLong(windowHandle, GWL_STYLE, style);
 
         var exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
-        if ((exStyle & WS_EX_NOPARENTNOTIFY) != 0)
-            SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle & ~WS_EX_NOPARENTNOTIFY);
+        const int dockedExFlags = WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE;
+        if ((exStyle & dockedExFlags) != 0)
+            SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle & ~dockedExFlags);
+    }
+
+    // 只对发起停用时的窗口关系重试。等待期间，Explorer 可能重建，WPF 也可能更换 owner。
+    // A deferred park belongs to one attachment. Explorer or the WPF owner can change while waiting.
+    internal readonly record struct ParkingTarget(IntPtr Child, IntPtr Tray, IntPtr Owner, uint ThreadId, int ProcessId)
+    {
+        private delegate void TrayReply(IntPtr window, uint message, nuint key, IntPtr result);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SendMessageCallbackW(IntPtr window, uint message, nuint wParam,
+            IntPtr lParam, TrayReply callback, nuint key);
+
+        // Never pass a managed pointer. A cancelled request can still receive a late native reply.
+        private static readonly ConcurrentDictionary<nuint, TaskCompletionSource<IntPtr>> Replies = new();
+        private static long _sequence;
+        private static readonly TrayReply Receive = (window, _, key, _) =>
+        {
+            if (Replies.TryGetValue(key, out var pending))
+                pending.TrySetResult(window);
+        };
+
+        // A disabled host may outlast the normal retry window. Send one wake-up from its pumping thread.
+        internal async Task<bool> WaitForTrayReplyAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsCurrent || ThreadId == GetCurrentThreadId()) return false;
+
+            var pending = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var key = unchecked((nuint)Interlocked.Increment(ref _sequence));
+            if (!Replies.TryAdd(key, pending)) return false;
+            try
+            {
+                if (!SendMessageCallbackW(Tray, WM_NULL, 0, IntPtr.Zero, Receive, key)) return false;
+                return await pending.Task.WaitAsync(token).ConfigureAwait(false) == Tray;
+            }
+            finally
+            {
+                Replies.TryRemove(key, out _);
+            }
+        }
+
+        internal static ParkingTarget Capture(IntPtr child, IntPtr tray) =>
+            new(child, tray, GetWindow(child, GW_OWNER), GetWindowThreadProcessId(tray, out int process), process);
+
+        internal bool IsCurrent => Child != IntPtr.Zero && ThreadId != 0 && GetParent(Child) == Tray &&
+            this == Capture(Child, Tray);
+
+        internal Task<long?> GetResponseTickAsync(CancellationToken token)
+        {
+            var target = this;
+            return Task.Run<long?>(() => target.IsCurrent && IsTargetWindowResponsive(target.Tray)
+                ? Environment.TickCount64 : null, token);
+        }
+    }
+
+    internal static IntPtr TryMoveToLocalOwner(IntPtr child, IntPtr parent)
+    {
+        // ShowInTaskbar=false 的 WPF 宿主可在停靠后保留同线程的隐藏 owner。
+        // A WPF host with ShowInTaskbar=false can retain its hidden owner while docked.
+        IntPtr owner = GetWindow(child, GW_OWNER);
+        uint thread = GetCurrentThreadId();
+        if (owner == IntPtr.Zero || owner == child || owner == parent ||
+            GetWindowThreadProcessId(child, out int process) != thread || process != Environment.ProcessId ||
+            GetWindowThreadProcessId(owner, out int ownerProcess) != thread || ownerProcess != process ||
+            (GetWindowLong(child, GWL_STYLE) & WS_CHILD) == 0 || IsWindowVisible(child) ||
+            (GetWindowLong(owner, GWL_STYLE) & WS_CHILD) != 0 || IsWindowVisible(owner) ||
+            GetParent(child) != parent)
+            return IntPtr.Zero;
+
+        SetParent(child, owner);
+        return GetParent(child) == owner ? owner : IntPtr.Zero;
     }
 
     /// <summary>

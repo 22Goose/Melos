@@ -34,6 +34,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private static readonly TimeSpan VolumeWheelApplyDelay =
         TimeSpan.FromMilliseconds(AudioApplyPolicy.ApplicationVolumeDelayMilliseconds);
     private readonly MediaSessionService _mediaSessionService;
+    private readonly PlaybackButtonPress _buttonPress;
     private readonly AudioInteractionService _audioInteractionService;
     private readonly QQMusicFavoriteService _qqMusicFavorite;
     private readonly AudioMonitorService _audioMonitor;
@@ -49,8 +50,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private ApplicationVolumeSnapshot? _currentVolume;
     private bool _isLoadingDevices;
     private bool _isSeeking;
-    private bool _audioControlsVisible;
-    private bool _sectionMediaInfoVisible = true;
+    private TaskbarFullPanelSettings _sections = TaskbarFullPanelSettings.Default;
     private bool _hasAppliedInitialSnapshot;
     private bool _isClosing;
     private long _panelExitVersion;
@@ -65,18 +65,21 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private string? _selectedManualGuideId;
     private bool _forceGuideOpen;
     private bool _expandedRunningSteps;
-    private bool _awaitingReconnectCollapse;
+    private bool _choosingOtherPlayer;
+    private ConnectionPanelResolution? _pendingReconnect;
     private bool _sourceFollowDismissed;
     private bool _quickLaunchMenuOpen;
     private PanelOnboardingBannerMode _onboardingBannerMode;
     private string? _onboardingBannerVersion;
-    private bool? _firstRunSelectedWebFollow;
-    private string? _onboardingFeedbackMessage;
-    private string? _connectionStatusMessage;
+    private bool _firstRunRescanned;
+    private readonly FirstRunPlayerScan _firstRunScan = new();
+    private bool _trialCancelled;
+    private readonly CapsuleMaterialTrial _capsuleTrial = new();
+    private string? _connectionStatusKey;
     private ConnectionPanelResolution? _activeConnectionResolution;
     private (bool Light, Color FieldEnd, Color FieldMid, Color DockInkStrong, Color DockInk,
         bool WideTwoColumn, bool GuideVisible, bool StripVisible, bool BannerVisible,
-        PanelOnboardingBannerMode BannerMode, bool? FirstRunWebFollow, int ChildrenVersion)? _lastConnectionOverlayThemeKey;
+        PanelOnboardingBannerMode BannerMode, bool FirstRunRescanned, int ChildrenVersion)? _lastConnectionOverlayThemeKey;
     private int _connectionOverlayChildrenVersion;
     private Color? _lastUpdateBadgeStrokeColor;
 
@@ -98,6 +101,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         InitializeComponent();
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
+        _buttonPress = new PlaybackButtonPress(this, mediaSessionService, audioMonitor, lyrics: selected =>
+            selected.CanSeek && PanelSeekConfirmation.SameTrack(_snapshot, selected)
+                ? new(_prevLyricSeekSeconds, _nextLyricSeekSeconds, _next2LyricSeekSeconds)
+                : default);
         _audioInteractionService = audioInteractionService;
         _displayMonitorService = displayMonitorService;
         _displayMonitorService.MonitorsChanged += PanelMonitorsChanged;
@@ -111,6 +118,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         appearanceService.AttachCustomRoundedSurface(this);
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         _mediaSessionService.SessionsChanged += OnPanelSessionsChanged;
+        _mediaSessionService.StandaloneTitleChanged += OnStandaloneTitleChanged;
         _qqMusicFavorite.StateChanged += OnFavoriteStateChanged;
         SettingsManager.TaskbarExperienceSettingsChanged += OnTaskbarExperienceSettingsChanged;
         SettingsManager.ExtraFeaturesSettingsChanged += OnExtraFeaturesSettingsChanged;
@@ -206,25 +214,28 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// </summary>
     public void FocusConnectionGuide(string? playerId = null)
     {
+        if (_onboardingBannerMode != PanelOnboardingBannerMode.None)
+            DismissOnboarding();
         _forceGuideOpen = true;
+        _choosingOtherPlayer = false;
         _focusedPlayerId = string.IsNullOrWhiteSpace(playerId) ? null : playerId.Trim();
         _selectedManualGuideId = _focusedPlayerId;
         _expandedRunningSteps = !string.IsNullOrWhiteSpace(_focusedPlayerId);
         _sourceFollowDismissed = false;
-        _connectionStatusMessage = null;
+        ResetConnectionFeedback();
         RefreshConnectionPanelUi(refreshDiagnostics: true);
     }
 
     /// <summary>
-    /// 仅在全新安装首次启动时展示顶部听歌习惯选择 + 轻手势引导条（关闭卡片或点跳过/知道了后不再出现）。
-    /// Displays the one-shot dismissible first-run listening-habit and quick-gesture strip at the top of the glass card on brand-new installs only.
+    /// 首次使用时根据播放状态显示连接帮助或胶囊手势。
+    /// Offers connection help or capsule controls depending on the current playback session.
     /// </summary>
     public void ShowFirstRunOnboardingBanner()
     {
         _onboardingBannerMode = PanelOnboardingBannerMode.FirstRun;
         _onboardingBannerVersion = _updateService?.CurrentVersion;
-        _firstRunSelectedWebFollow = null;
-        _onboardingFeedbackMessage = null;
+        _firstRunRescanned = false;
+        _capsuleTrial.Cancel();
         MarkCurrentVersionSeen(_onboardingBannerVersion);
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
@@ -233,8 +244,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
 
     /// <summary>
-    /// 在老版本升级后首次打开完整卡片时展示一次「已更新 · 新功能就绪」轻量条，支持就地试开新功能。
-    /// Displays the one-shot "Updated · What's new" banner on the first panel open after an upgrade, with live try-it toggles.
+    /// 首次打开升级后的卡片时可在卡片内预览封面配色，点击保留后才应用到任务栏。
+    /// Offers a local preview on the first panel open after an update. Only Keep changes the taskbar.
     /// </summary>
     /// <param name="currentVersion">当前运行版本号（用于展示与持久化已阅标记）。/ Current application version for display and persistence.</param>
     public void ShowPostUpdateBanner(string? currentVersion)
@@ -243,8 +254,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _onboardingBannerVersion = string.IsNullOrWhiteSpace(currentVersion)
             ? _updateService?.CurrentVersion
             : currentVersion.Trim();
-        _firstRunSelectedWebFollow = null;
-        _onboardingFeedbackMessage = null;
+        _firstRunRescanned = false;
+        _trialCancelled = false;
+        _capsuleTrial.Cancel();
         MarkCurrentVersionSeen(_onboardingBannerVersion);
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
@@ -262,14 +274,16 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
             _onboardingBannerMode = PanelOnboardingBannerMode.None;
-            _onboardingFeedbackMessage = null;
             ApplyOnboardingBannerState();
         }
         _isClosing = true;
+        // Closing can reverse before OnClosed. Discard unsubmitted input without losing player confirmation.
+        CancelPanelSeeking(includeSubmitted: false);
+        RetirePendingReconnect();
         _deferredOpenRefreshVersion++;
         long exitVersion = ++_panelExitVersion;
         CleanupPanelResizeForClose();
-        if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
+        if (AudioFlyoutPopup is not null) SetAudioDock(false, false);
         CloseOwnedPanelPreferences();
         if (MelodyHoverHintButton?.ContextMenu?.IsOpen == true) MelodyHoverHintButton.ContextMenu.IsOpen = false;
         PanelRoot.IsHitTestVisible = false;
@@ -281,15 +295,17 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
         }
 
+        var exitDuration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(401) : motion.ExitDuration;
+        RevealPanel(false, motion, exitDuration);
         // Continue from the displayed state, including a close during entrance.
-        GlassControlMotion.Animate(PanelRoot, OpacityProperty, 0, motion.ExitDuration, true);
-        double endScale = motion.UseDecorativeEffects ? 0.985 : 1;
-        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, endScale, motion.ExitDuration, true);
+        GlassControlMotion.Animate(PanelRoot, OpacityProperty, 0, TimeSpan.FromMilliseconds(exitDuration.TotalMilliseconds * .72), true, delay: TimeSpan.FromMilliseconds(exitDuration.TotalMilliseconds * .28));
+        double endScale = motion.UseDecorativeEffects ? 1 - .075 * Math.Clamp(PanelMotionStrength, 0, 1) : 1;
+        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, endScale, exitDuration, true);
         var closeAnimation = new DoubleAnimation
         {
             From = PanelScale.ScaleY,
             To = endScale,
-            Duration = motion.ExitDuration,
+            Duration = exitDuration,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             FillBehavior = FillBehavior.Stop
         };
@@ -304,7 +320,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         // 安全兜底：防止个别显卡/合成器丢掉动画 Completed 回调导致窗口滞留在半关闭不可点击状态。
         // Safety fallback so a dropped compositor animation callback can never leave the card stuck half-closed.
         StopCloseFallbackTimer();
-        var fallbackDelay = motion.ExitDuration + TimeSpan.FromMilliseconds(280);
+        var fallbackDelay = exitDuration + TimeSpan.FromMilliseconds(280);
         var closeFallback = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = fallbackDelay };
         _closeFallbackTimer = closeFallback;
         closeFallback.Tick += (_, _) =>
@@ -348,7 +364,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         PanelRoot.Opacity = motion.UseTransitions ? 0 : 1;
         PanelRoot.IsHitTestVisible = true;
-        PanelScale.ScaleX = motion.UseDecorativeEffects ? 1 - 0.015 * PanelMotionStrength : 1;
+        PanelScale.ScaleX = motion.UseDecorativeEffects ? 1 - .085 * Math.Clamp(PanelMotionStrength, 0, 1) : 1;
         PanelScale.ScaleY = PanelScale.ScaleX;
         PanelTranslate.X = 0;
         PanelTranslate.Y = 0;
@@ -365,11 +381,75 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         AnimatePanelOpen(motion);
     }
 
+    private Point _panelPivot = new(.5, 1);
+    private Size _panelSeed = new(304, 36);
+
+    private void SetPanelSeed(Rect anchor, Rect card, TaskbarEdge edge)
+    {
+        _panelPivot = TaskbarPopupPlacement.PanelPivot(anchor, card, edge);
+        _panelSeed = new Size(anchor.Width / Math.Max(.01, WorkAreaScale.ScaleX),
+                              anchor.Height / Math.Max(.01, WorkAreaScale.ScaleY));
+    }
+
+    // Animate a local outline. Text keeps its proportions and the native window
+    // stays fixed, even while the capsule is flush against a work-area boundary.
+    private void RevealPanel(bool opening, MotionProfile motion, TimeSpan duration)
+    {
+        var size = PanelStack.RenderSize;
+        if (!motion.UseDecorativeEffects || PanelMotionStrength <= 0 || size.Width < 1 || size.Height < 1)
+        {
+            PanelStack.Clip = null;
+            return;
+        }
+        double strength = Math.Clamp(PanelMotionStrength, 0, 1);
+        double dx = strength * Math.Max(0, size.Width - Math.Max(36, _panelSeed.Width));
+        double dy = strength * Math.Max(0, size.Height - Math.Max(36, _panelSeed.Height));
+        var seed = new Rect(dx * _panelPivot.X, dy * _panelPivot.Y, size.Width - dx, size.Height - dy);
+        var whole = new Rect(-22, -22, size.Width + 44, size.Height + 48);
+        var from = (PanelStack.Clip as RectangleGeometry)?.Rect ?? (opening ? seed : whole);
+        // Let the material reach each baseline before revealing text or icons.
+        // Keep the underlying opacity (e.g. a guide hiding the dock) untouched.
+        bool reversing = PanelStack.Clip is RectangleGeometry;
+        void FadeContent(UIElement element, double delay)
+        {
+            if (element.Visibility != Visibility.Visible) return;
+            double rest = (double)element.GetAnimationBaseValue(OpacityProperty);
+            double start = reversing || !opening ? element.Opacity : rest * (1 - strength);
+            var fade = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.Zero));
+            if (opening && !reversing)
+                fade.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
+            double end = opening ? rest : rest * (1 - strength);
+            fade.KeyFrames.Add(new SplineDoubleKeyFrame(end,
+                TimeSpan.FromMilliseconds(opening ? delay + 175 : 145), new KeySpline(.26, .12, .2, 1)));
+            if (!opening) fade.KeyFrames.Add(new LinearDoubleKeyFrame(end, duration + TimeSpan.FromMilliseconds(100)));
+            fade.Freeze();
+            element.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
+        }
+        FadeContent(MediaTextPanel, 132);
+        FadeContent(PanoramicCaption, 145);
+        FadeContent(CantileverDockHost, 159);
+        FadeContent(TimelineAvailable, 142);
+        FadeContent(LyricTheaterRoot, 170);
+        FadeContent(PanelMoreButton, 202);
+        var clip = new RectangleGeometry(from, 18, 18);
+        PanelStack.Clip = clip;
+        var reveal = new RectAnimation(from, opening ? whole : seed, duration)
+        {
+            EasingFunction = opening ? new QuarticEase { EasingMode = EasingMode.EaseOut }
+                : new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        if (opening) reveal.Completed += (_, _) =>
+        {
+            if (ReferenceEquals(PanelStack.Clip, clip)) PanelStack.Clip = null;
+        };
+        clip.BeginAnimation(RectangleGeometry.RectProperty, reveal);
+    }
+
     private void AnimatePanelOpen(MotionProfile motion)
     {
-        // One quiet expansion: the bottom edge stays anchored and the entire card
-        // remains inside the HWND. Content shares this motion without a second stagger.
-        var duration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(240) : motion.PanelDuration;
+        var duration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(482) : motion.PanelDuration;
+        RevealPanel(true, motion, duration);
         GlassControlMotion.Animate(PanelRoot, OpacityProperty, 1,
             motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(160) : duration, motion.UseTransitions);
         GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, 1, duration, motion.UseTransitions);
@@ -440,9 +520,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var gap = _anchorEdge is TaskbarEdge.Left or TaskbarEdge.Right ? 8 * scaleX : 8 * scaleY;
         var origin = TaskbarPopupPlacement.CalculateOrigin(work, anchor,
             new Size(Math.Ceiling(Width * scaleX), Math.Ceiling(height * scaleY)), gap, alignRight: false, _anchorEdge);
-        PanelRoot.RenderTransformOrigin = _anchorEdge is { } edge
-            ? TaskbarPopupPlacement.ResolveTransformOrigin(edge)
-            : TaskbarPopupPlacement.ResolveTransformOrigin(work, anchor, origin, alignRight: false, _anchorEdge);
+        var physicalCard = new Rect(origin.X / scaleX + PanelRoot.Margin.Left, origin.Y / scaleY + PanelRoot.Margin.Top,
+            HeroDeck.Width * WorkAreaScale.ScaleX, height - PanelRoot.Margin.Top - PanelRoot.Margin.Bottom);
+        var physicalSeed = new Rect(anchor.X / scaleX, anchor.Y / scaleY, anchor.Width / scaleX, anchor.Height / scaleY);
+        var revealEdge = TaskbarPopupPlacement.ResolveAnchorEdge(work, anchor, _anchorEdge);
+        if (revealEdge is TaskbarEdge.Top or TaskbarEdge.Bottom)
+            revealEdge = origin.Y < anchor.Top ? TaskbarEdge.Bottom : TaskbarEdge.Top;
+        SetPanelSeed(physicalSeed, physicalCard, revealEdge);
+        PanelRoot.RenderTransformOrigin = _panelPivot;
         // WPF Left/Top still use this window's previous DPI when it first opens on another screen.
         NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, 0,
             (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
@@ -459,13 +544,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
         Dispatcher.BeginInvoke(() => ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? snapshot));
 
-    private static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
-        previous.IsConnected == next.IsConnected &&
+    internal static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
+        PlaybackIdentity.From(previous) == PlaybackIdentity.From(next) &&
         previous.IsPlaying == next.IsPlaying &&
+        previous.IsPlaybackChanging == next.IsPlaybackChanging &&
         string.Equals(previous.SourceId, next.SourceId, StringComparison.Ordinal) &&
         string.Equals(previous.SourceName, next.SourceName, StringComparison.Ordinal) &&
-        string.Equals(previous.Title, next.Title, StringComparison.Ordinal) &&
-        string.Equals(previous.Artist, next.Artist, StringComparison.Ordinal) &&
         previous.Duration.Equals(next.Duration) &&
         previous.PlaybackRate.Equals(next.PlaybackRate) &&
         previous.CanPlayPause == next.CanPlayPause &&
@@ -483,12 +567,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         if (_isClosing)
             return;
+        if (_pointerSeekIntent?.IsCurrent == false)
+            EndPointerSeek();
         var previous = _snapshot;
-        if (snapshot.SourceId != previous.SourceId || snapshot.Title != previous.Title || snapshot.Artist != previous.Artist)
+        var sameRecording = PlaybackIdentity.From(previous) == PlaybackIdentity.From(snapshot);
+        if (!sameRecording)
             _pendingApplePlayback = null;
         var toggleLatchCleared = false;
-        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != previous.SourceId ||
-                               snapshot.Title != previous.Title || snapshot.Artist != previous.Artist ||
+        if (_toggleLatched && (!snapshot.IsConnected || !sameRecording ||
                                snapshot.IsPlaying == _latchedPlaying ||
                                DateTimeOffset.UtcNow - _lastToggleSentUtc > PanelToggleLatchTimeout))
         {
@@ -497,8 +583,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         if (_hasAppliedInitialSnapshot &&
             !toggleLatchCleared &&
-            !_forceGuideOpen &&
-            !_awaitingReconnectCollapse &&
+            (!_forceGuideOpen || GuidePlayerId is not null) &&
+            _pendingReconnect is null &&
             !_fadeIncomingArtwork &&
             IsTimelineOnlyUpdate(previous, snapshot))
         {
@@ -515,18 +601,17 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var trackChanged = sourceChanged || !string.Equals(snapshot.Title, previous.Title, StringComparison.Ordinal);
         _snapshot = snapshot;
         var hasTitleNow = ConnectionPanelStatePolicy.HasTitledTrack(snapshot);
-        if (hasTitleNow && (!hadTitle || _awaitingReconnectCollapse || (_forceGuideOpen && trackChanged)))
-        {
-            _forceGuideOpen = false;
-            _awaitingReconnectCollapse = false;
-            _focusedPlayerId = null;
-            _selectedManualGuideId = null;
-            _expandedRunningSteps = false;
-            _connectionStatusMessage = null;
-        }
+        if (hasTitleNow && GuidePlayerId is null &&
+            (!hadTitle || _pendingReconnect is not null || (_forceGuideOpen && trackChanged)))
+            ClearConnectionGuide();
         if (trackChanged)
             _sourceFollowDismissed = false;
         if (sourceChanged) UpdatePlaybackModePolling();
+        if (_showingPlaybackChange && !snapshot.IsPlaybackChanging) HideAudioFeedback();
+        if (snapshot.IsPlaybackChanging && (!previous.IsPlaybackChanging || trackChanged))
+            ShowAudioFeedback(snapshot.Position > 0 && !trackChanged ? "Panel.Feedback.Buffering" : "Panel.Feedback.Loading");
+        else if (sourceChanged && hadTitle && snapshot.IsConnected && !string.IsNullOrWhiteSpace(snapshot.SourceName))
+            ShowAudioFeedback("Panel.Feedback.SwitchedSource", false, snapshot.SourceName);
         if (PanelLyricTimingTarget.FromSnapshot(previous) != PanelLyricTimingTarget.FromSnapshot(snapshot))
             LyricTimingTargetChanged?.Invoke();
         TitleText.Text = ResolvePanelTrackTitle();
@@ -565,6 +650,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SyncStandbyVisualState();
         SyncQQMusicLegacyNotice();
         SyncPanelGlowColor();
+        if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun && hadTitle != hasTitleNow)
+            RefreshOnboarding();
+        if (_capsuleTrial.IsActive && (trackChanged || previous.Artwork != snapshot.Artwork))
+            RenderAlbumTrial(SettingsManager.Current.TaskbarExperience);
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         if (_currentVolume is null && IsVisible)
             _ = RefreshAudioAsync();
@@ -592,6 +681,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void SyncStandbyVisualState()
     {
         bool connected = _snapshot.IsConnected;
+        if (CompactTrackHeader is not null)
+        {
+            var content = FullPanelContentLayout.Resolve(_sections, PanelPreferences);
+            CompactTrackHeader.Visibility = content.ShowTrackHeader(_snapshot.Lyrics?.Document.Lines.Count > 0)
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
         bool playing = connected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         if (StandbySleeveVisual is not null)
         {
@@ -685,7 +780,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _appliedFavoriteVisual = null;
             if (_lastFavoriteState is { } favorite)
             {
-                FavoriteButton.ToolTip = BuildFavoriteTooltip(favorite);
+                ApplyFavoriteState(favorite);
             }
         });
 
@@ -704,7 +799,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void UpdatePlaybackModeLabelAndGlyph(MediaRepeatMode mode)
     {
-        var label = Translations.Get(PlaybackModeTextKey(mode));
+        var unavailableKey = NetEaseTransport.IsSource(_snapshot.SourceId)
+            ? "Panel.Repeat.NetEaseUnavailable"
+            : "Panel.Repeat.Unavailable";
+        var label = Translations.Get(mode == MediaRepeatMode.Unavailable ? unavailableKey : PlaybackModeTextKey(mode));
         var hint = mode == MediaRepeatMode.Radar ? "Panel.Repeat.RadarToOne" : "Panel.Repeat.ClickToChange";
         RepeatButton.ToolTip = _snapshot.CanChangeRepeat ? Translations.Format(hint, label) : label;
         RepeatIcon.Glyph = mode switch
@@ -807,18 +905,28 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
 
         var settings = SettingsManager.Current.TaskbarExperience.FullPanel.Normalize();
-        bool refreshAudio = settings.AudioControlsVisible && !_audioControlsVisible && IsVisible;
-        _audioControlsVisible = settings.AudioControlsVisible;
-        _sectionMediaInfoVisible = settings.MediaInfoVisible;
+        bool refreshAudio = settings.AudioControlsVisible && !_sections.AudioControlsVisible && IsVisible;
+        bool transportChanged = settings.MediaControlsVisible != _sections.MediaControlsVisible;
+        _sections = settings;
+        if (transportChanged && !settings.MediaControlsVisible)
+            CancelPanelSeeking();
         var motion = ResolvePanelMotion();
         bool transition = animate && IsVisible && motion.UseTransitions;
-        if (!settings.AudioControlsVisible) AudioFlyoutPopup.IsOpen = false;
+        if (!settings.AudioControlsVisible) SetAudioDock(false, false);
 
         SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible && !PanelPreferences.HideArtwork);
-        SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible);
+        // The audio popup trigger shares a parent with the playback controls.
+        SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible || settings.AudioControlsVisible);
         SetSectionVisibility(TransportButtons, settings.MediaControlsVisible);
         SetSectionVisibility(AudioControlsSection, settings.AudioControlsVisible);
         RefreshHeroDeckLayout();
+        if (transportChanged)
+        {
+            UpdateLyrics();
+            if (settings.MediaControlsVisible)
+                UpdateProgress();
+            ConfigureProgressTimer();
+        }
         if (refreshAudio) _ = RefreshAudioAsync();
 
         void SetSectionVisibility(UIElement section, bool visible)
@@ -854,7 +962,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _qqMusicFavorite.RefreshClientFavorite();
         RefreshTaskbarAnchor();
         ConfigureProgressTimer();
-        if (MediaControlsSection.Visibility == Visibility.Visible)
+        if (_sections.MediaControlsVisible)
             UpdateProgress();
         UpdateLyrics();
     }
@@ -907,7 +1015,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         button.IsEnabled = enabled;
     }
 
-    private bool IsCurrentControlSource => !_isClosing && _snapshot.IsConnected &&
+    private bool IsCurrentControlSource => !_isClosing && _buttonPress.SamePlayer && _snapshot.IsConnected &&
         _mediaSessionService.CurrentSnapshot?.SourceId == _snapshot.SourceId;
 
     private async void PreviousButton_Click(object sender, RoutedEventArgs e)
@@ -982,6 +1090,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             _toggleLatched = false;
             ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
+            if (!accepted && _snapshot.SourceId == source && _snapshot.IsPlaying != target)
+                ShowAudioFeedback("Panel.Feedback.TransportFailed", error: true);
         }
     }
 
@@ -992,6 +1102,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
     private async void RepeatButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!IsCurrentControlSource) return;
         var source = _snapshot.SourceId;
         if (!MediaRepeatAvailability.IsQQMusic(source))
         {
@@ -1083,17 +1194,23 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// <summary>鼠标正按住音量滑块（拖动中）：拖动期间的 ValueChanged 不逐格下发，落点仍由松手路径统一应用。
     /// Mouse is holding the volume slider (dragging): ValueChanged stays passive so per-tick changes do not spam
     /// the mixer; the release path applies the landing value as before.</summary>
-    private bool _isVolumeMouseAdjusting;
+    private string? _volumeDragProcess;
 
-    private void VolumeSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
-        _isVolumeMouseAdjusting = true;
+    private void VolumeSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isClosing || _currentVolume is not { } volume) return;
+        _volumeDragProcess = volume.ProcessName;
+        _volumeApplyVersion++;
+        _pendingMuteTarget = null;
+    }
 
     private async void VolumeSlider_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (!_isVolumeMouseAdjusting)
+        if (_volumeDragProcess is not { } process)
             return;
-        _isVolumeMouseAdjusting = false;
-        if (!_isClosing && Mouse.LeftButton == MouseButtonState.Released)
+        _volumeDragProcess = null;
+        if (!_isClosing && Mouse.LeftButton == MouseButtonState.Released &&
+            PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
             await QueueVolumeApplyAsync((int)Math.Round(VolumeSlider.Value), TimeSpan.Zero);
         else
             ApplyVolumeToUi();
@@ -1111,16 +1228,21 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         var value = (int)Math.Round(e.NewValue);
         VolumeText.Text = $"{value}%";
-        if (_isVolumeMouseAdjusting)
+        if (_volumeDragProcess is not null)
             return;
         _ = QueueVolumeApplyAsync(value, VolumeWheelApplyDelay);
     }
 
     private async void VolumeSlider_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_isVolumeMouseAdjusting || _currentVolume is null)
+        if (_volumeDragProcess is not { } process)
             return;
-        _isVolumeMouseAdjusting = false;
+        _volumeDragProcess = null;
+        if (!PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
+        {
+            ApplyVolumeToUi();
+            return;
+        }
         var value = (int)Math.Round(VolumeSlider.Value);
         VolumeText.Text = $"{value}%";
         await QueueVolumeApplyAsync(value, TimeSpan.Zero);
@@ -1152,13 +1274,23 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _isApplyingAudioUi = true;
         try
         {
+            // Keep the user's preview across late mixer reads, but never transfer it to another process.
+            if (_volumeDragProcess is { } process && !PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
+            {
+                _volumeDragProcess = null;
+                if (VolumeSlider.IsMouseCaptureWithin && Mouse.Captured is UIElement captured)
+                    captured.ReleaseMouseCapture();
+            }
             VolumeSlider.IsEnabled = _currentVolume is not null;
             VolumeUnavailableText.ToolTip = null;
             MuteIconButton.IsEnabled = _currentVolume is not null;
             VolumeAvailableControls.Visibility = _currentVolume is not null ? Visibility.Visible : Visibility.Collapsed;
             VolumeUnavailableText.Visibility = _currentVolume is not null ? Visibility.Collapsed : Visibility.Visible;
-            VolumeSlider.Value = _currentVolume?.VolumePercent ?? 0;
-            VolumeText.Text = _currentVolume is null ? Translations.Get("Panel.Volume.Unavailable") : $"{_currentVolume.VolumePercent}%";
+            if (_volumeDragProcess is null)
+            {
+                VolumeSlider.Value = _currentVolume?.VolumePercent ?? 0;
+                VolumeText.Text = _currentVolume is null ? Translations.Get("Panel.Volume.Unavailable") : $"{_currentVolume.VolumePercent}%";
+            }
             var speakerSymbol = _currentVolume is { IsMuted: true } ? SymbolRegular.SpeakerMute20 : SymbolRegular.Speaker220;
             MuteIcon.Symbol = speakerSymbol;
             if (AudioTriggerIcon is not null)
@@ -1171,13 +1303,53 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         finally { _isApplyingAudioUi = false; }
     }
 
+    private bool _audioDockOpen;
+
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        if (_audioDockOpen && !AudioFlyoutPopup.IsMouseOver && !DeviceCombo.IsDropDownOpen)
+            SetAudioDock(false, ResolvePanelMotion().UseTransitions);
+        base.OnPreviewMouseDown(e);
+    }
+
+    private void SetAudioDock(bool open, bool animate)
+    {
+        if (_audioDockOpen == open && (animate || AudioFlyoutPopup.Visibility != Visibility.Visible)) return;
+        _audioDockOpen = open;
+        if (!open) DeviceCombo.IsDropDownOpen = false;
+        var duration = TimeSpan.FromMilliseconds(open ? 307 : 254);
+        if (open && AudioFlyoutPopup.Visibility != Visibility.Visible)
+        {
+            AudioSlide.X = 9;
+            AudioFlyoutPopup.Visibility = Visibility.Visible;
+        }
+        AudioFlyoutPopup.IsHitTestVisible = open;
+        AudioFlyoutPopup.IsEnabled = open;
+        void Swap(UIElement layer)
+        {
+            layer.IsHitTestVisible = !open;
+            layer.IsEnabled = !open;
+            GlassControlMotion.Animate(layer, OpacityProperty, open ? 0 : 1, TimeSpan.FromMilliseconds(open ? 105 : 158),
+                animate, delay: TimeSpan.FromMilliseconds(open ? 0 : 87));
+        }
+        Swap(DockSurface);
+        Swap(DockActions);
+        if (PlaybackTimeHost.Parent == CantileverDockHost || !open) Swap(PlaybackTimeHost);
+        GlassControlMotion.Animate(AudioSlide, TranslateTransform.XProperty, open ? 0 : 9, duration, animate);
+        GlassControlMotion.Animate(AudioFlyoutPopup, OpacityProperty, open ? 1 : 0,
+            TimeSpan.FromMilliseconds(open ? 196 : 108), animate,
+            delay: TimeSpan.FromMilliseconds(open ? 83 : 0), completed: () =>
+            {
+                if (!_audioDockOpen) AudioFlyoutPopup.Visibility = Visibility.Collapsed;
+            });
+    }
+
     private void AudioPopoverButton_Click(object sender, RoutedEventArgs e)
     {
-        if (AudioFlyoutPopup is null) return;
-        AudioFlyoutPopup.PopupAnimation = ResolvePanelMotion().UseTransitions
-            ? System.Windows.Controls.Primitives.PopupAnimation.Fade : System.Windows.Controls.Primitives.PopupAnimation.None;
-        AudioFlyoutPopup.IsOpen = !AudioFlyoutPopup.IsOpen;
-        if (AudioFlyoutPopup.IsOpen)
+        SetAudioDock(!_audioDockOpen, ResolvePanelMotion().UseTransitions);
+        if (!_audioDockOpen && InputManager.Current.MostRecentInputDevice is KeyboardDevice)
+            AudioPopoverButton.Focus();
+        if (_audioDockOpen)
         {
             if (DeviceCombo.Items.Count == 0 || _currentVolume is null)
                 _ = RefreshAudioCoreAsync(force: _currentVolume is null);
@@ -1226,7 +1398,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// the snapshot to update the UI — the local flip is never trusted (system policy may override session
     /// state). The slider keeps showing the real volume.
     /// </summary>
-    private async void MuteIconButton_Click(object sender, RoutedEventArgs e) => await ToggleMuteAsync();
+    private async void MuteIconButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_buttonPress.SameVolume) await ToggleMuteAsync();
+    }
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
@@ -1263,6 +1438,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        RetirePendingReconnect();
         StopCloseFallbackTimer();
         DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
@@ -1271,12 +1447,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             DeviceCombo.IsDropDownOpen = false;
             DeviceCombo.ItemsSource = null;
         }
-        if (AudioFlyoutPopup is not null)
-        {
-            AudioFlyoutPopup.IsOpen = false;
-            AudioFlyoutPopup.PlacementTarget = null;
-            AudioFlyoutPopup.Child = null;
-        }
+        if (AudioFlyoutPopup is not null) SetAudioDock(false, false);
         DisposePanelLyrics();
         DisposePanelInteractions();
         DisposePanelResize();
@@ -1316,6 +1487,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         KineticLyricStage?.ReleaseResources();
         _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
         _mediaSessionService.SessionsChanged -= OnPanelSessionsChanged;
+        _mediaSessionService.StandaloneTitleChanged -= OnStandaloneTitleChanged;
         _qqMusicFavorite.StateChanged -= OnFavoriteStateChanged;
         SettingsManager.TaskbarExperienceSettingsChanged -= OnTaskbarExperienceSettingsChanged;
         SettingsManager.ExtraFeaturesSettingsChanged -= OnExtraFeaturesSettingsChanged;
@@ -1356,7 +1528,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _appliedFavoriteVisual = visualKey;
 
         FavoriteButton.Visibility = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        FavoriteButton.IsEnabled = state.CanToggle || OpensFavoriteSetup(state.Phase, _snapshot.SourceId);
+        FavoriteButton.IsEnabled = state.CanToggle || PlaybackFavoritePresentation.OpensSetup(state.Phase, _snapshot.SourceId);
         FavoriteButton.Opacity = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1;
 
         if ((state.PendingLiked ?? state.Liked) == true)
@@ -1373,7 +1545,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             FavoriteIcon.Opacity = 0.84;
         }
 
-        FavoriteButton.ToolTip = BuildFavoriteTooltip(state);
+        PlaybackFavoritePresentation.ApplyDescription(FavoriteButton, PlaybackFavoritePresentation.Tooltip(state, _snapshot.SourceId));
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
@@ -1386,59 +1558,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private QQMusicFavoriteState? _lastFavoriteState;
     private (QQMusicFavoriteState State, bool IsConnected, string? SourceId, Color HeartActive, Color DockInk)? _appliedFavoriteVisual;
 
-    /// <summary>
-    /// 红心提示语：Ready 相位带出识别到的曲目（写操作前给用户过目"这颗心点到哪了"），其余相位各自说明
-    /// 该做什么。语言切换后由 OnLanguageChanged 重算——提示语是代码拼的，绑定不会自己刷新它。
-    /// The heart tooltip: the Ready phase carries the resolved track (so the user sees where the heart is about to land before a
-    /// write), and every other phase says what to do next. A language change recomposes it in OnLanguageChanged — the tooltip is
-    /// built in code and no binding refreshes it.
-    /// </summary>
-    private string BuildFavoriteTooltip(QQMusicFavoriteState state) => state.Phase switch
-    {
-        _ when state.AwaitingClientConfirmation => Translations.Get("Panel.FullPanel.Favorite.QQConfirmation"),
-        _ when state.PendingLiked.HasValue => Translations.Get("Panel.FullPanel.Favorite.QQSyncing"),
-        QQMusicFavoritePhase.Ready when state.WriteUnconfirmed => Translations.Get("Panel.FullPanel.Favorite.QQWriteUnconfirmed"),
-        QQMusicFavoritePhase.ClientUnavailable when KugouClientControls.IsSource(_snapshot.SourceId) =>
-            Translations.Get("Panel.FullPanel.Favorite.KugouClientUnavailable"),
-        QQMusicFavoritePhase.ClientUnavailable when NetEaseTransport.IsSource(_snapshot.SourceId) =>
-            Translations.Get("Panel.FullPanel.Favorite.NetEaseClientUnavailable"),
-        QQMusicFavoritePhase.ClientUnavailable => Translations.Format("Panel.FullPanel.Favorite.ClientUnavailable", state.ClientName),
-        QQMusicFavoritePhase.SpotifySetup => Translations.Get("Panel.FullPanel.Favorite.SpotifySetup"),
-        QQMusicFavoritePhase.Resolving when state.ClientName.Length > 0 =>
-            Translations.Format("Panel.FullPanel.Favorite.ClientResolving", state.ClientName),
-        QQMusicFavoritePhase.Ready when state.ClientName.Length > 0 =>
-            $"{state.ClientName} · {Translations.Get(state.Liked == true ? "Panel.FullPanel.Favorite.Unlike" : "Panel.FullPanel.Favorite.Like")} · {state.MatchedTitle}",
-        QQMusicFavoritePhase.Ready when !string.IsNullOrEmpty(state.MatchedTitle) => string.Format(
-            CultureInfo.CurrentCulture,
-            "{0} · {1}",
-            Translations.Get(state.Liked == true ? "Panel.FullPanel.Favorite.Unlike" : "Panel.FullPanel.Favorite.Like"),
-            Translations.Format("Panel.FullPanel.Favorite.Matched", $"{state.MatchedTitle} — {state.MatchedArtist}")),
-        QQMusicFavoritePhase.Ready => Translations.Get(state.Liked == true ? "Panel.FullPanel.Favorite.Unlike" : "Panel.FullPanel.Favorite.Like"),
-        QQMusicFavoritePhase.Resolving => Translations.Get("Panel.FullPanel.Favorite.Resolving"),
-        QQMusicFavoritePhase.NoMatch when NetEaseTransport.IsSource(_snapshot.SourceId) =>
-            Translations.Get("Panel.FullPanel.Favorite.NetEaseNoMatch"),
-        QQMusicFavoritePhase.NoMatch => Translations.Get("Panel.FullPanel.Favorite.NoMatch"),
-        QQMusicFavoritePhase.LoginExpired when NetEaseTransport.IsSource(_snapshot.SourceId) =>
-            Translations.Get("Panel.FullPanel.Favorite.NetEaseLoginExpired"),
-        QQMusicFavoritePhase.LoginExpired => Translations.Get("Panel.FullPanel.Favorite.LoginExpired"),
-        QQMusicFavoritePhase.Unconfigured => Translations.Get("Panel.FullPanel.Favorite.Unconfigured"),
-        QQMusicFavoritePhase.Error => Translations.Get("Panel.FullPanel.Favorite.Error"),
-        _ => Translations.Get("Panel.FullPanel.Favorite.Unconfigured")
-    };
-
-    private static bool OpensFavoriteSetup(QQMusicFavoritePhase phase, string? sourceId = null) =>
-        phase is QQMusicFavoritePhase.Unconfigured
-            or QQMusicFavoritePhase.LoginExpired
-            or QQMusicFavoritePhase.SpotifySetup
-        || (phase == QQMusicFavoritePhase.ClientUnavailable && NetEaseTransport.IsSource(sourceId));
-
     private async void FavoriteButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            if (_lastFavoriteState is { } displayed)
+            if (IsCurrentControlSource && _buttonPress.SameRecording && _lastFavoriteState is { } displayed)
             {
-                if (OpensFavoriteSetup(displayed.Phase, _snapshot.SourceId))
+                if (PlaybackFavoritePresentation.OpensSetup(displayed.Phase, _snapshot.SourceId))
                 {
                     Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenFavoriteSetupSettings();
                     return;
@@ -1457,6 +1583,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
     }
 
+    private string? GuidePlayerId => string.Equals(_selectedManualGuideId, "web", StringComparison.OrdinalIgnoreCase)
+        ? "web" : _selectedManualGuideId;
+
     private void RefreshConnectionPanelUi(bool refreshDiagnostics)
     {
         if (_isClosing || ConnectionGuideOverlay is null || SourceFollowStrip is null)
@@ -1465,17 +1594,33 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (refreshDiagnostics)
             _cachedDiagnostics = _mediaSessionService.GetUnconnectedPlayerDiagnostics(OnSessionTitlesReady);
 
-        var selectableSessions = _mediaSessionService.GetSelectableSessionsSnapshot(
+        ApplyConnectionSessions(_mediaSessionService.GetSelectableSessionsSnapshot(
             discoverWebPlayers: IsVisible && refreshDiagnostics,
-            titlesReady: OnSessionTitlesReady);
+            titlesReady: OnSessionTitlesReady));
+    }
+
+    private void OnStandaloneTitleChanged(string sourceId)
+    {
+        if (_isClosing || !IsVisible || GuidePlayerId is not { } target ||
+            !RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(target, sourceId)) return;
+
+        var filter = SettingsManager.Current.SmtcSourceFilter;
+        ApplyConnectionSessions(_mediaSessionService.CurrentSessionOptions
+            .Where(session => MediaSourceFilterPolicy.IsAllowed(session.SourceId, filter)).ToArray());
+    }
+
+    private void ApplyConnectionSessions(IReadOnlyList<MediaSessionOption> selectableSessions)
+    {
         var hasManualSelection = _mediaSessionService.HasManualSelection;
-        var resolution = ConnectionPanelStatePolicy.Resolve(
-            _snapshot,
-            _cachedDiagnostics,
-            selectableSessions,
-            hasManualSelection,
-            _focusedPlayerId,
-            _forceGuideOpen);
+        var filter = SettingsManager.Current.SmtcSourceFilter;
+        // A title from the currently pinned tab must not hide a second browser the user can choose.
+        if (GuidePlayerId is { } target && ConnectionPanelStatePolicy.HasGuideTitle(_snapshot, target) &&
+            (target != "web" || !selectableSessions.Any(s => ConnectionPanelStatePolicy.IsWebChoice(s, filter))))
+            ClearConnectionGuide();
+        var resolution = ConnectionPanelStatePolicy.ResolveGuide(_snapshot, _cachedDiagnostics, selectableSessions,
+            hasManualSelection, _focusedPlayerId, _forceGuideOpen, _choosingOtherPlayer, GuidePlayerId, filter);
+        if (GuidePlayerId == "web" && resolution.TargetChoices is not null)
+            ResetConnectionFeedback();
         _activeConnectionResolution = resolution;
 
         bool stripWasVisible = SourceFollowStrip.Visibility == Visibility.Visible;
@@ -1565,20 +1710,37 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         IReadOnlyList<MediaSessionOption> selectableSessions,
         bool hasManualSelection)
     {
+        var focusedGuide = ConnectionChipsPanel.IsKeyboardFocusWithin &&
+            Keyboard.FocusedElement is System.Windows.Controls.Button { CommandParameter: string id } ? id : null;
+        bool showRestore = resolution.State == ConnectionPanelState.DesktopPausedBrowserPlaying && hasManualSelection;
+        bool webGuide = GuidePlayerId == "web";
+        bool moveFocus = ConnectionPrimaryActionButton.IsKeyboardFocused ||
+            (!showRestore && ConnectionRestoreAutoFollowButton.IsKeyboardFocused);
         ConnectionChipsPanel.Children.Clear();
         _connectionOverlayChildrenVersion++;
         ConnectionChipsPanel.Visibility = Visibility.Collapsed;
         ConnectionPrimaryActionButton.Visibility = Visibility.Collapsed;
+        ConnectionPrimaryActionButton.IsEnabled = _pendingReconnect is null;
+        // A queued Invoke still belongs to the original button when the guide changes.
+        ConnectionRestoreAutoFollowButton.Visibility = showRestore ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionRestoreAutoFollowButton.IsEnabled = _pendingReconnect is null;
+        var filter = SettingsManager.Current.SmtcSourceFilter;
+        ConnectionAllowListButton.Visibility = filter.Enabled ? Visibility.Visible : Visibility.Collapsed;
         ConnectionCopyFlagsButton.Visibility = Visibility.Collapsed;
         ConnectionShowStepsButton.Visibility = Visibility.Collapsed;
+        ConnectionOtherPlayersButton.Visibility = webGuide || resolution.CanChooseOtherPlayer ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionOtherPlayersButton.Content = Translations.Get(!webGuide && resolution.State == ConnectionPanelState.NoPlayerDetected
+            ? "Panel.Connect.BackToSuggestion" : "Panel.Connect.OtherPlayers");
+        ArrangeWebGuide(webGuide);
 
         var hasQuickLaunch = QuickOpenMenuPolicy.Select(SettingsManager.Current.QuickLaunch).Count > 0;
         ConnectionOpenMusicAppButton.Visibility = hasQuickLaunch ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionBackToPlayerButton.Visibility = _forceGuideOpen && ConnectionPanelStatePolicy.HasTitledTrack(_snapshot)
+        ConnectionBackToPlayerButton.Visibility = (_forceGuideOpen || GuidePlayerId is not null) && ConnectionPanelStatePolicy.HasTitledTrack(_snapshot)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
         var diagnostic = resolution.Diagnostic;
+        string? guideKey = null;
         switch (resolution.State)
         {
             case ConnectionPanelState.RunningWithoutSmtc when diagnostic is not null:
@@ -1586,7 +1748,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 if (_expandedRunningSteps)
                 {
                     ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
-                    ConnectionPrimaryActionButton.Content = Translations.Get("Panel.Connect.ReconnectNow");
+                    ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
                     ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 }
                 else
@@ -1599,22 +1761,36 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             case ConnectionPanelState.PlayingWithoutSmtc when diagnostic is not null:
                 ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.PlayingHeadline", diagnostic.DisplayName);
                 ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
-                ConnectionPrimaryActionButton.Content = Translations.Get("Panel.Connect.ReconnectNow");
+                ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
                 ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 break;
 
             case ConnectionPanelState.FilteredByAllowList when diagnostic is not null:
                 ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.FilteredHeadline", diagnostic.DisplayName);
-                ConnectionBodyText.Text = Translations.Get("Media.Diagnostic.Guide.FilteredByAllowList");
+                ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
                 ConnectionPrimaryActionButton.Content = Translations.Format("Panel.Connect.AllowSingleSource", diagnostic.DisplayName);
                 ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 break;
 
             case ConnectionPanelState.DesktopPausedBrowserPlaying:
-                ConnectionHeadlineText.Text = Translations.Get("Panel.Connect.ChooseSourceHeadline");
-                ConnectionBodyText.Text = Translations.Get("Panel.Connect.BrowserPlayingHint");
-                foreach (var session in ConnectionPanelStatePolicy.OrderSelectableSessions(selectableSessions).Take(5))
+                if (resolution.UntitledPlayer is { } player)
                 {
+                    ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.PlayingHeadline", player);
+                    ConnectionBodyText.Text = Translations.Get("Panel.Connect.TitlePendingHint");
+                    ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
+                    if (!hasManualSelection) ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ConnectionHeadlineText.Text = Translations.Get("Panel.Connect.ChooseSourceHeadline");
+                    ConnectionBodyText.Text = Translations.Get(resolution.TargetChoices is null
+                        ? ConnectionPanelStatePolicy.SourceChoiceHint(selectableSessions)
+                        : GuidePlayerId == "web" ? "Panel.Connect.WebReady" : "Panel.Connect.TargetReady");
+                }
+                var choices = ConnectionPanelStatePolicy.OrderSelectableSessions(resolution.TargetChoices ?? selectableSessions);
+                foreach (var session in resolution.TargetChoices is not null ? choices : choices.Take(5))
+                {
+                    if (resolution.UntitledPlayer is not null && session.IsSelected) continue;
                     var captured = session;
                     var chip = new System.Windows.Controls.Button
                     {
@@ -1623,25 +1799,68 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                         Style = (Style)FindResource("HiFiConnectChipButton"),
                         Tag = captured.IsSelected ? "Active" : null
                     };
-                    chip.Click += (_, _) => SelectFollowSession(captured.Key);
+                    if (resolution.TargetChoices is not null)
+                    {
+                        var label = string.IsNullOrWhiteSpace(captured.TrackTitle)
+                            ? captured.DisplayName : $"{captured.DisplayName} · {captured.TrackTitle.Trim()}";
+                        chip.CommandParameter = captured.Key;
+                        chip.Content = new System.Windows.Controls.TextBlock
+                        {
+                            Text = label, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                            LineHeight = 18, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxHeight = 36
+                        };
+                        chip.ToolTip = label;
+                        System.Windows.Automation.AutomationProperties.SetName(chip, label);
+                        chip.Click += (_, _) =>
+                        {
+                            if (ReferenceEquals(resolution, _activeConnectionResolution)) SelectTargetSession(captured);
+                        };
+                    }
+                    else
+                    {
+                        chip.Click += (_, _) => SelectFollowSession(captured.Key);
+                    }
                     ConnectionChipsPanel.Children.Add(chip);
                 }
-                ConnectionChipsPanel.Visibility = Visibility.Visible;
-                if (hasManualSelection)
+                if (ConnectionChipsPanel.Children.Count > 0) ConnectionChipsPanel.Visibility = Visibility.Visible;
+                if (resolution.TargetChoices is not null && focusedGuide is not null)
                 {
-                    ConnectionPrimaryActionButton.Content = Translations.Get("Panel.Connect.RestoreAutoFollow");
-                    ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
+                    var buttons = ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>();
+                    (buttons.FirstOrDefault(button => Equals(button.CommandParameter, focusedGuide)) ?? buttons.FirstOrDefault())?.Focus();
                 }
                 break;
 
             default:
-                RenderManualPlayerPicker();
+                guideKey = RenderManualPlayerPicker(focusedGuide, selectableSessions);
                 break;
         }
 
-        if (!string.IsNullOrWhiteSpace(_connectionStatusMessage))
+        if (webGuide) ConnectionHeadlineText.Text = Translations.Get("Panel.Connect.WebPlayback");
+        System.Windows.Automation.AutomationProperties.SetHelpText(ConnectionPrimaryActionButton,
+            webGuide && ConnectionPrimaryActionButton.Visibility == Visibility.Visible ? ConnectionBodyText.Text : string.Empty);
+        System.Windows.Automation.AutomationProperties.SetHelpText(ConnectionAllowListButton,
+            guideKey == "Panel.Connect.WebAllowList" ? ConnectionBodyText.Text : string.Empty);
+        if ((moveFocus || (webGuide && focusedGuide is not null && resolution.TargetChoices is null)) && _pendingReconnect is null)
         {
-            ConnectionStatusText.Text = _connectionStatusMessage;
+            var target = guideKey == "Panel.Connect.WebAllowList" ? ConnectionAllowListButton
+                : ConnectionPrimaryActionButton.IsVisible && ConnectionPrimaryActionButton.IsEnabled
+                ? ConnectionPrimaryActionButton : ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault();
+            target?.Focus();
+        }
+
+        var status = _connectionStatusKey;
+        if (status == "Panel.Connect.Status.StillWaiting")
+        {
+            if ((resolution.State == ConnectionPanelState.DesktopPausedBrowserPlaying && resolution.UntitledPlayer is null) ||
+                resolution.State == ConnectionPanelState.FilteredByAllowList || guideKey == "Panel.Connect.WebReady")
+                status = null;
+            else if (filter.Enabled && guideKey != "Panel.Connect.WebEnabled" && resolution.State == ConnectionPanelState.NoPlayerDetected &&
+                     _mediaSessionService.CurrentDiscoveredSources.Any(source => !MediaSourceFilterPolicy.IsAllowed(source.SourceId, filter)))
+                status = "Panel.Connect.Status.CheckAllowList";
+        }
+        if (status is not null)
+        {
+            ConnectionStatusText.Text = status == ConnectionPanelStatePolicy.ChromeMediaKeysFlagUrl ? status : Translations.Get(status);
             ConnectionStatusText.Visibility = Visibility.Visible;
         }
         else
@@ -1651,14 +1870,61 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
     }
 
-    private void RenderManualPlayerPicker()
+    // Reuse the original controls. Change the reading order only on entering/leaving the explicit web guide.
+    private void ArrangeWebGuide(bool webGuide)
+    {
+        if (ConnectionGuideScroll?.Content is not System.Windows.Controls.StackPanel stack) return;
+        if (webGuide && ConnectionHeadlineText.Parent == stack)
+        {
+            var heading = new System.Windows.Controls.DockPanel();
+            ConnectionActionsPanel.Children.Remove(ConnectionOtherPlayersButton);
+            System.Windows.Controls.DockPanel.SetDock(ConnectionOtherPlayersButton, System.Windows.Controls.Dock.Right);
+            heading.Children.Add(ConnectionOtherPlayersButton);
+            stack.Children.Remove(ConnectionHeadlineText);
+            heading.Children.Add(ConnectionHeadlineText);
+            stack.Children.Insert(0, heading);
+            stack.Children.Remove(ConnectionBodyText);
+            stack.Children.Add(ConnectionBodyText);
+        }
+        else if (!webGuide && ConnectionHeadlineText.Parent is System.Windows.Controls.DockPanel heading)
+        {
+            heading.Children.Clear();
+            stack.Children.Remove(heading);
+            stack.Children.Insert(0, ConnectionHeadlineText);
+            stack.Children.Remove(ConnectionBodyText);
+            stack.Children.Insert(1, ConnectionBodyText);
+            ConnectionActionsPanel.Children.Insert(ConnectionActionsPanel.Children.IndexOf(ConnectionOpenMusicAppButton),
+                ConnectionOtherPlayersButton);
+        }
+    }
+
+    private string RenderManualPlayerPicker(string? focusedGuide, IReadOnlyList<MediaSessionOption> selectableSessions)
     {
         ConnectionHeadlineText.Text = Translations.Get("Panel.Connect.NoPlayerHeadline");
         var selected = ConnectionPanelStatePolicy.FindManualGuide(_selectedManualGuideId);
-        ConnectionBodyText.Text = selected is null
-            ? Translations.Get("Panel.Connect.NoPlayerHint")
-            : Translations.Get(selected.GuideKey);
+        var filter = SettingsManager.Current.SmtcSourceFilter;
+        var guideKey = selected is { ShowCopyWebFlagsButton: true }
+            ? ConnectionPanelStatePolicy.WebGuideKey(filter, selectableSessions, _mediaSessionService.CurrentDiscoveredSources)
+            : selected?.GuideKey ?? "Panel.Connect.NoPlayerHint";
+        ConnectionBodyText.Text = Translations.Get(guideKey);
 
+        if (selected is not { ShowCopyWebFlagsButton: true })
+            RenderPlayerChoices(focusedGuide, selected);
+        if (selected is not null && guideKey is not ("Panel.Connect.WebReady" or "Panel.Connect.WebAllowList"))
+        {
+            var offerEnableWebSources = ConnectionPanelStatePolicy.ShouldOfferEnableWebSourcesAction(
+                selected, filter.AllowOtherMediaSources);
+            ConnectionPrimaryActionButton.Content = Translations.Get(
+                offerEnableWebSources ? "Panel.Connect.EnableWebSources" : "Media.Diagnostic.Refresh");
+            ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
+            if (guideKey == "Panel.Connect.WebEnabled")
+                ConnectionCopyFlagsButton.Visibility = Visibility.Visible;
+        }
+        return guideKey;
+    }
+
+    private void RenderPlayerChoices(string? focusedGuide, ManualConnectionGuideOption? selected)
+    {
         foreach (var option in ConnectionPanelStatePolicy.ManualGuideOptions)
         {
             var captured = option;
@@ -1668,26 +1934,30 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             var chip = new System.Windows.Controls.Button
             {
                 Content = label,
+                CommandParameter = captured.Id,
                 Margin = new Thickness(0, 0, 6, 5),
                 Style = (Style)FindResource("HiFiConnectChipButton"),
                 Tag = string.Equals(selected?.Id, captured.Id, StringComparison.OrdinalIgnoreCase) ? "Active" : null
             };
+            if (chip.Tag is not null)
+                System.Windows.Automation.AutomationProperties.SetHelpText(chip, ConnectionBodyText.Text);
             chip.Click += (_, _) =>
             {
+                if (_isClosing || chip.Parent != ConnectionChipsPanel) return;
                 _selectedManualGuideId = captured.Id;
-                _connectionStatusMessage = null;
+                ResetConnectionFeedback();
                 RefreshConnectionPanelUi(refreshDiagnostics: false);
+                if (captured.ShowCopyWebFlagsButton) ConnectionGuideScroll.ScrollToTop();
             };
             ConnectionChipsPanel.Children.Add(chip);
         }
 
         ConnectionChipsPanel.Visibility = Visibility.Visible;
-        if (selected is not null)
+        if (focusedGuide is not null)
         {
-            ConnectionPrimaryActionButton.Content = Translations.Get("Panel.Connect.ReconnectNow");
-            ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
-            if (selected.ShowCopyWebFlagsButton)
-                ConnectionCopyFlagsButton.Visibility = Visibility.Visible;
+            var buttons = ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>();
+            (buttons.FirstOrDefault(chip => Equals(chip.CommandParameter, focusedGuide))
+                ?? buttons.FirstOrDefault(chip => Equals(chip.CommandParameter, selected?.Id)))?.Focus();
         }
     }
 
@@ -1705,18 +1975,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         bool wideTwoColumn = IsWideColorFieldLayout();
         double leftInset = wideTwoColumn ? MediaInfoSection.Width : 0;
         ConnectionGuideOverlay.Margin = new Thickness(leftInset, 0, 0, 0);
-        if (FirstRunGuideBanner is not null)
+        if (FirstRunGuideBanner is { Visibility: Visibility.Visible })
         {
+            bool compactGuide = HeroDeck.Height < 180;
+            FirstRunGuideEyebrow.Visibility = compactGuide ? Visibility.Collapsed : Visibility.Visible;
+            FirstRunGuideTitleText.FontSize = compactGuide ? 15 : 17;
+            FirstRunGuideActionsPanel.Margin = new Thickness(0, compactGuide ? 3 : 9, 0, 0);
+            FirstRunGuideBodyText.Margin = new Thickness(0, compactGuide ? 2 : 5, 0, 0);
+            PostUpdateCapsulePreview.Height = compactGuide ? 32 : 38;
+            PositionGuideHeading(FirstRunGuideTitleText, compactGuide);
+            PositionGuideHeading(PostUpdateCapsulePreview, compactGuide);
             if (wideTwoColumn)
             {
                 FirstRunGuideBanner.Margin = new Thickness(leftInset + 24, 14, 48, 56);
                 FirstRunGuideBanner.Padding = new Thickness(0);
                 FirstRunGuideBanner.BorderThickness = new Thickness(0);
             }
-            else if (HeroDeck.Height < 130)
+            else if (compactGuide)
             {
-                FirstRunGuideBanner.Margin = new Thickness(14, 6, 48, 6);
-                FirstRunGuideBanner.Padding = new Thickness(10, 6, 10, 6);
+                FirstRunGuideBanner.Margin = new Thickness(14, 4, 48, 4);
+                FirstRunGuideBanner.Padding = new Thickness(10, 2, 10, 2);
                 FirstRunGuideBanner.BorderThickness = new Thickness(1);
             }
             else if (_showSquareSleeve)
@@ -1735,7 +2013,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SourceFollowStrip.Width = HeroDeck.Width;
         SourceFollowStrip.Margin = new Thickness(0, 0, 0, 8);
         if (ConnectionGuideScroll is not null)
-            ConnectionGuideScroll.Padding = new Thickness(24, 16, 48, 14);
+            ConnectionGuideScroll.Padding = GuidePlayerId == "web" && HeroDeck.Height < 180
+                ? new Thickness(24, 10, 48, 10) : new Thickness(24, 16, 48, 14);
     }
 
     private static readonly SolidColorBrush LightOverlayRimBrush = CreateFrozenBrush(Color.FromArgb(0x28, 0x14, 0x18, 0x20));
@@ -1743,10 +2022,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private static readonly SolidColorBrush LightDismissSelectedBgBrush = CreateFrozenBrush(Color.FromArgb(0x16, 0x14, 0x18, 0x20));
     private static readonly SolidColorBrush DarkDismissSelectedBgBrush = CreateFrozenBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
 
-    private static readonly SolidColorBrush LightOnboardingActiveBg = CreateFrozenBrush(Color.FromArgb(0x28, 0x14, 0x18, 0x20));
-    private static readonly SolidColorBrush DarkOnboardingActiveBg = CreateFrozenBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightOnboardingActiveBorder = CreateFrozenBrush(Color.FromArgb(0x56, 0x14, 0x18, 0x20));
-    private static readonly SolidColorBrush DarkOnboardingActiveBorder = CreateFrozenBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightOnboardingRecBg = CreateFrozenBrush(Color.FromArgb(0x18, 0x14, 0x18, 0x20));
     private static readonly SolidColorBrush DarkOnboardingRecBg = CreateFrozenBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightOnboardingRecBorder = CreateFrozenBrush(Color.FromArgb(0x34, 0x14, 0x18, 0x20));
@@ -1805,7 +2080,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             stripVisible,
             bannerVisible,
             _onboardingBannerMode,
-            _firstRunSelectedWebFollow,
+            _firstRunRescanned,
             _connectionOverlayChildrenVersion);
         if (_lastConnectionOverlayThemeKey == themeKey)
             return;
@@ -1823,8 +2098,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ConnectionStatusText.Foreground = stageSoftInk;
 
             ApplyConnectionButtonContrast(ConnectionPrimaryActionButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionRestoreAutoFollowButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
+            bool webBlocked = GuidePlayerId == "web" && ConnectionPrimaryActionButton.Visibility == Visibility.Collapsed &&
+                ConnectionChipsPanel.Visibility == Visibility.Collapsed;
+            ApplyConnectionButtonContrast(ConnectionAllowListButton, isPrimary: webBlocked, isActive: false, light, stageStrongInk, stageSoftInk);
             ApplyConnectionButtonContrast(ConnectionCopyFlagsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
             ApplyConnectionButtonContrast(ConnectionShowStepsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionOtherPlayersButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
             ApplyConnectionButtonContrast(ConnectionOpenMusicAppButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
             ApplyConnectionButtonContrast(ConnectionBackToPlayerButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
 
@@ -1866,9 +2146,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             FirstRunGuideTitleText.Foreground = stageStrongInk;
             FirstRunGuideBodyText.Foreground = stageSoftInk;
 
-            bool dismissEmphasized = _onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate || _firstRunSelectedWebFollow.HasValue;
+            bool dismissEmphasized = _onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate || _firstRunRescanned;
             FirstRunGuideDismissButton.Foreground = dismissEmphasized ? stageStrongInk : stageSoftInk;
-            FirstRunGuideDismissButton.Background = _firstRunSelectedWebFollow.HasValue
+            FirstRunGuideDismissButton.Background = _firstRunRescanned
                 ? (light ? LightDismissSelectedBgBrush : DarkDismissSelectedBgBrush)
                 : Brushes.Transparent;
             FirstRunGuideDismissButton.BorderBrush = Brushes.Transparent;
@@ -1880,7 +2160,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                     var stateTag = child.Tag as string;
                     ApplyOnboardingChoiceVisual(
                         child,
-                        isActive: string.Equals(stateTag, "Active", StringComparison.Ordinal),
                         isRecommended: string.Equals(stateTag, "Recommended", StringComparison.Ordinal),
                         light,
                         stageStrongInk,
@@ -1892,21 +2171,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private static void ApplyOnboardingChoiceVisual(
         System.Windows.Controls.Button button,
-        bool isActive,
         bool isRecommended,
         bool lightSurface,
         Brush strongInk,
         Brush softInk)
     {
-        if (isActive)
-        {
-            button.Background = lightSurface ? LightOnboardingActiveBg : DarkOnboardingActiveBg;
-            button.BorderBrush = lightSurface ? LightOnboardingActiveBorder : DarkOnboardingActiveBorder;
-            button.Foreground = strongInk;
-            button.FontWeight = FontWeights.SemiBold;
-            return;
-        }
-
         if (isRecommended)
         {
             button.Background = lightSurface ? LightOnboardingRecBg : DarkOnboardingRecBg;
@@ -1954,16 +2223,28 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         button.FontWeight = FontWeights.Medium;
     }
 
+    private void SelectTargetSession(MediaSessionOption shown)
+    {
+        if (_isClosing || GuidePlayerId is not { } target || _activeConnectionResolution?.TargetChoices is null)
+            return;
+
+        // A queued activation can arrive after the session disappeared or its permission changed.
+        var available = _mediaSessionService.GetSelectableSessionsSnapshot(titlesReady: OnSessionTitlesReady);
+        if (ConnectionPanelStatePolicy.GuideChoices(target, available, SettingsManager.Current.SmtcSourceFilter).Any(option =>
+                option.Key == shown.Key && option.SourceId == shown.SourceId && option.TrackTitle == shown.TrackTitle))
+            SelectFollowSession(shown.Key);
+        else
+            ApplyConnectionSessions(available);
+    }
+
     private void SelectFollowSession(string sessionKey)
     {
         if (_isClosing || string.IsNullOrWhiteSpace(sessionKey))
             return;
 
         _mediaSessionService.SelectSession(sessionKey);
-        _forceGuideOpen = false;
-        _focusedPlayerId = null;
+        ClearConnectionGuide();
         _sourceFollowDismissed = false;
-        _connectionStatusMessage = null;
         RefreshConnectionPanelUi(refreshDiagnostics: false);
     }
 
@@ -1974,47 +2255,108 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         _mediaSessionService.ClearManualSelection();
         _sourceFollowDismissed = false;
-        _connectionStatusMessage = null;
+        ResetConnectionFeedback();
         RefreshConnectionPanelUi(refreshDiagnostics: false);
+    }
+
+    private void RetirePendingReconnect()
+    {
+        if (_pendingReconnect is null) return;
+        ResetConnectionFeedback();
+        // Reversing the close must redraw the guide even if playback only advanced its position.
+        _hasAppliedInitialSnapshot = false;
+    }
+
+    private void ResetConnectionFeedback()
+    {
+        _pendingReconnect = null;
+        _connectionStatusKey = null;
+    }
+
+    private void ConnectionOtherPlayersButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _activeConnectionResolution is not { } resolution ||
+            (!resolution.CanChooseOtherPlayer && GuidePlayerId != "web")) return;
+        if (resolution.TargetChoices is not null || GuidePlayerId == "web")
+        {
+            _forceGuideOpen = true;
+            _choosingOtherPlayer = true;
+        }
+        else
+        {
+            _choosingOtherPlayer = !_choosingOtherPlayer;
+        }
+        _selectedManualGuideId = _choosingOtherPlayer ? null : _focusedPlayerId;
+        ResetConnectionFeedback();
+        RefreshConnectionPanelUi(refreshDiagnostics: false);
+        ConnectionGuideScroll.ScrollToTop();
+        var target = _choosingOtherPlayer
+            ? ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault()
+            : ConnectionShowStepsButton.IsVisible ? ConnectionShowStepsButton : ConnectionPrimaryActionButton;
+        target?.Focus();
+    }
+
+    private void ConnectionAllowListButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing) return;
+        Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenSourceFilterSettings();
+    }
+
+    private (long Window, int Source, double Offset) ConnectionFeedbackPosition =>
+        (_panelExitVersion, _mediaSessionService.TransportSourceVersion, ConnectionGuideScroll?.VerticalOffset ?? 0);
+
+    private void RevealConnectionStatus()
+    {
+        if (!_isClosing && ConnectionGuideOverlay is { Visibility: Visibility.Visible } &&
+            ConnectionStatusText is { Visibility: Visibility.Visible, Text.Length: > 0 })
+            ConnectionStatusText.BringIntoView();
+    }
+
+    private void ConnectionRestoreAutoFollowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _pendingReconnect is not null || ConnectionRestoreAutoFollowButton.Visibility != Visibility.Visible ||
+            _activeConnectionResolution is not { State: ConnectionPanelState.DesktopPausedBrowserPlaying,
+                ShowFullGuideOverlay: true, ShowRestoreAutoFollow: true } || !_mediaSessionService.HasManualSelection)
+            return;
+        RestoreAutoFollow();
     }
 
     private async void ConnectionPrimaryActionButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosing || _activeConnectionResolution is not { } resolution)
+        if (_isClosing || _pendingReconnect is not null || ConnectionPrimaryActionButton is { Visibility: not Visibility.Visible } ||
+            _activeConnectionResolution is not { ShowFullGuideOverlay: true, TargetChoices: null } resolution)
             return;
 
-        if (resolution.State == ConnectionPanelState.FilteredByAllowList &&
-            resolution.Diagnostic is { } filtered &&
-            !string.IsNullOrWhiteSpace(filtered.SourceId))
-        {
-            _awaitingReconnectCollapse = true;
-            _connectionStatusMessage = Translations.Format("Panel.Connect.Status.SourceAllowed", filtered.DisplayName);
-            RefreshConnectionPanelUi(refreshDiagnostics: false);
-            await _mediaSessionService.AllowSourceAndRefreshAsync(filtered.SourceId);
-            if (!_isClosing)
-                RefreshConnectionPanelUi(refreshDiagnostics: true);
-            return;
-        }
-
-        if (resolution.State == ConnectionPanelState.DesktopPausedBrowserPlaying && _mediaSessionService.HasManualSelection)
-        {
-            RestoreAutoFollow();
-            return;
-        }
-
-        _awaitingReconnectCollapse = true;
-        _connectionStatusMessage = Translations.Get("Panel.Connect.Status.Reconnecting");
+        var position = ConnectionFeedbackPosition;
+        _pendingReconnect = resolution;
+        _connectionStatusKey = "Panel.Connect.Status.Reconnecting";
         RefreshConnectionPanelUi(refreshDiagnostics: false);
-        await _mediaSessionService.ReconnectAsync();
-        if (_isClosing)
-            return;
-
-        if (!ConnectionPanelStatePolicy.HasTitledTrack(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected))
+        if (!ReferenceEquals(_pendingReconnect, resolution)) return;
+        if (resolution.State == ConnectionPanelState.FilteredByAllowList &&
+            resolution.Diagnostic is { } filtered && !string.IsNullOrWhiteSpace(filtered.SourceId))
         {
-            _awaitingReconnectCollapse = false;
-            _connectionStatusMessage = Translations.Get("Panel.Connect.Status.StillWaiting");
-            RefreshConnectionPanelUi(refreshDiagnostics: true);
+            await _mediaSessionService.AllowSourceAndRefreshAsync(filtered.SourceId);
         }
+        else
+        {
+            var filter = SettingsManager.Current.SmtcSourceFilter;
+            if (resolution.State == ConnectionPanelState.NoPlayerDetected &&
+                ConnectionPanelStatePolicy.ShouldOfferEnableWebSourcesAction(
+                    ConnectionPanelStatePolicy.FindManualGuide(_selectedManualGuideId), filter.AllowOtherMediaSources))
+                SettingsManager.SetSmtcSourceFilterSettings(filter with { AllowOtherMediaSources = true });
+            await _mediaSessionService.ReconnectAsync();
+        }
+
+        // A title, a new guide choice or a manual selection can supersede this scan while it is running.
+        if (_isClosing || position.Window != _panelExitVersion || !ReferenceEquals(_pendingReconnect, resolution)) return;
+        _pendingReconnect = null;
+        if (_connectionStatusKey == "Panel.Connect.Status.Reconnecting")
+            _connectionStatusKey = ConnectionPanelStatePolicy.HasGuideTitle(_mediaSessionService.CurrentSnapshot, GuidePlayerId)
+                ? null : "Panel.Connect.Status.StillWaiting";
+        RefreshConnectionPanelUi(refreshDiagnostics: true);
+        // A late response must not move a new panel, another source, or a guide the user scrolled.
+        if (_connectionStatusKey == "Panel.Connect.Status.StillWaiting" && position == ConnectionFeedbackPosition)
+            RevealConnectionStatus();
     }
 
     private void ConnectionCopyFlagsButton_Click(object sender, RoutedEventArgs e)
@@ -2022,21 +2364,22 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         try
         {
             Clipboard.SetText(ConnectionPanelStatePolicy.ChromeMediaKeysFlagUrl);
-            _connectionStatusMessage = Translations.Get("Panel.Connect.CopiedFlagsUrl");
+            _connectionStatusKey = "Panel.Connect.CopiedFlagsUrl";
         }
         catch (Exception ex)
         {
             AppLogService.Current?.Info("ConnectionGuide", $"复制地址失败 / clipboard copy failed: {ex.Message}");
-            _connectionStatusMessage = ConnectionPanelStatePolicy.ChromeMediaKeysFlagUrl;
+            _connectionStatusKey = ConnectionPanelStatePolicy.ChromeMediaKeysFlagUrl;
         }
 
         RefreshConnectionPanelUi(refreshDiagnostics: false);
+        RevealConnectionStatus();
     }
 
     private void ConnectionShowStepsButton_Click(object sender, RoutedEventArgs e)
     {
         _expandedRunningSteps = true;
-        _connectionStatusMessage = null;
+        ResetConnectionFeedback();
         RefreshConnectionPanelUi(refreshDiagnostics: false);
     }
 
@@ -2071,13 +2414,19 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         menu.IsOpen = true;
     }
 
-    private void ConnectionBackToPlayerButton_Click(object sender, RoutedEventArgs e)
+    private void ClearConnectionGuide()
     {
         _forceGuideOpen = false;
+        _choosingOtherPlayer = false;
         _focusedPlayerId = null;
         _selectedManualGuideId = null;
         _expandedRunningSteps = false;
-        _connectionStatusMessage = null;
+        ResetConnectionFeedback();
+    }
+
+    private void ConnectionBackToPlayerButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearConnectionGuide();
         RefreshConnectionPanelUi(refreshDiagnostics: false);
     }
 
@@ -2101,17 +2450,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             PositionNear(anchor, monitor);
     }
 
+    // A short card has room for only two rows. Keep preview and exit together above the actions.
+    private static void PositionGuideHeading(FrameworkElement heading, bool compact)
+    {
+        Grid.SetRow(heading, compact ? 0 : 1);
+        Grid.SetColumnSpan(heading, compact ? 1 : 2);
+        heading.Margin = new Thickness(0, compact ? 0 : 6, 0, 0);
+    }
+
     private void FirstRunGuideBanner_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (_onboardingBannerMode != PanelOnboardingBannerMode.None)
             LayoutConnectionOverlays();
     }
 
-    private void FirstRunGuideDismissButton_Click(object sender, RoutedEventArgs e)
+    private void FirstRunGuideDismissButton_Click(object sender, RoutedEventArgs e) => DismissOnboarding();
+
+    private void DismissOnboarding()
     {
         MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
         _onboardingBannerMode = PanelOnboardingBannerMode.None;
-        _onboardingFeedbackMessage = null;
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
     }
@@ -2121,35 +2479,38 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         bool bannerVisible = _onboardingBannerMode != PanelOnboardingBannerMode.None;
         bool guideVisible = !bannerVisible && ConnectionGuideOverlay is { Visibility: Visibility.Visible };
         bool stageOccluded = bannerVisible || guideVisible;
-        bool compactBannerOccludesDock = bannerVisible && HeroDeck is { Height: < 130 };
+        bool compactBannerOccludesDock = bannerVisible && HeroDeck is { Height: < 180 };
         bool dockOccluded = guideVisible || compactBannerOccludesDock;
 
-        if (ReadingArea is not null)
+        if (ArtworkBorder is not null)
         {
-            ReadingArea.Opacity = stageOccluded ? 0 : 1;
-            ReadingArea.IsHitTestVisible = !stageOccluded;
+            // The guide can describe another player. Keep its untitled sleeve neutral without replacing the session.
+            bool vinylOnly = guideVisible && !ConnectionPanelStatePolicy.HasTitledTrack(_snapshot);
+            bool wasVinylOnly = ArtworkBorder.Visibility == Visibility.Collapsed;
+            if (vinylOnly != wasVinylOnly)
+                StandbySleeveVisual.SleeveLayout = vinylOnly ? StandbySleeveLayout.Centered : StandbySleeveLayout.Captioned;
+            ArtworkBorder.Visibility = vinylOnly ? Visibility.Collapsed : Visibility.Visible;
+            if (vinylOnly || wasVinylOnly)
+                ArtworkPlaceholder.Visibility = vinylOnly || _snapshot.Artwork is null || _fadeIncomingArtwork
+                    ? Visibility.Visible : Visibility.Collapsed;
+            SyncSleeveCaptionVisibility();
         }
-        if (PanoramicCaption is not null)
-            PanoramicCaption.Opacity = stageOccluded ? 0 : 1;
-        if (TimelineRow is not null)
+        SetOccluded(ReadingArea, stageOccluded);
+        SetOccluded(PanoramicCaption, stageOccluded);
+        SetOccluded(TimelineRow, dockOccluded);
+        SetOccluded(CantileverDockHost, dockOccluded);
+        SetOccluded(ConnectionGuideOverlay, bannerVisible);
+        SetOccluded(SourceFollowStrip, bannerVisible);
+
+        static void SetOccluded(UIElement? region, bool occluded)
         {
-            TimelineRow.Opacity = dockOccluded ? 0 : 1;
-            TimelineRow.IsHitTestVisible = !dockOccluded;
-        }
-        if (CantileverDockHost is not null)
-        {
-            CantileverDockHost.Opacity = compactBannerOccludesDock ? 0 : 1;
-            CantileverDockHost.IsHitTestVisible = !compactBannerOccludesDock;
-        }
-        if (ConnectionGuideOverlay is not null)
-        {
-            ConnectionGuideOverlay.Opacity = bannerVisible ? 0 : 1;
-            ConnectionGuideOverlay.IsHitTestVisible = !bannerVisible;
-        }
-        if (SourceFollowStrip is not null)
-        {
-            SourceFollowStrip.Opacity = bannerVisible ? 0 : 1;
-            SourceFollowStrip.IsHitTestVisible = !bannerVisible;
+            if (region is null)
+                return;
+
+            // Preserve the layout and each child's own enabled state. Opacity and hit testing alone still allow Tab.
+            region.Opacity = occluded ? 0 : 1;
+            region.IsHitTestVisible = !occluded;
+            region.IsEnabled = !occluded;
         }
 
         // PrevLyricHost 不透明度严格归歌词与旋律舞台所有，绝不在此越权复位，彻底根治间奏波纹压字；
@@ -2162,43 +2523,45 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (FirstRunGuideBanner is null)
             return;
 
+        FirstRunGuideActionsPanel.Children.Clear();
+        FirstRunGuideActionsPanel.Visibility = Visibility.Collapsed;
+        FirstRunGuideTitleText.Visibility = Visibility.Visible;
+        PostUpdateCapsulePreview.Visibility = Visibility.Collapsed;
+        PostUpdatePreviewArtwork.Fill = null;
         if (_onboardingBannerMode == PanelOnboardingBannerMode.None)
         {
+            _capsuleTrial.Cancel();
             FirstRunGuideBanner.Visibility = Visibility.Collapsed;
-            FirstRunGuideActionsPanel?.Children.Clear();
-            if (FirstRunGuideActionsPanel is not null)
-                FirstRunGuideActionsPanel.Visibility = Visibility.Collapsed;
             SyncOnboardingStageOcclusion();
             return;
         }
 
         FirstRunGuideBanner.Visibility = Visibility.Visible;
-        FirstRunGuideActionsPanel?.Children.Clear();
         _connectionOverlayChildrenVersion++;
         FirstRunGuideDismissButton.Style = TryFindResource("HiFiOnboardingDismissButton") as Style;
+        FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.GotIt");
 
         if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun)
         {
-            if (FirstRunGuideEyebrowText is not null)
-                FirstRunGuideEyebrowText.Text = Translations.Get("Onboarding.FirstRun.CardTitle");
-            FirstRunGuideTitleText.Text = Translations.Get("Onboarding.FirstRun.ListeningTitle");
-            FirstRunGuideBodyText.Text = string.IsNullOrWhiteSpace(_onboardingFeedbackMessage)
-                ? Translations.Get("Onboarding.FirstRun.QuietTip")
-                : _onboardingFeedbackMessage;
-            FirstRunGuideDismissButton.Content = Translations.Get(
-                _firstRunSelectedWebFollow.HasValue
-                    ? "Onboarding.FirstRun.GotIt"
-                    : "Onboarding.FirstRun.OptionSkip");
-
-            if (FirstRunGuideActionsPanel is not null)
+            bool connected = ConnectionPanelStatePolicy.HasTitledTrack(_snapshot);
+            FirstRunGuideEyebrowText.Text = Translations.Get("Onboarding.FirstRun.CardTitle");
+            FirstRunGuideTitleText.Text = Translations.Get(connected
+                ? "Onboarding.FirstRun.ConnectedTitle"
+                : "Onboarding.FirstRun.ListeningTitle");
+            FirstRunGuideBodyText.Text = Translations.Get(connected
+                ? "Onboarding.FirstRun.CardGestures"
+                : _firstRunScan.IsRunning ? "Panel.Connect.Status.Reconnecting"
+                : _firstRunRescanned ? "Onboarding.FirstRun.AppliedDesktop" : "Onboarding.FirstRun.QuietTip");
+            if (!connected)
             {
+                FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.OptionSkip");
                 FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
-                var desktopLabel = Translations.Get("Onboarding.FirstRun.OptionDesktop");
-                var desktopButton = CreateOnboardingActionButton(
-                    desktopLabel,
-                    stateTag: _firstRunSelectedWebFollow == false ? "Active" : (!_firstRunSelectedWebFollow.HasValue ? "Recommended" : null),
-                    () => ApplyFirstRunListeningChoice(enableBrowserAutoFollow: false));
-                FirstRunGuideActionsPanel.Children.Add(desktopButton);
+                var scanButton = CreateOnboardingActionButton(
+                    Translations.Get("Onboarding.FirstRun.OptionDesktop"), "Recommended", RescanPlayers);
+                scanButton.IsEnabled = !_firstRunScan.IsRunning;
+                FirstRunGuideActionsPanel.Children.Add(scanButton);
+                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
+                    Translations.Get("Media.Diagnostic.OpenGuide"), null, () => FocusConnectionGuide()));
             }
         }
         else if (_onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate)
@@ -2207,32 +2570,60 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             if (string.IsNullOrWhiteSpace(displayVersion))
                 displayVersion = string.IsNullOrWhiteSpace(_onboardingBannerVersion) ? "Melos" : _onboardingBannerVersion;
 
-            if (FirstRunGuideEyebrowText is not null)
-                FirstRunGuideEyebrowText.Text = Translations.Format("Onboarding.PostUpdate.Title", displayVersion);
+            FirstRunGuideEyebrowText.Text = Translations.Format("Onboarding.PostUpdate.Title", displayVersion);
             FirstRunGuideTitleText.Text = Translations.Get("Onboarding.PostUpdate.Headline");
-            FirstRunGuideBodyText.Text = string.IsNullOrWhiteSpace(_onboardingFeedbackMessage)
-                ? Translations.Get("Onboarding.PostUpdate.Body")
-                : _onboardingFeedbackMessage;
-            FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.GotIt");
-
-            if (FirstRunGuideActionsPanel is not null)
+            var current = SettingsManager.Current.TaskbarExperience;
+            _capsuleTrial.Observe(current);
+            if (_capsuleTrial.IsActive)
             {
+                FirstRunGuideTitleText.Visibility = Visibility.Collapsed;
+                RenderAlbumTrial(current);
+                FirstRunGuideBodyText.Text = Translations.Get("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn");
+                FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.PostUpdate.ClosePreview");
                 FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
-                bool albumCapsuleOn = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
-
-                var capsuleLabel = Translations.Get(albumCapsuleOn
-                    ? "Onboarding.PostUpdate.AlbumCapsuleActive"
-                    : "Onboarding.PostUpdate.TryAlbumCapsule");
-
-                var capsuleButton = CreateOnboardingActionButton(
-                    capsuleLabel,
-                    stateTag: albumCapsuleOn ? "Active" : null,
-                    TogglePostUpdateAlbumCapsule);
-                FirstRunGuideActionsPanel.Children.Add(capsuleButton);
+                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
+                    Translations.Get("Onboarding.PostUpdate.KeepAlbumCapsule"), "Recommended", KeepAlbumTrial));
+                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
+                    Translations.Get("Onboarding.PostUpdate.CancelAlbumCapsule"), null, CancelAlbumTrial));
+            }
+            else if (current.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor)
+            {
+                FirstRunGuideBodyText.Text = Translations.Format("Onboarding.PostUpdate.AlbumCapsuleActive",
+                    Translations.Get("Common.Page.DisplayModes"), Translations.Get("Settings.Edit.Capsule"),
+                    Translations.Get("Settings.Capsule.Taskbar"));
+            }
+            else
+            {
+                FirstRunGuideBodyText.Text = Translations.Get(_trialCancelled
+                    ? "Onboarding.PostUpdate.AlbumCapsuleFeedbackOff"
+                    : "Onboarding.PostUpdate.Body");
+                FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
+                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
+                    Translations.Get("Onboarding.PostUpdate.TryAlbumCapsule"), "Recommended", BeginAlbumTrial));
             }
         }
 
         SyncOnboardingStageOcclusion();
+    }
+
+    private void RenderAlbumTrial(TaskbarExperienceSettings current)
+    {
+        var palette = CapsuleAlbumPreview.Create(_snapshot.Artwork, !_activeColorField.IsLightSurface,
+            current.CapsuleAlbumOpacityPercent);
+        PostUpdateCapsuleBackground.Background = palette.Backdrop;
+        PostUpdateCapsuleBackground.BorderBrush = palette.Border;
+        PostUpdateCapsuleBackground.Opacity = palette.Opacity;
+        PostUpdatePreviewArtwork.Fill = _snapshot.Artwork is { } artwork
+            ? new ImageBrush(artwork) { Stretch = Stretch.UniformToFill }
+            : palette.Bar;
+        PostUpdatePreviewSpindle.Fill = palette.Ink;
+        PostUpdatePreviewSpindle.Visibility = _snapshot.Artwork is null ? Visibility.Visible : Visibility.Collapsed;
+        PostUpdatePreviewTrack.Foreground = palette.Ink;
+        PostUpdatePreviewTrack.Text = _snapshot.Artwork is not null && ConnectionPanelStatePolicy.HasTitledTrack(_snapshot)
+            ? _snapshot.Title
+            : Translations.Get("Onboarding.PostUpdate.SampleTitle");
+        PostUpdatePreviewBars.Stroke = palette.Ink;
+        PostUpdateCapsulePreview.Visibility = Visibility.Visible;
     }
 
     private System.Windows.Controls.Button CreateOnboardingActionButton(
@@ -2251,60 +2642,46 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         return button;
     }
 
-    private void ApplyFirstRunListeningChoice(bool enableBrowserAutoFollow)
+    private async void RescanPlayers() =>
+        await _firstRunScan.RunAsync(
+            _mediaSessionService.ReconnectAsync,
+            () => !_isClosing && !_surfaceDisposed && IsVisible &&
+                _onboardingBannerMode == PanelOnboardingBannerMode.FirstRun &&
+                !ConnectionPanelStatePolicy.HasTitledTrack(_snapshot),
+            () =>
+            {
+                _firstRunRescanned = !_firstRunScan.IsRunning;
+                RefreshOnboarding();
+            });
+
+    private void BeginAlbumTrial()
     {
-        _firstRunSelectedWebFollow = enableBrowserAutoFollow;
-        var current = SettingsManager.Current.SmtcSourceFilter.Normalize();
-        if (current.AutoFollowBrowserMedia != enableBrowserAutoFollow)
-            SettingsManager.SetSmtcSourceFilterSettings((current with { AutoFollowBrowserMedia = enableBrowserAutoFollow }).Normalize());
-
-        if (enableBrowserAutoFollow)
-            _mediaSessionService.ClearManualSelection();
-        _mediaSessionService.RefreshNow();
-
-        MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
-        _onboardingFeedbackMessage = Translations.Get(enableBrowserAutoFollow
-            ? "Onboarding.FirstRun.AppliedWeb"
-            : "Onboarding.FirstRun.AppliedDesktop");
-        ApplyOnboardingBannerState();
-        LayoutConnectionOverlays();
-        SyncConnectionOverlayTheme();
-        SyncOnboardingStageOcclusion();
+        if (_onboardingBannerMode != PanelOnboardingBannerMode.PostUpdate)
+            return;
+        _trialCancelled = false;
+        _capsuleTrial.Begin(SettingsManager.Current.TaskbarExperience);
+        RefreshOnboarding();
     }
 
-    private void TogglePostUpdateAlbumCapsule()
+    private void CancelAlbumTrial()
     {
-        var current = SettingsManager.Current.TaskbarExperience.Normalize();
-        var nextMode = current.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor
-            ? CapsuleBackgroundMode.Transparent
-            : CapsuleBackgroundMode.AlbumColor;
-        SettingsManager.SetTaskbarExperienceSettings((current with { CapsuleBackgroundMode = nextMode }).Normalize());
-        MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
-        _onboardingFeedbackMessage = Translations.Get(nextMode == CapsuleBackgroundMode.AlbumColor
-            ? "Onboarding.PostUpdate.AlbumCapsuleFeedbackOn"
-            : "Onboarding.PostUpdate.AlbumCapsuleFeedbackOff");
-        ApplyOnboardingBannerState();
-        LayoutConnectionOverlays();
-        SyncConnectionOverlayTheme();
-        SyncOnboardingStageOcclusion();
+        _trialCancelled = true;
+        _capsuleTrial.Cancel();
+        RefreshOnboarding();
     }
 
-    private void TogglePostUpdateBrowserFollow()
+    private void KeepAlbumTrial()
     {
-        var current = SettingsManager.Current.SmtcSourceFilter.Normalize();
-        bool next = !current.AutoFollowBrowserMedia;
-        SettingsManager.SetSmtcSourceFilterSettings((current with { AutoFollowBrowserMedia = next }).Normalize());
-        if (next)
-            _mediaSessionService.ClearManualSelection();
-        _mediaSessionService.RefreshNow();
-        MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
-        _onboardingFeedbackMessage = Translations.Get(next
-            ? "Onboarding.PostUpdate.BrowserFollowFeedbackOn"
-            : "Onboarding.PostUpdate.BrowserFollowFeedbackOff");
+        if (_capsuleTrial.TryKeep(SettingsManager.Current.TaskbarExperience, out var updated))
+            SettingsManager.SetTaskbarExperienceSettings(updated);
+        RefreshOnboarding();
+    }
+
+    private void RefreshOnboarding()
+    {
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
         SyncConnectionOverlayTheme();
-        SyncOnboardingStageOcclusion();
     }
 
     private static void MarkCurrentVersionSeen(string? version)
@@ -2352,16 +2729,44 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
 }
 
+/// <summary>One user-initiated reconnect at a time, owned by the visible first-run card.</summary>
+internal sealed class FirstRunPlayerScan
+{
+    internal bool IsRunning { get; private set; }
+
+    internal async Task RunAsync(Func<Task> reconnect, Func<bool> isCurrent, Action refresh)
+    {
+        if (IsRunning || !isCurrent()) return;
+
+        IsRunning = true;
+        refresh();
+        try
+        {
+            // A metadata refresh cannot discover a missing media directory or wake standalone players.
+            await reconnect();
+        }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Warn("ConnectionGuide", $"Player scan failed: {ex.Message}");
+        }
+        finally
+        {
+            IsRunning = false;
+            if (isCurrent()) refresh();
+        }
+    }
+}
+
 /// <summary>完整面板顶部轻量引导条模式。 / Top onboarding banner mode inside the full panel.</summary>
 public enum PanelOnboardingBannerMode
 {
     /// <summary>隐藏，不显示顶部引导条。 / Hidden.</summary>
     None = 0,
 
-    /// <summary>全新下载首次启动：询问常用听歌方式并提供轻量手势提示。 / Brand-new install first run: asks listening habit alongside gesture hints.</summary>
+    /// <summary>首次启动时提供播放器检测或手势提示。 / First run offers player discovery or gesture hints.</summary>
     FirstRun = 1,
 
-    /// <summary>老版本升级后首次打开面板：展示本版亮点与一键体验开关。 / Existing-user upgrade first panel open: shows highlights and live try-it toggles.</summary>
+    /// <summary>升级后首次打开面板时预览胶囊配色。 / Preview the capsule color on first open after an update.</summary>
     PostUpdate = 2
 }
 
@@ -2409,7 +2814,18 @@ public sealed record ConnectionPanelResolution(
     ConnectionPanelState State,
     bool ShowFullGuideOverlay,
     UnconnectedPlayerDiagnostic? Diagnostic,
-    bool ShowRestoreAutoFollow);
+    bool ShowRestoreAutoFollow)
+{
+    internal string? UntitledPlayer { get; init; }
+    internal IReadOnlyList<MediaSessionOption>? TargetChoices { get; init; }
+    internal bool CanChooseOtherPlayer => Diagnostic is not null || UntitledPlayer is not null || TargetChoices is not null;
+
+    // Retain the suggestion so the picker can return to the player that has not sent its title yet.
+    internal ConnectionPanelResolution WithPlayerPicker(bool open) =>
+        open && ShowFullGuideOverlay && CanChooseOtherPlayer
+            ? this with { State = ConnectionPanelState.NoPlayerDetected }
+            : this;
+}
 
 /// <summary>
 /// 纯策略：统一连接面板的 6 态判定、手动指引目录与会话芯片格式化。
@@ -2471,6 +2887,12 @@ public static class ConnectionPanelStatePolicy
     public static bool HasTitledTrack(MediaSnapshot? snapshot) =>
         snapshot is { IsConnected: true } && !string.IsNullOrWhiteSpace(snapshot.Title);
 
+    /// <summary>判断是否应在「网页播放」手动指引中提供一键开启「允许浏览器网页与其他播放器」主按钮。 / Returns whether the Web playback guide should present the one-click action to enable web browsers and other players.</summary>
+    public static bool ShouldOfferEnableWebSourcesAction(
+        ManualConnectionGuideOption? selectedGuide,
+        bool allowOtherMediaSources) =>
+        selectedGuide is { ShowCopyWebFlagsButton: true } && !allowOtherMediaSources;
+
     /// <summary>按标识查找状态 6 手动指引条目。 / Looks up a manual guide entry by stable identifier.</summary>
     public static ManualConnectionGuideOption? FindManualGuide(string? id) =>
         string.IsNullOrWhiteSpace(id)
@@ -2501,6 +2923,68 @@ public static class ConnectionPanelStatePolicy
     public static bool IsTakeoverCandidate(MediaSessionOption option) =>
         option.IsPlaying ||
         (option.IsBrowser && option.IsClaimedPlaying && !string.IsNullOrWhiteSpace(option.TrackTitle));
+
+    internal static bool HasGuideTitle(MediaSnapshot? snapshot, string? playerId) =>
+        HasTitledTrack(snapshot) && (playerId is null || (playerId == "web"
+            ? MediaSourceKindPolicy.IsBrowser(snapshot!.SourceId)
+            : RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(playerId, snapshot!.SourceId)));
+
+    internal static ConnectionPanelResolution ResolveGuide(
+        MediaSnapshot snapshot, IReadOnlyList<UnconnectedPlayerDiagnostic> diagnostics,
+        IReadOnlyList<MediaSessionOption> sessions, bool hasManualSelection, string? focusedPlayerId,
+        bool forceGuideOpen, bool choosingOtherPlayer, string? target, SmtcSourceFilterSettings filter = default)
+    {
+        if (target is not null && GuideChoices(target, sessions, filter) is { Count: > 0 } choices)
+            return new ConnectionPanelResolution(ConnectionPanelState.DesktopPausedBrowserPlaying, true, null, hasManualSelection)
+                { TargetChoices = choices };
+
+        // Keep the route back to an untitled player or a previous diagnostic while browsing other guides.
+        if (choosingOtherPlayer)
+            sessions = sessions.Where(session => session.IsSelected).ToArray();
+        else if (target is not null)
+        {
+            sessions = [];
+            focusedPlayerId = target;
+        }
+        return Resolve(snapshot, diagnostics, sessions, hasManualSelection, focusedPlayerId,
+            forceGuideOpen || target is not null).WithPlayerPicker(choosingOtherPlayer);
+    }
+
+    internal static IReadOnlyList<MediaSessionOption> GuideChoices(string playerId, IReadOnlyList<MediaSessionOption> sessions,
+        SmtcSourceFilterSettings filter = default) =>
+        sessions.Where(session => playerId == "web" ? IsWebChoice(session, filter) :
+            !session.IsSelected && !string.IsNullOrWhiteSpace(session.TrackTitle) &&
+            RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(playerId, session.SourceId)).ToArray();
+
+    // Explicit web guide only. Paused or untitled tabs can be chosen but never take over automatically.
+    internal static bool IsWebChoice(MediaSessionOption session, SmtcSourceFilterSettings filter) =>
+        filter.AllowOtherMediaSources && !session.IsSelected && !string.IsNullOrWhiteSpace(session.Key) &&
+        MediaSourceKindPolicy.IsBrowser(session.SourceId) && MediaSourceFilterPolicy.IsAllowed(session.SourceId, filter);
+
+    internal static string WebGuideKey(SmtcSourceFilterSettings filter, IReadOnlyList<MediaSessionOption> sessions,
+        IReadOnlyList<MediaSourceDescriptor> discovered)
+    {
+        if (!filter.AllowOtherMediaSources) return "Panel.Connect.WebGuide";
+        // Verified YouTube Music and dedicated PWAs do not imply an ordinary tab is available.
+        if (sessions.Any(s => IsWebChoice(s, filter)))
+            return "Panel.Connect.WebReady";
+        if (filter.Enabled && (filter.AllowedSourceIds?.Any(MediaSourceKindPolicy.IsBrowser) != true ||
+            discovered.Any(s => MediaSourceKindPolicy.IsBrowser(s.SourceId) && !MediaSourceFilterPolicy.IsAllowed(s.SourceId, filter))))
+            return "Panel.Connect.WebAllowList";
+        return "Panel.Connect.WebEnabled";
+    }
+
+    internal static string SourceChoiceHint(IReadOnlyList<MediaSessionOption> sessions)
+    {
+        var hasBrowser = false;
+        foreach (var session in sessions)
+        {
+            if (session.IsSelected || !IsTakeoverCandidate(session)) continue;
+            if (!MediaSourceKindPolicy.IsBrowser(session.SourceId)) return "Panel.Connect.PlayerChoiceHint";
+            hasBrowser = true;
+        }
+        return hasBrowser ? "Panel.Connect.BrowserPlayingHint" : "Panel.Connect.PlayerChoiceHint";
+    }
 
     /// <summary>
     /// 按接管优先级排列可选会话：未选中的可接管播放中会话排最前，其次为当前选中会话，其余按原序排列。
@@ -2572,13 +3056,18 @@ public static class ConnectionPanelStatePolicy
             }
         }
 
-        if (!hasTitle && selectableSessions.Any(IsTakeoverCandidate))
+        if (!hasTitle)
         {
-            return new ConnectionPanelResolution(
-                ConnectionPanelState.DesktopPausedBrowserPlaying,
-                ShowFullGuideOverlay: true,
-                Diagnostic: null,
-                ShowRestoreAutoFollow: hasManualSelection);
+            var untitled = snapshot.IsConnected && !hasOtherPlayingSession
+                ? selectableSessions.FirstOrDefault(option => option.IsSelected)?.DisplayName : null;
+            if (hasOtherPlayingSession || untitled is not null)
+            {
+                return new ConnectionPanelResolution(
+                    ConnectionPanelState.DesktopPausedBrowserPlaying,
+                    ShowFullGuideOverlay: true,
+                    Diagnostic: null,
+                    ShowRestoreAutoFollow: hasManualSelection) { UntitledPlayer = untitled };
+            }
         }
 
         if (targetDiagnostic is not null)

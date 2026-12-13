@@ -40,7 +40,7 @@ public static class MediaSourceNameFormatter
         (null, "Qobuz", MediaSourceKindPolicy.QobuzIdFragments),
         (null, "Deezer", MediaSourceKindPolicy.DeezerIdFragments),
         (null, "SoundCloud", MediaSourceKindPolicy.SoundCloudIdFragments),
-        (null, "Spotify", ["spotify", "open.spotify", "spotify-web"]),
+        (null, "Spotify", MediaSourceKindPolicy.SpotifyIdFragments),
         (null, "Google Chrome", ["chrome"]),
         (null, "Microsoft Edge", ["msedge", "microsoftedge"]),
         (null, "Chromium", ["chromium"]),

@@ -11,6 +11,53 @@ namespace AFMediaBar.Components;
 
 public partial class TaskBarMediaControl
 {
+    private double _listeningSeconds;
+    private double _companionEase;
+    private long _lastContact;
+
+    internal static double CompanionDepth(double seconds)
+    {
+        static double Smooth(double t) { t = Math.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+        return 0.20 * Smooth((seconds - 30) / 30) + 0.80 * Smooth((seconds - 60) / 540);
+    }
+
+    private void RespondToContact(Point point)
+    {
+        _listeningSeconds = 0;
+        if (!CanPresentCapsuleLight || !CurrentMotion.UseDecorativeEffects || IsVolumeWaterActive) return;
+        long now = Stopwatch.GetTimestamp();
+        if (_lastContact != 0 && Stopwatch.GetElapsedTime(_lastContact, now).TotalSeconds < 0.38) return;
+        _lastContact = now;
+        var tint = CapsuleRimGlow.AccentColor;
+        if (tint.A == 0) tint = CapsuleRimGlow.IsDarkTheme ? Colors.White : Colors.Black;
+        var color = Color.FromRgb(tint.R, tint.G, tint.B);
+        bool vertical = CapsuleRimGlow.ActualHeight > CapsuleRimGlow.ActualWidth;
+        void Scatter(System.Windows.Shapes.Path line, double radius, double peak, double delay, double release)
+        {
+            var brush = new RadialGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute, Center = point, GradientOrigin = point,
+                RadiusX = vertical ? 45 : radius, RadiusY = vertical ? radius : 45,
+                GradientStops = new GradientStopCollection
+                {
+                    new(color, 0), new(Color.FromArgb(136, color.R, color.G, color.B), 0.42),
+                    new(Color.FromArgb(0, color.R, color.G, color.B), 1)
+                }
+            };
+            brush.Freeze();
+            line.Stroke = brush;
+            var pulse = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            pulse.KeyFrames.Add(new LinearDoubleKeyFrame(line.Opacity, TimeSpan.Zero));
+            pulse.KeyFrames.Add(new SplineDoubleKeyFrame(peak, TimeSpan.FromMilliseconds(delay), new KeySpline(.2, .65, .32, 1)));
+            pulse.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(release), new KeySpline(.25, 0, .25, 1)));
+            pulse.Freeze();
+            line.BeginAnimation(OpacityProperty, pulse, HandoffBehavior.SnapshotAndReplace);
+        }
+        Scatter(ContactRim, 74, .72, 105, 490);
+        Scatter(ContactVeil, 112, .27, 166, 580);
+        Scatter(ContactMist, 150, .105, 218, 680);
+    }
+
     private readonly CapsuleLightPulse _capsuleLightPulse = new();
     private readonly KineticStageEnvelope _kineticStage = new();
     private bool _auroraPulsing;
@@ -122,6 +169,23 @@ public partial class TaskBarMediaControl
     internal static int ResolveCapsuleMusicLightCapHz(int maxAnimationFrameRateHz) =>
         Math.Clamp(maxAnimationFrameRateHz, 20, 60);
 
+    /// <summary>
+    /// 按档位语义进一步收紧常驻胶囊流光的连续重绘上限（省电档 30 Hz、均衡档 45 Hz、高配档 60 Hz），
+    /// 在保证 64 DIP/s 环绕光视觉顺滑的同时把省电档位连续重绘负载直接减半。
+    /// Applies a tier-aware continuous redraw cap (30 Hz Efficiency, 45 Hz Balanced, 60 Hz High) for the persistent taskbar capsule.
+    /// </summary>
+    internal static int ResolveCapsuleMusicLightCapHz(HardwarePerformanceTier tier, int maxAnimationFrameRateHz)
+    {
+        int tierCap = tier switch
+        {
+            HardwarePerformanceTier.Minimal => 20,
+            HardwarePerformanceTier.Efficiency => 30,
+            HardwarePerformanceTier.Balanced => 45,
+            _ => 60
+        };
+        return Math.Min(tierCap, ResolveCapsuleMusicLightCapHz(maxAnimationFrameRateHz));
+    }
+
     private void AdvanceCapsuleMusicLight(double rms, double bass, bool available, double seconds)
     {
         bool kinetic = CapsuleRimGlow.IsKineticStage;
@@ -178,6 +242,13 @@ public partial class TaskBarMediaControl
             _capsuleLightPulse.Advance(sample, available, seconds);
 
         var experience = SettingsManager.Current.TaskbarExperience;
+        bool quiet = !kinetic && !experience.RhythmModeEnabled;
+        if (!quiet || IsMouseOver || IsVolumeWaterActive) _listeningSeconds = 0;
+        else if (playing) _listeningSeconds = Math.Min(600, _listeningSeconds + seconds);
+        double depth = CompanionDepth(_listeningSeconds);
+        _companionEase += (depth - _companionEase) * (1 - Math.Exp(-seconds / (depth > _companionEase ? 1.35 : .32)));
+        CapsuleRimGlow.CompanionDepth = _companionEase;
+        CapsuleRimGlow.Rhythmic = !quiet;
         double intensity = kinetic ? experience.CapsuleMotionIntensityPercent / 100d : 1;
         bool responsiveRim = (kinetic || experience.RhythmModeEnabled) && !IsVolumeWaterActive;
         double beat = responsiveRim ? _capsuleLightPulse.OutlineBeat * blend : 0;
@@ -206,7 +277,7 @@ public partial class TaskBarMediaControl
 
         bool flowWasVisible = CapsuleRimGlow.VocalFlow > 0;
         CapsuleRimGlow.SetPhraseLight(CapsuleHasVocalLine, playing ? seconds : 0, beat, tailLight: _rimTailLight,
-            instrumentalBreath: instrumentalBreath, isActive: playing && !release);
+            instrumentalBreath: instrumentalBreath * (1 - .28 * _companionEase), isActive: playing && !release);
         double flow = CapsuleRimGlow.VocalFlow;
         double vocalGain = blend * flow;
         if (flowWasVisible != (flow > 0)) UpdateCapsuleThemePlayback();
@@ -254,31 +325,40 @@ public partial class TaskBarMediaControl
             }
 
             double beatOpacity = (0.18 + 0.12 * intensity) * (_isDarkAppearance ? 1.0 : 0.65);
-            CapsuleBeatAccent.Opacity = snap.BeatAccent * vocalGain * beatOpacity;
+            double nextBeatOpacity = snap.BeatAccent * vocalGain * beatOpacity;
+            if (Math.Abs(CapsuleBeatAccent.Opacity - nextBeatOpacity) >= 0.002)
+                CapsuleBeatAccent.Opacity = nextBeatOpacity;
 
             double discScale = 1.0 + 0.026 * snap.DiscBounce * vocalGain;
-            DiscBeatScale.ScaleX = discScale;
-            DiscBeatScale.ScaleY = discScale;
+            if (Math.Abs(DiscBeatScale.ScaleX - discScale) >= 0.0005)
+                DiscBeatScale.ScaleX = DiscBeatScale.ScaleY = discScale;
 
             UpdateDiscReflection(blend);
             UpdateProgressReflection(TaskbarRestProgress, vocalGain, progressEnergy: snap.ProgressEnergy * intensity);
-            UpdateProgressReflection(TaskbarHoverProgress, vocalGain, progressEnergy: snap.ProgressEnergy * intensity);
+            if (_isTaskbarHoverVisible)
+                UpdateProgressReflection(TaskbarHoverProgress, vocalGain, progressEnergy: snap.ProgressEnergy * intensity);
 
             if (ResolveProgressGlowBrush() is Brush railGlow && !railGlow.IsFrozen && !SystemParameters.HighContrast)
             {
                 double baseGlow = CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(
                     BelievedPlaying, InteractionSurface.IsMouseOver || IsKeyboardFocusWithin, _isDarkAppearance);
                 if (!railGlow.HasAnimatedProperties)
-                    railGlow.Opacity = Math.Clamp(baseGlow * (1.0 + 0.85 * snap.BassPulse * intensity * vocalGain), 0, 0.62);
+                {
+                    double nextRailOpacity = Math.Clamp(baseGlow * (1.0 + 0.85 * snap.BassPulse * intensity * vocalGain), 0, 0.62);
+                    if (Math.Abs(railGlow.Opacity - nextRailOpacity) >= 0.002)
+                        railGlow.Opacity = nextRailOpacity;
+                }
             }
 
             double gain = 1.0 + (snap.AuroraOpacityGain - 1.0) * vocalGain;
-            CapsuleGlowBreathHost.Opacity = gain;
+            if (Math.Abs(CapsuleGlowBreathHost.Opacity - gain) >= 0.002)
+                CapsuleGlowBreathHost.Opacity = gain;
             double radius = _baseAuroraRadius +
                 ArtworkAuroraPulsePolicy.PulseRadiusDeltaDip * (1.0 + 3.4 * intensity) * snap.AuroraRadiusFactor +
                 _baseAuroraRadius * (ArtworkAuroraPulsePolicy.RippleScale - 1) * _capsuleLightPulse.Ripple;
             radius = _baseAuroraRadius + (radius - _baseAuroraRadius) * vocalGain;
-            ArtworkAuroraBrush.RadiusX = ArtworkAuroraBrush.RadiusY = radius;
+            if (Math.Abs(ArtworkAuroraBrush.RadiusX - radius) >= 0.04)
+                ArtworkAuroraBrush.RadiusX = ArtworkAuroraBrush.RadiusY = radius;
             return;
         }
 
@@ -286,14 +366,17 @@ public partial class TaskBarMediaControl
             Math.Clamp(0.35 * _capsuleLightPulse.Level + 0.65 * _capsuleLightPulse.MelodySwell, 0, 1));
         UpdateDiscReflection(blend);
         UpdateProgressReflection(TaskbarRestProgress, blend);
-        UpdateProgressReflection(TaskbarHoverProgress, blend);
+        if (_isTaskbarHoverVisible)
+            UpdateProgressReflection(TaskbarHoverProgress, blend);
         double quietGain = 1.0 + (_capsuleLightPulse.OpacityGain - 1.0) * vocalGain;
         // This slow envelope belongs to the record. The edge point follows the outline beat above.
-        CapsuleGlowBreathHost.Opacity = quietGain;
+        if (Math.Abs(CapsuleGlowBreathHost.Opacity - quietGain) >= 0.002)
+            CapsuleGlowBreathHost.Opacity = quietGain;
         double quietRadius = _baseAuroraRadius + ArtworkAuroraPulsePolicy.PulseRadiusDeltaDip * _capsuleLightPulse.Level +
             _baseAuroraRadius * (ArtworkAuroraPulsePolicy.RippleScale - 1) * _capsuleLightPulse.Ripple;
         quietRadius = _baseAuroraRadius + (quietRadius - _baseAuroraRadius) * vocalGain;
-        ArtworkAuroraBrush.RadiusX = ArtworkAuroraBrush.RadiusY = quietRadius;
+        if (Math.Abs(ArtworkAuroraBrush.RadiusX - quietRadius) >= 0.04)
+            ArtworkAuroraBrush.RadiusX = ArtworkAuroraBrush.RadiusY = quietRadius;
     }
 
     private void SetCapsuleInnerPalette(Color light, (Color Primary, Color Secondary, Color Core, Color Scrim) stage, bool animate)
@@ -425,6 +508,11 @@ public partial class TaskBarMediaControl
             return; // Finish the visible frame through the shared release.
         }
         _capsuleLightEntrance = 0;
+        if (!_isConnected || !SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
+        {
+            _companionEase = _listeningSeconds = 0;
+            CapsuleRimGlow.CompanionDepth = 0;
+        }
         _auroraPulsing = false;
         SyncCapsuleContinuousRenderSubscription();
         NotifyAudioPresentationChanged();

@@ -42,4 +42,29 @@ public sealed class SingleInstanceActivationTests
         Assert.IsNull(SingleInstanceActivation.StartOrNotify(name, true));
         Assert.IsTrue(await notifications.WaitAsync(TimeSpan.FromSeconds(5)));
     }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task Bug148_LocalRelaunchTargetsTheHostWithoutOpeningSettingsAndReleasesItsSignal()
+    {
+        var name = $"Melos.Tests.{Guid.NewGuid():N}";
+        var signal = SingleInstanceActivation.UpdateExitName(Environment.ProcessId);
+        using var requests = new SemaphoreSlim(0);
+        int activations = 0;
+        using (var host = SingleInstanceActivation.StartOrNotify(name, false))
+        {
+            Assert.IsNotNull(host);
+            host.Listen(() => Interlocked.Increment(ref activations), () => requests.Release());
+            using var request = EventWaitHandle.OpenExisting(signal);
+            // A locked settings file may veto the first attempt. A later retry must still reach the host.
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                request.Set();
+                Assert.IsTrue(await requests.WaitAsync(TimeSpan.FromSeconds(3)));
+            }
+            Assert.AreEqual(0, Volatile.Read(ref activations));
+        }
+        Assert.IsFalse(EventWaitHandle.TryOpenExisting(signal, out var leaked));
+        leaked?.Dispose();
+    }
 }

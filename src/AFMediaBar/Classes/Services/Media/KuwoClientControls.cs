@@ -230,7 +230,7 @@ internal static class KuwoClientControls
         double clampedTarget = Math.Clamp(targetSeconds, 0, effectiveDuration);
         double initialPosition = hasBefore ? before.PositionSeconds : expected.Position;
         bool initialPlaying = hasBefore ? before.IsPlaying : expected.IsPlaying;
-        if (hasBefore && Math.Abs(initialPosition - clampedTarget) < 0.75)
+        if (hasBefore && initialPosition == clampedTarget)
         {
             return true;
         }
@@ -346,19 +346,9 @@ internal static class KuwoClientControls
         double requestedDelta = Math.Abs(signedDelta);
 
         double tolerance = Math.Max(3.0, duration * 0.035);
-        if (Math.Abs(observedPosition - projectedTarget) <= tolerance)
-        {
-            if (requestedDelta <= 1.5)
-            {
-                return true;
-            }
-
-            double directionalMove = (observedPosition - unseekedProjected) * Math.Sign(signedDelta);
-            if (directionalMove >= Math.Min(1.5, requestedDelta * 0.35))
-            {
-                return true;
-            }
-        }
+        if (Math.Abs(observedPosition - projectedTarget) <= tolerance &&
+            SeekMovement.IsProven(initialPosition, clampedTarget, unseekedProjected, observedPosition, .35, 1.5))
+            return true;
 
         // VIP preview streams or subtle bar-margin offsets can land short of exact target while clearly jumping in the requested direction.
         if (allowClampedProgress && requestedDelta >= 3.0)
@@ -396,15 +386,7 @@ internal static class KuwoClientControls
             return null;
         }
 
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            if (process.HasExited || !process.ProcessName.Equals(KuwoSharedMemory.ProcessName, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-        }
-        catch (Exception e) when (e is ArgumentException or Win32Exception or InvalidOperationException)
+        if (!KuwoSharedMemory.IsKuwoProcess(pid))
         {
             return null;
         }

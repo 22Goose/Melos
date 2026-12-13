@@ -80,7 +80,7 @@ namespace AFMediaBar.Components
             {
                 FontSize = 12,
                 LineHeight = 18,
-                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                LineStackingStrategy = LineStackingStrategy.MaxHeight,
                 TextWrapping = TextWrapping.Wrap
             };
             body.SetBinding(System.Windows.Controls.TextBlock.TextProperty, new Binding(nameof(Text)) { Source = this });

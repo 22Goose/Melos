@@ -65,6 +65,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private TaskbarBarPosition _position = TaskbarBarPosition.Auto;
     private bool _taskbarBarBackgroundBlur = true;
     private int _taskbarBarManualPadding;
+    private double? _taskbarBarSlotCenter;
     private WindowMode _windowMode = WindowMode.Taskbar;
     private LayoutOrientationMode _layoutOrientationMode = LayoutOrientationMode.Auto;
     private double _layoutLengthScalePercent = 100;
@@ -134,8 +135,25 @@ public sealed class AppSettings : INotifyPropertyChanged
         get => _taskbarTargetMonitorDeviceId;
         set => Set(ref _taskbarTargetMonitorDeviceId, string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
+    // These three persisted fields describe one choice. Restore and reconcile them together,
+    // even when one of the values is identical to the temporary startup default.
+    internal (TaskbarBarPosition Position, int ManualPadding, double? SlotCenter) TaskbarDock
+    {
+        get => (Position, TaskbarBarManualPadding, TaskbarBarSlotCenter);
+        set => (Position, TaskbarBarManualPadding, TaskbarBarSlotCenter) = value;
+    }
+
     public TaskbarBarPosition Position { get => _position; set => Set(ref _position, value); }
     public bool TaskbarBarBackgroundBlur { get => _taskbarBarBackgroundBlur; set => Set(ref _taskbarBarBackgroundBlur, value); }
+    /// <summary>
+    /// 仅记录手动拖入的中间空位中心在任务栏上的相对位置。重新探测后仍须确认空位可用。
+    /// Relative center of a manually selected interior gap. Never overrides measured free space.
+    /// </summary>
+    public double? TaskbarBarSlotCenter
+    {
+        get => _taskbarBarSlotCenter;
+        set => Set(ref _taskbarBarSlotCenter, value is > 0 and < 1 ? value : null);
+    }
     public int TaskbarBarManualPadding { get => _taskbarBarManualPadding; set => Set(ref _taskbarBarManualPadding, value); }
     public WindowMode WindowMode { get => _windowMode; set => Set(ref _windowMode, value); }
     public LayoutOrientationMode LayoutOrientationMode { get => _layoutOrientationMode; set => Set(ref _layoutOrientationMode, value); }
@@ -192,7 +210,7 @@ public sealed class AppSettings : INotifyPropertyChanged
                 foreach (var (key, tenths) in value)
                 {
                     if (!string.IsNullOrWhiteSpace(key) && tenths != 0)
-                        offsets[key] = LyricTimingAdjustment.Normalize(tenths);
+                        offsets[key] = NormalizeTrackDelta(tenths);
                 }
             }
 
@@ -299,6 +317,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         result.LyricsSecondaryLine = result.LyricsSecondaryLine.Normalize();
         if (!Enum.IsDefined(result.LyricsLanguageMode)) result.LyricsLanguageMode = defaults.LyricsLanguageMode;
         if (!Enum.IsDefined(result.Position)) result.Position = defaults.Position;
+        if (result.Position != TaskbarBarPosition.Center) result.TaskbarBarSlotCenter = null;
         result.WindowMode = WindowMode.Taskbar;
         if (!Enum.IsDefined(result.LayoutOrientationMode)) result.LayoutOrientationMode = defaults.LayoutOrientationMode;
         if (!Enum.IsDefined(result.DynamicIslandBackgroundMode)) result.DynamicIslandBackgroundMode = defaults.DynamicIslandBackgroundMode;
@@ -358,6 +377,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         TaskbarTargetMonitorDeviceId = TaskbarTargetMonitorDeviceId,
         Position = Position,
         TaskbarBarBackgroundBlur = TaskbarBarBackgroundBlur,
+        TaskbarBarSlotCenter = TaskbarBarSlotCenter,
         TaskbarBarManualPadding = TaskbarBarManualPadding,
         WindowMode = WindowMode,
         LayoutOrientationMode = LayoutOrientationMode,
@@ -399,6 +419,14 @@ public sealed class AppSettings : INotifyPropertyChanged
         PerformanceMode = PerformanceMode
     };
 
+    private static int NormalizeTrackDelta(int tenths)
+    {
+        // A relative adjustment spans both ends of the display range. Values outside
+        // that entire span are invalid input and retain the legacy clamp.
+        const int span = LyricTimingAdjustment.MaximumTenths - LyricTimingAdjustment.MinimumTenths;
+        return tenths is >= -span and <= span ? tenths : LyricTimingAdjustment.Normalize(tenths);
+    }
+
     internal void SetLyricTimingOffset(string key, int tenths)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -406,7 +434,7 @@ public sealed class AppSettings : INotifyPropertyChanged
 
         var offsets = tenths == 0
             ? _lyricTimingOffsets.Remove(key)
-            : _lyricTimingOffsets.SetItem(key, LyricTimingAdjustment.Normalize(tenths));
+            : _lyricTimingOffsets.SetItem(key, NormalizeTrackDelta(tenths));
         Set(ref _lyricTimingOffsets, offsets, nameof(LyricTimingOffsets));
     }
 
@@ -443,7 +471,7 @@ public sealed class AppSettings : INotifyPropertyChanged
 }
 
 /// <summary>设置重置范围。 / Settings reset scope.</summary>
-public enum SettingsResetScope { General, Appearance, Layout, DisplayModes, ExtraFeatures, Interaction, Lyrics, All }
+public enum SettingsResetScope { General, Appearance, Layout, DisplayModes, ExtraFeatures, Interaction, Lyrics, All, DesktopCard, FullPanel }
 
 /// <summary>设置变更通知参数。 / Settings change notification arguments.</summary>
 public sealed class SettingsChangedEventArgs(SettingsResetScope? resetScope = null, string? propertyName = null) : EventArgs
@@ -472,7 +500,13 @@ public static class SettingsManager
 
     /// <summary>设置或清除用户默认设置快照。/ Sets or clears the user-defaults snapshot.</summary>
     /// <param name="defaults">用户保存的默认设置；传 null 表示回到内置默认。/ Saved defaults, or null to fall back to the built-in ones.</param>
-    public static void SetUserDefaults(AppSettings? defaults) => _userDefaults = defaults?.Normalize();
+    public static void SetUserDefaults(AppSettings? defaults)
+    {
+        _userDefaults = defaults?.Normalize();
+        UserDefaultsChanged?.Invoke(null, EventArgs.Empty);
+    }
+
+    internal static event EventHandler? UserDefaultsChanged;
 
     static SettingsManager() => Subscribe(_current);
     public static AppSettings Current { get => _current; set => Replace(value); }
@@ -499,10 +533,11 @@ public static class SettingsManager
     public static void Replace(AppSettings settings, SettingsResetScope? scope = null)
     {
         var normalized = settings.Normalize();
+        var previous = _current;
         Unsubscribe(_current);
         _current = normalized;
         Subscribe(_current);
-        RaiseAll(scope);
+        RaiseReplacementEvents(previous, scope);
     }
     public static void SetTrayWheelBehavior(TrayWheelBehavior behavior) => Current.TrayWheelBehavior = behavior;
     public static void SetLyricsEnabled(bool enabled) => Current.LyricsEnabled = enabled;
@@ -555,54 +590,35 @@ public static class SettingsManager
     {
         var next = Current.Clone(); var defaults = Defaults;
         next.Appearance = defaults.Appearance;
-        next.TaskbarSurface = defaults.TaskbarSurface;
-        next.DynamicIslandSurface = defaults.DynamicIslandSurface;
-        // 媒体文字大小的界面位于外观页的「媒体栏文字」分组，因此它也属于这一页的重置作用域。
-        // 显示模式页的重置仍然重置同一份任务栏体验设置，两个入口重置同一组值不会互相矛盾——与灵动岛外观的处理相同。
-        // The media text size is presented in the appearance page's media-bar-text group, so it belongs to this page's reset scope
-        // too. The display-mode page's reset still resets the same taskbar experience settings, and both entries agreeing is what
-        // keeps "restore this page" honest — the same arrangement the island appearance already uses.
         next.TaskbarExperience = next.TaskbarExperience with
         {
             MediaFontSizePercent = defaults.TaskbarExperience.MediaFontSizePercent
         };
         Replace(next, SettingsResetScope.Appearance);
     }
-    public static void ResetDisplayModes()
+    internal static bool CanReset(SettingsResetScope scope, AppSettings? snapshot = null) =>
+        SettingsResetPolicy.CanRestoreSurface(scope, Current, snapshot ?? Defaults);
+
+    public static void ResetDisplayModes(AppSettings? snapshot = null) => RestoreSurface(SettingsResetScope.DisplayModes, snapshot);
+    public static void ResetDesktopCard(AppSettings? snapshot = null) => RestoreSurface(SettingsResetScope.DesktopCard, snapshot);
+    public static void ResetFullPanel(AppSettings? snapshot = null) => RestoreSurface(SettingsResetScope.FullPanel, snapshot);
+
+    private static void RestoreSurface(SettingsResetScope scope, AppSettings? snapshot)
     {
-        var next = Current.Clone(); var defaults = Defaults;
-        next.TaskbarExperience = defaults.TaskbarExperience;
-        next.FullPanelPresentation = defaults.FullPanelPresentation;
-        next.DesktopCard = defaults.DesktopCard;
-        next.WindowMode = defaults.WindowMode; next.LayoutOrientationMode = defaults.LayoutOrientationMode;
-        next.TaskbarBarEnabled = defaults.TaskbarBarEnabled;
-        next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
-        next.TaskbarTargetMonitorDeviceId = defaults.TaskbarTargetMonitorDeviceId;
-        next.Position = defaults.Position; next.TaskbarBarManualPadding = defaults.TaskbarBarManualPadding; next.TaskbarBarCrossAxisOffsetDip = defaults.TaskbarBarCrossAxisOffsetDip;
-        next.TaskbarBarAvoidIcons = defaults.TaskbarBarAvoidIcons; next.TaskbarBarPositionLocked = defaults.TaskbarBarPositionLocked;
-        // 灵动岛外观的 UI 现在位于显示模式页的灵动岛分区，因此它的默认值也归这一页的重置作用域；
-        // ResetAppearance 仍然重置同一份设置，两个入口重置同一组值不会互相矛盾。
-        // The island appearance UI now lives in the display-mode page's island section, so its defaults belong to
-        // this page's reset scope too; ResetAppearance still resets the same values, and both entries agreeing is
-        // what keeps "restore this page" honest.
-        next.DynamicIslandSurface = defaults.DynamicIslandSurface;
-        Replace(next, SettingsResetScope.DisplayModes);
+        var current = Current;
+        var source = snapshot ?? Defaults;
+        if (SettingsResetPolicy.CanRestoreSurface(scope, current, source))
+            Replace(SettingsResetPolicy.RestoreSurface(scope, current, source), scope);
     }
+
     public static void ResetExtraFeatures()
     {
         var next = Current.Clone(); var defaults = Defaults;
         next.TrackChangeNotification = defaults.TrackChangeNotification;
         next.SmtcSourceFilter = defaults.SmtcSourceFilter;
-        // 快速启动同样取"生效默认"而不是内置默认：用户保存过默认设置快照时，重置这一页若把列表
-        // 打回内置空列表，用户精心攒的启动项就被静默清掉了——其他字段都用 defaults，唯独这里漏了。
-        // Quick launch also takes the effective defaults rather than the built-in ones: with a user-saved defaults snapshot
-        // present, resetting this page used to slam the list back to the built-in empty one and silently wipe the user's
-        // curated entries — every other field reads defaults, this one alone missed it.
-        next.QuickLaunch = defaults.QuickLaunch;
         next.SpectrumComponent = defaults.SpectrumComponent;
-        next.PerformanceComponent = defaults.PerformanceComponent;
-        next.QQMusicFavorite = defaults.QQMusicFavorite;
-        next.NetEaseFavorite = defaults.NetEaseFavorite;
+        next.TaskbarExperience = next.TaskbarExperience with { SpectrumVisible = defaults.TaskbarExperience.SpectrumVisible };
+        next.QQMusicFavorite = next.QQMusicFavorite with { Enabled = defaults.QQMusicFavorite.Enabled };
         Replace(next, SettingsResetScope.ExtraFeatures);
     }
     public static void ResetInteraction()
@@ -623,8 +639,10 @@ public static class SettingsManager
         next.LyricsInfoLineFilterEnabled = defaults.LyricsInfoLineFilterEnabled;
         next.LyricsMatchStrictness = defaults.LyricsMatchStrictness;
         next.LyricsSource = defaults.LyricsSource;
-        next.LyricTimingOffsets = defaults.LyricTimingOffsets;
-        next.PlayerLyricTimingOffsets = defaults.PlayerLyricTimingOffsets;
+        next.FullPanelPresentation = next.FullPanelPresentation with
+        {
+            LyricDrumEnabled = defaults.FullPanelPresentation.LyricDrumEnabled
+        };
         next.LyricsArtistSeparators = defaults.LyricsArtistSeparators;
         Replace(next, SettingsResetScope.Lyrics);
     }
@@ -634,7 +652,8 @@ public static class SettingsManager
         next.TaskbarBarEnabled = defaults.TaskbarBarEnabled;
         next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
         next.TaskbarTargetMonitorDeviceId = defaults.TaskbarTargetMonitorDeviceId;
-        next.Position = defaults.Position; next.TaskbarBarBackgroundBlur = defaults.TaskbarBarBackgroundBlur; next.TaskbarBarManualPadding = defaults.TaskbarBarManualPadding;
+        next.TaskbarDock = defaults.TaskbarDock;
+        next.TaskbarBarBackgroundBlur = defaults.TaskbarBarBackgroundBlur;
         next.WindowMode = defaults.WindowMode; next.LayoutOrientationMode = defaults.LayoutOrientationMode; next.LayoutLengthScalePercent = defaults.LayoutLengthScalePercent;
         next.LayoutThicknessScalePercent = defaults.LayoutThicknessScalePercent; next.DynamicIslandBackgroundMode = defaults.DynamicIslandBackgroundMode;
         next.TaskbarBarCrossAxisOffsetDip = defaults.TaskbarBarCrossAxisOffsetDip; next.TaskbarBarAvoidIcons = defaults.TaskbarBarAvoidIcons;
@@ -642,13 +661,14 @@ public static class SettingsManager
         next.DynamicIslandEdge = defaults.DynamicIslandEdge; next.DynamicIslandEdgeDocked = defaults.DynamicIslandEdgeDocked;
         Replace(next, SettingsResetScope.Layout);
     }
-    /// <summary>
-    /// 全部恢复默认：以用户保存的默认设置为准，没有快照时回到程序内置默认。
-    /// Restores everything: the user's saved defaults when they exist, the built-in defaults otherwise.
-    /// </summary>
-    public static void ResetAll() => Replace(CreateDefaultSnapshot(), SettingsResetScope.All);
-
-    internal static AppSettings CreateDefaultSnapshot() => Defaults.Clone();
+    /// <summary>恢复应用偏好，保留登录、校准、启动项与更新历史。 / Restore preferences without changing accounts, timing, startup or update history.</summary>
+    public static void ResetAll()
+    {
+        var next = SettingsResetPolicy.WithPersonalDataFrom(Defaults, Current);
+        // This is a live visibility choice, not private data to scrub from the startup fallback.
+        next.TaskbarBarEnabled = Current.TaskbarBarEnabled;
+        Replace(next, SettingsResetScope.All);
+    }
 
     private static void Subscribe(AppSettings settings) => settings.PropertyChanged += OnPropertyChanged;
     private static void Unsubscribe(AppSettings settings) => settings.PropertyChanged -= OnPropertyChanged;
@@ -680,7 +700,9 @@ public static class SettingsManager
             case nameof(AppSettings.Update): UpdateSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.DesktopCard): DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.PerformanceMode): PerformanceModeChanged?.Invoke(null, EventArgs.Empty); break;
+            case nameof(AppSettings.TaskbarBarEnabled):
             case nameof(AppSettings.Position):
+            case nameof(AppSettings.TaskbarBarSlotCenter):
             case nameof(AppSettings.TaskbarBarManualPadding): RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode); break;
             case nameof(AppSettings.TaskbarTargetMonitorDeviceIds):
             case nameof(AppSettings.TaskbarTargetMonitorDeviceId): TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty); break;
@@ -688,18 +710,42 @@ public static class SettingsManager
             case nameof(AppSettings.DynamicIslandSurface): AppearanceSettingsChanged?.Invoke(null, new AppearanceSettingsChangedEventArgs(Current.Appearance)); break;
         }
     }
-    private static void RaiseAll(SettingsResetScope? scope)
+    private static void RaiseReplacementEvents(AppSettings previous, SettingsResetScope? scope)
     {
+        var next = Current;
         SettingsChanged?.Invoke(null, new SettingsChangedEventArgs(scope));
-        AppearanceSettingsChanged?.Invoke(null, new AppearanceSettingsChangedEventArgs(Current.Appearance));
-        TrayWheelBehaviorChanged?.Invoke(null, EventArgs.Empty); LyricsSettingsChanged?.Invoke(null, EventArgs.Empty);
-        TaskbarExperienceSettingsChanged?.Invoke(null, EventArgs.Empty); InteractionSettingsChanged?.Invoke(null, EventArgs.Empty);
-        TrackChangeNotificationSettingsChanged?.Invoke(null, EventArgs.Empty); TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty);
-        ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty);
-        UpdateSettingsChanged?.Invoke(null, EventArgs.Empty);
-        DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty);
-        PerformanceModeChanged?.Invoke(null, EventArgs.Empty);
-        RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode);
+
+        // A full load still initializes every subscriber. Page resets must not reopen the desktop
+        // card or reconnect Explorer simply because a different object now carries the same values.
+        bool load = scope is null;
+        bool all = load || scope == SettingsResetScope.All;
+        if (load || previous.Appearance != next.Appearance || previous.TaskbarSurface != next.TaskbarSurface ||
+            previous.DynamicIslandSurface != next.DynamicIslandSurface)
+            AppearanceSettingsChanged?.Invoke(null, new AppearanceSettingsChangedEventArgs(next.Appearance));
+        if (load || previous.TrayWheelBehavior != next.TrayWheelBehavior)
+            TrayWheelBehaviorChanged?.Invoke(null, EventArgs.Empty);
+        if (all || scope == SettingsResetScope.Lyrics)
+            LyricsSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || !SettingsResetPolicy.SameExperience(previous.TaskbarExperience, next.TaskbarExperience))
+            TaskbarExperienceSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || previous.Interaction != next.Interaction)
+            InteractionSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || previous.TrackChangeNotification != next.TrackChangeNotification)
+            TrackChangeNotificationSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || !SettingsResetPolicy.SameTarget(previous, next))
+            TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty);
+        if (all || scope == SettingsResetScope.ExtraFeatures)
+            ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || previous.Update != next.Update)
+            UpdateSettingsChanged?.Invoke(null, EventArgs.Empty);
+        if (load || previous.DesktopCard != next.DesktopCard)
+            DesktopCardSettingsChanged?.Invoke(null, new SettingsChangedEventArgs(scope));
+        if (load || previous.PerformanceMode != next.PerformanceMode)
+            PerformanceModeChanged?.Invoke(null, EventArgs.Empty);
+        if (load || scope == SettingsResetScope.Layout || !SettingsResetPolicy.SameCapsulePlacement(previous, next) ||
+            previous.WindowMode != next.WindowMode || previous.TaskbarBarEnabled != next.TaskbarBarEnabled ||
+            previous.LayoutLengthScalePercent != next.LayoutLengthScalePercent || previous.LayoutThicknessScalePercent != next.LayoutThicknessScalePercent)
+            RaiseLayoutSettingsChanged(next.WindowMode, next.LayoutOrientationMode);
     }
 }
 

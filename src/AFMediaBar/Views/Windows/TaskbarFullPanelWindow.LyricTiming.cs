@@ -1,25 +1,24 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 
 namespace AFMediaBar.Views.Windows;
 
 internal readonly record struct PanelLyricTimingTarget(
     string Key,
-    string SourceId,
     string SourceName,
     string? PlayerKey,
-    string Title,
-    string Artist)
+    PlaybackIdentity Recording)
 {
+    internal string SourceId => Recording.Source;
+
     internal static PanelLyricTimingTarget? FromSnapshot(MediaSnapshot? snapshot) =>
         snapshot is { LyricTimingKey: { } key }
             ? new(
                 key,
-                snapshot.SourceId,
                 snapshot.SourceName,
                 LyricTimingPolicy.CreatePlayerKey(snapshot.SourceId, snapshot.SourceName),
-                snapshot.Title,
-                snapshot.Artist)
+                PlaybackIdentity.From(snapshot))
             : null;
 }
 

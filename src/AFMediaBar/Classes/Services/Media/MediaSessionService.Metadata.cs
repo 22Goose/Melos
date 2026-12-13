@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using System.Windows.Threading;
+using AFMediaBar.Classes.Settings;
 using Windows.Media.Control;
 using static WindowsMediaController.MediaManager;
 using MediaProperties = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties;
@@ -17,8 +17,12 @@ public sealed partial class MediaSessionService
     {
         var state = _sessionMetadata.GetValue(session, static _ => new());
         var now = DateTimeOffset.UtcNow;
-        // Frequent timeline updates can postpone the Apple fallback timer indefinitely.
-        refresh |= IsAppleMusic(session.Id) && _appleSnapshotTimer.IsEnabled && now - state.CompletedAt >= _appleSnapshotTimer.Interval;
+        // 仅当 Apple Music 真正进入看门狗失活窗口时才强制重读跨进程元数据，健康事件流期间零额外 IPC。
+        // Only force a cross-process metadata refresh when Apple Music actually crosses the stalled-feed watchdog window.
+        refresh |= IsAppleMusic(session.Id) &&
+                   _appleSnapshotTimer.IsEnabled &&
+                   now - state.CompletedAt >= _appleSnapshotTimer.Interval &&
+                   ShouldRunAppleWatchdogRefresh(now, _lastAppleNativeEventAt, _appleSnapshotTimer.Interval);
         if (state.TryBeginRead(refresh, now, out var revision))
             _ = ReadMetadataAsync(session, control, state, revision, _catalog.ConnectionVersion);
         return state;
@@ -39,8 +43,7 @@ public sealed partial class MediaSessionService
             if (!state.IsCurrent(revision)) break;
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                properties = await control.TryGetMediaPropertiesAsync().AsTask(timeout.Token).WaitAsync(timeout.Token);
+                properties = await MediaSessionGuard.ReadNativePropertiesAsync(control);
                 failure = null;
             }
             catch (Exception ex)
@@ -52,37 +55,53 @@ public sealed partial class MediaSessionService
         }
         if (!StillCurrent()) return;
         var oldTitle = state.Value?.Title;
-        if (!state.TryComplete(revision, properties, DateTimeOffset.UtcNow))
+        var oldArtist = state.Value?.Artist;
+        var oldAlbum = state.Value?.AlbumTitle;
+        var completedAt = DateTimeOffset.UtcNow;
+        if (!state.TryComplete(revision, properties, completedAt))
         {
             if (GetCurrentControlSession(session) is { } live) GetMetadata(session, live);
             return;
         }
+        if (properties is not null && IsAppleMusic(session.Id))
+            _lastAppleNativeEventAt = completedAt;
 
         if (failure is not null) LogRefreshError("metadata", failure);
         if (_selection.SelectedKey == session.Id)
         {
-            if (!string.Equals(oldTitle, properties?.Title, StringComparison.Ordinal))
+            bool trackOrArtworkChanged =
+                oldTitle is null ||
+                !string.Equals(oldTitle, properties?.Title, StringComparison.Ordinal) ||
+                !string.Equals(oldArtist, properties?.Artist, StringComparison.Ordinal) ||
+                !string.Equals(oldAlbum, properties?.AlbumTitle, StringComparison.Ordinal) ||
+                _lastSnapshot.Artwork is null;
+            if (trackOrArtworkChanged)
                 Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             ScheduleRefresh();
         }
-        else if (oldTitle != properties?.Title) ScheduleSessionsRefresh();
+        else if (oldTitle != properties?.Title) ScheduleSessionsRefresh(refreshArtwork: false);
         state.NotifyTitleReaders();
     }
 
     private void OnAnyMediaPropertyChanged(MediaSession session, MediaProperties _)
     {
         if (_isDisposed || _dispatcher.HasShutdownStarted) return;
+        NotifyYouTubeWebBrowserActivity(session);
         var connection = _catalog.ConnectionVersion;
-        _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        var signal = _sessionMetadata.GetValue(session, static _ => new());
+        if (!signal.TryQueueSignal(connection)) return;
+        _dispatcher.BeginInvoke(MediaRefreshPriority, new Action(() =>
         {
+            // Clear before reading so an event during the read can still supersede it.
+            signal.DequeueSignal(connection);
             if (_isDisposed || connection != _catalog.ConnectionVersion || !_catalog.IsStarted ||
+                !MediaSourceFilterPolicy.IsAllowed(MediaSessionGuard.GetSourceId(session), SettingsManager.Current.SmtcSourceFilter) ||
                 (_catalog.TryGetSnapshot(out var sessions) && !sessions.Any(candidate => ReferenceEquals(candidate, session))) ||
                 GetCurrentControlSession(session) is not { } control) return;
             // 2.5.6 raises this callback after its own await. Its payload can be older than a
             // callback already delivered for this wrapper. Read the live source after the signal.
             var state = _sessionMetadata.GetValue(session, static _ => new());
             state.Invalidate();
-            Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             GetMetadata(session, control);
         }));
     }
@@ -124,11 +143,16 @@ public sealed partial class MediaSessionService
     }
 }
 
-// Dispatcher-owned. Timeline ticks and menu readers share the initial WinRT operation.
+// Except for the signal flag, this state belongs to the dispatcher.
+// Timeline ticks and menu readers share the initial WinRT operation.
 // Any number of events during that operation require one subsequent read of the live source.
 internal sealed class SessionMetadataRead<T> where T : class
 {
     internal static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
+    private int _queuedConnection = -1;
+    internal bool TryQueueSignal(int connection) => Interlocked.Exchange(ref _queuedConnection, connection) != connection;
+    internal void DequeueSignal(int connection) => Interlocked.CompareExchange(ref _queuedConnection, -1, connection);
+
     private int _revision;
     private bool _invalidated;
     private HashSet<Action>? _titleReaders;
@@ -136,6 +160,7 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal bool HasResult { get; private set; }
     internal T? Value { get; private set; }
     internal bool IsReading { get; private set; }
+    internal int Revision => _revision;
     internal bool IsCurrent(int revision) => revision == _revision;
     internal bool ShouldRetryForTitleReaders(int revision, int attempt) =>
         attempt == 0 && IsCurrent(revision) && _titleReaders is { Count: > 0 };
@@ -151,6 +176,7 @@ internal sealed class SessionMetadataRead<T> where T : class
         revision = _revision;
         if (IsReading || (!_invalidated && HasResult && (Value is null ? now - CompletedAt < RetryDelay : !refresh)))
             return false;
+        revision = ++_revision;
         _invalidated = false;
         IsReading = true;
         if (Value is null) HasResult = false;
@@ -161,6 +187,18 @@ internal sealed class SessionMetadataRead<T> where T : class
     {
         IsReading = false;
         if (revision != _revision) return false;
+        Value = value;
+        HasResult = true;
+        CompletedAt = now;
+        return true;
+    }
+
+    // A track event or a newer menu lookup may finish while a native watchdog read is pending.
+    internal bool SeedFromExternalRead(T value, DateTimeOffset now, int revision)
+    {
+        if (IsReading || !IsCurrent(revision))
+            return false;
+        _invalidated = false;
         Value = value;
         HasResult = true;
         CompletedAt = now;

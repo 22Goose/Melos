@@ -143,6 +143,46 @@ public sealed class OnlineArtworkService
         return image;
     }
 
+    // A conflicting hit must not stop the next (album-free) query or hide a better
+    // result in the same page. Keep the existing loose title/artist search for covers.
+    internal static async Task<ISearchResult?> FindArtworkAsync(
+        TrackMetadata track, Func<string, Task<List<ISearchResult>?>> search, CancellationToken token)
+    {
+        var requested = RecordingAlbum.From(track.Album);
+        ISearchResult? fallback = null;
+        var match = await LyricsSearch.FindAsync(track, requested.Name is null ? search : SearchReleaseAsync,
+            CompareHelper.MatchType.Low, token).ConfigureAwait(false);
+        return match ?? fallback;
+
+        async Task<List<ISearchResult>?> SearchReleaseAsync(string keyword)
+        {
+            var candidates = await search(keyword).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (candidates is not { Count: > 0 }) return candidates;
+
+            var matches = new List<ISearchResult>();
+            var missing = new List<ISearchResult>();
+            foreach (var candidate in candidates)
+            {
+                var album = RecordingAlbum.From(candidate.Album);
+                if (album.Name is null) missing.Add(candidate);
+                else if (requested.Matches(album)) matches.Add(candidate);
+            }
+
+            // A missing album can outscore a differently formatted exact release. Keep
+            // that copy as a fallback while checking the remaining queries for proof.
+            if (missing.Count == candidates.Count && fallback is null) return candidates;
+            if (missing.Count > 0)
+                fallback ??= LyricsSearch.SelectRecording(track, missing, CompareHelper.MatchType.Low, out _);
+            if (fallback is not null)
+            {
+                var song = new TrackMetadata { Title = track.Title, Artist = track.Artist };
+                matches.RemoveAll(item => CompareHelper.CompareTrack(song, item) < CompareHelper.MatchType.VeryHigh);
+            }
+            return matches;
+        }
+    }
+
     /// <summary>
     /// 根据曲目元数据检索在线封面 URL。
     /// Searches for an online artwork URL based on track metadata.
@@ -172,10 +212,7 @@ public sealed class OnlineArtworkService
         // 1. QQ 音乐检索
         try
         {
-            var match = await LyricsSearch.MatchWithFallbackAsync(
-                track,
-                Searchers.QQMusic,
-                CompareHelper.MatchType.Low,
+            var match = await FindArtworkAsync(track, Searchers.QQMusic.GetSearcher().SearchForResults,
                 cancellationToken).ConfigureAwait(false);
 
             if (match is QQMusicSearchResult qq && !string.IsNullOrWhiteSpace(qq.Id))
@@ -184,8 +221,9 @@ public sealed class OnlineArtworkService
                 var song = await LyricifyHttpTimeoutConfig
                     .AwaitObservingFaultAsync(_qqApi.GetSong(qq.Id), cancellationToken)
                     .ConfigureAwait(false);
-                var mid = song?.Data?.FirstOrDefault()?.Album?.Mid;
-                if (!string.IsNullOrWhiteSpace(mid))
+                var release = song?.Data?.FirstOrDefault()?.Album;
+                var mid = release?.Mid;
+                if (!string.IsNullOrWhiteSpace(mid) && RecordingAlbum.From(album).Accepts(release?.Name, release?.Title))
                 {
                     return $"https://y.gtimg.cn/music/photo_new/T002R300x300M000{mid}.jpg";
                 }
@@ -205,10 +243,7 @@ public sealed class OnlineArtworkService
         // 2. 网易云音乐检索
         try
         {
-            var match = await LyricsSearch.MatchWithFallbackAsync(
-                track,
-                Searchers.Netease,
-                CompareHelper.MatchType.Low,
+            var match = await FindArtworkAsync(track, Searchers.Netease.GetSearcher().SearchForResults,
                 cancellationToken).ConfigureAwait(false);
 
             if (match is NeteaseSearchResult ne && !string.IsNullOrWhiteSpace(ne.Id))
@@ -221,6 +256,7 @@ public sealed class OnlineArtworkService
                 if (doc.RootElement.TryGetProperty("songs", out var songs) &&
                     songs.GetArrayLength() > 0 &&
                     songs[0].TryGetProperty("album", out var al) &&
+                    (!al.TryGetProperty("name", out var name) || RecordingAlbum.From(album).Accepts(name.GetString())) &&
                     al.TryGetProperty("picUrl", out var picUrlProp))
                 {
                     var picUrl = picUrlProp.GetString();

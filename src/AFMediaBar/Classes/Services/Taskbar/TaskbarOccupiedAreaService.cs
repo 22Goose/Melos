@@ -66,7 +66,23 @@ public sealed class TaskbarOccupiedAreaService
         LayoutOrientation orientation,
         double dpiScale,
         int edgePaddingPixels,
-        out IReadOnlyList<TaskbarPrimaryRange> ranges)
+        out IReadOnlyList<TaskbarPrimaryRange> ranges,
+        TimeSpan? maxCacheAge = null) =>
+        TryGetSafePrimaryRanges(taskbarHandle, taskbarRect, orientation, dpiScale, edgePaddingPixels,
+            out ranges, out _, maxCacheAge);
+
+    // The cache can be refreshed without a UI event. A later reader still needs to know
+    // that a successful measurement separated two cache misses, even if it already expired.
+    internal bool TryGetSafePrimaryRanges(
+        IntPtr taskbarHandle,
+        RECT taskbarRect,
+        LayoutOrientation orientation,
+        double dpiScale,
+        int edgePaddingPixels,
+        out IReadOnlyList<TaskbarPrimaryRange> ranges,
+        out long lastCompletedProbeId,
+        TimeSpan? maxCacheAge = null,
+        ColdProbeCheck? coldCheck = null)
     {
         var key = new ProbeCacheKey(
             taskbarHandle,
@@ -74,6 +90,11 @@ public sealed class TaskbarOccupiedAreaService
             orientation,
             dpiScale,
             edgePaddingPixels);
+        var cacheDuration = maxCacheAge is { } custom && custom > ProbeCacheDuration
+            ? custom
+            : ProbeCacheDuration;
+        var staleHoldDuration = TimeSpan.FromTicks(Math.Max(ProbeResultTimeout.Ticks, cacheDuration.Ticks));
+        lastCompletedProbeId = 0;
         IReadOnlyList<TaskbarPrimaryRange>? availableCache = null;
         var startProbe = false;
         var probeGeneration = 0L;
@@ -84,17 +105,19 @@ public sealed class TaskbarOccupiedAreaService
             var now = DateTime.UtcNow;
             if (_cache.TryGetValue(key, out var entry))
             {
-                if (now - entry.CachedAtUtc < ProbeCacheDuration)
+                lastCompletedProbeId = entry.ProbeId;
+                if (now - entry.CachedAtUtc < cacheDuration)
                 {
+                    coldCheck?.Cancel();
                     ranges = entry.Ranges;
                     return true;
                 }
-                if (now - entry.CachedAtUtc <= ProbeResultTimeout)
+                if (now - entry.CachedAtUtc <= staleHoldDuration)
                     availableCache = entry.Ranges;
             }
 
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
-                (activeProbe.Generation != _cacheGeneration || now - activeProbe.StartedAtUtc > ProbeResultTimeout))
+                (activeProbe.Generation != _cacheGeneration || now - activeProbe.StartedAtUtc > ProbeResultTimeout || activeProbe.Cancelled))
             {
                 // UIA 偶尔会永久卡在失效的 Explorer 树上；只释放这个任务栏的槽位，旧回调靠 probeId 淘汰。
                 // UIA can occasionally remain stuck on a stale Explorer tree forever. Release only this taskbar's slot and discard the old callback by probeId.
@@ -109,6 +132,14 @@ public sealed class TaskbarOccupiedAreaService
                 probeStartedAtUtc = now;
                 _activeProbes[key] = new ActiveProbe(probeGeneration, probeId, probeStartedAtUtc);
                 startProbe = true;
+            }
+            if (coldCheck is not null)
+            {
+                var current = _activeProbes[key];
+                if (availableCache is not null)
+                    coldCheck.Cancel();
+                else if (coldCheck.Observe(current.RetryOf ?? current.Id) && current.RetryOf is null)
+                    _activeProbes[key] = current with { Check = coldCheck };
             }
         }
 
@@ -196,19 +227,25 @@ public sealed class TaskbarOccupiedAreaService
             var completedAtUtc = DateTime.UtcNow;
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
                 probeId == activeProbe.Id &&
-                probeGeneration == _cacheGeneration &&
+                probeGeneration == _cacheGeneration && !activeProbe.Cancelled &&
                 completedAtUtc - probeStartedAtUtc <= ProbeResultTimeout)
             {
+                var hadPrevious = _cache.TryGetValue(key, out var previousEntry);
                 var snapshot = ranges.ToArray();
-                _cache[key] = new CacheEntry(completedAtUtc, snapshot);
+                _cache[key] = new CacheEntry(completedAtUtc, snapshot, probeId);
                 PruneOldEntries();
-                updated = new TaskbarSafeRangesUpdatedEventArgs(
-                    key.TaskbarHandle,
-                    key.TaskbarRect,
-                    key.Orientation,
-                    key.DpiScale,
-                    key.EdgePaddingPixels,
-                    snapshot);
+                // 稳态重复探测结果与上次缓存完全一致时静默续期，不触发冗余 UI 定位回流；首次探测、失效重建或区间真实变化仍立即广播。
+                // Refresh cache silently when a steady-state probe produces identical ranges; initial probes, invalidations, and actual geometry changes still broadcast immediately.
+                if (!hadPrevious || !previousEntry!.Ranges.SequenceEqual(snapshot))
+                {
+                    updated = new TaskbarSafeRangesUpdatedEventArgs(
+                        key.TaskbarHandle,
+                        key.TaskbarRect,
+                        key.Orientation,
+                        key.DpiScale,
+                        key.EdgePaddingPixels,
+                        snapshot);
+                }
             }
 
             if (_activeProbes.TryGetValue(key, out activeProbe) && probeId == activeProbe.Id)
@@ -219,13 +256,30 @@ public sealed class TaskbarOccupiedAreaService
             RaiseSafeRangesUpdated(updated);
     }
 
-    private void FailProbe(ProbeCacheKey key, long probeId)
+    private void FailProbe(ProbeCacheKey key, long probeId, bool onOwner = false)
     {
+        ActiveProbe probe;
         lock (_cacheGate)
         {
-            if (_activeProbes.TryGetValue(key, out var activeProbe) && probeId == activeProbe.Id)
+            if (!_activeProbes.TryGetValue(key, out probe) || probeId != probe.Id)
+                return;
+            var now = DateTime.UtcNow;
+            if (probe.RetryOf is not null || probe.Check?.IsArmed(probeId) != true ||
+                probe.Generation != _cacheGeneration || now - probe.StartedAtUtc > ProbeResultTimeout)
+            {
                 _activeProbes.Remove(key);
+                return;
+            }
+            if (onOwner)
+                _activeProbes[key] = probe = new(_cacheGeneration, ++_nextProbeId, now, probe.Check, probeId);
         }
+
+        // 按任务栏合并的队列里，旧尺寸不能抢掉新尺寸。回原调度器串行复核后再发。
+        // Revalidate on the owner so a stale retry cannot supersede a newer layout in the per-tray queue.
+        if (onOwner)
+            StartProbe(key, probe.Generation, probe.Id, probe.StartedAtUtc);
+        else
+            probe.Check!.Post(() => FailProbe(key, probeId, onOwner: true));
     }
 
     private void RaiseSafeRangesUpdated(TaskbarSafeRangesUpdatedEventArgs args)
@@ -268,9 +322,49 @@ public sealed class TaskbarOccupiedAreaService
         double DpiScale,
         int EdgePaddingPixels);
 
-    private readonly record struct ActiveProbe(long Generation, long Id, DateTime StartedAtUtc);
+    private readonly record struct ActiveProbe(long Generation, long Id, DateTime StartedAtUtc,
+        ColdProbeCheck? Check = null, long? RetryOf = null)
+    {
+        internal bool Cancelled => RetryOf is { } id && Check?.IsArmed(id) != true;
+    }
 
-    private sealed record CacheEntry(DateTime CachedAtUtc, IReadOnlyList<TaskbarPrimaryRange> Ranges);
+    // 仅当 220 ms 复查仍遇到同一次请求时保留这次机会。失败回调不持有窗口。
+    // A cold recheck that joined the original in-flight request gets one retry on failure. Never capture its window.
+    internal sealed class ColdProbeCheck(SynchronizationContext owner)
+    {
+        internal void Post(Action retry) => owner.Post(_ => retry(), null);
+
+        private long _observed;
+        private bool _scheduled;
+        private bool _ticked;
+        private long _armed;
+        internal bool IsArmed(long id) => Volatile.Read(ref _armed) == id;
+        internal void Schedule() => _scheduled = true;
+        internal void Tick() => _ticked = _scheduled;
+
+        internal bool Observe(long id)
+        {
+            if (_observed != id)
+                Cancel();
+            _observed = id;
+            if (_ticked)
+            {
+                Volatile.Write(ref _armed, id);
+                _ticked = _scheduled = false;
+                return true;
+            }
+            return false;
+        }
+
+        internal void Cancel()
+        {
+            _observed = 0;
+            _ticked = _scheduled = false;
+            Volatile.Write(ref _armed, 0);
+        }
+    }
+
+    private sealed record CacheEntry(DateTime CachedAtUtc, IReadOnlyList<TaskbarPrimaryRange> Ranges, long ProbeId);
 }
 
 /// <summary>

@@ -1,13 +1,21 @@
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Services.Updates;
+using AFMediaBar.Resources;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
+using System.Windows.Threading;
 
 namespace AFMediaBar.Classes.Services;
+
+internal enum SettingsRecoverySource { None, Backup, Defaults }
 
 /// <summary>负责用户设置 JSON 的加载、恢复、原子保存和防抖。 / Owns loading, recovery, atomic saving and debouncing of user settings JSON.</summary>
 public sealed class SettingsPersistenceService : IDisposable
@@ -48,11 +56,17 @@ public sealed class SettingsPersistenceService : IDisposable
     };
     private Timer? _timer;
     private bool _initialized;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _retryAttempts;
     private bool _dirty;
     private long _writeGeneration;
     private bool _isFirstRun;
     private int? _loadedSchemaVersion;
+    private volatile PendingSettingsEdits? _startupFallback;
+    private Dispatcher? _recoveryDispatcher;
+    private int _recovering;
+    private bool _applyingRecovery;
+    private Func<bool?>? _readStartupRegistration;
 
     /// <summary>可选环境变量名：指定后将设置与日志隔离写入该目录，用于沙盒验证而不影响本机正式配置。 / Optional environment variable overriding the app data root so isolated sandboxes never touch the user's real profile.</summary>
     public const string DataDirectoryEnvironmentVariable = "AFMEDIABAR_DATA_DIR";
@@ -109,7 +123,9 @@ public sealed class SettingsPersistenceService : IDisposable
     }
 
     /// <summary>在 Host 启动前加载设置并订阅后续变化。 / Loads settings before Host startup and subscribes to later changes.</summary>
-    public void Initialize()
+    public void Initialize() => Initialize(null);
+
+    internal void Initialize(Func<bool?>? readStartupRegistration)
     {
         lock (_saveGate)
         {
@@ -118,10 +134,13 @@ public sealed class SettingsPersistenceService : IDisposable
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_initialized) return;
                 _initialized = true;
+                _readStartupRegistration = readStartupRegistration;
                 LoadCore();
                 SettingsManager.SettingsChanged += OnSettingsChanged;
+                if (_saveFailed) ScheduleRetryLocked();
             }
         }
+        if (_saveFailed) SaveStatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>打开设置所在目录。 / Opens the settings directory.</summary>
@@ -134,36 +153,94 @@ public sealed class SettingsPersistenceService : IDisposable
     /// <summary>等待当前防抖写入并同步落盘（独立在 <c>_saveGate</c> 上串行化物理磁盘刷写，不阻塞 UI 线程的设置变更通知）。 / Flushes pending debounced writes synchronously under a dedicated save lock without blocking UI-thread setting updates on <c>_gate</c>.</summary>
     public void Flush()
     {
+        // Only the exceptional startup-recovery path replaces live settings. Its notifications
+        // may update WPF bindings, so a debounce timer must hand this work back to the UI.
+        var wasPending = IsStartupReadPending;
+        if (wasPending)
+        {
+            if (_recoveryDispatcher is { } dispatcher && !dispatcher.CheckAccess())
+            {
+                if (!_disposed && !dispatcher.HasShutdownStarted)
+                    _ = dispatcher.InvokeAsync(Flush);
+                return;
+            }
+
+            if (!TryRecoverStartupRead())
+            {
+                lock (_gate)
+                {
+                    if (IsStartupReadPending) ScheduleRetryLocked();
+                }
+                return;
+            }
+        }
+
+        bool changed;
         lock (_saveGate)
         {
-            for (var pass = 0; pass < 4; pass++)
+            var failedBefore = _saveFailed;
+            FlushPendingWrites();
+            lock (_gate)
             {
-                AppSettings snapshot;
-                long generation;
-                lock (_gate)
-                {
-                    _timer?.Change(Timeout.Infinite, Timeout.Infinite);
-                    if (!_dirty)
-                        return;
+                if (_saveFailed) ScheduleRetryLocked();
+                else _retryAttempts = 0;
+            }
+            changed = failedBefore != _saveFailed || wasPending != IsStartupReadPending;
+        }
+        // Observers may schedule another attempt. Never call them under a storage lock.
+        if (changed) SaveStatusChanged?.Invoke(this, EventArgs.Empty);
+    }
 
-                    generation = _writeGeneration;
-                    snapshot = SettingsManager.Current.Clone();
+    internal bool IsStartupReadPending => _startupFallback is not null;
+    internal SettingsRecoverySource RecoverySource { get; private set; }
+    internal bool RecoveredStartupUnknown { get; private set; }
+    internal bool ShouldApplyStartupRegistration { get; private set; }
+    internal bool HasStoredUserDefaults => IsUserDefaultsReadPending || File.Exists(_userDefaultsPath);
+    private byte[]? _defaultsDigest;
+    internal DateTimeOffset? UserDefaultsWrittenUtc { get; private set; }
+    private enum DefaultsReadState { Ready, Unavailable, Damaged }
+    private DefaultsReadState _defaultsRead;
+    internal bool IsUserDefaultsReadPending => _defaultsRead != DefaultsReadState.Ready;
+    internal bool IsUserDefaultsDamaged => _defaultsRead == DefaultsReadState.Damaged;
+    internal bool CanRestoreDefaults => !IsStartupReadPending && !IsUserDefaultsReadPending;
+    internal bool SaveFailed => _saveFailed;
+    internal event EventHandler? SaveStatusChanged;
+    private volatile bool _saveFailed;
+
+    private void FlushPendingWrites()
+    {
+        for (var pass = 0; pass < 4; pass++)
+        {
+            AppSettings snapshot;
+            long generation;
+            lock (_gate)
+            {
+                _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+                if (!_dirty)
+                {
+                    _saveFailed = false;
+                    return;
                 }
 
-                var saved = SaveCore(snapshot);
-                lock (_gate)
-                {
-                    if (!saved)
-                    {
-                        _dirty = true;
-                        return;
-                    }
+                generation = _writeGeneration;
+                snapshot = SettingsManager.Current.Clone();
+            }
 
-                    if (_writeGeneration == generation)
-                    {
-                        _dirty = false;
-                        return;
-                    }
+            var saved = SaveCore(snapshot);
+            lock (_gate)
+            {
+                if (!saved)
+                {
+                    _dirty = true;
+                    _saveFailed = true;
+                    return;
+                }
+
+                if (_writeGeneration == generation)
+                {
+                    _dirty = false;
+                    _saveFailed = false;
+                    return;
                 }
             }
         }
@@ -178,59 +255,152 @@ public sealed class SettingsPersistenceService : IDisposable
     /// <returns>写入失败的原因；成功时为 null。/ The failure reason, or null on success.</returns>
     public string? SaveCurrentAsUserDefaults()
     {
-        var snapshot = SettingsManager.Current.Clone();
+        if (IsStartupReadPending)
+            return Translations.Get("Settings.Save.ReadPending");
+        if (IsUserDefaultsDamaged)
+            return Translations.Get("Settings.Save.DefaultsDamaged");
+
+        var snapshot = SettingsResetPolicy.WithPersonalDataFrom(SettingsManager.Current, new AppSettings());
+        var temp = Path.Combine(_directoryPath, $"user-defaults.{Guid.NewGuid():N}.tmp");
+        byte[] digest;
         try
         {
             Directory.CreateDirectory(_directoryPath);
-            var temp = _userDefaultsPath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(new SettingsEnvelope(CurrentSchemaVersion, snapshot), _jsonOptions));
+            WriteSnapshot(temp, snapshot);
+            digest = DefaultsDigest(File.ReadAllText(temp));
             File.Move(temp, _userDefaultsPath, overwrite: true);
         }
         catch (Exception exception)
         {
             AppLogService.Current?.Warn("Settings", $"写入我的默认设置失败 / writing user defaults failed: {exception.Message}");
             Debug.WriteLine($"[Settings] Could not write user defaults: {exception.Message}");
+            try { File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"[Settings] Could not remove incomplete user defaults: {cleanup.Message}");
+            }
             return exception.Message;
         }
 
+        _defaultsDigest = digest;
+        UserDefaultsWrittenUtc = ReadDefaultsTimestamp();
+        SetDefaultsReadState(DefaultsReadState.Ready);
         SettingsManager.SetUserDefaults(snapshot);
         AppLogService.Current?.Info("Settings", "已保存「我的默认设置」/ user defaults saved");
         return null;
     }
 
     /// <summary>
-    /// 读取「我的默认设置」快照；文件不存在或不可读时返回 null。
-    /// 快照与设置文件走同一条读取路径，因此编号不同的快照同样不被读取：文件改名留档（不删除），界面据此显示"未保存"，
-    /// 而不是拿一份读不准的旧快照去覆盖用户的设置。
-    /// Reads the user-defaults snapshot, or null when the file is missing or unreadable. The snapshot goes through the same read path
-    /// as the settings file, so a snapshot carrying a different schema number is not read either: the file is renamed and kept (never
-    /// deleted) and the page honestly shows "not saved", instead of using a snapshot it cannot read accurately to overwrite settings.
+    /// 尚未读取的快照不能当成没有保存过。不同版本的快照按既定规则隔离。
+    /// Keep an unavailable snapshot distinct from a missing one. Quarantine incompatible schemas as before.
     /// </summary>
-    public AppSettings? LoadUserDefaults()
-    {
-        if (!File.Exists(_userDefaultsPath))
-            return null;
+    public AppSettings? LoadUserDefaults() => LoadUserDefaults(null);
 
+    // Keep only a digest of the exact text passed to the parser. Legacy JSON may contain personal data.
+    private static byte[] DefaultsDigest(string json) => SHA256.HashData(MemoryMarshal.AsBytes(json.AsSpan()));
+
+    private AppSettings? LoadUserDefaults(AppSettings? current)
+    {
+        UserDefaultsWrittenUtc = null;
         try
         {
-            return ReadEnvelope(_userDefaultsPath).Normalize();
+            var json = File.ReadAllText(_userDefaultsPath);
+            var digest = DefaultsDigest(json);
+            var unchanged = digest.AsSpan().SequenceEqual(_defaultsDigest);
+            var saved = current is not null && unchanged
+                ? current
+                : SettingsResetPolicy.WithPersonalDataFrom(ReadEnvelope(_userDefaultsPath, out _, json), new AppSettings());
+            // A caller may inspect a different snapshot without adopting it.
+            _defaultsDigest = current is null && SettingsManager.UserDefaults is not null && !unchanged ? null : digest;
+            UserDefaultsWrittenUtc = ReadDefaultsTimestamp();
+            SetDefaultsReadState(DefaultsReadState.Ready);
+            return saved;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            _defaultsDigest = null;
+            SetDefaultsReadState(DefaultsReadState.Ready);
+            return null;
         }
         catch (UnsupportedSettingsSchemaException)
         {
-            Quarantine(_userDefaultsPath, "unsupported");
+            _defaultsDigest = null;
+            SetDefaultsReadState(Quarantine(_userDefaultsPath, "unsupported")
+                ? DefaultsReadState.Ready : DefaultsReadState.Unavailable);
+            return null;
+        }
+        catch (JsonException)
+        {
+            // Keep the original in place until the user explicitly chooses to archive it.
+            SetDefaultsReadState(DefaultsReadState.Damaged);
             return null;
         }
         catch (Exception exception)
         {
+            SetDefaultsReadState(DefaultsReadState.Unavailable);
             Debug.WriteLine($"[Settings] Invalid user defaults: {exception.Message}");
             return null;
         }
+    }
+
+    // This is the separate defaults file, not the last queued or completed settings.json write.
+    // A missing timestamp must not invalidate a successful read or replacement.
+    private DateTimeOffset? ReadDefaultsTimestamp()
+    {
+        try
+        {
+            var file = new FileInfo(_userDefaultsPath);
+            return file.Exists ? file.LastWriteTimeUtc : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal void RetryUserDefaultsRead()
+    {
+        // A locked or replaced file can keep both its timestamp and size. Recheck only on open or retry.
+        var current = SettingsManager.UserDefaults;
+        if (current is null && !IsUserDefaultsReadPending && !File.Exists(_userDefaultsPath)) return;
+        var saved = LoadUserDefaults(current);
+        if (!IsUserDefaultsReadPending && !ReferenceEquals(saved, current))
+            SettingsManager.SetUserDefaults(saved);
+    }
+
+    private void SetDefaultsReadState(DefaultsReadState state)
+    {
+        if (_defaultsRead == state) return;
+        _defaultsRead = state;
+        SaveStatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal bool TryArchiveDamagedDefaults()
+    {
+        if (IsStartupReadPending || !IsUserDefaultsDamaged) return false;
+        // The file may have finished writing, been repaired or become locked during confirmation.
+        RetryUserDefaultsRead();
+        if (!IsUserDefaultsDamaged) return false;
+        if (!Quarantine(_userDefaultsPath, "invalid"))
+        {
+            RetryUserDefaultsRead();
+            return false;
+        }
+        _defaultsDigest = null;
+        SetDefaultsReadState(DefaultsReadState.Ready);
+        SettingsManager.SetUserDefaults(null);
+        return true;
     }
 
     /// <summary>删除「我的默认设置」快照，让所有重置入口回到程序内置默认。/ Deletes the user-defaults snapshot so every reset entry falls back to the built-in defaults.</summary>
     /// <returns>删除失败的原因；成功或文件本就不存在时为 null。/ The failure reason, or null on success or when no snapshot existed.</returns>
     public string? ClearUserDefaults()
     {
+        if (IsStartupReadPending)
+            return Translations.Get("Settings.Save.ReadPending");
+        if (IsUserDefaultsReadPending)
+            return Translations.Get(IsUserDefaultsDamaged ? "Settings.Save.DefaultsDamaged" : "Settings.Save.DefaultsPending");
+
         try
         {
             if (File.Exists(_userDefaultsPath))
@@ -242,79 +412,338 @@ public sealed class SettingsPersistenceService : IDisposable
             return exception.Message;
         }
 
+        _defaultsDigest = null;
+        UserDefaultsWrittenUtc = null;
+        SetDefaultsReadState(DefaultsReadState.Ready);
         SettingsManager.SetUserDefaults(null);
         return null;
     }
 
     public Task FlushAsync(CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        Flush();
-        return Task.CompletedTask;
+        if (_startupFallback is not null && _recoveryDispatcher is { } dispatcher)
+            return dispatcher.InvokeAsync(Flush, DispatcherPriority.Normal, cancellationToken).Task;
+        return Task.Run(Flush, cancellationToken);
+    }
+
+    // Setup and the local updater must not turn a retryable write failure into data loss.
+    internal bool CanExitForUpdate
+    {
+        get
+        {
+            lock (_gate) return _initialized && !_disposed && !_dirty && !_saveFailed && !IsStartupReadPending;
+        }
+    }
+
+    internal async Task<bool> TryFlushForUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        if (CanExitForUpdate) return true;
+        if (IsStartupReadPending) return false;
+        await FlushAsync(cancellationToken).ConfigureAwait(false);
+        return CanExitForUpdate;
+    }
+
+    internal enum UserExitChoice { KeepOpen, Retry, ExitAnyway }
+
+    private bool HasUnsavedEdits
+    {
+        get { lock (_gate) return !_disposed && _dirty && _writeGeneration > 0; }
+    }
+
+    // Only an explicit user exit takes this route. A deferred startup read without edits
+    // is safe to leave alone. Always recheck after the asynchronous flush and each retry.
+    internal async Task<bool> TryPrepareForUserExitAsync(Func<bool, Task<UserExitChoice>> ask)
+    {
+        while (HasUnsavedEdits)
+        {
+            await FlushAsync();
+            if (!HasUnsavedEdits) break;
+            var choice = await ask(IsStartupReadPending);
+            if (choice != UserExitChoice.Retry)
+                return choice == UserExitChoice.ExitAnyway;
+        }
+        return true;
+    }
+
+    internal void ConfirmRecoveredStartup(bool registered)
+    {
+        if (!RecoveredStartupUnknown || IsStartupReadPending) return;
+        if (SettingsManager.Current.LaunchAtStartup != registered)
+            SettingsManager.Current.LaunchAtStartup = registered;
+        else
+            // A confirmed "off" clears the pending marker even though the switch stays off.
+            OnSettingsChanged(this, new SettingsChangedEventArgs(propertyName: nameof(AppSettings.LaunchAtStartup)));
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        bool startupConfirmed;
         lock (_gate)
         {
             if (_disposed || !_initialized) return;
+            if (_applyingRecovery && e.ResetScope == SettingsResetScope.All) return;
+            startupConfirmed = RecoveredStartupUnknown && e.PropertyName == nameof(AppSettings.LaunchAtStartup);
+            if (startupConfirmed) RecoveredStartupUnknown = false;
+            if (!_applyingRecovery) _startupFallback?.Observe(SettingsManager.Current, e.PropertyName);
             _dirty = true;
             _writeGeneration++;
-            _timer ??= new Timer(static state => ((SettingsPersistenceService)state!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
-            _timer.Change(_debounce, Timeout.InfiniteTimeSpan);
+            _retryAttempts = 0;
+            ScheduleFlushLocked(_debounce);
         }
+        if (startupConfirmed) SaveStatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // A short lock at logon must recover even if the settings window is never opened.
+    // Reuse the one-shot debounce timer and stop after 63 s on a persistent I/O error.
+    // A new edit starts a fresh budget. Manual retry and the final flush stay available.
+    internal static TimeSpan? RetryDelay(int attempt) =>
+        attempt is >= 0 and < 6 ? TimeSpan.FromSeconds(1 << attempt) : null;
+
+    private void ScheduleRetryLocked()
+    {
+        if (!_disposed && RetryDelay(_retryAttempts) is { } delay)
+        {
+            _retryAttempts++;
+            ScheduleFlushLocked(delay);
+        }
+    }
+
+    private void ScheduleFlushLocked(TimeSpan delay)
+    {
+        _timer ??= new Timer(static state =>
+        {
+            var store = (SettingsPersistenceService)state!;
+            if (!store._disposed) store.Flush();
+        }, this, Timeout.Infinite, Timeout.Infinite);
+        _timer.Change(delay, Timeout.InfiniteTimeSpan);
     }
 
     private void LoadCore()
     {
         _loadedSchemaVersion = null;
-        var hadExistingFile = File.Exists(_settingsPath) || File.Exists(_backupPath);
-
-        AppSettings? loaded = null;
-        if (File.Exists(_settingsPath))
+        var loaded = ReadSettings(initial: true, out var unavailable, out var needsWrite);
+        SettingsManager.Replace(loaded);
+        if (unavailable)
         {
-            try { loaded = ReadEnvelope(_settingsPath); }
-            catch (UnsupportedSettingsSchemaException)
-            {
-                Quarantine(_settingsPath, "unsupported");
-            }
-            catch (Exception exception)
-            {
-                Debug.WriteLine($"[Settings] Invalid settings file: {exception.Message}");
-                Quarantine(_settingsPath, "invalid");
-            }
+            // A sharing violation is not corruption. In particular, never let shutdown flush
+            // a temporary fallback over the user's unread primary or only remaining backup.
+            _recoveryDispatcher = Application.Current?.Dispatcher ??
+                (SynchronizationContext.Current is DispatcherSynchronizationContext ? Dispatcher.CurrentDispatcher : null);
+            _startupFallback = new PendingSettingsEdits(SettingsManager.Current.Clone(), _jsonOptions);
+            _saveFailed = true;
+            AppLogService.Current?.Warn("Settings", "设置文件暂时无法读取，保留原文件 / settings unavailable, original retained");
+            return;
         }
 
-        if (loaded is null && File.Exists(_backupPath))
-        {
-            try { loaded = ReadEnvelope(_backupPath); }
-            catch (Exception exception) { Debug.WriteLine($"[Settings] Invalid settings backup: {exception.Message}"); }
-        }
-
-        _isFirstRun = !hadExistingFile && loaded is null;
-        SettingsManager.Replace((loaded ?? new AppSettings()).Normalize());
         AppLogService.Current?.Info(
             "Settings",
             $"已加载设置 / settings loaded: schema {_loadedSchemaVersion?.ToString() ?? "none"} → {CurrentSchemaVersion}, " +
             $"file={(File.Exists(_settingsPath) ? _settingsPath : "<none>")}");
-        if (!File.Exists(_settingsPath) || loaded is null)
-            _dirty = !SaveCore(SettingsManager.Current);
+        if (needsWrite)
+            _dirty = _saveFailed = !SaveCore(SettingsManager.Current);
     }
 
-    private AppSettings ReadEnvelope(string path)
+    private AppSettings ReadSettings(bool initial, out bool unavailable, out bool needsWrite)
     {
-        var node = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions
+        bool fresh = initial && !File.Exists(_settingsPath) && !File.Exists(_backupPath);
+        var loaded = ReadCandidate(_settingsPath, quarantine: true, out unavailable, out var startupMarker);
+        needsWrite = loaded is null;
+        if (loaded is null)
+        {
+            // Only the last remaining candidate needs archiving before normal rotation can overwrite it.
+            // A temporarily unreadable primary may still be healthy. Leave its backup in place.
+            loaded = ReadCandidate(_backupPath, quarantine: !unavailable, out var backupUnavailable, out _);
+            unavailable |= backupUnavailable;
+        }
+        if (unavailable)
+            return loaded is null ? new AppSettings() : SettingsResetPolicy.WithPersonalDataFrom(loaded, new AppSettings());
+
+        _isFirstRun = fresh && loaded is null;
+        if (needsWrite && !_isFirstRun)
+            RecoverySource = loaded is null ? SettingsRecoverySource.Defaults : SettingsRecoverySource.Backup;
+        var result = RecoverySource == SettingsRecoverySource.Backup
+            ? SettingsResetPolicy.FromBackup(loaded!) : loaded ?? new AppSettings();
+        if (RecoverySource != SettingsRecoverySource.None || (_isFirstRun && UpdatePackageStore.HasPendingRecord(_directoryPath)))
+            result.Update = result.Update with { PendingInstallNeedsReview = true };
+
+        // Only a real first run or a valid primary can request an automatic change to Run.
+        // During recovery, follow the existing registration without writing to Windows.
+        ShouldApplyStartupRegistration = RecoverySource == SettingsRecoverySource.None && startupMarker == StartupMarker.None;
+        if (!ShouldApplyStartupRegistration)
+        {
+            bool? registered = _readStartupRegistration?.Invoke();
+            RecoveredStartupUnknown = registered is null;
+            result.LaunchAtStartup = registered == true;
+            needsWrite |= registered.HasValue || startupMarker == StartupMarker.LegacyNull;
+        }
+        return result;
+    }
+
+    private enum StartupMarker { None, Pending, LegacyNull }
+
+    private AppSettings? ReadCandidate(string path, bool quarantine, out bool unavailable, out StartupMarker startupMarker)
+    {
+        unavailable = false;
+        startupMarker = StartupMarker.None;
+        try
+        {
+            return ReadEnvelope(path, out startupMarker);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            unavailable = true;
+            Debug.WriteLine($"[Settings] Read deferred: {e.Message}");
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine($"[Settings] Invalid file: {e.Message}");
+            if (quarantine)
+                unavailable = !Quarantine(path, e is UnsupportedSettingsSchemaException ? "unsupported" : "invalid");
+        }
+        return null;
+    }
+
+    private bool TryRecoverStartupRead()
+    {
+        if (Interlocked.Exchange(ref _recovering, 1) != 0)
+            return false;
+        try
+        {
+            if (_startupFallback is not { } pending)
+                return true;
+            var restored = ReadSettings(initial: false, out var unavailable, out var needsWrite);
+            if (unavailable)
+                return false;
+
+            // Preserve only edits made against the temporary fallback. Replacing entire sections
+            // here could erase a login, a lyric offset, or adjacent visual choices on the disk.
+            lock (_gate)
+            {
+                if (_dirty)
+                {
+                    var edited = SettingsManager.Current.Clone();
+                    var merged = pending.Apply(edited, restored);
+                    MergeListEdits(pending.Fallback, edited, restored, merged);
+                    restored = merged.Normalize();
+                }
+            }
+            if (_disposed)
+            {
+                if ((_dirty || needsWrite) && !SaveCore(restored))
+                    return false;
+                _dirty = false;
+            }
+            else
+            {
+                _applyingRecovery = true;
+                try { SettingsManager.Replace(restored, SettingsResetScope.All); }
+                finally { _applyingRecovery = false; }
+                lock (_gate) _dirty |= needsWrite;
+            }
+            _startupFallback = null;
+            return true;
+        }
+        finally
+        {
+            Volatile.Write(ref _recovering, 0);
+        }
+    }
+
+    // A temporary list can be empty or older than the saved one. Apply changes relative to the
+    // list that was actually shown, without deleting or enabling items the user never edited.
+    private static void MergeListEdits(AppSettings before, AppSettings after, AppSettings saved, AppSettings merged)
+    {
+        // Startup never exposes launch targets from a backup. All visible entries are new:
+        // keep the saved order, then the user's final order. Normalize also deduplicates Kind+Target.
+        if (after.QuickLaunch.Entries is { Count: > 0 } additions)
+            merged.QuickLaunch = new QuickLaunchSettings((saved.QuickLaunch.Entries ?? []).Concat(additions)
+                .DistinctBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase).ToArray());
+
+        merged.SmtcSourceFilter = merged.SmtcSourceFilter with
+        {
+            AllowedSourceIds = MergeMembers(before.SmtcSourceFilter.AllowedSourceIds, after.SmtcSourceFilter.AllowedSourceIds,
+                saved.SmtcSourceFilter.AllowedSourceIds, StringComparer.OrdinalIgnoreCase)
+        };
+        if (!SettingsResetPolicy.SameTarget(before, after) && after.TaskbarTargetMonitorDeviceIds is not null)
+        {
+            merged.TaskbarTargetMonitorDeviceIds = MergeMembers(before.TaskbarTargetMonitorDeviceIds,
+                after.TaskbarTargetMonitorDeviceIds, saved.TaskbarTargetMonitorDeviceIds, StringComparer.OrdinalIgnoreCase);
+            merged.TaskbarTargetMonitorDeviceId = after.TaskbarTargetMonitorDeviceId;
+        }
+        merged.LyricsArtistSeparators = new ArtistSeparatorSettings(MergeMembers(before.LyricsArtistSeparators.Separators,
+            after.LyricsArtistSeparators.Separators, saved.LyricsArtistSeparators.Separators, StringComparer.Ordinal));
+        merged.PerformanceComponent = merged.PerformanceComponent with
+        {
+            Metrics = MergeMembers(before.PerformanceComponent.Metrics, after.PerformanceComponent.Metrics,
+                saved.PerformanceComponent.Metrics)
+        };
+        merged.LyricsSource = new LyricsSourceSettings(MergePriority(before.LyricsSource.EnabledSourceIds,
+            after.LyricsSource.EnabledSourceIds, saved.LyricsSource.EnabledSourceIds, LyricsSourceCatalog.DefaultOrder));
+        merged.LyricsSecondaryLine = new LyricsSecondaryLineSettings(MergePriority(before.LyricsSecondaryLine.Order,
+            after.LyricsSecondaryLine.Order, saved.LyricsSecondaryLine.Order, LyricsSecondaryLinePolicy.DefaultOrder));
+        // RestComponentOrder and IdleComponents are complete layout choices. In particular,
+        // [] intentionally hides all idle components and must never gain an item by union.
+    }
+
+    private static T[] MergeMembers<T>(IReadOnlyList<T>? before, IReadOnlyList<T>? after, IReadOnlyList<T>? saved,
+        IEqualityComparer<T>? comparer = null)
+    {
+        var removed = (before ?? []).Except(after ?? [], comparer);
+        var added = (after ?? []).Except(before ?? [], comparer);
+        return (saved ?? []).Except(removed, comparer).Union(added, comparer).ToArray();
+    }
+
+    private static IReadOnlyList<T>? MergePriority<T>(IReadOnlyList<T>? before, IReadOnlyList<T>? after,
+        IReadOnlyList<T>? saved, IReadOnlyList<T> defaults)
+    {
+        if (after is null)
+            return before is null ? saved : null;
+        if (before is not null && before.SequenceEqual(after))
+            return saved;
+        if (after.Count == 0)
+            return after; // Explicitly disable all.
+
+        before ??= defaults;
+        var members = MergeMembers(before, after, saved ?? defaults);
+        // A toggle alone preserves the saved ranking. A deliberate move ranks only those
+        // entries that remain enabled, keeping saved-only entries in their previous order.
+        return before.Intersect(after).Concat(after.Except(before)).SequenceEqual(after)
+            ? members
+            : after.Intersect(members).Union(members).ToArray();
+    }
+
+    private AppSettings ReadEnvelope(string path) => ReadEnvelope(path, out _);
+
+    private AppSettings ReadEnvelope(string path, out StartupMarker startupMarker, string? json = null)
+    {
+        bool legacyNull = false;
+        var node = JsonNode.Parse(json ?? File.ReadAllText(path), documentOptions: new JsonDocumentOptions
         {
             AllowTrailingCommas = _jsonOptions.AllowTrailingCommas,
             CommentHandling = _jsonOptions.ReadCommentHandling
-        })?.AsObject()
-            ?? throw new JsonException("Settings envelope is empty.");
-        if (node["settings"] is JsonObject settings)
+        }) as JsonObject ?? throw new JsonException("Settings envelope must be an object.");
+        if (path == _userDefaultsPath || path == _backupPath)
         {
-            foreach (var property in new[] { "layoutLengthScalePercent", "layoutThicknessScalePercent", "taskbarBarCrossAxisOffsetDip", "dynamicIslandLeft", "dynamicIslandTop" })
-            {
-                if (settings[property] is null) settings.Remove(property);
-            }
+            // Future schemas may use a different payload shape. Never label them as damaged.
+            var schema = node.FirstOrDefault(item => item.Key.Equals("schemaVersion", StringComparison.OrdinalIgnoreCase)).Value;
+            if (schema is not JsonValue value || !value.TryGetValue<int>(out var version))
+                throw new JsonException("Settings envelope has no schema number.");
+            if (version != CurrentSchemaVersion)
+                throw new UnsupportedSettingsSchemaException(version);
+        }
+        if (node.FirstOrDefault(item => item.Key.Equals("settings", StringComparison.OrdinalIgnoreCase)).Value is JsonObject settings)
+        {
+            // Intermediate builds used null for recovery. A missing setting is a normal default.
+            legacyNull = settings.Any(item => item.Key.Equals(nameof(AppSettings.LaunchAtStartup),
+                StringComparison.OrdinalIgnoreCase) && item.Value is null);
+            // Missing and explicitly null top-level sections both take their declared defaults.
+            // Some section setters normalize immediately and cannot accept a null argument.
+            foreach (var property in settings.Where(item => item.Value is null).Select(item => item.Key).ToArray())
+                settings.Remove(property);
         }
         var envelope = node.Deserialize<SettingsEnvelope>(_jsonOptions)
             ?? throw new JsonException("Settings envelope is empty.");
@@ -325,8 +754,22 @@ public sealed class SettingsPersistenceService : IDisposable
             throw new UnsupportedSettingsSchemaException(envelope.SchemaVersion);
         if (envelope.Settings is null)
             throw new JsonException("Settings envelope has no settings object.");
+        startupMarker = legacyNull ? StartupMarker.LegacyNull :
+            envelope.StartupRegistrationPending ? StartupMarker.Pending : StartupMarker.None;
         _loadedSchemaVersion = envelope.SchemaVersion;
         return envelope.Settings.Normalize();
+    }
+
+    private void WriteSnapshot(string temp, AppSettings settings, bool uncheckedStartup = false)
+    {
+        // V1.4.3 rejects a null bool and treats a missing switch as consent.
+        // Keep the read-only recovery state separate from its safe rollback value.
+        var snapshot = settings.Normalize();
+        if (uncheckedStartup) snapshot.LaunchAtStartup = false;
+        var envelope = new SettingsEnvelope(CurrentSchemaVersion, snapshot, uncheckedStartup);
+        using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+        JsonSerializer.Serialize(stream, envelope, _jsonOptions);
+        stream.Flush(flushToDisk: true);
     }
 
     private bool SaveCore(AppSettings settings)
@@ -335,15 +778,10 @@ public sealed class SettingsPersistenceService : IDisposable
         try
         {
             Directory.CreateDirectory(_directoryPath);
-            var envelope = new SettingsEnvelope(CurrentSchemaVersion, settings.Normalize());
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                JsonSerializer.Serialize(stream, envelope, _jsonOptions);
-                stream.Flush(true);
-            }
+            WriteSnapshot(temp, settings, RecoveredStartupUnknown);
 
             if (File.Exists(_settingsPath))
-                File.Replace(temp, _settingsPath, _backupPath);
+                File.Replace(temp, _settingsPath, ResolveBackupDestination());
             else
                 File.Move(temp, _settingsPath);
             return true;
@@ -361,15 +799,44 @@ public sealed class SettingsPersistenceService : IDisposable
         }
     }
 
-    private void Quarantine(string path, string reason)
+    private string ResolveBackupDestination()
+    {
+        // A writer that blocked the previous save may have left an empty or partial
+        // primary. Keep the usable backup and let the same atomic replace quarantine
+        // the bad file. Sharing errors propagate to SaveCore and remain retryable.
+        if (!_saveFailed || !File.Exists(_backupPath)) return _backupPath;
+        try
+        {
+            ReadEnvelope(_settingsPath);
+            return _backupPath;
+        }
+        catch (UnsupportedSettingsSchemaException)
+        {
+            return QuarantinePath(_settingsPath, "unsupported");
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            return QuarantinePath(_settingsPath, "invalid");
+        }
+    }
+
+    private static string QuarantinePath(string path, string reason) =>
+        $"{path}.{reason}-{DateTime.Now:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}";
+
+    private bool Quarantine(string path, string reason)
     {
         try
         {
-            var target = $"{path}.{reason}-{DateTime.Now:yyyyMMddHHmmssfff}";
-            File.Move(path, target, true);
+            var target = QuarantinePath(path, reason);
+            File.Move(path, target);
             AppLogService.Current?.Warn("Settings", $"设置文件不可用，已隔离 / settings file quarantined ({reason}): {target}");
+            return true;
         }
-        catch (Exception exception) { Debug.WriteLine($"[Settings] Could not quarantine {path}: {exception.Message}"); }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[Settings] Could not quarantine {path}: {exception.Message}");
+            return false;
+        }
     }
 
     public void Dispose()
@@ -385,10 +852,12 @@ public sealed class SettingsPersistenceService : IDisposable
         }
 
         timer?.Dispose();
-        Flush();
+        try { Flush(); }
+        finally { SaveStatusChanged = null; }
     }
 
-    private sealed record SettingsEnvelope(int SchemaVersion, AppSettings? Settings);
+    private sealed record SettingsEnvelope(int SchemaVersion, AppSettings? Settings,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StartupRegistrationPending = false);
     private sealed class UnsupportedSettingsSchemaException(int version) : Exception($"Unsupported settings schema {version}.");
 
     private sealed class LenientEnumConverterFactory : JsonConverterFactory
@@ -423,7 +892,7 @@ public sealed class SettingsPersistenceService : IDisposable
                 typeof(TEnum) == typeof(CjkFontPreset) ? CjkFontPreset.SystemDefault :
                 typeof(TEnum) == typeof(PlayerForegroundMode) ? PlayerForegroundMode.Automatic :
                 typeof(TEnum) == typeof(ApplicationThemeMode) ? ApplicationThemeMode.Automatic :
-                typeof(TEnum) == typeof(ApplicationBackdropMode) ? ApplicationBackdropMode.Acrylic :
+                typeof(TEnum) == typeof(ApplicationBackdropMode) ? AppearanceSettings.Default.BackdropMode :
                 typeof(TEnum) == typeof(WheelAction) ? WheelAction.CurrentApplicationVolume :
                 typeof(TEnum) == typeof(PlayerClickAction) ? PlayerClickAction.OpenFullPanel :
                 typeof(TEnum) == typeof(InteractionModifier) ? InteractionModifier.Shift :

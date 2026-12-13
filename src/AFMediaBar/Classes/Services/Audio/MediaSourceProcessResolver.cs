@@ -17,7 +17,7 @@ public sealed class MediaSourceProcessResolver
         (["kugou", "kgmusic"], ["KuGou", "KuGouMusic", "kgmusic"]),
         (["kwmusic", "kuwo"], ["KwMusic", "KwService"]),
         (["bodian_pc", "bodian"], ["bodian_pc"]),
-        (["sodamusic", "qishui"], ["SodaMusic"]),
+        (MediaSourceKindPolicy.SodaMusicIdFragments, ["SodaMusic"]),
         (["lx-music", "cn.toside.music"], ["lx-music-desktop"]),
         (["any-listen", "anylisten"], ["any-listen", "AnyListen"]),
         (["aimp"], ["AIMP"]),
@@ -77,7 +77,7 @@ public sealed class MediaSourceProcessResolver
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var mapping in KnownSources)
         {
-            if (mapping.Tokens.Any(token => sourceId.Contains(token, StringComparison.OrdinalIgnoreCase)))
+            if (MediaSourceKindPolicy.MatchesSourceId(sourceId, mapping.Tokens))
             {
                 names.UnionWith(mapping.ProcessNames);
             }

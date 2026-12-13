@@ -253,6 +253,13 @@
                                Width="{Binding ActualWidth, ElementName=MainBorder}"
                                Height="{Binding ActualHeight, ElementName=MainBorder}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Canvas x:Name="ContactLight" Width="{Binding ActualWidth, ElementName=MainBorder}"
+                Height="{Binding ActualHeight, ElementName=MainBorder}" HorizontalAlignment="Center"
+                VerticalAlignment="Center" ClipToBounds="False" IsHitTestVisible="False">
+            <Path x:Name="ContactMist" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="7" Opacity="0" />
+            <Path x:Name="ContactVeil" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="3" Opacity="0" />
+            <Path x:Name="ContactRim" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="1" Opacity="0" />
+        </Canvas>
     </Grid>
     <!-- Glass fill, reflection clip and 1-DIP keyline share the fixed capsule contour
          while MainBorder keeps the logical layout box and hit-test geometry completely steady. -->
@@ -364,7 +371,7 @@
         <Canvas IsHitTestVisible="False">
             <Path x:Name="CapsuleShellBorder"
                   Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}"
-                  StrokeThickness="1"
+                  StrokeThickness="0.5"
                   StrokeLineJoin="Round" />
         </Canvas>
         <Grid x:Name="CapsuleWireframeHost" IsHitTestVisible="False"
@@ -378,7 +385,9 @@
     </Grid>
     <Border Name="MainBorder" CornerRadius="20"
             BorderThickness="1"
-            ClipToBounds="True">
+            ClipToBounds="True"
+            MouseLeftButtonDown="MainBorder_MouseLeftButtonDown"
+            MouseLeftButtonUp="MainBorder_MouseLeftButtonUp">
         <Border.BorderBrush>
             <LinearGradientBrush x:Name="CapsuleBorderBrush" StartPoint="0,0" EndPoint="1,1"
                                  ColorInterpolationMode="ScRgbLinearInterpolation">
@@ -516,103 +525,8 @@
                                         <ui:SymbolIcon Name="SongImagePlaceholder" Symbol="MusicNote220" FontSize="18"
                                                        Filled="True" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        Opacity="0" IsHitTestVisible="False" />
-                                        <!-- 微缩 180g Hi-Fi 黑胶唱片静置态（无 Logo）：同心音轨微槽 × 45° 对角丝绸反光 × 极简香槟圈无字碟心 × 3D 精钢中轴 -->
-                                        <Grid x:Name="SongImagePlaceholderEmblem"
-                                              IsHitTestVisible="False"
-                                              Visibility="{Binding Visibility, ElementName=SongImagePlaceholder}">
-                                            <Ellipse x:Name="PlaceholderDiscSurface"
-                                                     HorizontalAlignment="Stretch"
-                                                     VerticalAlignment="Stretch">
-                                                <Ellipse.Fill>
-                                                    <RadialGradientBrush GradientOrigin="0.30,0.24" Center="0.5,0.5" RadiusX="0.72" RadiusY="0.72">
-                                                        <GradientStop Color="#FF242832" Offset="0.0" />
-                                                        <GradientStop Color="#FF11131A" Offset="0.56" />
-                                                        <GradientStop Color="#FF07080C" Offset="1.0" />
-                                                    </RadialGradientBrush>
-                                                </Ellipse.Fill>
-                                            </Ellipse>
-                                            <Viewbox Stretch="Uniform">
-                                                <Canvas Width="32" Height="32">
-                                                    <!-- 45° 对角各向异性黑胶反光蝶翼（左上 / 右下柔和丝光，呈现真实胶木光泽） -->
-                                                    <Path x:Name="PlaceholderVinylLusterTopLeft"
-                                                          Data="M 16,16 L 1.6,10.2 A 15.6,15.6 0 0 1 10.2,1.6 Z"
-                                                          Opacity="0.22">
-                                                        <Path.Fill>
-                                                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.85" RadiusY="0.85">
-                                                                <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                                                <GradientStop Color="#B8EEF4FF" Offset="0.55" />
-                                                                <GradientStop Color="#00EEF4FF" Offset="1.0" />
-                                                            </RadialGradientBrush>
-                                                        </Path.Fill>
-                                                    </Path>
-                                                    <Path x:Name="PlaceholderVinylLusterBottomRight"
-                                                          Data="M 16,16 L 30.4,21.8 A 15.6,15.6 0 0 1 21.8,30.4 Z"
-                                                          Opacity="0.18">
-                                                        <Path.Fill>
-                                                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.85" RadiusY="0.85">
-                                                                <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                                                <GradientStop Color="#A8F0D8AE" Offset="0.58" />
-                                                                <GradientStop Color="#00F0D8AE" Offset="1.0" />
-                                                            </RadialGradientBrush>
-                                                        </Path.Fill>
-                                                    </Path>
-                                                    <!-- 三道精密同心黑胶音轨微槽 -->
-                                                    <Ellipse x:Name="PlaceholderVinylGroove"
-                                                             Canvas.Left="2.4" Canvas.Top="2.4" Width="27.2" Height="27.2"
-                                                             Stroke="#20FFFFFF" StrokeThickness="0.55" />
-                                                    <Ellipse x:Name="PlaceholderVinylGrooveMid"
-                                                             Canvas.Left="4.8" Canvas.Top="4.8" Width="22.4" Height="22.4"
-                                                             Stroke="#15FFFFFF" StrokeThickness="0.52" />
-                                                    <Ellipse x:Name="PlaceholderVinylGrooveInner"
-                                                             Canvas.Left="7.2" Canvas.Top="7.2" Width="17.6" Height="17.6"
-                                                             Stroke="#1DFFFFFF" StrokeThickness="0.50" />
-                                                    <!-- 无字极简发烧唱片碟心 + 微雕香槟金圈 + 细微旋转刻度线 -->
-                                                    <Ellipse x:Name="PlaceholderCenterLabel"
-                                                             Canvas.Left="10.2" Canvas.Top="10.2" Width="11.6" Height="11.6"
-                                                             Stroke="#34FFFFFF" StrokeThickness="0.55">
-                                                        <Ellipse.Fill>
-                                                            <RadialGradientBrush GradientOrigin="0.34,0.30" Center="0.5,0.5" RadiusX="0.72" RadiusY="0.72">
-                                                                <GradientStop Color="#FF2D313B" Offset="0.0" />
-                                                                <GradientStop Color="#FF191C24" Offset="0.74" />
-                                                                <GradientStop Color="#FF111319" Offset="1.0" />
-                                                            </RadialGradientBrush>
-                                                        </Ellipse.Fill>
-                                                    </Ellipse>
-                                                    <Ellipse x:Name="PlaceholderLabelAccentRing"
-                                                             Canvas.Left="11.6" Canvas.Top="11.6" Width="8.8" Height="8.8"
-                                                             Stroke="#78E6C68A" StrokeThickness="0.62" />
-                                                    <Line x:Name="PlaceholderLabelIndexTick"
-                                                          X1="18.2" Y1="13.8" X2="19.3" Y2="12.7"
-                                                          Stroke="#8AE6C68A" StrokeThickness="0.72"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                    <!-- 3D 精钢中轴孔与微高光珠点 -->
-                                                    <Ellipse x:Name="PlaceholderSpindleCollar"
-                                                             Canvas.Left="13.7" Canvas.Top="13.7" Width="4.6" Height="4.6"
-                                                             Fill="#FF080A0F" Stroke="#2AFFFFFF" StrokeThickness="0.45" />
-                                                    <Ellipse x:Name="PlaceholderSpindlePin"
-                                                             Canvas.Left="14.55" Canvas.Top="14.55" Width="2.9" Height="2.9">
-                                                        <Ellipse.Fill>
-                                                            <RadialGradientBrush GradientOrigin="0.32,0.28" Center="0.5,0.5" RadiusX="0.65" RadiusY="0.65">
-                                                                <GradientStop Color="#FFF4F7FC" Offset="0.0" />
-                                                                <GradientStop Color="#FFAAB4C4" Offset="0.55" />
-                                                                <GradientStop Color="#FF5A6372" Offset="1.0" />
-                                                            </RadialGradientBrush>
-                                                        </Ellipse.Fill>
-                                                    </Ellipse>
-                                                </Canvas>
-                                            </Viewbox>
-                                            <Ellipse x:Name="PlaceholderInnerRim"
-                                                     Margin="0.5"
-                                                     StrokeThickness="0.8">
-                                                <Ellipse.Stroke>
-                                                    <LinearGradientBrush StartPoint="0.18,0" EndPoint="0.82,1">
-                                                        <GradientStop Color="#42FFFFFF" Offset="0" />
-                                                        <GradientStop Color="#12E6C68A" Offset="0.55" />
-                                                        <GradientStop Color="#0AFFFFFF" Offset="1" />
-                                                    </LinearGradientBrush>
-                                                </Ellipse.Stroke>
-                                            </Ellipse>
-                                        </Grid>
+                                        <local:VinylPlaceholder x:Name="SongImagePlaceholderEmblem"
+                                                                Visibility="{Binding Visibility, ElementName=SongImagePlaceholder}" />
                                         <Border x:Name="SongImageHoverOverlay"
                                                 CornerRadius="16"
                                                 Background="Transparent"
@@ -1102,7 +1016,6 @@
                                 </StackPanel>
                                 <Button x:Name="TaskbarDeviceButton"
                                         Style="{StaticResource TaskbarHoverButton}"
-                                        Margin="4,0,1,0"
                                         ToolTip="{DynamicResource Loc.Common.SwitchOutputDevice}"
                                         ToolTipService.InitialShowDelay="200"
                                         Click="TaskbarDeviceButton_Click"
@@ -1124,7 +1037,6 @@
                                 <ProgressBar x:Name="TaskbarHoverProgress"
                                              Width="96"
                                              Height="2"
-                                             Margin="10,0,0,0"
                                              VerticalAlignment="Center"
                                              Minimum="0"
                                              Maximum="1"
@@ -1175,6 +1087,14 @@
             </Grid>
         </Grid>
     </Border>
+    <!-- 全胶囊软件更新进度覆盖层：更新窗口最小化时融合进任务栏/灵动岛胶囊内播放液态进度动画，点击即可还原完整更新窗口。 -->
+    <local:CapsuleUpdateOverlay x:Name="CapsuleUpdateLayer"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed"
+                                Width="{Binding ActualWidth, ElementName=MainBorder}"
+                                Height="{Binding ActualHeight, ElementName=MainBorder}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
     <!-- 全胶囊音量液态水流覆盖层：与 MainBorder/CapsuleShellHost 共享同心胶囊几何，滚轮调音量时整根胶囊化作光学玻璃水腔。 -->
     <local:CapsuleVolumeWaterOverlay x:Name="CapsuleVolumeWaterLayer"
                                      IsHitTestVisible="False"

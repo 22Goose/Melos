@@ -11,17 +11,16 @@
     ScrollViewer.CanContentScroll="False">
 
     <Page.Resources>
-        <!-- Warm theme-adaptive defaults; refined live in code-behind for Dark, Light, and High Contrast. -->
+        <!-- Neutral controls adapt to the theme. Payment brands keep their own palette. -->
         <SolidColorBrush x:Key="SponsorHeroWashBrush" Color="#00000000" />
-        <SolidColorBrush x:Key="SponsorHeroChipBgBrush" Color="#24F59E0B" />
-        <SolidColorBrush x:Key="SponsorHeroChipBorderBrush" Color="#44F59E0B" />
-        <SolidColorBrush x:Key="SponsorHeroChipFgBrush" Color="#FFD89B" />
-        <SolidColorBrush x:Key="SponsorEmblemBgBrush" Color="#22F59E0B" />
-        <SolidColorBrush x:Key="SponsorEmblemBorderBrush" Color="#48F59E0B" />
-        <SolidColorBrush x:Key="SponsorEmblemFgBrush" Color="#FFBA7A" />
-        <SolidColorBrush x:Key="SponsorTreatActiveBorderBrush" Color="#88F59E0B" />
-        <SolidColorBrush x:Key="SponsorTreatActiveTintBrush" Color="#18F59E0B" />
-        <SolidColorBrush x:Key="SponsorWhisperBorderBrush" Color="#32F59E0B" />
+        <SolidColorBrush x:Key="SponsorHeroChipBgBrush" Color="#12FFFFFF" />
+        <SolidColorBrush x:Key="SponsorHeroChipBorderBrush" Color="#32FFFFFF" />
+        <SolidColorBrush x:Key="SponsorHeroChipFgBrush" Color="#EEEEEE" />
+        <SolidColorBrush x:Key="SponsorEmblemBgBrush" Color="#12FFFFFF" />
+        <SolidColorBrush x:Key="SponsorEmblemBorderBrush" Color="#32FFFFFF" />
+        <SolidColorBrush x:Key="SponsorEmblemFgBrush" Color="#EEEEEE" />
+        <SolidColorBrush x:Key="SponsorTreatActiveBorderBrush" Color="#A8FFFFFF" />
+        <SolidColorBrush x:Key="SponsorWhisperBorderBrush" Color="#24FFFFFF" />
         <SolidColorBrush x:Key="SponsorWeChatTintBrush" Color="#1F07C160" />
         <SolidColorBrush x:Key="SponsorWeChatBorderBrush" Color="#4807C160" />
         <SolidColorBrush x:Key="SponsorWeChatHoverBorderBrush" Color="#9E07C160" />
@@ -35,6 +34,24 @@
             <GradientStop Offset="0.5" Color="#24FFFFFF" />
             <GradientStop Offset="1.0" Color="#00FFFFFF" />
         </LinearGradientBrush>
+
+        <Style x:Key="SponsorTreatDetailStyle" TargetType="FrameworkElement">
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding TreatHighContrast, RelativeSource={RelativeSource AncestorType=pages:SponsorPage}}" Value="True" />
+                        <Condition Binding="{Binding (pages:SponsorPage.IsSelected), RelativeSource={RelativeSource AncestorType=Button}}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="SponsorTreatIconStyle" TargetType="ui:SymbolIcon" BasedOn="{StaticResource SponsorTreatDetailStyle}">
+            <Setter Property="Foreground" Value="{DynamicResource SponsorEmblemFgBrush}" />
+        </Style>
+        <Style x:Key="SponsorTreatSubtitleStyle" TargetType="TextBlock" BasedOn="{StaticResource SponsorTreatDetailStyle}">
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        </Style>
 
         <Style x:Key="SponsorTreatButtonStyle" TargetType="{x:Type Button}">
             <Setter Property="Cursor" Value="Hand" />
@@ -56,19 +73,10 @@
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 SnapsToDevicePixels="False">
-                                <Grid>
-                                    <Border
-                                        x:Name="PillWarmTint"
-                                        Margin="-10,-10"
-                                        Background="{DynamicResource SponsorTreatActiveTintBrush}"
-                                        CornerRadius="11"
-                                        Opacity="0"
-                                        IsHitTestVisible="False" />
-                                    <ContentPresenter
-                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                        TextElement.Foreground="{TemplateBinding Foreground}" />
-                                </Grid>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    TextElement.Foreground="{TemplateBinding Foreground}" />
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -79,7 +87,6 @@
                             <Trigger Property="pages:SponsorPage.IsSelected" Value="True">
                                 <Setter TargetName="PillSurface" Property="Background" Value="{DynamicResource AfSettingsSelectionBrush}" />
                                 <Setter TargetName="PillSurface" Property="BorderBrush" Value="{DynamicResource SponsorTreatActiveBorderBrush}" />
-                                <Setter TargetName="PillWarmTint" Property="Opacity" Value="1" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
                             </Trigger>
                             <MultiTrigger>
@@ -169,7 +176,7 @@
                         Padding="20,18"
                         Style="{StaticResource AfSettingsSurfaceCardStyle}">
                         <Grid>
-                            <!-- Soft ambient rose-gold / caramel prism sheen (collapsed in High Contrast) -->
+                            <!-- Subtle neutral wash, disabled in High Contrast. -->
                             <Border
                                 Margin="-20,-18"
                                 Background="{DynamicResource SponsorHeroWashBrush}"
@@ -258,7 +265,7 @@
                                     Margin="0,12,0,0"
                                     FontSize="13"
                                     LineHeight="20.5"
-                                    LineStackingStrategy="BlockLineHeight"
+                                    LineStackingStrategy="MaxHeight"
                                     Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                     Text="{DynamicResource Loc.Sponsor.Hero.Body}"
                                     TextWrapping="Wrap" />
@@ -281,7 +288,7 @@
                                             <ui:SymbolIcon
                                                 HorizontalAlignment="Center"
                                                 FontSize="18"
-                                                Foreground="{DynamicResource SponsorEmblemFgBrush}"
+                                                Style="{StaticResource SponsorTreatIconStyle}"
                                                 Symbol="DrinkCoffee20" />
                                             <TextBlock
                                                 Margin="0,6,0,0"
@@ -294,7 +301,7 @@
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="11"
-                                                Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Coffee.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
@@ -310,7 +317,7 @@
                                             <ui:SymbolIcon
                                                 HorizontalAlignment="Center"
                                                 FontSize="18"
-                                                Foreground="{DynamicResource SponsorEmblemFgBrush}"
+                                                Style="{StaticResource SponsorTreatIconStyle}"
                                                 Symbol="DrinkToGo20" />
                                             <TextBlock
                                                 Margin="0,6,0,0"
@@ -323,7 +330,7 @@
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="11"
-                                                Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.MilkTea.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
@@ -339,7 +346,7 @@
                                             <ui:SymbolIcon
                                                 HorizontalAlignment="Center"
                                                 FontSize="18"
-                                                Foreground="{DynamicResource SponsorEmblemFgBrush}"
+                                                Style="{StaticResource SponsorTreatIconStyle}"
                                                 Symbol="FoodCake20" />
                                             <TextBlock
                                                 Margin="0,6,0,0"
@@ -352,7 +359,7 @@
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="11"
-                                                Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Meal.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
@@ -369,7 +376,7 @@
                                             <ui:SymbolIcon
                                                 HorizontalAlignment="Center"
                                                 FontSize="18"
-                                                Foreground="{DynamicResource SponsorEmblemFgBrush}"
+                                                Style="{StaticResource SponsorTreatIconStyle}"
                                                 Symbol="HeartPulse20" />
                                             <TextBlock
                                                 Margin="0,6,0,0"
@@ -382,7 +389,7 @@
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="11"
-                                                Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Spirit.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
@@ -427,7 +434,7 @@
                                             AutomationProperties.LiveSetting="Polite"
                                             FontSize="12.5"
                                             LineHeight="18.5"
-                                            LineStackingStrategy="BlockLineHeight"
+                                            LineStackingStrategy="MaxHeight"
                                             Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                             Text="{Binding ViewModel.ActiveWhisper}"
                                             TextWrapping="Wrap" />

@@ -1,26 +1,82 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Settings;
+
 namespace AFMediaBar.Classes.Services;
 
+internal readonly record struct TaskbarPreviewDirection(
+    LayoutOrientationMode Orientation, bool WideVertical, bool NoRoom, bool TitleOnly);
+
 /// <summary>
-/// 发布当前任务栏媒体条可用的运行时长度范围，供设置页展示而不持久化显示环境状态。
-/// Publishes the taskbar media bar's current runtime length range for settings presentation
-/// without persisting display-environment state.
+/// 向设置页提供实际任务栏的可用长度、停靠方向和竖栏宽度类别，不持久化显示环境状态。
+/// Reports taskbar length bounds, orientation and vertical width class without persisting display state.
 /// </summary>
 public sealed class TaskbarLengthConstraintsService
 {
     private static readonly object LegacySource = new();
     private readonly Dictionary<object, (double Minimum, double Maximum)> _sources =
         new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, (string DeviceId, TaskbarPreviewDirection Layout)> _directions =
+        new(ReferenceEqualityComparer.Instance);
     private double _minimumLengthDip = 120;
-    private double _maximumLengthDip = 1200;
+    private double _availableLengthDip = 1200;
 
     /// <summary>当前悬停层和固定组件所需的最小长度。 / Current minimum required by the hover layer and fixed components.</summary>
     public double MinimumLengthDip => _minimumLengthDip;
 
-    /// <summary>当前任务栏安全区间允许的最大长度。 / Current maximum allowed by the taskbar safe range.</summary>
-    public double MaximumLengthDip => _maximumLengthDip;
+    /// <summary>设置范围的上界，可用区间过窄时与下界重合。/ Upper edit bound, equal to the minimum if the safe range is narrower.</summary>
+    public double MaximumLengthDip => Math.Max(_minimumLengthDip, _availableLengthDip);
+
+    // A narrow slot can be smaller than every widget combined. Keep the measured budget
+    // independently of the ordered edit bounds so the preview can fold the same widgets.
+    internal double AvailableLengthDip => _availableLengthDip;
 
     /// <summary>运行时长度范围变化时触发。 / Raised when the runtime length range changes.</summary>
     public event EventHandler? Changed;
+
+    internal event EventHandler? DirectionChanged;
+
+    // 记录实际停靠边缘，不将用户强制选择的方向当成自动方向。
+    // Remember the shell edge, not a forced layout override.
+    internal void ReportLayout(object source, string deviceId, TaskbarEdge edge, double? verticalWidthDip,
+        double availableHeightDip = double.PositiveInfinity, bool showProgress = true,
+        double primaryTextHeightDip = 0, double fullTextHeightDip = 0)
+    {
+        var direction = edge is TaskbarEdge.Left or TaskbarEdge.Right
+            ? LayoutOrientationMode.Vertical : LayoutOrientationMode.Horizontal;
+        bool wide = verticalWidthDip is { } width &&
+            !TaskbarVerticalLayout.UsesCompactPureCover(width, availableHeightDip, showProgress, primaryTextHeightDip);
+        bool titleOnly = wide && fullTextHeightDip > primaryTextHeightDip &&
+            !TaskbarVerticalLayout.ResolveTextGeometry(verticalWidthDip.GetValueOrDefault(), showProgress)
+                .Fits(availableHeightDip, fullTextHeightDip);
+        var next = (deviceId, new TaskbarPreviewDirection(direction, wide,
+            verticalWidthDip.HasValue && availableHeightDip < TaskbarVerticalLayout.MinimumCoverHeightDip, titleOnly));
+        if (_directions.TryGetValue(source, out var previous) && previous == next) return;
+        _directions[source] = next;
+        DirectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal TaskbarPreviewDirection ResolveDirection(
+        AppSettings settings, IReadOnlyList<DisplayMonitorInfo> monitors)
+    {
+        // 与宿主使用同一目标顺序，主屏优先，不受各任务栏上报先后影响。
+        // Follow host target order, with the primary first, regardless of notification order.
+        var targets = TaskbarTargetPolicy.ResolveDeviceIds(monitors,
+            settings.TaskbarTargetMonitorDeviceIds, settings.TaskbarTargetMonitorDeviceId);
+        var requested = settings.LayoutOrientationMode;
+        foreach (string target in targets)
+        {
+            foreach (var host in _directions.Values)
+            {
+                if (!string.Equals(host.DeviceId, target, StringComparison.OrdinalIgnoreCase)) continue;
+                var direction = requested == LayoutOrientationMode.Auto ? host.Layout.Orientation : requested;
+                return direction == LayoutOrientationMode.Vertical
+                    ? host.Layout with { Orientation = direction }
+                    : new(direction, false, false, false);
+            }
+        }
+        return new(requested == LayoutOrientationMode.Auto ? LayoutOrientationMode.Horizontal : requested, false, false, false);
+    }
 
     /// <summary>
     /// 更新有效长度范围；非有限输入沿用上次值，最大值始终不小于最小值。
@@ -40,12 +96,13 @@ public sealed class TaskbarLengthConstraintsService
     public void Update(object source, double minimumLengthDip, double maximumLengthDip)
     {
         ArgumentNullException.ThrowIfNull(source);
+        var (priorMinimum, priorAvailable) = _sources.GetValueOrDefault(source, (_minimumLengthDip, _availableLengthDip));
         var minimum = double.IsFinite(minimumLengthDip)
             ? Math.Max(1, minimumLengthDip)
-            : _minimumLengthDip;
-        var maximum = double.IsFinite(maximumLengthDip) && maximumLengthDip > 0
-            ? Math.Max(minimum, maximumLengthDip)
-            : Math.Max(minimum, _maximumLengthDip);
+            : priorMinimum;
+        var maximum = double.IsFinite(maximumLengthDip) && maximumLengthDip >= 0
+            ? maximumLengthDip
+            : priorAvailable;
         _sources[source] = (minimum, maximum);
         PublishAggregate();
     }
@@ -54,6 +111,14 @@ public sealed class TaskbarLengthConstraintsService
     public void Remove(object source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        bool removed = _directions.Remove(source);
+        ClearLength(source);
+        if (removed) DirectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // 竖排宿主没有横向宽度，但仍要参与方向选择。 / Vertical hosts still contribute their edge.
+    internal void ClearLength(object source)
+    {
         if (_sources.Remove(source))
             PublishAggregate();
     }
@@ -62,13 +127,12 @@ public sealed class TaskbarLengthConstraintsService
     {
         var minimum = _sources.Count == 0 ? 120 : _sources.Values.Max(value => value.Minimum);
         var maximum = _sources.Count == 0 ? 1200 : _sources.Values.Min(value => value.Maximum);
-        maximum = Math.Max(minimum, maximum);
         if (Math.Abs(_minimumLengthDip - minimum) < 0.1 &&
-            Math.Abs(_maximumLengthDip - maximum) < 0.1)
+            Math.Abs(_availableLengthDip - maximum) < 0.1)
             return;
 
         _minimumLengthDip = minimum;
-        _maximumLengthDip = maximum;
+        _availableLengthDip = maximum;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

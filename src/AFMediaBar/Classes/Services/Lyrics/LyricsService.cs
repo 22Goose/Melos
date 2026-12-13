@@ -19,6 +19,8 @@ public sealed class LyricsService
     private readonly TimeSpan _perSourceBudget;
     private readonly TimeSpan _totalBudget;
 
+    internal KugouLyricsProvider? KugouProvider => _providers.OfType<KugouLyricsProvider>().FirstOrDefault();
+
     public LyricsService(params ILyricsProvider[] providers)
         : this(DefaultPerSourceBudget, DefaultTotalBudget, providers)
     {

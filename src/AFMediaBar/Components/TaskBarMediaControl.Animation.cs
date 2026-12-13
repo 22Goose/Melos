@@ -12,6 +12,7 @@ using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Components;
 
@@ -967,7 +968,7 @@ public partial class TaskBarMediaControl
         var element = state.Element;
         var key = new MarqueeMeasureKey(state.Base, element.FontFamily, element.FontStyle,
             element.FontWeight, element.FontStretch, element.FontSize, VisualTreeHelper.GetDpi(element).PixelsPerDip,
-            System.Globalization.CultureInfo.CurrentUICulture.Name);
+            Translations.ActiveCulture.Name);
         if (state.MeasureKey != key)
         {
             state.MeasureKey = key;
@@ -1096,7 +1097,7 @@ public partial class TaskBarMediaControl
     private static FormattedText FormatMarqueeText(string text, TextBlock source, double? fontSize = null) =>
         new FormattedText(
             text,
-            System.Globalization.CultureInfo.CurrentUICulture,
+            Translations.ActiveCulture,
             FlowDirection.LeftToRight,
             new Typeface(source.FontFamily, source.FontStyle, source.FontWeight, source.FontStretch),
             fontSize ?? source.FontSize,
@@ -1164,7 +1165,21 @@ public partial class TaskBarMediaControl
                _currentMode == WindowMode.Taskbar &&
                experience.FullPanelEntryVisible &&
                experience.FullLayerEnabled &&
-               (!experience.HoverLayerEnabled || _isVertical);
+               (_isVertical || (SongInfoStackPanel.Visibility == Visibility.Visible &&
+                                SongInfoStackPanel.Width > 0 && !CanFitTaskbarHoverLayer(experience)));
+    }
+
+    // 文字槽缩短或唯一的进度条失效时，展开入口回到原位。/ Fall back to the direct handle if the hover strip has gone away.
+    private void UpdateDirectFullPanelHandle()
+    {
+        bool available = CanShowDirectFullPanelHandle();
+        var visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        if (TaskbarDirectFullPanelHandle.Visibility == visibility &&
+            TaskbarDirectFullPanelHandle.IsHitTestVisible == available) return;
+        TaskbarDirectFullPanelHandle.Visibility = visibility;
+        TaskbarDirectFullPanelHandle.IsHitTestVisible = available;
+        AnimateDirectFullPanelHandle(available && (SongInfoStackPanel.IsMouseOver || TaskbarDirectFullPanelHandle.IsMouseOver),
+            immediate: true);
     }
 
     /// <summary>直接模糊并淡化原文字区域，悬停按钮作为独立兄弟元素保持清晰。</summary>
@@ -1438,6 +1453,8 @@ public partial class TaskBarMediaControl
         ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
         if (!_isTaskbarHoverVisible)
         {
+            if (HoverRevealHost.Visibility == Visibility.Visible)
+                FinishTaskbarHoverLayerHide(immediate: true);
             if (!TaskbarDirectFullPanelHandle.IsMouseOver)
             {
                 AnimateComponentHover(SongInfoHoverOverlay, false);
@@ -1484,7 +1501,7 @@ public partial class TaskBarMediaControl
         // The hover layer is not opened while the host is following the taskbar animation: revealing it installs a BlurEffect on the whole text area and
         // plays a clip animation, and both compete for the same compositing pipeline as the Shell's taskbar animation — the most expensive part of the
         // jank seen when the taskbar hides right after a hover.
-        if (_isHostVisibilitySuspended)
+        if (_isHostVisibilitySuspended || IsUpdateOverlayActive)
             return;
 
         if (!_isConnected || _currentMode != WindowMode.Taskbar || _isVertical ||
@@ -1509,12 +1526,13 @@ public partial class TaskBarMediaControl
         ++_hoverRevealVersion;
         _isTaskbarHoverVisible = true;
         UpdateProgressSeekSurfaceState();
+        UpdateTaskbarProgress(advanceLyrics: false, forceVisualSync: true);
         _hoverHideFallbackTimer.Stop();
         AnimateComponentHover(SongInfoHoverOverlay, true);
         AnimateSongInfoCovered(true);
         bool wasVisible = HoverRevealHost.Visibility == Visibility.Visible;
         double opacity = wasVisible ? HoverRevealHost.Opacity : 0;
-        HoverRevealHost.BeginAnimation(OpacityProperty, null);
+        GlassControlMotion.Cancel(HoverRevealHost, OpacityProperty);
         HoverRevealHost.Opacity = opacity;
         HoverRevealHost.Visibility = Visibility.Visible;
         HoverRevealHost.IsHitTestVisible = true;
@@ -1523,6 +1541,7 @@ public partial class TaskBarMediaControl
         HoverRevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
         HoverRevealClip.Rect = new Rect(0, 0, targetWidth, HoverRevealHost.Height);
         var shift = EnsureHoverRevealShift();
+        GlassControlMotion.Cancel(shift, TranslateTransform.YProperty);
         if (!wasVisible) shift.Y = CurrentMotion.UseDecorativeEffects ? 3 : 0;
         GlassControlMotion.Animate(HoverRevealHost, OpacityProperty, 1, TimeSpan.FromMilliseconds(190), CurrentMotion.UseTransitions);
         GlassControlMotion.Animate(shift, TranslateTransform.YProperty, 0, TimeSpan.FromMilliseconds(230), CurrentMotion.UseTransitions);
@@ -1557,15 +1576,17 @@ public partial class TaskBarMediaControl
             return;
         }
 
-        var hide = new DoubleAnimation
-        {
-            From = HoverRevealHost.Opacity,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(150),
-            EasingFunction = CreateEaseOut()
-        };
-        hide.Completed += (_, _) => { if (version == _hoverRevealVersion && !_isTaskbarHoverVisible) FinishTaskbarHoverLayerHide(); };
-        HoverRevealHost.BeginAnimation(OpacityProperty, hide, HandoffBehavior.SnapshotAndReplace);
+        // 与展开共享同一条 GlassControlMotion 版本链：快速划过（<190ms）时旧展开动画的 Completed 绝不能
+        // 在收起启动后反向把 HoverRevealHost.Opacity 写回 1，造成播放图标永久叠在清晰歌词上。
+        // Share the same GlassControlMotion version chain as the open transition so a fast pass (<190 ms) can never
+        // let a stale open Completed callback write HoverRevealHost.Opacity back to 1 over sharp lyrics.
+        GlassControlMotion.Animate(
+            HoverRevealHost,
+            OpacityProperty,
+            0,
+            TimeSpan.FromMilliseconds(150),
+            CurrentMotion.UseTransitions,
+            completed: () => { if (version == _hoverRevealVersion && !_isTaskbarHoverVisible) FinishTaskbarHoverLayerHide(); });
         GlassControlMotion.Animate(EnsureHoverRevealShift(), TranslateTransform.YProperty,
             CurrentMotion.UseDecorativeEffects ? 2 : 0, TimeSpan.FromMilliseconds(150), CurrentMotion.UseTransitions);
 
@@ -1574,8 +1595,11 @@ public partial class TaskBarMediaControl
         // Fallback: the animation callback may never arrive — when the render clock stops (auto-hidden taskbar, occluded window) or the
         // animation is replaced by the next one, the collapse freezes halfway and the hover layer stays on screen. The timer only depends
         // on the dispatcher, so the state is always cleaned up.
-        _hoverHideFallbackTimer.Interval = TimeSpan.FromMilliseconds(150) + HoverHideFallbackMargin;
-        _hoverHideFallbackTimer.Start();
+        if (HoverRevealHost.Visibility == Visibility.Visible)
+        {
+            _hoverHideFallbackTimer.Interval = TimeSpan.FromMilliseconds(150) + HoverHideFallbackMargin;
+            _hoverHideFallbackTimer.Start();
+        }
     }
 
     /// <summary>
@@ -1587,10 +1611,10 @@ public partial class TaskBarMediaControl
     {
         ++_hoverRevealVersion;
         _hoverHideFallbackTimer.Stop();
-        HoverRevealHost.BeginAnimation(OpacityProperty, null);
+        GlassControlMotion.Cancel(HoverRevealHost, OpacityProperty);
         HoverRevealHost.Opacity = 0;
         var shift = EnsureHoverRevealShift();
-        shift.BeginAnimation(TranslateTransform.YProperty, null);
+        GlassControlMotion.Cancel(shift, TranslateTransform.YProperty);
         shift.Y = 0;
         HoverRevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
         HoverRevealHost.Width = 0;
@@ -1645,9 +1669,16 @@ public partial class TaskBarMediaControl
 
     private void InteractionSurface_MouseEnter(object sender, MouseEventArgs e)
     {
+        if (IsUpdateOverlayActive)
+        {
+            CapsuleUpdateLayer.SetHovered(true);
+            return;
+        }
+
         if (_currentMode == WindowMode.Taskbar && _isConnected)
         {
             UpdateCapsuleAppearance(true);
+            RespondToContact(e.GetPosition(CapsuleRimGlow));
         }
     }
 
@@ -1659,6 +1690,7 @@ public partial class TaskBarMediaControl
     /// </summary>
     private void InteractionSurface_MouseLeave(object sender, MouseEventArgs e)
     {
+        CapsuleUpdateLayer?.SetHovered(false);
         // 这个通知发生在 Shell 因指针离开任务栏而开始自动收起之前，是唯一个能在动画前清掉文字区 Blur 与裁剪动画的时机。
         // 等任务栏矩形开始变化后再清理已经太晚，WPF 与 Shell 会同时提交合成帧，这正是“交互后离开才偶发留角”的条件。
         // This notification arrives before the Shell starts auto-hiding after the pointer leaves the taskbar, making it the only point where the text
@@ -1728,7 +1760,8 @@ public partial class TaskBarMediaControl
         bool isFrostedGlass = useGlassShell && bgMode == CapsuleBackgroundMode.FrostedGlass;
         bool hasAlbumColorPill = bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null;
         SolidCapsuleVisualStyle? solidStyle = isSolidColor
-            ? ResolveSolidCapsuleStyle(experience.CapsuleSolidColor, experience.CapsuleSolidOpacityPercent, isPlaying, isHovered)
+            ? ResolveSolidCapsuleStyle(experience.CapsuleSolidColor, experience.CapsuleSolidOpacityPercent, isPlaying, isHovered,
+                SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic ? SolidCapsuleBackdrop : null)
             : null;
         FrostedCapsuleVisualStyle? frostedStyle = isFrostedGlass
             ? ResolveFrostedCapsuleStyle(!_isDarkAppearance, experience.CapsuleFrostedIntensityPercent, isPlaying, isHovered)
@@ -1858,11 +1891,8 @@ public partial class TaskBarMediaControl
                 double glassOpacity;
                 if (hasAlbumColorPill)
                 {
-                    bool lightPillOnDarkTaskbar = !_isDarkAppearance && _taskbarBackdropIsDark;
-                    double baseGlassOpacity = lightPillOnDarkTaskbar
-                        ? (isPlaying ? 0.94 : 0.90) + (lightEngaged ? 0.04 : 0)
-                        : (isPlaying ? 0.89 : 0.82) + (lightEngaged ? 0.06 : 0);
-                    glassOpacity = Math.Clamp(baseGlassOpacity * (experience.CapsuleAlbumOpacityPercent / 100.0), 0.22, 0.98);
+                    glassOpacity = CapsulePalette.AlbumOpacity(!_isDarkAppearance, _taskbarBackdropIsDark,
+                        experience.CapsuleAlbumOpacityPercent, isPlaying, lightEngaged);
                 }
                 else
                 {
@@ -2023,7 +2053,7 @@ public partial class TaskBarMediaControl
             }
             else
             {
-                int lightCapHz = ResolveCapsuleMusicLightCapHz(maxHz);
+                int lightCapHz = ResolveCapsuleMusicLightCapHz(HardwarePerformanceTierPolicy.CurrentTier, maxHz);
                 double lightMinFrameMs = (1000.0 / lightCapHz) - 0.8;
                 if (_capsuleLightLastFrame != 0 &&
                     Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalMilliseconds < lightMinFrameMs)

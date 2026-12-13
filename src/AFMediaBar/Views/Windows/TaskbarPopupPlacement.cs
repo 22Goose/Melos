@@ -93,6 +93,18 @@ internal static class TaskbarPopupPlacement
             _ => new Point(alignRight ? 0.85 : 0.5, origin.Y < anchor.Top ? 1 : 0)
         };
 
+    // Solve start = pivot * (expanded - collapsed). This also keeps a clamped
+    // corner stationary on a monitor to the left or above the primary display.
+    internal static Point PanelPivot(Rect anchor, Rect card, TaskbarEdge edge)
+    {
+        static double Along(double offset, double span, double seed) =>
+            span <= seed + .01 ? .5 : Math.Clamp(offset / (span - seed), 0, 1);
+        bool side = edge is TaskbarEdge.Left or TaskbarEdge.Right;
+        return side
+            ? new Point(edge == TaskbarEdge.Left ? 0 : 1, Along(anchor.Top - card.Top, card.Height, anchor.Height))
+            : new Point(Along(anchor.Left - card.Left, card.Width, anchor.Width), edge == TaskbarEdge.Top ? 0 : 1);
+    }
+
     internal static void PositionFlyout(Window window, FrameworkElement root, TrayIconBounds? bounds,
         double maximumWidth, double maximumHeight, bool alignRight, TaskbarEdge? edge = null)
     {

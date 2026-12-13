@@ -36,6 +36,14 @@ public enum SettingsGroupTint
 /// </summary>
 public class SettingsGroup : HeaderedContentControl
 {
+    // 展开分组，不改动内部设置或焦点。/ Reveal the group without changing settings or focus.
+    internal void Expand()
+    {
+        ApplyTemplate();
+        if (Template?.FindName("GroupExpander", this) is Expander expander)
+            expander.SetCurrentValue(Expander.IsExpandedProperty, true);
+    }
+
     /// <summary>分组标题左侧的图标。/ Icon shown to the left of the group header.</summary>
     public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
         nameof(Icon),

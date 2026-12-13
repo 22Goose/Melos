@@ -5,11 +5,13 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:components="clr-namespace:AFMediaBar.Components"
         Title="{DynamicResource Loc.Update.Card.WindowTitle}"
-        Width="548" MinWidth="0" MinHeight="0" SizeToContent="Height"
-        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
+        Width="560" MinWidth="0" MinHeight="0" SizeToContent="Height"
+        ShowInTaskbar="False" Topmost="False" ResizeMode="NoResize"
         WindowStyle="None" WindowStartupLocation="Manual"
+        WindowBackdropType="None"
         WindowCornerPreference="DoNotRound"
-        ExtendsContentIntoTitleBar="True" AllowsTransparency="True" Background="Transparent"
+        ExtendsContentIntoTitleBar="True" AllowsTransparency="True"
+        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
         FontFamily="{DynamicResource AppPlayerTextFontFamily}"
         FontWeight="Normal" Foreground="#F6F4EF"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
@@ -18,28 +20,28 @@
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <windows:LayeredGlassWindow.Resources>
-        <Style x:Key="CeremonyFocusVisual" TargetType="Control">
+        <Style x:Key="UpdateFocusVisual" TargetType="Control">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate>
-                        <Border Margin="-2.5" BorderBrush="#B8EADCC4" BorderThickness="1.1" CornerRadius="19" />
+                        <Border Margin="-2.5" BorderBrush="#C8EADCC4" BorderThickness="1.2" CornerRadius="19" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
-        <!-- Primary sculpted warm porcelain-titanium CTA with sweeping mirror sheen -->
-        <Style x:Key="CeremonyPrimaryButtonStyle" TargetType="Button">
+        <!-- Warm porcelain primary CTA button -->
+        <Style x:Key="UpdatePrimaryButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="18,0,20,0" />
-            <Setter Property="Foreground" Value="#0E0F12" />
+            <Setter Property="Foreground" Value="#101216" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.024" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.968" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource CeremonyFocusVisual}" />
+            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
+            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.97" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -53,50 +55,19 @@
                             </Border.RenderTransform>
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                    <GradientStop Color="#FFFCF9F4" Offset="0.0" />
-                                    <GradientStop Color="#FFF2EAE0" Offset="0.52" />
-                                    <GradientStop Color="#FFE3D8C8" Offset="1.0" />
+                                    <GradientStop Color="#FFFAF6F0" Offset="0.0" />
+                                    <GradientStop Color="#FFF0E8DC" Offset="0.55" />
+                                    <GradientStop Color="#FFE4D9C8" Offset="1.0" />
                                 </LinearGradientBrush>
                             </Border.Background>
                             <Border.BorderBrush>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#E8FFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#66E6D7BF" Offset="0.55" />
-                                    <GradientStop Color="#38B8A78E" Offset="1.0" />
+                                    <GradientStop Color="#D8FFFFFF" Offset="0.0" />
+                                    <GradientStop Color="#5CE2D2B8" Offset="1.0" />
                                 </LinearGradientBrush>
                             </Border.BorderBrush>
                             <Grid ClipToBounds="True">
-                                <!-- Crisp upper porcelain catch-light -->
-                                <Border Height="13" VerticalAlignment="Top" CornerRadius="17,17,8,8" IsHitTestVisible="False">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                            <GradientStop Color="#7AFFFFFF" Offset="0.0" />
-                                            <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-                                <!-- Continuous diagonal mirror-silver glint sweep (driven from 60fps loop) -->
-                                <Border x:Name="PART_Glint"
-                                        Width="54"
-                                        HorizontalAlignment="Left"
-                                        Margin="0,-8,0,-8"
-                                        IsHitTestVisible="False"
-                                        Opacity="0">
-                                    <Border.RenderTransform>
-                                        <TransformGroup>
-                                            <SkewTransform AngleX="-24" />
-                                            <TranslateTransform x:Name="PART_GlintShift" X="-80" />
-                                        </TransformGroup>
-                                    </Border.RenderTransform>
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                            <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                            <GradientStop Color="#B8FFFFFF" Offset="0.5" />
-                                            <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-                                <Border x:Name="HoverSheen" Background="#26FFFFFF" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
+                                <Border x:Name="HoverSheen" Background="#20FFFFFF" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
                                 <Border x:Name="PressedShade" Background="#1A000000" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
@@ -111,21 +82,21 @@
             </Setter>
         </Style>
 
-        <!-- Quiet smoked-glass secondary pill -->
-        <Style x:Key="CeremonySecondaryButtonStyle" TargetType="Button">
+        <!-- Smoked matte secondary pill button -->
+        <Style x:Key="UpdateSecondaryButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Height" Value="36" />
-            <Setter Property="Padding" Value="16,0" />
-            <Setter Property="Foreground" Value="#DDD9D0" />
-            <Setter Property="Background" Value="#10FFFFFF" />
+            <Setter Property="Padding" Value="15,0" />
+            <Setter Property="Foreground" Value="#E4E1DA" />
+            <Setter Property="Background" Value="#12FFFFFF" />
             <Setter Property="BorderBrush" Value="#24FFFFFF" />
             <Setter Property="BorderThickness" Value="0.9" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.022" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.968" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource CeremonyFocusVisual}" />
+            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
+            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.97" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -146,7 +117,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#F6F4EF" />
+                                <Setter Property="Foreground" Value="#FAF8F4" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Surface" Property="Opacity" Value="0.42" />
@@ -157,12 +128,12 @@
             </Setter>
         </Style>
 
-        <!-- Quiet ghost action for Skip / Cancel -->
-        <Style x:Key="CeremonyGhostButtonStyle" TargetType="Button">
+        <!-- Quiet ghost action for Skip / Release notes link -->
+        <Style x:Key="UpdateGhostButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Height" Value="32" />
-            <Setter Property="Padding" Value="11,0" />
-            <Setter Property="Foreground" Value="#888A91" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Foreground" Value="#A4A7B0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -171,7 +142,7 @@
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
             <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
             <Setter Property="components:GlassControlMotion.PressedScale" Value="0.96" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource CeremonyFocusVisual}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -183,14 +154,14 @@
                                 <ScaleTransform />
                             </Border.RenderTransform>
                             <Grid>
-                                <Border x:Name="HoverSheen" Background="#12FFFFFF" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#18000000" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
+                                <Border x:Name="HoverSheen" Background="#14FFFFFF" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
+                                <Border x:Name="PressedShade" Background="#1C000000" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#E6E3DC" />
+                                <Setter Property="Foreground" Value="#F2EFE8" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Surface" Property="Opacity" Value="0.40" />
@@ -201,37 +172,37 @@
             </Setter>
         </Style>
 
-        <!-- Circular whisper dismiss button -->
-        <Style x:Key="CeremonyIconCloseButtonStyle" TargetType="Button">
+        <!-- 32x32 circular header button for Minimize & Close -->
+        <Style x:Key="UpdateHeaderIconButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="Foreground" Value="#8E9098" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Foreground" Value="#B0B3BC" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.08" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.92" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource CeremonyFocusVisual}" />
+            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.06" />
+            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.93" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Surface"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="14"
+                                CornerRadius="16"
                                 RenderTransformOrigin="0.5,0.5">
                             <Border.RenderTransform>
                                 <ScaleTransform />
                             </Border.RenderTransform>
                             <Grid>
-                                <Border x:Name="HoverSheen" Background="#18FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.8" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#22000000" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
+                                <Border x:Name="HoverSheen" Background="#18FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="0.8" CornerRadius="16" Opacity="0" IsHitTestVisible="False" />
+                                <Border x:Name="PressedShade" Background="#24000000" CornerRadius="16" Opacity="0" IsHitTestVisible="False" />
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#F6F4EF" />
+                                <Setter Property="Foreground" Value="#FAF8F4" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -240,9 +211,25 @@
         </Style>
     </windows:LayeredGlassWindow.Resources>
 
-    <!-- Outer margin gives two-tier elevation shadows and titanium halo clean breathing room -->
+    <!--
+        Bypass WPF-UI FluentWindow's default ControlTemplate:
+        eliminates the opaque rectangular background bleed around transparent shadow margins
+        and prevents the 1px Win10 default window border on layered surfaces (BUG-099 / BUG-008).
+    -->
+    <windows:LayeredGlassWindow.Template>
+        <ControlTemplate TargetType="{x:Type windows:UpdateCeremonyCardWindow}">
+            <AdornerDecorator>
+                <ContentPresenter
+                    Content="{TemplateBinding Content}"
+                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                    ContentStringFormat="{TemplateBinding ContentStringFormat}" />
+            </AdornerDecorator>
+        </ControlTemplate>
+    </windows:LayeredGlassWindow.Template>
+
+    <!-- Generous transparent margin keeps two-tier elevation shadows cleanly unclipped on all edges -->
     <Grid x:Name="CardRoot"
-          Margin="24,22,24,28"
+          Margin="30,24,30,36"
           Background="{x:Null}"
           ClipToBounds="False"
           RenderTransformOrigin="0.5,0.5"
@@ -255,174 +242,53 @@
         </Grid.RenderTransform>
 
         <Grid x:Name="CardShell" ClipToBounds="False">
-            <!-- Two-tier floating desktop elevation shadow -->
+            <!-- Two-tier floating desktop elevation shadow (blur strictly inside outer margin) -->
             <Border x:Name="AmbientShadow"
-                    Margin="8,16,8,-11"
-                    CornerRadius="22"
-                    Background="#72000000"
+                    Margin="6,10,6,-8"
+                    CornerRadius="20"
+                    Background="#66000000"
                     IsHitTestVisible="False">
                 <Border.Effect>
-                    <BlurEffect x:Name="AmbientShadowBlur" Radius="24" KernelType="Gaussian" />
+                    <BlurEffect x:Name="AmbientShadowBlur" Radius="22" KernelType="Gaussian" />
                 </Border.Effect>
             </Border>
             <Border x:Name="ContactShadow"
-                    Margin="3,9,3,-6"
-                    CornerRadius="22"
-                    Background="#6B000000"
+                    Margin="2,5,2,-4"
+                    CornerRadius="20"
+                    Background="#58000000"
                     IsHitTestVisible="False">
                 <Border.Effect>
-                    <BlurEffect x:Name="ContactShadowBlur" Radius="8" KernelType="Gaussian" />
+                    <BlurEffect x:Name="ContactShadowBlur" Radius="7" KernelType="Gaussian" />
                 </Border.Effect>
             </Border>
 
-            <!-- Restrained brushed-titanium & warm champagne outer ambient halo -->
-            <Border x:Name="CardAuroraHalo"
-                    Margin="-2"
-                    CornerRadius="24"
-                    BorderThickness="1.8"
-                    Background="Transparent"
-                    Opacity="0.34"
-                    IsHitTestVisible="False">
-                <Border.BorderBrush>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                        <LinearGradientBrush.RelativeTransform>
-                            <RotateTransform x:Name="HaloBorderRotate" CenterX="0.5" CenterY="0.5" Angle="18" />
-                        </LinearGradientBrush.RelativeTransform>
-                        <GradientStop Color="#62F2E4CC" Offset="0.0" />
-                        <GradientStop Color="#2CFFFFFF" Offset="0.36" />
-                        <GradientStop Color="#3AC4D0DF" Offset="0.70" />
-                        <GradientStop Color="#62F2E4CC" Offset="1.0" />
-                    </LinearGradientBrush>
-                </Border.BorderBrush>
-                <Border.Effect>
-                    <BlurEffect x:Name="CardAuroraHaloBlur" Radius="14" KernelType="Gaussian" />
-                </Border.Effect>
-            </Border>
-
-            <!-- =========================================================================
-                 OBSIDIAN SMOKED-TITANIUM GLASS VESSEL (#F50B0C0E)
-                 ========================================================================= -->
+            <!-- Refined dark matte standalone vessel -->
             <Border x:Name="CardVessel"
-                    CornerRadius="22"
+                    CornerRadius="20"
                     ClipToBounds="True"
                     MouseLeftButtonDown="CardVessel_MouseLeftButtonDown">
                 <Border.Background>
-                    <LinearGradientBrush StartPoint="0.18,0" EndPoint="0.82,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                        <GradientStop Color="#F6141518" Offset="0.0" />
-                        <GradientStop Color="#F70E0F12" Offset="0.46" />
-                        <GradientStop Color="#FA090A0C" Offset="1.0" />
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1" ColorInterpolationMode="ScRgbLinearInterpolation">
+                        <GradientStop Color="#F816181D" Offset="0.0" />
+                        <GradientStop Color="#FA121418" Offset="0.54" />
+                        <GradientStop Color="#FC0F1115" Offset="1.0" />
                     </LinearGradientBrush>
                 </Border.Background>
 
-                <Grid x:Name="CardClipGrid" MinHeight="290" ClipToBounds="True" SizeChanged="CardClipGrid_SizeChanged">
+                <Grid x:Name="CardClipGrid" ClipToBounds="True" SizeChanged="CardClipGrid_SizeChanged">
                     <Grid.Clip>
-                        <RectangleGeometry x:Name="CardClipGeometry" Rect="0,0,500,290" RadiusX="22" RadiusY="22" />
+                        <RectangleGeometry x:Name="CardClipGeometry" Rect="0,0,500,260" RadiusX="20" RadiusY="20" />
                     </Grid.Clip>
 
-                    <!-- Z=0: ARCHITECTURAL STUDIO LIGHT FIELD (Liquid Moonlight Silver + Warm Champagne Pearl) -->
-                    <Grid x:Name="AuroraLayer" Panel.ZIndex="0" IsHitTestVisible="False">
-                        <Canvas x:Name="AuroraCanvas" ClipToBounds="True">
-                            <!-- Cool moonlight-silver studio key wash -->
-                            <Ellipse x:Name="AuroraOrbCyan" Width="430" Height="290" Canvas.Left="-95" Canvas.Top="-115" RenderTransformOrigin="0.5,0.5" Opacity="0.82">
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="AuroraOrbCyanScale" ScaleX="1" ScaleY="1" />
-                                        <TranslateTransform x:Name="AuroraOrbCyanShift" />
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                        <GradientStop Color="#26E4ECF7" Offset="0.0" />
-                                        <GradientStop Color="#15D8E2F0" Offset="0.34" />
-                                        <GradientStop Color="#07D0DCEB" Offset="0.64" />
-                                        <GradientStop Color="#02D0DCEB" Offset="0.84" />
-                                        <GradientStop Color="#00D0DCEB" Offset="1.0" />
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-
-                            <!-- Warm champagne-alabaster caustic wash -->
-                            <Ellipse x:Name="AuroraOrbIndigo" Width="460" Height="310" Canvas.Left="150" Canvas.Top="-70" RenderTransformOrigin="0.5,0.5" Opacity="0.86">
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="AuroraOrbIndigoScale" ScaleX="1" ScaleY="1" />
-                                        <SkewTransform AngleX="-14" />
-                                        <TranslateTransform x:Name="AuroraOrbIndigoShift" />
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                        <GradientStop Color="#2AF0E1C6" Offset="0.0" />
-                                        <GradientStop Color="#16E4D1B0" Offset="0.34" />
-                                        <GradientStop Color="#07DAC5A1" Offset="0.64" />
-                                        <GradientStop Color="#02DAC5A1" Offset="0.84" />
-                                        <GradientStop Color="#00DAC5A1" Offset="1.0" />
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-
-                            <!-- Smoked titanium pearl undertone -->
-                            <Ellipse x:Name="AuroraOrbRose" Width="400" Height="270" Canvas.Left="85" Canvas.Top="120" RenderTransformOrigin="0.5,0.5" Opacity="0.72">
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="AuroraOrbRoseScale" ScaleX="1" ScaleY="1" />
-                                        <SkewTransform AngleX="12" />
-                                        <TranslateTransform x:Name="AuroraOrbRoseShift" />
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                        <GradientStop Color="#1CE4DCCF" Offset="0.0" />
-                                        <GradientStop Color="#0FD4DCE8" Offset="0.38" />
-                                        <GradientStop Color="#04C8D2E0" Offset="0.70" />
-                                        <GradientStop Color="#00C8D2E0" Offset="1.0" />
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-                        </Canvas>
-
-                        <!-- Architectural glass dome specular reflection -->
-                        <Border Height="92" VerticalAlignment="Top">
-                            <Border.Background>
-                                <RadialGradientBrush Center="0.30,-0.32" GradientOrigin="0.30,-0.32" RadiusX="0.74" RadiusY="1.15" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                    <GradientStop Color="#1EFFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#0AF4E8D4" Offset="0.46" />
-                                    <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                </RadialGradientBrush>
-                            </Border.Background>
-                        </Border>
-
-                        <!-- Razor-thin machined sapphire top edge catch-light -->
-                        <Border Height="1" Margin="28,0,28,0" VerticalAlignment="Top">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                    <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#48F6ECE0" Offset="0.5" />
-                                    <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-
-                        <!-- Subtle bottom depth scrim so action labels stay crisp -->
-                        <Border Height="76" VerticalAlignment="Bottom">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                    <GradientStop Color="#0007080A" Offset="0.0" />
-                                    <GradientStop Color="#4A050608" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-
-                        <!-- Procedural blue-noise anti-banding veil (zero 8-bit gradient rings) -->
-                        <Rectangle x:Name="CardDitherVeil" Opacity="0.026" IsHitTestVisible="False" />
-                    </Grid>
+                    <!-- Procedural blue-noise anti-banding veil (zero 8-bit gradient rings) -->
+                    <Rectangle x:Name="CardDitherVeil" Panel.ZIndex="0" Opacity="0.022" IsHitTestVisible="False" />
 
                     <!-- =========================================================================
-                         Z=10: STAGE A — RELEASE INVITATION VIEW
+                         STAGE A: RELEASE INVITATION VIEW
                          ========================================================================= -->
                     <Grid x:Name="InvitationLayer"
                           Panel.ZIndex="10"
-                          Margin="26,22,24,22"
+                          Margin="24,20,20,22"
                           RenderTransformOrigin="0.5,0.5">
                         <Grid.RenderTransform>
                             <TransformGroup>
@@ -437,7 +303,7 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Top Eyebrow Row -->
+                        <!-- Header Row: Version Transition + Minimize & Close -->
                         <Grid Grid.Row="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -450,44 +316,27 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <!-- Sculpted warm champagne-pearl hardware indicator LED -->
-                                <Grid Grid.Column="0" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                                    <Ellipse x:Name="StatusDotPulse" Width="14" Height="14" RenderTransformOrigin="0.5,0.5" Opacity="0.62">
-                                        <Ellipse.RenderTransform>
-                                            <ScaleTransform x:Name="StatusDotPulseScale" ScaleX="1" ScaleY="1" />
-                                        </Ellipse.RenderTransform>
-                                        <Ellipse.Fill>
-                                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-                                                <GradientStop Color="#A8F4E6CE" Offset="0.0" />
-                                                <GradientStop Color="#40D8C39E" Offset="0.55" />
-                                                <GradientStop Color="#00D8C39E" Offset="1.0" />
-                                            </RadialGradientBrush>
-                                        </Ellipse.Fill>
-                                    </Ellipse>
-                                    <Ellipse Width="6" Height="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Ellipse.Fill>
-                                            <RadialGradientBrush Center="0.35,0.35" GradientOrigin="0.35,0.35" RadiusX="0.68" RadiusY="0.68">
-                                                <GradientStop Color="#FFFFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#FFF2E3C6" Offset="0.62" />
-                                                <GradientStop Color="#FFCBB48C" Offset="1.0" />
-                                            </RadialGradientBrush>
-                                        </Ellipse.Fill>
-                                    </Ellipse>
-                                </Grid>
 
-                                <!-- Version transition pill -->
+                                <Ellipse Grid.Column="0"
+                                         Width="6.5"
+                                         Height="6.5"
+                                         Margin="0,0,9,0"
+                                         VerticalAlignment="Center"
+                                         Fill="#E8D6B5"
+                                         IsHitTestVisible="False" />
+
                                 <Border Grid.Column="1"
                                         CornerRadius="11"
                                         Padding="10,3.5"
-                                        Background="#0EFFFFFF"
-                                        BorderBrush="#22FFFFFF"
+                                        Background="#10FFFFFF"
+                                        BorderBrush="#1EFFFFFF"
                                         BorderThickness="0.8"
                                         VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock x:Name="CurrentVersionText"
                                                    FontSize="11.5"
                                                    FontWeight="Medium"
-                                                   Foreground="#9B9EA6"
+                                                   Foreground="#A8ACB5"
                                                    VerticalAlignment="Center" />
                                         <TextBlock Margin="5,0"
                                                    FontSize="11.5"
@@ -503,58 +352,93 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Release date / preview meta -->
                                 <TextBlock x:Name="ReleaseMetaText"
                                            Grid.Column="2"
                                            Margin="10,0,0,0"
                                            FontSize="11.5"
-                                           Foreground="#7F828A"
+                                           Foreground="#9A9DA6"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
                             </Grid>
 
-                            <!-- Whisper close button -->
-                            <Button x:Name="CloseButton"
-                                    Grid.Column="1"
-                                    Margin="8,0,0,0"
-                                    Style="{StaticResource CeremonyIconCloseButtonStyle}"
-                                    AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
-                                    ToolTip="{DynamicResource Loc.Common.Close}"
-                                    Click="CloseButton_Click">
-                                <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <Button x:Name="MinimizeButton"
+                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                        ToolTip="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                        Click="MinimizeButton_Click">
+                                    <ui:SymbolIcon Symbol="Subtract16" FontSize="12" />
+                                </Button>
+                                <Button x:Name="CloseButton"
+                                        Margin="4,0,0,0"
+                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
+                                        ToolTip="{DynamicResource Loc.Common.Close}"
+                                        Click="CloseButton_Click">
+                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
-                        <!-- Editorial Headline -->
-                        <StackPanel Grid.Row="1" Margin="0,15,0,0">
+                        <!-- Headline & Optional Subtitle -->
+                        <StackPanel Grid.Row="1" Margin="0,14,4,0">
                             <TextBlock x:Name="HeadlineText"
-                                       FontSize="19.5"
+                                       FontSize="19"
                                        FontWeight="SemiBold"
                                        Foreground="#FAF8F4"
                                        TextWrapping="Wrap" />
                             <TextBlock x:Name="SubtitleText"
-                                       Margin="0,4,0,0"
-                                       FontSize="12"
-                                       LineHeight="18"
-                                       Foreground="#9799A1"
+                                       Margin="0,5,0,0"
+                                       FontSize="12.5"
+                                       LineHeight="18.5"
+                                       Foreground="#B2B5BE"
                                        TextWrapping="Wrap"
                                        Visibility="Collapsed" />
                         </StackPanel>
 
-                        <!-- Concrete Feature Changelog List -->
+                        <!-- Changelog List Card with Scroll + Full Notes Link -->
                         <Border x:Name="ChangelogCard"
                                 Grid.Row="2"
-                                Margin="0,14,0,0"
+                                Margin="0,14,4,0"
                                 Padding="15,12"
                                 CornerRadius="14"
-                                Background="#0BFFFFFF"
+                                Background="#0AFFFFFF"
                                 BorderBrush="#18FFFFFF"
                                 BorderThickness="0.8">
-                            <StackPanel x:Name="ChangelogItemsHost" />
+                            <StackPanel>
+                                <ScrollViewer MaxHeight="168"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              Focusable="False">
+                                    <StackPanel x:Name="ChangelogItemsHost" />
+                                </ScrollViewer>
+                                <Grid x:Name="ChangelogFooterRow" Margin="0,10,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ChangelogMoreText"
+                                               Grid.Column="0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               Foreground="#9A9DA6" />
+                                    <Button x:Name="ViewFullChangelogButton"
+                                            Grid.Column="1"
+                                            Height="26"
+                                            Padding="8,0"
+                                            Style="{StaticResource UpdateGhostButtonStyle}"
+                                            Click="ViewFullChangelogButton_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ViewFullChangelogLabel" VerticalAlignment="Center" FontSize="11.5" />
+                                            <ui:SymbolIcon Symbol="Open16" FontSize="11" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
                         </Border>
 
                         <!-- Action Bar -->
-                        <Grid Grid.Row="3" Margin="0,18,0,0">
+                        <Grid Grid.Row="3" Margin="0,18,4,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -562,11 +446,12 @@
 
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="UpdateNowButton"
-                                        Style="{StaticResource CeremonyPrimaryButtonStyle}"
+                                        IsDefault="True"
+                                        Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Click="UpdateNowButton_Click">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ui:SymbolIcon x:Name="UpdateNowIcon"
-                                                       Symbol="Sparkle16"
+                                                       Symbol="ArrowDownload16"
                                                        FontSize="13.5"
                                                        Margin="0,0,7,0"
                                                        VerticalAlignment="Center" />
@@ -576,7 +461,7 @@
 
                                 <Button x:Name="SnoozeButton"
                                         Margin="10,0,0,0"
-                                        Style="{StaticResource CeremonySecondaryButtonStyle}"
+                                        Style="{StaticResource UpdateSecondaryButtonStyle}"
                                         Click="SnoozeButton_Click">
                                     <TextBlock x:Name="SnoozeLabel" VerticalAlignment="Center" />
                                 </Button>
@@ -586,7 +471,7 @@
                                     Grid.Column="1"
                                     HorizontalAlignment="Right"
                                     VerticalAlignment="Center"
-                                    Style="{StaticResource CeremonyGhostButtonStyle}"
+                                    Style="{StaticResource UpdateGhostButtonStyle}"
                                     Click="SkipVersionButton_Click">
                                 <TextBlock x:Name="SkipVersionLabel" VerticalAlignment="Center" />
                             </Button>
@@ -594,28 +479,28 @@
                     </Grid>
 
                     <!-- =========================================================================
-                         Z=15: STAGE B — 3-ACT OPTICAL TITANIUM UPDATE CEREMONY
+                         STAGE B: PROGRESS / READY / FAILED VIEW
                          ========================================================================= -->
                     <Grid x:Name="CeremonyLayer"
                           Panel.ZIndex="15"
-                          Margin="26,22,24,22"
+                          Margin="24,20,20,22"
                           Opacity="0"
                           Visibility="Collapsed"
                           IsHitTestVisible="False"
                           RenderTransformOrigin="0.5,0.5">
                         <Grid.RenderTransform>
                             <TransformGroup>
-                                <ScaleTransform x:Name="CeremonyScale" ScaleX="0.97" ScaleY="0.97" />
-                                <TranslateTransform x:Name="CeremonyTranslate" Y="10" />
+                                <ScaleTransform x:Name="CeremonyScale" ScaleX="1" ScaleY="1" />
+                                <TranslateTransform x:Name="CeremonyTranslate" Y="0" />
                             </TransformGroup>
                         </Grid.RenderTransform>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Ceremony Header -->
+                        <!-- Progress Header: Version Tag + Minimize & Close -->
                         <Grid Grid.Row="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -628,28 +513,17 @@
                                         Height="34"
                                         Margin="0,0,12,0"
                                         CornerRadius="17"
-                                        BorderThickness="0.9"
+                                        Background="#12FFFFFF"
+                                        BorderBrush="#24FFFFFF"
+                                        BorderThickness="0.8"
                                         RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform>
                                         <ScaleTransform x:Name="CeremonyBadgeScale" ScaleX="1" ScaleY="1" />
                                     </Border.RenderTransform>
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                            <GradientStop Color="#22F5E8D2" Offset="0.0" />
-                                            <GradientStop Color="#12FFFFFF" Offset="0.55" />
-                                            <GradientStop Color="#0AD0DAE8" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                    <Border.BorderBrush>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                            <GradientStop Color="#72F4E6CE" Offset="0.0" />
-                                            <GradientStop Color="#2CFFFFFF" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.BorderBrush>
                                     <ui:SymbolIcon x:Name="CeremonyBadgeIcon"
-                                                   Symbol="Sparkle20"
-                                                   FontSize="15.5"
-                                                   Foreground="#F5EAD6"
+                                                   Symbol="ArrowDownload16"
+                                                   FontSize="15"
+                                                   Foreground="#F2E4C8"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center" />
                                 </Border>
@@ -658,27 +532,35 @@
                                     <TextBlock x:Name="CeremonyVersionTag"
                                                FontSize="12.5"
                                                FontWeight="SemiBold"
-                                               Foreground="#F5F3EE" />
+                                               Foreground="#F6F4EF" />
                                     <TextBlock x:Name="CeremonyModeTag"
                                                Margin="0,1,0,0"
-                                               FontSize="11"
-                                               Foreground="#878992" />
+                                               FontSize="11.5"
+                                               Foreground="#9A9DA6" />
                                 </StackPanel>
                             </StackPanel>
 
-                            <Button x:Name="CeremonyCloseButton"
-                                    Grid.Column="1"
-                                    Margin="8,0,0,0"
-                                    Style="{StaticResource CeremonyIconCloseButtonStyle}"
-                                    AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
-                                    ToolTip="{DynamicResource Loc.Common.Close}"
-                                    Click="CeremonyCloseButton_Click">
-                                <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <Button x:Name="CeremonyMinimizeButton"
+                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                        ToolTip="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                        Click="MinimizeButton_Click">
+                                    <ui:SymbolIcon Symbol="Subtract16" FontSize="12" />
+                                </Button>
+                                <Button x:Name="CeremonyCloseButton"
+                                        Margin="4,0,0,0"
+                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
+                                        ToolTip="{DynamicResource Loc.Common.Close}"
+                                        Click="CeremonyCloseButton_Click">
+                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
-                        <!-- Centerpiece Optical Liquid-Platinum Energy Slit & Tabular Telemetry -->
-                        <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,16,0,10">
+                        <!-- Status + Telemetry + Clean Optical Progress Rail -->
+                        <StackPanel Grid.Row="1" Margin="0,20,4,14">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -687,165 +569,77 @@
 
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                     <TextBlock x:Name="CeremonyPhaseText"
+                                               AutomationProperties.LiveSetting="Polite"
                                                FontSize="16.5"
                                                FontWeight="SemiBold"
                                                Foreground="#FAF8F4"
                                                TextWrapping="Wrap" />
                                     <TextBlock x:Name="CeremonyDetailText"
                                                Margin="0,5,0,0"
-                                               FontSize="12"
-                                               LineHeight="18"
-                                               Foreground="#92949C"
+                                               FontSize="12.5"
+                                               LineHeight="18.5"
+                                               Foreground="#B2B5BE"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
 
                                 <TextBlock x:Name="CeremonyPercentText"
                                            Grid.Column="1"
+                                           AutomationProperties.LiveSetting="Polite"
                                            Margin="16,0,0,0"
                                            VerticalAlignment="Center"
-                                           FontSize="33"
+                                           FontSize="30"
                                            FontWeight="Medium"
                                            Foreground="#FAF8F4"
                                            Typography.NumeralAlignment="Tabular"
                                            Text="0%" />
                             </Grid>
 
-                            <!-- Precision Hi-Fi Optical Liquid-Platinum & Champagne Light Slit -->
                             <Grid x:Name="EnergySlitHost"
-                                  Margin="0,24,0,0"
-                                  Height="22"
-                                  ClipToBounds="False"
+                                  Margin="0,20,0,0"
+                                  Height="8"
+                                  ClipToBounds="True"
                                   SizeChanged="EnergySlitHost_SizeChanged">
-                                <!-- Recessed smoked obsidian optical channel -->
-                                <Border Height="5.5"
+                                <Border Height="6"
                                         VerticalAlignment="Center"
-                                        CornerRadius="2.75"
-                                        Background="#1AFFFFFF"
-                                        BorderBrush="#22FFFFFF"
-                                        BorderThickness="0.5" />
+                                        CornerRadius="3"
+                                        Background="#1AFFFFFF" />
 
-                                <!-- Wide warm champagne-platinum atmospheric bloom underneath -->
-                                <Border x:Name="EnergySlitWideBloom"
-                                        Width="0"
-                                        Height="14"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="7"
-                                        Opacity="0.62"
-                                        IsHitTestVisible="False">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                            <GradientStop Color="#44B8C4D4" Offset="0.0" />
-                                            <GradientStop Color="#66E6D4B6" Offset="0.55" />
-                                            <GradientStop Color="#A8FFF9EE" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                    <Border.Effect>
-                                        <BlurEffect x:Name="EnergySlitWideBlur" Radius="14" KernelType="Gaussian" />
-                                    </Border.Effect>
-                                </Border>
-
-                                <!-- Tight inner optical filament glow -->
-                                <Border x:Name="EnergySlitTightGlow"
-                                        Width="0"
-                                        Height="8"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="4"
-                                        Opacity="0.82"
-                                        IsHitTestVisible="False">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                            <GradientStop Color="#7CC8D4E2" Offset="0.0" />
-                                            <GradientStop Color="#A8F0DFC2" Offset="0.60" />
-                                            <GradientStop Color="#F0FFFFFF" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                    <Border.Effect>
-                                        <BlurEffect x:Name="EnergySlitTightBlur" Radius="5" KernelType="Gaussian" />
-                                    </Border.Effect>
-                                </Border>
-
-                                <!-- Main 5.5px liquid-titanium to champagne-pearl light bar -->
                                 <Border x:Name="EnergySlitFill"
                                         Width="0"
-                                        Height="5.5"
+                                        Height="6"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center"
-                                        CornerRadius="2.75"
+                                        CornerRadius="3"
                                         ClipToBounds="True">
                                     <Border.Background>
                                         <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                            <GradientStop Color="#FFB2BDCB" Offset="0.0" />
-                                            <GradientStop Color="#FFE2D2B6" Offset="0.48" />
-                                            <GradientStop Color="#FFFFF5E4" Offset="0.82" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="1.0" />
+                                            <GradientStop Color="#FFB0BCCB" Offset="0.0" />
+                                            <GradientStop Color="#FFE3D2B6" Offset="0.62" />
+                                            <GradientStop Color="#FFFFF7EA" Offset="1.0" />
                                         </LinearGradientBrush>
                                     </Border.Background>
-                                    <!-- Traveling mirror sheen inside slit -->
                                     <Border x:Name="EnergySlitShimmer"
-                                            Width="84"
+                                            Width="78"
                                             HorizontalAlignment="Left"
-                                            Opacity="0.68"
+                                            Opacity="0"
                                             IsHitTestVisible="False">
                                         <Border.RenderTransform>
-                                            <TranslateTransform x:Name="EnergySlitShimmerShift" X="-90" />
+                                            <TranslateTransform x:Name="EnergySlitShimmerShift" X="-84" />
                                         </Border.RenderTransform>
                                         <Border.Background>
                                             <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                                                 <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#D8FFFFFF" Offset="0.5" />
+                                                <GradientStop Color="#9EFFFFFF" Offset="0.5" />
                                                 <GradientStop Color="#00FFFFFF" Offset="1.0" />
                                             </LinearGradientBrush>
                                         </Border.Background>
                                     </Border>
                                 </Border>
-
-                                <!-- Precision optical white-diamond comet flare gliding along tip -->
-                                <Grid x:Name="EnergyComet"
-                                      Width="38"
-                                      Height="20"
-                                      HorizontalAlignment="Left"
-                                      VerticalAlignment="Center"
-                                      IsHitTestVisible="False"
-                                      Opacity="0">
-                                    <Grid.RenderTransform>
-                                        <TranslateTransform x:Name="EnergyCometShift" X="-30" />
-                                    </Grid.RenderTransform>
-                                    <Border Width="30"
-                                            Height="5.5"
-                                            HorizontalAlignment="Left"
-                                            VerticalAlignment="Center"
-                                            CornerRadius="2.75">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                                <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#8CF0E0C2" Offset="0.56" />
-                                                <GradientStop Color="#FCFFFFFF" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                    <Ellipse Width="12"
-                                             Height="12"
-                                             HorizontalAlignment="Right"
-                                             VerticalAlignment="Center"
-                                             Fill="#FFFFFBF2">
-                                        <Ellipse.Effect>
-                                            <BlurEffect x:Name="EnergyCometBlur" Radius="4.5" KernelType="Gaussian" />
-                                        </Ellipse.Effect>
-                                    </Ellipse>
-                                    <Ellipse Width="4.5"
-                                             Height="4.5"
-                                             Margin="0,0,3.75,0"
-                                             HorizontalAlignment="Right"
-                                             VerticalAlignment="Center"
-                                             Fill="#FFFFFFFF" />
-                                </Grid>
                             </Grid>
                         </StackPanel>
 
-                        <!-- Ceremony Action Footer -->
-                        <Grid x:Name="CeremonyFooter" Grid.Row="2" Margin="0,12,0,0">
+                        <!-- Action Footer -->
+                        <Grid x:Name="CeremonyFooter" Grid.Row="2" Margin="0,8,4,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -853,19 +647,20 @@
 
                             <TextBlock x:Name="CeremonyFooterHintText"
                                        Grid.Column="0"
+                                       Margin="0,0,12,0"
                                        VerticalAlignment="Center"
                                        FontSize="11.5"
-                                       Foreground="#83858E"
+                                       Foreground="#9A9DA6"
                                        TextTrimming="CharacterEllipsis" />
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="CeremonyPrimaryActionButton"
-                                        Style="{StaticResource CeremonyPrimaryButtonStyle}"
+                                        Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Visibility="Collapsed"
                                         Click="CeremonyPrimaryActionButton_Click">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ui:SymbolIcon x:Name="CeremonyPrimaryActionIcon"
-                                                       Symbol="ArrowCounterclockwise20"
+                                                       Symbol="ArrowClockwise16"
                                                        FontSize="13.5"
                                                        Margin="0,0,7,0"
                                                        VerticalAlignment="Center" />
@@ -873,9 +668,17 @@
                                     </StackPanel>
                                 </Button>
 
+                                <Button x:Name="CeremonyManualDownloadButton"
+                                        Margin="10,0,0,0"
+                                        Style="{StaticResource UpdateSecondaryButtonStyle}"
+                                        Visibility="Collapsed"
+                                        Click="CeremonyManualDownloadButton_Click">
+                                    <TextBlock x:Name="CeremonyManualDownloadLabel" VerticalAlignment="Center" />
+                                </Button>
+
                                 <Button x:Name="CeremonySecondaryActionButton"
                                         Margin="10,0,0,0"
-                                        Style="{StaticResource CeremonySecondaryButtonStyle}"
+                                        Style="{StaticResource UpdateSecondaryButtonStyle}"
                                         Visibility="Collapsed"
                                         Click="CeremonySecondaryActionButton_Click">
                                     <TextBlock x:Name="CeremonySecondaryActionLabel" VerticalAlignment="Center" />
@@ -883,155 +686,20 @@
                             </StackPanel>
                         </Grid>
                     </Grid>
-
-                    <!-- Z=25: SUBTLE CHAMPAGNE & MOONLIGHT SILVER STUDIO DUST MOTES -->
-                    <Canvas x:Name="MotesCanvas" Panel.ZIndex="25" IsHitTestVisible="False" Opacity="0">
-                        <Ellipse x:Name="Mote0" Width="3.2" Height="3.2" Fill="#CCFFF7E8">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote0Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote1" Width="2.4" Height="2.4" Fill="#B8DCE4F0">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote1Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote2" Width="3.6" Height="3.6" Fill="#C0E8D7BA">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote2Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote3" Width="2.6" Height="2.6" Fill="#C4F4EFE6">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote3Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote4" Width="3.8" Height="3.8" Fill="#D8FFFFFF">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote4Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote5" Width="2.4" Height="2.4" Fill="#B4CFD9E6">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote5Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote6" Width="3.0" Height="3.0" Fill="#BCE6D3B3">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote6Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="Mote7" Width="2.2" Height="2.2" Fill="#D0FFFFFF">
-                            <Ellipse.RenderTransform><TranslateTransform x:Name="Mote7Shift" /></Ellipse.RenderTransform>
-                        </Ellipse>
-                    </Canvas>
-
-                    <!-- Z=30: ACT 3 OPTICAL PLATINUM-CHAMPAGNE SHOCKWAVE RING + WARM PEARL BLOOM -->
-                    <Grid x:Name="ConvergenceLayer" Panel.ZIndex="30" IsHitTestVisible="False">
-                        <Border x:Name="ConvergenceBloom" Opacity="0">
-                            <Border.Background>
-                                <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.72" RadiusY="0.72" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                    <GradientStop Color="#5AFFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#36EFE0C6" Offset="0.34" />
-                                    <GradientStop Color="#1ACBD5E2" Offset="0.68" />
-                                    <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                </RadialGradientBrush>
-                            </Border.Background>
-                        </Border>
-
-                        <Ellipse x:Name="ConvergenceRing"
-                                 Width="48"
-                                 Height="48"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center"
-                                 StrokeThickness="1.8"
-                                 Opacity="0"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                                <ScaleTransform x:Name="ConvergenceRingScale" ScaleX="0.4" ScaleY="0.4" />
-                            </Ellipse.RenderTransform>
-                            <Ellipse.Stroke>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#F4FFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#DDEBDAC0" Offset="0.45" />
-                                    <GradientStop Color="#CCD4DEE8" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Ellipse.Stroke>
-                        </Ellipse>
-
-                        <Ellipse x:Name="ConvergenceRingEcho"
-                                 Width="48"
-                                 Height="48"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center"
-                                 StrokeThickness="1.0"
-                                 Opacity="0"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                                <ScaleTransform x:Name="ConvergenceRingEchoScale" ScaleX="0.35" ScaleY="0.35" />
-                            </Ellipse.RenderTransform>
-                            <Ellipse.Stroke>
-                                <LinearGradientBrush StartPoint="1,0" EndPoint="0,1">
-                                    <GradientStop Color="#B8DCE4F0" Offset="0.0" />
-                                    <GradientStop Color="#C8FFFFFF" Offset="0.5" />
-                                    <GradientStop Color="#B8E6D3B3" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Ellipse.Stroke>
-                        </Ellipse>
-                    </Grid>
-
-                    <!-- Z=35: ACT 1 ANAMORPHIC WHITE-GOLD & LIQUID-SILVER OPTICAL LIGHT-BLADE -->
-                    <Canvas x:Name="IgnitionBeamHost" Panel.ZIndex="35" ClipToBounds="True" IsHitTestVisible="False">
-                        <Grid x:Name="IgnitionBeam"
-                              Width="168"
-                              Height="560"
-                              Canvas.Left="0"
-                              Canvas.Top="-110"
-                              Opacity="0"
-                              RenderTransformOrigin="0.5,0.5">
-                            <Grid.RenderTransform>
-                                <TransformGroup>
-                                    <SkewTransform AngleX="-24" />
-                                    <TranslateTransform x:Name="IgnitionBeamTranslate" X="-220" />
-                                </TransformGroup>
-                            </Grid.RenderTransform>
-                            <!-- Wide soft white-gold anamorphic caustic flare -->
-                            <Rectangle Width="168">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                        <GradientStop Color="#00E8D7BA" Offset="0.0" />
-                                        <GradientStop Color="#5CE8D7BA" Offset="0.32" />
-                                        <GradientStop Color="#C4FFFFFF" Offset="0.50" />
-                                        <GradientStop Color="#56DCE4F0" Offset="0.68" />
-                                        <GradientStop Color="#00DCE4F0" Offset="1.0" />
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                                <Rectangle.Effect>
-                                    <BlurEffect x:Name="IgnitionBeamWideBlur" Radius="24" KernelType="Gaussian" />
-                                </Rectangle.Effect>
-                            </Rectangle>
-                            <!-- Razor-bright pure white photon filament -->
-                            <Rectangle Width="10" HorizontalAlignment="Center">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                        <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                        <GradientStop Color="#FAFFFFFF" Offset="0.5" />
-                                        <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                                <Rectangle.Effect>
-                                    <BlurEffect x:Name="IgnitionBeamCoreBlur" Radius="3.5" KernelType="Gaussian" />
-                                </Rectangle.Effect>
-                            </Rectangle>
-                        </Grid>
-                    </Canvas>
                 </Grid>
             </Border>
 
-            <!-- Z=40: ROTATING 1.0px LIQUID-MERCURY & CHAMPAGNE SPECULAR CHAMFER RIM -->
-            <Border x:Name="CrystalRimBorder"
-                    CornerRadius="22"
+            <!-- Uniform 1px dry architectural hairline border -->
+            <Border x:Name="VesselHairlineBorder"
+                    CornerRadius="20"
                     BorderThickness="1.0"
                     Background="Transparent"
                     IsHitTestVisible="False">
                 <Border.BorderBrush>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                        <LinearGradientBrush.RelativeTransform>
-                            <RotateTransform x:Name="RimSheenRotate" CenterX="0.5" CenterY="0.5" Angle="0" />
-                        </LinearGradientBrush.RelativeTransform>
-                        <GradientStop Color="#1AFFFFFF" Offset="0.00" />
-                        <GradientStop Color="#20FFFFFF" Offset="0.16" />
-                        <GradientStop Color="#8CF0E0C4" Offset="0.30" />
-                        <GradientStop Color="#EEFFFFFF" Offset="0.40" />
-                        <GradientStop Color="#6CD4DEE8" Offset="0.52" />
-                        <GradientStop Color="#1CFFFFFF" Offset="0.72" />
-                        <GradientStop Color="#1AFFFFFF" Offset="1.00" />
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#2BFFFFFF" Offset="0.0" />
+                        <GradientStop Color="#19FFFFFF" Offset="0.5" />
+                        <GradientStop Color="#12FFFFFF" Offset="1.0" />
                     </LinearGradientBrush>
                 </Border.BorderBrush>
             </Border>

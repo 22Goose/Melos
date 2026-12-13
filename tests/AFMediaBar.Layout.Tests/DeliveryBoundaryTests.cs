@@ -1,0 +1,144 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>保证真实打包、重启和网站构建使用经过故障注入的检查路径。 / Ensure the production build, restart and site use the fault-tested checks.</summary>
+[TestClass]
+public sealed class DeliveryBoundaryTests
+{
+    private static string Read(string name)
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "src", "AFMediaBar.slnx")))
+                return File.ReadAllText(Path.Combine(dir.FullName, name));
+        }
+        throw new DirectoryNotFoundException("Could not locate repository root.");
+    }
+
+    private static void Before(string text, string guard, string action)
+    {
+        int gate = text.IndexOf(guard, StringComparison.Ordinal);
+        Assert.IsTrue(gate >= 0 && gate < text.IndexOf(action, StringComparison.Ordinal), $"{guard} must precede {action}");
+    }
+
+    [TestMethod]
+    public void Bug377_SourceArchiveCarriesTestInputsWithoutPrivateDirectories()
+    {
+        var builder = Read("installer/build-source.ps1");
+        foreach (var path in new[]
+        {
+            ".github/workflows/build.yml", ".github/workflows/release.yml",
+            "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs", "docs/BUG_HISTORY.md"
+        })
+        {
+            StringAssert.Contains(builder, $"'{path}'");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(Read(path)), path);
+        }
+        StringAssert.Contains(builder, "$paths -contains $historyPath");
+        StringAssert.Contains(builder, "$zip.CreateEntry($historyPath)");
+        foreach (var folder in new[] { "docs", ".github", "website", "website/scripts", ".github/workflows" })
+            Assert.IsFalse(builder.Contains($"'{folder}'", StringComparison.OrdinalIgnoreCase), folder);
+    }
+
+    [TestMethod]
+    public void SiteRejectsMismatchedAssetsBeforeRenderingAndRetryVerifiesExistingRelease_Bug112()
+    {
+        string build = Read("website/scripts/build.mjs");
+        Before(build, "await verifyFile(", "return { href:");
+        Before(build, "verifyPublishedInstaller(release.version", "await build(");
+        StringAssert.Contains(build, "writeFile(new URL('latest.json', dist), manifest)");
+        string workflow = Read(".github/workflows/release.yml");
+        int retry = workflow.IndexOf("  retry-manifest:", StringComparison.Ordinal);
+        Assert.IsTrue(retry > 0);
+        var tail = workflow[retry..];
+        StringAssert.Contains(tail, "needs.check-release.outputs.published == 'true'");
+        StringAssert.Contains(tail, "publish-update-manifest.ps1 -Tag $env:GITHUB_REF_NAME -Publish");
+        Assert.IsFalse(tail.Contains("gh release create", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug427_PublishAndRelaunchRejectUndeclaredRuntimeFiles()
+    {
+        var project = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));
+        var packages = project.Descendants("PackageReference").Select(item => (string)item.Attribute("Include")!).ToArray();
+        var declared = project.Descendants("MelosNativeRuntime").Select(item => (string)item.Attribute("Include")!).ToArray();
+        CollectionAssert.DoesNotContain(packages, "MicaWPF");
+        CollectionAssert.DoesNotContain(declared, "MicaWPFRuntimeComponent.dll");
+        CollectionAssert.IsSubsetOf(AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.Packages
+            .Select(entry => entry.Name).ToArray(), packages);
+        StringAssert.Contains(Read("tests/relaunch-app.tests.ps1"), "'stale-runtime'");
+        Before(Read("installer/build-installer.ps1"), "verify-native-runtime.ps1", "& $iscc ");
+        Before(Read("tools/relaunch-app.ps1"), "Test-MelosPayload $PublishPath", "$instance.CloseMainWindow()");
+    }
+
+    [TestMethod]
+    public void Bug139_RepeatedPublishKeepsNativeFilesAndBothDistributionPathsRequireThem()
+    {
+        var project = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));
+        var runtimeNames = project.Descendants("MelosNativeRuntime").Select(item => (string)item.Attribute("Include")!).ToArray();
+        CollectionAssert.AreEquivalent(StartupCrashLogWriter.KeyNativeRuntimeDlls, runtimeNames);
+        CollectionAssert.Contains(runtimeNames, "WebView2Loader.dll");
+        CollectionAssert.Contains(runtimeNames, "PresentationNative_cor3.dll");
+        var target = project.Descendants("Target").Single(item => (string?)item.Attribute("Name") == "KeepNativeRuntimeFilesInPublishList");
+        Assert.AreEqual("ComputeResolvedFilesToPublishList", (string?)target.Attribute("AfterTargets"));
+        var asset = target.Descendants("ResolvedFileToPublish").Single();
+        Assert.AreEqual("true", asset.Element("ExcludeFromSingleFile")?.Value);
+        Assert.AreEqual("IfDifferent", asset.Element("CopyToPublishDirectory")?.Value);
+        StringAssert.Contains((string)asset.Attribute("Condition")!, "WebView2Loader.dll");
+        Before(Read("tools/relaunch-app.ps1"), "verify-native-runtime.ps1", "$instance.CloseMainWindow()");
+        Before(Read("installer/build-installer.ps1"), "verify-native-runtime.ps1", "& $iscc ");
+        StringAssert.Contains(Read("installer/verify-native-runtime.ps1"), "MelosNativeRuntime");
+        var ci = Read(".github/workflows/build.yml");
+        Before(ci, "foreach ($attempt in 1, 2)", "dotnet publish");
+        Before(ci, "dotnet publish", "verify-native-runtime.ps1");
+    }
+
+    [TestMethod]
+    public void Bug147_DailyRefreshValidatesBeforeClosingAndRestoresAllAppliedFilesOnFailure()
+    {
+        var script = Read("tools/relaunch-app.ps1");
+        Before(script, "Test-MelosPayload $staging", "$instance.CloseMainWindow()");
+        Before(script, "$applied.Push($item)", "$applied.Pop()");
+        StringAssert.Contains(script, "$keepBackups = $true");
+        Assert.IsFalse(script.Contains("Remove-Item -LiteralPath $existingDll", StringComparison.Ordinal));
+        foreach (var pipeline in new[] { "build", "release" })
+            StringAssert.Contains(Read($".github/workflows/{pipeline}.yml"), "relaunch-app.tests.ps1");
+    }
+
+    [TestMethod]
+    public void Bug148_UpdaterNeverForcesAnExitWhenTheHostDeclinesToClose()
+    {
+        var script = Read("tools/relaunch-app.ps1");
+        Before(script, "Test-MelosPayload $staging", "[void]$request.Set()");
+        Before(script, "[void]$request.Set()", "LegacyMelosHost]::RequestExit");
+        Assert.IsFalse(script.Contains(".Kill(", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(script.Contains("Stop-Process", StringComparison.OrdinalIgnoreCase));
+        StringAssert.Contains(Read("installer/build-source.ps1"), "tools/LegacyMelosHost.cs");
+    }
+
+    [TestMethod]
+    public void BothCopiedPayloadsAreVerifiedBeforeShutdownAndCiChecksBeforePackaging_Bug376()
+    {
+        var restart = Read("tools/relaunch-app.ps1");
+        Before(restart, "Test-MelosPayload $PublishPath", "Test-MelosPayload $staging");
+        Before(restart, "Test-MelosPayload $staging", "$instance.CloseMainWindow()");
+        foreach (string pipeline in new[] { "release", "build" })
+        {
+            Before(Read($".github/workflows/{pipeline}.yml"), "verify-focus-assets.tests.ps1", "build-installer.ps1");
+        }
+    }
+
+    [TestMethod]
+    public void VerifyOfflineScenesBeforeClosingDailyOrBuildingInstaller_Bug113()
+    {
+        Before(Read("tools/relaunch-app.ps1"), "verify-focus-assets.ps1", "$instance.CloseMainWindow()");
+        Before(Read("installer/build-installer.ps1"), "verify-focus-assets.ps1", "& $iscc ");
+        foreach (string pipeline in new[] { "release", "build" })
+        {
+            var workflow = Read($".github/workflows/{pipeline}.yml");
+            StringAssert.Contains(workflow, "verify-focus-assets.tests.ps1");
+            StringAssert.Contains(workflow, "tests/release-consistency.test.mjs");
+        }
+    }
+}

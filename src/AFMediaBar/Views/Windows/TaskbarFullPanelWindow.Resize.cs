@@ -306,6 +306,9 @@ public partial class TaskbarFullPanelWindow
     private static readonly SolidColorBrush LightResizeBadgeBg = CreateFrozenBrush(Color.FromArgb(0xEA, 0xF8, 0xFA, 0xFE));
     private static readonly SolidColorBrush DarkResizeGaugeTrack = CreateFrozenBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightResizeGaugeTrack = CreateFrozenBrush(Color.FromArgb(0x20, 0x18, 0x1C, 0x24));
+    private static readonly SolidColorBrush NeutralDarkBadgeBg = CreateFrozenBrush(Color.FromArgb(0xDC, 0x16, 0x16, 0x16));
+    private static readonly SolidColorBrush NeutralLightBadgeBg = CreateFrozenBrush(Color.FromArgb(0xEA, 0xFA, 0xFA, 0xFA));
+    private static readonly SolidColorBrush NeutralLightGaugeTrack = CreateFrozenBrush(Color.FromArgb(0x20, 0x1C, 0x1C, 0x1C));
 
     private double _activePanelScale = FullPanelPresentationSettings.DefaultPanelScale;
     private double _effectivePanelScale = FullPanelPresentationSettings.DefaultPanelScale;
@@ -467,7 +470,7 @@ public partial class TaskbarFullPanelWindow
         _panelOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
             palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.22, radiusY: 0.34);
         _panelBadgeBorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
-            palette.IsLightSurface, palette.LuminousAccent);
+            palette.IsLightSurface, palette.LuminousAccent, _activeColorField.UsesNeutralSolidInk);
         _panelGaugeFillBrush = CreateFrozenBrush(palette.GaugeFill);
         _panelDetentTickBrush = CreateFrozenBrush(palette.DetentHomeTick);
         _lastResizeBadgeAtDefault = null;
@@ -653,12 +656,15 @@ public partial class TaskbarFullPanelWindow
         SyncPanelResizeBadgePosition();
 
         bool light = _opticalResizePalette.IsLightSurface;
-        var targetBg = light ? LightResizeBadgeBg : DarkResizeBadgeBg;
+        bool neutral = _activeColorField.UsesNeutralSolidInk;
+        var targetBg = neutral
+            ? (light ? NeutralLightBadgeBg : NeutralDarkBadgeBg)
+            : (light ? LightResizeBadgeBg : DarkResizeBadgeBg);
         if (!ReferenceEquals(PanelResizeScaleBadge.Background, targetBg))
             PanelResizeScaleBadge.Background = targetBg;
         if (_panelBadgeBorderBrush is not null && !ReferenceEquals(PanelResizeScaleBadge.BorderBrush, _panelBadgeBorderBrush))
             PanelResizeScaleBadge.BorderBrush = _panelBadgeBorderBrush;
-        var targetTrack = light ? LightResizeGaugeTrack : DarkResizeGaugeTrack;
+        var targetTrack = light ? (neutral ? NeutralLightGaugeTrack : LightResizeGaugeTrack) : DarkResizeGaugeTrack;
         if (!ReferenceEquals(PanelResizeScaleGaugeBg.Background, targetTrack))
             PanelResizeScaleGaugeBg.Background = targetTrack;
     }
@@ -1038,15 +1044,10 @@ public partial class TaskbarFullPanelWindow
 
             double envDipW = physW / sx;
             double envDipH = physH / sy;
-            PanelRoot.RenderTransformOrigin = _gpuResizeResolvedEdge switch
-            {
-                TaskbarEdge.Top => new Point(Math.Clamp((cardCur.Left + cardCur.Width * 0.5 - _gpuResizeEnvOriginDipX) / Math.Max(1, envDipW), 0, 1), 0),
-                TaskbarEdge.Left => new Point(0, Math.Clamp((cardCur.Top + cardCur.Height * 0.5 - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1)),
-                TaskbarEdge.Right => new Point(1, Math.Clamp((cardCur.Top + cardCur.Height * 0.5 - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1)),
-                _ => new Point(
-                    Math.Clamp((cardCur.Left + cardCur.Width * 0.5 - _gpuResizeEnvOriginDipX) / Math.Max(1, envDipW), 0, 1),
-                    Math.Clamp((cardCur.Bottom - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1))
-            };
+            SetPanelSeed(anchorDip, cardCur, _gpuResizeResolvedEdge);
+            PanelRoot.RenderTransformOrigin = new Point(
+                Math.Clamp((cardCur.Left + cardCur.Width * _panelPivot.X - _gpuResizeEnvOriginDipX) / Math.Max(1, envDipW), 0, 1),
+                Math.Clamp((cardCur.Top + cardCur.Height * _panelPivot.Y - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1));
 
             if (physX != _lastEnvPhysX || physY != _lastEnvPhysY || physW != _lastEnvPhysW || physH != _lastEnvPhysH)
             {
@@ -1479,7 +1480,7 @@ public partial class TaskbarFullPanelWindow
 
         e.Handled = true;
         CancelHoverLeaveFadeOut();
-        if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
+        if (AudioFlyoutPopup is not null) SetAudioDock(false, false);
         if (MelodyHoverHintButton?.ContextMenu?.IsOpen == true) MelodyHoverHintButton.ContextMenu.IsOpen = false;
 
         if (e.ClickCount >= 2)

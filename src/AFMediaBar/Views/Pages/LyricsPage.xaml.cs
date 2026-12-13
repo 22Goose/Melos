@@ -1,14 +1,19 @@
-using AFMediaBar.Classes.Services.Lyrics;
-using Microsoft.Extensions.DependencyInjection;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Pages;
 using Wpf.Ui.Abstractions.Controls;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace AFMediaBar.Views.Pages;
 
@@ -22,15 +27,28 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     internal const string SystemAnimationDisabledFallbackAction = "打开视觉效果设置";
     private const string VisualEffectsSettingsUri = "ms-settings:easeofaccess-visualeffects";
 
+    private readonly MediaSessionService _mediaSessionService;
+    private readonly LyricsService _lyricsService;
+    private readonly ShareLookupCancellationScope _shareLookupScope = new();
     private bool _listenersAttached;
+    private bool _showingAppliedShare;
+    private MediaSnapshot? _submittedShareTrack;
+    private long? _retryShareGeneration;
+    private bool _isUnloaded;
+    private (long Sequence, long Generation)? _activeShareLookup;
 
     /// <summary>歌词页视图模型。 / ViewModel for the lyrics settings page.</summary>
     public LyricsViewModel ViewModel { get; }
 
     /// <summary>初始化歌词设置页。 / Initializes the lyrics settings page.</summary>
-    public LyricsPage(LyricsViewModel viewModel)
+    public LyricsPage(
+        LyricsViewModel viewModel,
+        MediaSessionService mediaSessionService,
+        LyricsService lyricsService)
     {
         ViewModel = viewModel;
+        _mediaSessionService = mediaSessionService;
+        _lyricsService = lyricsService;
         DataContext = this;
         InitializeComponent();
         UpdateLocalizedFallbackText();
@@ -40,13 +58,20 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     /// <summary>页面首次加载时执行入场揭示并检查系统动画设置。 / Reveals the page on load and checks system animation settings.</summary>
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        _isUnloaded = false;
         AttachListeners();
+        CheckSubmittedTrack(_mediaSessionService.CurrentSnapshot);
         UpdateLocalizedFallbackText();
         UpdateSystemAnimationWarning();
         SettingsRevealAnimator.Play(sender as Panel);
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => DetachListeners();
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        _isUnloaded = true;
+        DetachListeners();
+        ResetShareLookup();
+    }
 
     private void AttachListeners()
     {
@@ -54,6 +79,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
             return;
 
         _listenersAttached = true;
+        _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         Translations.LanguageChanged += OnLanguageChanged;
     }
@@ -64,6 +90,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
             return;
 
         _listenersAttached = false;
+        _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
     }
@@ -117,60 +144,199 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         }
     }
 
-    private async void SodaShareButton_Click(object sender, RoutedEventArgs e)
+    private void SodaShareLink_KeyDown(object sender, KeyEventArgs e)
     {
-        var media = App.Services.GetRequiredService<MediaSessionService>();
-        var (before, generation) = media.CaptureSharedLyricsContext();
+        if (e.Key != Key.Enter)
+            return;
+
+        e.Handled = true;
+        if (!e.IsRepeat)
+            _ = ExecuteShareLookupAsync();
+    }
+
+    private void SodaShareLink_TextChanged(object sender, TextChangedEventArgs e) => ResetShareLookup();
+
+    // 修改后再改回同一链接也要作废旧请求。 / Editing back to the same link must not revive the old request.
+    private void ResetShareLookup()
+    {
+        _activeShareLookup = null;
+        long invalidation = _shareLookupScope.CancelAll();
+        if (!_shareLookupScope.IsCurrent(invalidation)) return;
+        _showingAppliedShare = false;
+        SetShareRetry(null);
+        SodaShareStatus?.ClearValue(TextBlock.TextProperty);
+        if (!_isUnloaded) _submittedShareTrack = null;
+        SodaShareButton?.ClearValue(IsEnabledProperty);
+    }
+
+    private void RejectShareLookup(string key)
+    {
+        _activeShareLookup = null;
+        long invalidation = _shareLookupScope.CancelAll();
+        if (!_isUnloaded && _shareLookupScope.IsCurrent(invalidation))
+            ShowShareStatus(key);
+    }
+
+    private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot)
+    {
+        if (!CheckSubmittedTrack(snapshot)) return;
+        if ((_activeShareLookup?.Generation ?? _retryShareGeneration) is long generation &&
+            !_mediaSessionService.IsSharedLyricsContextCurrent(generation))
+        {
+            RejectShareLookup("Lyrics.SodaShare.Mismatch");
+            return;
+        }
+
+        if (!_showingAppliedShare || _mediaSessionService.HasActiveSharedLyrics) return;
+        _showingAppliedShare = false;
+        SodaShareStatus.ClearValue(TextBlock.TextProperty);
+    }
+
+    // Bind only a submitted link. A draft can be pasted before playback starts.
+    private bool CheckSubmittedTrack(MediaSnapshot? current)
+    {
+        if (_submittedShareTrack is not { } previous || current is not { IsConnected: true, Duration: > 0 })
+            return true;
+        if (SharedLyricsPlayback.SamePlayback(previous, current))
+        {
+            if (!SodaShareButton.IsEnabled)
+            {
+                SodaShareButton.ClearValue(IsEnabledProperty);
+                SodaShareStatus.ClearValue(TextBlock.TextProperty);
+            }
+            return true;
+        }
+        if (SodaShareButton.IsEnabled)
+        {
+            if (SodaShareButton.IsKeyboardFocusWithin) SodaShareLink.Focus();
+            SodaShareLink.SelectAll();
+            SodaShareButton.IsEnabled = false;
+            RejectShareLookup("Lyrics.SodaShare.Mismatch");
+        }
+        return false;
+    }
+
+    private void SetShareRetry(long? generation)
+    {
+        if (_retryShareGeneration == generation) return;
+        _retryShareGeneration = generation;
+        SodaShareButton.SetResourceReference(ContentControl.ContentProperty, LocalizationService.ResourceKeyPrefix +
+            (generation.HasValue ? "Lyrics.SodaShare.RetryAction" : "Lyrics.SodaShare.Action"));
+    }
+
+    private void ShowShareStatus(string key)
+    {
+        _showingAppliedShare = key == "Lyrics.SodaShare.Applied";
+        SetShareRetry(key == "Lyrics.SodaShare.Retry" ? _activeShareLookup?.Generation : null);
+        if (SodaShareStatusIcon is not null)
+            SodaShareStatusIcon.Symbol = key switch
+            {
+                "Lyrics.SodaShare.Applied" => SymbolRegular.CheckmarkCircle24,
+                "Lyrics.SodaShare.Loading" => SymbolRegular.Clock24,
+                "Lyrics.SodaShare.Retry" or "Lyrics.SodaShare.BadLink" => SymbolRegular.Warning24,
+                _ => SymbolRegular.Info24
+            };
+        SodaShareStatus.SetResourceReference(TextBlock.TextProperty, LocalizationService.ResourceKeyPrefix + key);
+    }
+
+    private async void SodaShareButton_Click(object sender, RoutedEventArgs e) =>
+        await ExecuteShareLookupAsync();
+
+    private async Task ExecuteShareLookupAsync()
+    {
+        if (_isUnloaded || SodaShareButton?.IsEnabled == false)
+            return;
+
+        if (_retryShareGeneration is long previous && !_mediaSessionService.IsSharedLyricsContextCurrent(previous))
+        {
+            RejectShareLookup("Lyrics.SodaShare.Mismatch");
+            return;
+        }
+        var (before, generation) = _mediaSessionService.CaptureSharedLyricsContext();
+        if (!CheckSubmittedTrack(before)) return;
         var input = SodaShareLink.Text;
         bool soda = SodaShareLyrics.TryUrl(input, out _, out _);
         bool kuwo = KuwoShareLyrics.TryTrackId(input, out _);
-        bool kugou = KugouShareLyrics.TryGetHash(input, out _);
+        bool kugou = KugouShareLyrics.IsSupportedShareInput(input);
         if (!soda && !kuwo && !kugou)
         {
-            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.BadLink");
+            RejectShareLookup("Lyrics.SodaShare.BadLink");
             return;
         }
-        if (!before.IsConnected || before.Duration <= 0 ||
-            (soda && !MediaSourceKindPolicy.MatchesSourceId(before.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments)) ||
-            (kuwo && !KuwoShareLyrics.IsSource(before.SourceId)) ||
-            (kugou && !KugouShareLyrics.IsKugouSource(before.SourceId)))
+        bool matchesPlayer = before.IsConnected &&
+            (!soda || MediaSourceKindPolicy.MatchesSourceId(before.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments)) &&
+            (!kuwo || KuwoShareLyrics.IsSource(before.SourceId)) &&
+            (!kugou || KugouShareLyrics.IsKugouSource(before.SourceId));
+        if (!matchesPlayer || before.Duration <= 0)
         {
-            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.NeedPlayer");
+            RejectShareLookup(matchesPlayer ? "Lyrics.SodaShare.NeedDuration" : "Lyrics.SodaShare.NeedPlayer");
             return;
         }
-        SodaShareButton.IsEnabled = false;
-        SodaShareLink.IsEnabled = false;
-        SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.Loading");
+
+        // Canceling a previous lookup may itself clear the field, start another request or unload this page.
+        _activeShareLookup = null;
+        var (token, sequence) = _shareLookupScope.BeginNext();
+        bool CanPublish()
+        {
+            if (_isUnloaded || token.IsCancellationRequested || !_shareLookupScope.IsCurrent(sequence))
+                return false;
+            if (_mediaSessionService.IsSharedLyricsContextCurrent(generation))
+                return true;
+            RejectShareLookup("Lyrics.SodaShare.Mismatch");
+            return false;
+        }
+
         try
         {
-            AFMediaBar.Classes.Models.LyricsResult? lyrics;
-            if (soda)
-            {
-                var match = await SodaShareLyrics.FetchAsync(input);
-                lyrics = match is not null && SodaShareLyrics.SameSong(before, match) ? match.Lyrics : null;
-            }
-            else if (kuwo)
-            {
-                lyrics = await KuwoShareLyrics.FetchAsync(input, before, CancellationToken.None);
-            }
-            else
-            {
-                var request = new AFMediaBar.Classes.Models.LyricsRequest(
-                    before.Title, before.Artist, "", before.Duration, null, SourceAppId: before.SourceId);
-                lyrics = await new KugouLyricsProvider().GetLyricsForShareAsync(request, input, CancellationToken.None);
-            }
-            SodaShareStatus.Text = Translations.Get(lyrics is null ? "Lyrics.SodaShare.NoLyrics" :
-                media.ApplySharedLyrics(before, generation, lyrics) ? "Lyrics.SodaShare.Applied" : "Lyrics.SodaShare.Mismatch");
+            if (!CanPublish()) return;
+            _activeShareLookup = (sequence, generation);
+            _submittedShareTrack = before with { Artwork = null, Lyrics = null };
+            ShowShareStatus("Lyrics.SodaShare.Loading");
+            var lyrics = await FetchShareLyricsAsync(before, input, soda, kuwo, token);
+            if (!CanPublish()) return;
+
+            // Applying lyrics raises a snapshot event synchronously. Its listeners can change the track.
+            var status = lyrics is null ? "Lyrics.SodaShare.NoLyrics" :
+                _mediaSessionService.ApplySharedLyrics(before, generation, lyrics)
+                    ? "Lyrics.SodaShare.Applied"
+                    : "Lyrics.SodaShare.Mismatch";
+            if (CanPublish()) ShowShareStatus(status);
         }
-        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or System.IO.IOException)
+        catch (Exception ex)
         {
-            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.NoLyrics");
+            if (!CanPublish()) return;
+            // Never put a share link, response body or credentials in the application log.
+            if (ex is not (HttpRequestException or OperationCanceledException or IOException))
+                AppLogService.Current?.Warn("Lyrics", $"分享取词出错 / Share lookup failed ({ex.GetType().Name})");
+            ShowShareStatus("Lyrics.SodaShare.Retry");
         }
         finally
         {
-            SodaShareButton.IsEnabled = true;
-            SodaShareLink.IsEnabled = true;
+            if (_activeShareLookup?.Sequence == sequence)
+                _activeShareLookup = null;
+            _shareLookupScope.Complete(sequence);
         }
+    }
+
+    internal virtual async Task<LyricsResult?> FetchShareLyricsAsync(
+        MediaSnapshot before, string input, bool soda, bool kuwo, CancellationToken token)
+    {
+        if (soda)
+        {
+            var match = await SodaShareLyrics.FetchAsync(input, token);
+            return match is not null && SodaShareLyrics.SameSong(before, match) ? match.Lyrics : null;
+        }
+
+        if (kuwo)
+            return await KuwoShareLyrics.FetchAsync(input, before, token);
+
+        var kugouProvider = _lyricsService.KugouProvider;
+        if (kugouProvider is null)
+            return null;
+
+        var request = new LyricsRequest(
+            before.Title, before.Artist, "", before.Duration, null, SourceAppId: before.SourceId);
+        return await kugouProvider.GetLyricsForShareAsync(request, input, token);
     }
 
     private async void ResetButton_Click(object sender, RoutedEventArgs e)

@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Point = System.Drawing.Point;
 using Rectangle = System.Drawing.Rectangle;
@@ -115,5 +116,90 @@ public sealed class DesktopCardPlacementPolicyTests
         Assert.IsNull(DesktopCardPlacementPolicy.FindRecoveryPosition(Rectangle.Empty, 370, 250, [Primary]));
         Assert.IsNull(DesktopCardPlacementPolicy.FindRecoveryPosition(
             new Rectangle(-550, 80, 370, 250), 370, 250, [new DesktopCardWorkArea(Rectangle.Empty)]));
+    }
+
+    [TestMethod]
+    public void Bug141_TemporaryCardFitsSecondaryWithoutChangingTheRequestedScale()
+    {
+        foreach (var style in Enum.GetValues<DesktopCardStyle>())
+        foreach (bool lyrics in new[] { false, true })
+        foreach (double scale in new[] { 0.72, 1, 1.33, 1.65 })
+        {
+            var requested = DesktopCardLayoutPolicy.Resolve(style, scale, lyrics);
+            foreach (var (width, height) in new[] { (1080, 1872), (800, 560), (640, 336), (367, 720), (3840, 2076) })
+            {
+                var fitted = DesktopCardLayoutPolicy.FitToWorkArea(requested, width, height);
+                Assert.IsTrue(fitted.WindowWidth <= width && fitted.WindowHeight <= height);
+                Assert.IsTrue(fitted.ScaleFactor > 0 && fitted.ScaleFactor <= scale);
+                Assert.AreEqual(requested.Style, fitted.Style);
+                if (requested.WindowWidth <= width && requested.WindowHeight <= height)
+                    Assert.AreEqual(requested, fitted);
+            }
+            Assert.AreEqual(scale, requested.ScaleFactor);
+            Assert.AreEqual(requested, DesktopCardLayoutPolicy.FitToWorkArea(requested, 0, 0));
+        }
+    }
+
+    [TestMethod]
+    public void Bug142_StyleChangeAlignsToTheCurrentWorkAreaAndKeepsTheControlsReachable()
+    {
+        var left = new DesktopCardWorkArea(new Rectangle(-1080, 363, 1080, 1872));
+        var vinyl = new Rectangle(-364, 1629, 340, 582);
+        Assert.AreEqual(new Point(-696, 1937), DesktopCardPlacementPolicy.Reflow(vinyl, 672, 274, left));
+        Assert.AreEqual(new Point(-364, 1629), DesktopCardPlacementPolicy.Reflow(new(-696, 1937, 672, 274), 340, 582, left));
+        Assert.AreEqual(new Point(-1010, 406), DesktopCardPlacementPolicy.Reflow(new(-1010, 406, 340, 582), 672, 274, left));
+        Assert.AreEqual(new Point(-1080, 363), DesktopCardPlacementPolicy.Reflow(vinyl, 1200, 1980, left));
+        Assert.AreEqual(new Point(3279, 700), DesktopCardPlacementPolicy.Reflow(new(3762, 580, 595, 1019), 616, 400, HighDpiRight));
+    }
+
+    [TestMethod]
+    public void Bug140_PhysicalOriginRoundTripsAcrossMixedDpiAndNegativeCoordinates()
+    {
+        DesktopCardWorkArea[] monitors =
+        [
+            new(new Rectangle(0, 0, 3840, 2076), 168, 168),
+            new(new Rectangle(-1080, 363, 1080, 1872))
+        ];
+        foreach (uint dpi in new uint[] { 0, 96, 120, 144, 168, 192, 240, 288, 384, 480 })
+        foreach (var point in new[] { new Point(-944, 1224), new(-920, 504), new(-510, 987), new(1357, 451),
+                     new(2900, 828), new(-648, 721), new(0, 0), new(3839, 2075), new(-1080, 363) })
+        {
+            var saved = DesktopCardPlacementPolicy.Capture(point, dpi);
+            Assert.AreEqual<Point?>(point, DesktopCardPlacementPolicy.Restore(saved.Left, saved.Top, dpi, monitors));
+        }
+    }
+
+    [TestMethod]
+    public void Bug140_OldSecondaryDipsRecoveredOnlyWhenSystemOriginIsOutsideWorkAreas()
+    {
+        DesktopCardWorkArea[] monitors =
+        [
+            new(new Rectangle(-1080, 363, 1080, 1872)),
+            new(new Rectangle(0, 0, 3840, 2076), 168, 168)
+        ];
+        Assert.AreEqual<Point?>(new Point(-920, 504), DesktopCardPlacementPolicy.Restore(-920, 504, 168, monitors));
+        Assert.AreEqual<Point?>(new Point(-944, 1224), DesktopCardPlacementPolicy.Restore(-539.4, 699.4, 168, monitors));
+        Assert.AreEqual<Point?>(new Point(-12600, 43750), DesktopCardPlacementPolicy.Restore(-7200, 25000, 168, monitors));
+        Assert.IsNull(DesktopCardPlacementPolicy.Restore(double.MaxValue, 0, 168, monitors));
+        Assert.IsNull(DesktopCardPlacementPolicy.Restore(0, double.NaN, 96, monitors));
+    }
+
+    [TestMethod]
+    public void Bug140_DragAndResizeCaptureTheNativeWindowBeforePersisting()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "AFMediaBar.slnx")))
+            root = root.Parent;
+        Assert.IsNotNull(root);
+        string Read(string suffix) => File.ReadAllText(Path.Combine(root.FullName, "src", "AFMediaBar", "Views",
+            "Windows", "DesktopMusicCardWindow." + suffix + ".cs"));
+        string card = Read("xaml");
+        StringAssert.Contains(card, "NativeMethods.GetWindowRect(handle, out var rect)");
+        Assert.IsTrue(card.Contains("DesktopCardPlacementPolicy.Capture(", StringComparison.Ordinal));
+        StringAssert.Contains(card, "DesktopCardPlacementPolicy.Restore(");
+        StringAssert.Contains(card, "PersistLayout(SettingsManager.Current.DesktopCard);");
+        StringAssert.Contains(card, "_isAutoSecondarySession ? updated : CapturePosition(updated)");
+        StringAssert.Contains(Read("Styles"), "PersistLayout(SettingsManager.Current.DesktopCard with { Scale = Math.Round(scale, 3) })");
+        Assert.IsFalse(card.Contains("Left = Math.Round(Left, 1)", StringComparison.Ordinal));
     }
 }

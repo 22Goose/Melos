@@ -19,6 +19,9 @@ namespace AFMediaBar.ViewModels.Windows
         /// </summary>
         public event EventHandler? OpenSettingsRequested;
 
+        /// <summary>请求宿主在退出前处理尚未保存的更改。/ Asks the host to check unsaved changes before exiting.</summary>
+        public event EventHandler? ExitApplicationRequested;
+
         /// <summary>切换到指定媒体会话（参数为会话 Key）。/ Switches to the session identified by the parameter key.</summary>
         public ICommand SelectMediaSessionCommand { get; }
 
@@ -63,7 +66,7 @@ namespace AFMediaBar.ViewModels.Windows
             SelectMediaSessionCommand = new RelayCommand<string>(key => mediaSessionService.SelectSession(key ?? string.Empty));
             ReconnectMediaSessionCommand = new AsyncRelayCommand(() => mediaSessionService.ReconnectAsync());
             OpenSettingsCommand = new RelayCommand(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
-            ExitApplicationCommand = new RelayCommand(() => Application.Current.Shutdown());
+            ExitApplicationCommand = new RelayCommand(() => ExitApplicationRequested?.Invoke(this, EventArgs.Empty));
             TogglePlayPauseCommand = new AsyncRelayCommand(mediaSessionService.TogglePlayPauseAsync);
             SkipPreviousCommand = CreateTransportCommand(mediaSessionService.SkipPreviousAsync);
             SkipNextCommand = CreateTransportCommand(mediaSessionService.SkipNextAsync);

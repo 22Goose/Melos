@@ -8,6 +8,8 @@ using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
 using AFMediaBar.Resources;
+using AFMediaBar.Views.Pages;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using System.ComponentModel;
 using System.Globalization;
@@ -29,6 +31,7 @@ public partial class FullPanelPreferencesWindow : Window
 
     private readonly Window _panelOwner;
     private readonly UpdateService? _updateService;
+    private readonly SettingsPersistenceService _persistence;
     private TaskbarFullPanelWindow? Player => _panelOwner as TaskbarFullPanelWindow;
     private bool _refreshingSessions;
     private Image? _artworkImage;
@@ -62,6 +65,8 @@ public partial class FullPanelPreferencesWindow : Window
 
     internal FullPanelPreferencesWindow(Window owner, UpdateService? updateService = null)
     {
+        _persistence = App.Services.GetRequiredService<SettingsPersistenceService>();
+        _persistence.RetryUserDefaultsRead();
         _artworkImage = owner.FindName("ArtworkImage") as Image;
         _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
@@ -98,6 +103,8 @@ public partial class FullPanelPreferencesWindow : Window
         owner.LocationChanged += Placement_Changed;
         owner.SizeChanged += Placement_Changed;
         SettingsManager.SettingsChanged += Settings_Changed;
+        SettingsManager.UserDefaultsChanged += UserDefaults_Changed;
+        _persistence.SaveStatusChanged += UserDefaults_Changed;
         ApplicationThemeManager.Changed += Theme_Changed;
         SystemParameters.StaticPropertyChanged += SystemParameters_Changed;
         SystemEvents.DisplaySettingsChanged += DisplaySettings_Changed;
@@ -212,8 +219,8 @@ public partial class FullPanelPreferencesWindow : Window
                 double above = card.Top - gap - workArea.Top, below = workArea.Bottom - card.Bottom - gap;
                 bool openAbove = above >= height || (below < height && above >= below);
                 double room = openAbove ? above : below;
-                // Keep the header, one row and the footer usable when scrolling on a small monitor.
-                if (room >= 150) height = Math.Min(height, room);
+                // Leave room for the header, a settings row and the expanded reset confirmation.
+                if (room >= 240) height = Math.Min(height, room);
                 y = openAbove ? card.Top - gap - height : card.Bottom + gap;
             }
         }
@@ -551,21 +558,61 @@ public partial class FullPanelPreferencesWindow : Window
         SettingsManager.SetCapsuleNextLinePreviewEnabled(checkBox.IsChecked == true);
     }
 
-    private void RefreshResetAvailability() =>
-        ResetPreferencesButton.IsEnabled = SettingsManager.Current.FullPanelPresentation != FullPanelPresentationSettings.Default ||
-            SettingsManager.Current.TaskbarExperience.FullPanel != TaskbarFullPanelSettings.Default ||
-            SettingsManager.Current.LyricsLanguageMode != LyricsLanguageMode.Bilingual ||
-            !SettingsManager.Current.CapsuleNextLinePreviewEnabled;
+    private void RefreshResetAvailability()
+    {
+        ResetPreferencesButton.IsEnabled = CanResetPanel(_persistence);
+        var reason = _persistence.CanRestoreDefaults ? null : Translations.Get(
+            _persistence.IsStartupReadPending ? "Settings.Save.ReadPending" :
+            _persistence.IsUserDefaultsDamaged ? "Settings.Save.DefaultsDamaged" : "Settings.Save.DefaultsPending");
+        ResetPreferencesButton.ToolTip = reason;
+        ToolTipService.SetShowOnDisabled(ResetPreferencesButton, reason is not null);
+        AutomationProperties.SetHelpText(ResetPreferencesButton, reason ?? string.Empty);
+    }
+
+    internal static bool CanResetPanel(SettingsPersistenceService persistence) =>
+        persistence.CanRestoreDefaults && SettingsManager.CanReset(SettingsResetScope.FullPanel);
+
+    private AppSettings? _confirmedDefaults;
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        SettingsManager.SetFullPanelPresentationSettings(FullPanelPresentationSettings.Default);
-        SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.Bilingual);
-        SettingsManager.SetCapsuleNextLinePreviewEnabled(true);
-        var experience = SettingsManager.Current.TaskbarExperience;
-        if (experience.FullPanel != TaskbarFullPanelSettings.Default)
-            SettingsManager.SetTaskbarExperienceSettings(experience with { FullPanel = TaskbarFullPanelSettings.Default });
+        if (!CanResetPanel(_persistence)) return;
+        _confirmedDefaults = SettingsManager.UserDefaults;
+        PanelResetTitle.Text = Translations.Get(SettingsResetDialog.TitleKey);
+        PreferencesFooter.Visibility = Visibility.Collapsed;
+        PanelResetPrompt.Visibility = Visibility.Visible;
+        CancelPanelReset.Focus();
     }
+
+    private void CloseResetPrompt(bool restoreFocus)
+    {
+        if (PanelResetPrompt.Visibility != Visibility.Visible) return;
+        _confirmedDefaults = null;
+        PanelResetPrompt.Visibility = Visibility.Collapsed;
+        PreferencesFooter.Visibility = Visibility.Visible;
+        RefreshResetAvailability();
+        if (restoreFocus)
+            (ResetPreferencesButton.IsEnabled ? ResetPreferencesButton : OpenAllSettingsButton).Focus();
+    }
+
+    private void CancelPanelReset_Click(object sender, RoutedEventArgs e) => CloseResetPrompt(restoreFocus: true);
+
+    private void ConfirmPanelReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (PanelResetPrompt.Visibility != Visibility.Visible) return;
+        if (CanResetPanel(_persistence) && ReferenceEquals(_confirmedDefaults, SettingsManager.UserDefaults))
+            SettingsManager.ResetFullPanel();
+        CloseResetPrompt(restoreFocus: true);
+    }
+
+    private void UserDefaults_Changed(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed) return;
+            if (!_persistence.CanRestoreDefaults || !ReferenceEquals(_confirmedDefaults, SettingsManager.UserDefaults))
+                CloseResetPrompt(restoreFocus: PanelResetPrompt.IsKeyboardFocusWithin);
+            RefreshResetAvailability();
+        });
 
     private void Layout_Checked(object sender, RoutedEventArgs e)
     {
@@ -780,6 +827,11 @@ public partial class FullPanelPreferencesWindow : Window
         if (e.Key != Key.Escape) return;
 
         e.Handled = true;
+        if (PanelResetPrompt.Visibility == Visibility.Visible)
+        {
+            CloseResetPrompt(restoreFocus: true);
+            return;
+        }
         if (SolidCustomColorPicker.ClosePopupOnEscape() ||
             MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
             return;
@@ -802,6 +854,8 @@ public partial class FullPanelPreferencesWindow : Window
             Dispatcher.InvokeAsync(() =>
             {
                 bool multipleChanges = Interlocked.Exchange(ref _refreshQueued, 0) > 1;
+                if (_closed) return;
+                CloseResetPrompt(restoreFocus: PanelResetPrompt.IsKeyboardFocusWithin);
                 RefreshValues(reconcileControls: multipleChanges);
             });
         if (e.PropertyName is null or nameof(AppSettings.Appearance))
@@ -844,6 +898,8 @@ public partial class FullPanelPreferencesWindow : Window
     private void Language_Changed(object? sender, EventArgs e) =>
         Dispatcher.InvokeAsync(() =>
         {
+            if (_closed) return;
+            CloseResetPrompt(restoreFocus: PanelResetPrompt.IsKeyboardFocusWithin);
             RefreshFocusDisplayChoices();
             RefreshValues(rebuildPresetOptions: true);
             if (_updateService is not null)
@@ -868,6 +924,8 @@ public partial class FullPanelPreferencesWindow : Window
             _artworkImage = null;
         }
         SettingsManager.SettingsChanged -= Settings_Changed;
+        SettingsManager.UserDefaultsChanged -= UserDefaults_Changed;
+        _persistence.SaveStatusChanged -= UserDefaults_Changed;
         ApplicationThemeManager.Changed -= Theme_Changed;
         SystemParameters.StaticPropertyChanged -= SystemParameters_Changed;
         SystemEvents.DisplaySettingsChanged -= DisplaySettings_Changed;

@@ -151,16 +151,12 @@ internal static partial class SettingsGlassPalette
         Put("ControlPressed", controlPressed, SystemColors.ControlDarkBrush);
         Put("CaptionHover", Glass(158, "#514F6D7B", "#41546572", "#5CAABAC1", "#367B929D"), SystemColors.HighlightBrush);
         Put("CaptionPressed", Glass(158, "#A842606D", "#96485F6A", "#AF8FABB6", "#9E7C959F"), SystemColors.HighlightBrush);
-        Put("CaptionCloseHover", Glass(158, "#C8C94B57", "#B8AA3A47", "#DCE0535F", "#C4C93E4B"), SystemColors.HighlightBrush);
-        Put("CaptionClosePressed", Glass(158, "#EEB03A46", "#E2952C38", "#EEC4414D", "#EEAE313E"), SystemColors.HighlightBrush);
         Put("ButtonFill", control, SystemColors.ControlBrush);
         Put("ButtonHover", controlHover, SystemColors.ControlLightBrush);
         Put("ButtonStroke", restingControlBevel, SystemColors.ControlTextBrush);
         Put("ButtonHoverStroke", controlBevel, SystemColors.HighlightBrush);
         Put("ButtonSheen", Tone("#14FFFFFF", "#1FFFFFFF"), Brushes.Transparent);
         Put("ButtonHoverSheen", Tone("#21FFFFFF", "#24FFFFFF"), Brushes.Transparent);
-        Put("IconChipFill", Tone("#12FFFFFF", "#8CF4F5F7"), SystemColors.ControlBrush);
-        Put("IconChipStroke", subtleLine, SystemColors.WindowTextBrush);
         Put("SwitchOffFill", Layer(Tone("#7A06080D", "#52B4B9C2"),
             Linear(155, new(Neutral("#1AFFFFFF", "#34FFFFFF"), 0), new(Neutral("#00FFFFFF", "#00FFFFFF"), 0.70))), SystemColors.ControlBrush);
         Put("SwitchFill", Layer(Tone("#7AAFBCD0", "#B86D7685"),
@@ -174,10 +170,10 @@ internal static partial class SettingsGlassPalette
         Put("SliderThumbFill", Tone("#FFFFFF", "#FFFFFF"), SystemColors.HighlightTextBrush);
         Put("SliderThumbStroke", Tone("#BF080A10", "#7C838D"), SystemColors.WindowTextBrush);
         Put("BadgeNeutralBg", Tone("#14FFFFFF", "#98F4F5F7"), SystemColors.ControlBrush);
-        palette["AfSettingsScrollThumbColor"] = highContrast ? SystemColors.WindowTextColor : Neutral("#2AFFFFFF", "#3B42464D");
-        palette["AfSettingsTrackHoverColor"] = highContrast ? SystemColors.HighlightColor : Neutral("#52FFFFFF", "#7242464D");
-        Put("ScrollThumb", Tone("#2AFFFFFF", "#3B42464D"), SystemColors.WindowTextBrush);
-        Put("ScrollThumbHover", Tone("#52FFFFFF", "#7242464D"), SystemColors.HighlightBrush);
+        palette["AfSettingsScrollThumbColor"] = highContrast ? SystemColors.WindowTextColor : Neutral("#2AFFFFFF", "#3B464646");
+        palette["AfSettingsTrackHoverColor"] = highContrast ? SystemColors.HighlightColor : Neutral("#52FFFFFF", "#72464646");
+        Put("ScrollThumb", Tone("#2AFFFFFF", "#3B464646"), SystemColors.WindowTextBrush);
+        Put("ScrollThumbHover", Tone("#52FFFFFF", "#72464646"), SystemColors.HighlightBrush);
         palette["AfSettingsSceneOpacity"] = highContrast ? 0d : (dark ? 0.22d : 0.045d);
     }
 
@@ -186,9 +182,31 @@ internal static partial class SettingsGlassPalette
 
     internal static void ApplyWorkspace(ResourceDictionary palette, Color surface, Color accent, bool dark, bool highContrast)
     {
+        // 设置控件只取感知明度。原始封面、材质预览和播放器菜单保留各自的颜色。
+        // Keep lightness in settings. Artwork, material previews and player menus own their colors.
+        static Color Grayscale(Color color) => (OklchColor.FromColor(color) with { C = 0 }).ToColor();
+
+        surface = Grayscale(surface);
+        accent = Grayscale(accent);
         Apply(palette, dark, accent, highContrast);
         ApplyPopup(palette, surface, accent, dark, highContrast);
         ApplyPopupControls(palette, surface, accent, dark, highContrast);
+
+        // 高对比主题下悬停和选中共用高亮底色。副标题、键盘标记和当前页图标使用配套前景。
+        // Hover and selection share the system highlight. Use its paired foreground on both.
+        palette["AfSettingsSearchEmphasisTextBrush"] = highContrast ? SystemColors.HighlightTextBrush : palette["AfSettingsPopupMutedTextBrush"];
+        palette["AfSettingsSearchSelectionMarkBrush"] = palette["AfSettingsSearchEmphasisTextBrush"];
+        palette["AfSettingsNavActiveIconBrush"] = highContrast ? SystemColors.HighlightTextBrush : palette["AfSettingsPopupAccentBrush"];
+        palette["AfSettingsUpdateDotBrush"] = highContrast ? SystemColors.HighlightBrush : palette["AfSettingsPopupAccentBrush"];
+        palette["AfSettingsCheckedFocusBrush"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.Transparent;
+        palette["AfSettingsCapsuleTextBrush"] = highContrast ? SystemColors.HighlightTextBrush : palette["AfSettingsPrimaryTextBrush"];
+        palette["AfSettingsCapsuleHintBrush"] = highContrast ? SystemColors.HighlightTextBrush : palette["AfSettingsSubtleTextBrush"];
+
+        // 预览的明暗独立于系统主题。悬停时只描边，保留示意本身的前景和底色。
+        // A high-contrast preview may simulate either backdrop. Outline the part without covering its sample.
+        palette["AfSettingsPreviewHoverFillBrush"] = highContrast ? Brushes.Transparent : palette["AfSettingsHoverBrush"];
+        palette["AfSettingsPreviewHoverStrokeBrush"] = highContrast ? SystemColors.WindowTextBrush : palette["AfSettingsAccentIndicatorBrush"];
+        palette["AfSettingsPreviewHoverInsetBrush"] = highContrast ? SystemColors.WindowBrush : Brushes.Transparent;
 
         if (highContrast)
         {
@@ -200,7 +218,6 @@ internal static partial class SettingsGlassPalette
 
         var dye = OklchColor.FromColor(surface);
         var tint = CurateWorkspaceTint(dye, dark);
-        // Main Settings uses spotless solid surfaces with a whisper curated tint — zero gradient wash or blotchy backdrop.
         palette["AfSettingsSceneOpacity"] = 0d;
         palette["AfSettingsWorkspaceSurfaceBrush"] = Brushes.Transparent;
 

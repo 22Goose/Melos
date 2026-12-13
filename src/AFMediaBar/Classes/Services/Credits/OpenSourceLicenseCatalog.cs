@@ -22,7 +22,6 @@ public static class OpenSourceLicenseCatalog
         new("CommunityToolkit.Mvvm", "8.4.0", "MIT", "https://github.com/CommunityToolkit/dotnet"),
         new("Dubya.WindowsMediaController", "2.5.6", "MIT", "https://github.com/DubyaDude/WindowsMediaController"),
         new("Lyricify.Lyrics.Helper", "0.2.1", "Apache-2.0", "https://github.com/WXRIW/Lyricify-Lyrics-Helper"),
-        new("MicaWPF", "7.1.0", "MIT", "https://github.com/Simnico99/MicaWPF", "Copyright (c) 2026 Simnico99"),
         new("Microsoft.Extensions.Hosting", "10.0.1", "MIT", "https://github.com/dotnet/runtime"),
         new("WPF-UI", "4.2.0", "MIT", "https://github.com/lepoco/wpfui"),
         new("WPF-UI.DependencyInjection", "4.2.0", "MIT", "https://github.com/lepoco/wpfui")

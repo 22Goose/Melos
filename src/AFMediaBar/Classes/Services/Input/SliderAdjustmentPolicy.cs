@@ -130,9 +130,8 @@ public static class SliderAdjustmentPolicy
     }
 
     /// <summary>
-    /// 长按时的重复倍率：前 0.6 秒为 1，之后每 0.6 秒翻一倍，并以 <see cref="MaximumRepeatMultiplier"/> 封顶。
-    /// Repeat multiplier while a key is held: one for the first 0.6 seconds, doubling every 0.6 seconds after that and capped at
-    /// <see cref="MaximumRepeatMultiplier"/>.
+    /// 首次等待结束后，每经过一个加速周期倍率翻倍，直到上限。
+    /// After the initial delay, the repeat multiplier doubles each period up to the cap.
     /// </summary>
     /// <param name="held">该方向已经按住的时间。/ Time the direction has been held.</param>
     public static int ResolveRepeatMultiplier(TimeSpan held)

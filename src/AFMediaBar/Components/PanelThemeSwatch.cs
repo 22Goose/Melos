@@ -5,7 +5,7 @@ using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Components;
 
-/// <summary>Still material samples used by the expanded player's theme selector.</summary>
+/// <summary>展开卡片的静态材质示例。 / Still material samples for the expanded player.</summary>
 public sealed class PanelThemeSwatch : FrameworkElement
 {
     public static readonly DependencyProperty ThemeProperty = DependencyProperty.Register(
@@ -13,7 +13,11 @@ public sealed class PanelThemeSwatch : FrameworkElement
         new FrameworkPropertyMetadata(PlayerVisualTheme.Default, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(
         nameof(Source), typeof(ImageSource), typeof(PanelThemeSwatch),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender,
+            static (owner, e) => ((PanelThemeSwatch)owner)._cover.ImageSource = e.NewValue as ImageSource));
+
+    // The retained drawing must also release the old cover while the page is detached.
+    private readonly ImageBrush _cover = new() { Stretch = Stretch.UniformToFill };
 
     public PlayerVisualTheme Theme
     {
@@ -30,15 +34,22 @@ public sealed class PanelThemeSwatch : FrameworkElement
     private static readonly Lazy<BitmapSource> Water = new(() => LoadSample("caustics"));
     private static readonly Lazy<BitmapSource> NorthernLights = new(() => LoadSample("aurora"));
 
-    private static readonly Brush DefaultStageBrush = CreateFrozenBrush(Color.FromRgb(0x14, 0x14, 0x18));
-    private static readonly Brush VinylDiscBrush = CreateFrozenBrush(Color.FromRgb(0x0B, 0x0B, 0x0E));
-    private static readonly Pen VinylEdgePen = CreateFrozenPen(Color.FromRgb(0x28, 0x28, 0x32), 0.7);
-    private static readonly Pen VinylGroovePen = CreateFrozenPen(Color.FromRgb(0x1E, 0x1E, 0x25), 0.55);
-    private static readonly Brush VinylLabelBrush = CreateFrozenBrush(Color.FromRgb(0xD8, 0xD8, 0xE0));
-    private static readonly Brush VinylSpindleBrush = CreateFrozenBrush(Color.FromRgb(0x09, 0x09, 0x0B));
-    private static readonly Brush CoverShadowBrush = CreateFrozenBrush(Color.FromRgb(0x09, 0x09, 0x0B));
+    internal static BitmapSource? Texture(PlayerVisualTheme theme) => theme switch
+    {
+        PlayerVisualTheme.Caustics => Water.Value,
+        PlayerVisualTheme.Aurora => NorthernLights.Value,
+        _ => null
+    };
+
+    private static readonly Brush DefaultStageBrush = CreateFrozenBrush(Color.FromRgb(0x15, 0x15, 0x15));
+    private static readonly Brush VinylDiscBrush = CreateFrozenBrush(Color.FromRgb(0x0B, 0x0B, 0x0B));
+    private static readonly Pen VinylEdgePen = CreateFrozenPen(Color.FromRgb(0x2C, 0x2C, 0x2C), 0.7);
+    private static readonly Pen VinylGroovePen = CreateFrozenPen(Color.FromRgb(0x20, 0x20, 0x20), 0.55);
+    private static readonly Brush VinylLabelBrush = CreateFrozenBrush(Color.FromRgb(0xDC, 0xDC, 0xDC));
+    private static readonly Brush VinylSpindleBrush = CreateFrozenBrush(Color.FromRgb(0x09, 0x09, 0x09));
+    private static readonly Brush CoverShadowBrush = CreateFrozenBrush(Color.FromRgb(0x09, 0x09, 0x09));
     private static readonly Pen CoverRimPen = CreateFrozenPen(Color.FromArgb(46, 255, 255, 255), 0.75);
-    private static readonly Pen SwatchBezelPen = CreateFrozenPen(Color.FromArgb(40, 224, 224, 236), 0.75);
+    private static readonly Pen SwatchBezelPen = CreateFrozenPen(Color.FromArgb(40, 224, 224, 224), 0.75);
 
     public PanelThemeSwatch()
     {
@@ -69,20 +80,19 @@ public sealed class PanelThemeSwatch : FrameworkElement
             double spindleRadius = bounds.Height * 0.055;
             dc.DrawEllipse(VinylSpindleBrush, null, center, spindleRadius, spindleRadius);
 
-            if (Source is { } cover)
+            if (_cover.ImageSource != null)
             {
                 double side = bounds.Height * 0.84;
                 var sleeve = new Rect(bounds.Width * 0.20, bounds.Height * 0.08, side, side);
                 dc.PushTransform(new RotateTransform(-6, sleeve.X + side / 2, sleeve.Y + side / 2));
                 dc.DrawRoundedRectangle(CoverShadowBrush, null,
                     new Rect(sleeve.X + 1.0, sleeve.Y + 1.2, side, side), 1.5, 1.5);
-                dc.DrawRoundedRectangle(new ImageBrush(cover) { Stretch = Stretch.UniformToFill }, CoverRimPen, sleeve, 1.5, 1.5);
+                dc.DrawRoundedRectangle(_cover, CoverRimPen, sleeve, 1.5, 1.5);
                 dc.Pop();
             }
         }
-        else
+        else if (Texture(Theme) is { } image)
         {
-            var image = Theme == PlayerVisualTheme.Caustics ? Water.Value : NorthernLights.Value;
             dc.DrawImage(image, bounds);
         }
 

@@ -50,6 +50,46 @@ public static class TaskbarVerticalLayout
     public static bool UsesCompactPureCover(double barWidthDip) =>
         !double.IsFinite(barWidthDip) || barWidthDip < WideVerticalTextMinimumBarWidthDip;
 
+    internal const double ConnectedBorderDip = 1;
+    internal const double MinimumDiscSizeDip = 18;
+    // Keep one complete disc and its playback border, even while showing the idle note.
+    internal const double MinimumCoverHeightDip = MinimumDiscSizeDip + 2 * ConnectedBorderDip;
+    internal const double MinimumTextHeightDip = 12;
+    private const double MaximumHeightDip = 240;
+
+    internal readonly record struct TextGeometry(double DiscInset, double DiscSize, double TextTop, double BottomReserve)
+    {
+        internal double HeightWithText(double textHeight) =>
+            2 * ConnectedBorderDip + TextTop + Math.Max(MinimumTextHeightDip, textHeight) + BottomReserve;
+
+        internal double MaximumTextHeight => Math.Floor(MaximumHeightDip - TextTop - BottomReserve - 2 * ConnectedBorderDip);
+
+        internal bool Fits(double availableHeight, double textHeight) =>
+            Math.Min(availableHeight, MaximumHeightDip) >= HeightWithText(textHeight);
+
+        internal double DesiredHeight(double width, double primaryTextHeight, double fullTextHeight)
+        {
+            if (!Fits(MaximumHeightDip, primaryTextHeight)) return width;
+            double textHeight = Fits(MaximumHeightDip, fullTextHeight) ? fullTextHeight : primaryTextHeight;
+            return Math.Max(width, HeightWithText(textHeight));
+        }
+    }
+
+    // 仅用于可显示文字的已连接竖栏。测量、绘制和预览应从同一个最小高度切换。
+    // Connected sidebars use the same text-height threshold for measuring, rendering and previewing.
+    internal static TextGeometry ResolveTextGeometry(double widthDip, bool showProgress)
+    {
+        double inner = widthDip - 2 * ConnectedBorderDip;
+        double inset = Math.Clamp(inner * 0.14, 4, 8);
+        double disc = Math.Clamp(inner - 2 * inset, MinimumDiscSizeDip, 56);
+        return new(inset, disc, inset + disc + 6, showProgress ? 10 : 6);
+    }
+
+    internal static bool UsesCompactPureCover(double widthDip, double availableHeightDip, bool showProgress,
+        double primaryTextHeightDip = 0) =>
+        UsesCompactPureCover(widthDip) ||
+        !ResolveTextGeometry(widthDip, showProgress).Fits(availableHeightDip, primaryTextHeightDip);
+
     /// <summary>
     /// 根据竖向任务栏可用宽度解析实际横轴缩放百分比；允许缩至 35%（28 DIP）以无裁切适配 48px @ 150% DPI（32 DIP）到 100+ DIP 的全部侧边任务栏，同时保留两侧呼吸留白。
     /// Resolves the rendered thickness scale percentage for a vertical taskbar, scaling down to 35% (28 DIP) to fit everything from 48px @ 150% DPI (32 DIP) to 100+ DIP sidebars with breathing margins.

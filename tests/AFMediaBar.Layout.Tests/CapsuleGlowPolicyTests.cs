@@ -347,7 +347,7 @@ public sealed class CapsuleGlowPolicyTests
         var pitchBlack = Color.FromRgb(0x0A, 0x0A, 0x0A);
         var silver = CapsuleGlowPolicy.ResolveLuminousAccent(pitchBlack);
         Assert.IsTrue(silver.R >= 105);
-        Assert.IsTrue(Math.Abs(silver.R - silver.B) <= 6, $"Expected neutral silver without blue-slate cast, got {silver}");
+        Assert.IsTrue(silver.R == silver.G && silver.G == silver.B, $"Expected neutral silver without blue-slate cast, got {silver}");
     }
 
     [TestMethod]
@@ -358,7 +358,7 @@ public sealed class CapsuleGlowPolicyTests
             var (core, mid, edge) = CapsuleGlowPolicy.ResolveSpectrumPalette(Color.FromRgb(120, 120, 120), isChromatic: false, isDarkTheme: isDark);
             foreach (var c in new[] { core, mid, edge })
             {
-                Assert.IsTrue(Math.Abs(c.R - c.B) <= 4 && Math.Abs(c.R - c.G) <= 4,
+                Assert.IsTrue(c.R == c.G && c.G == c.B,
                     $"Expected neutral spectrum stop on {(isDark ? "dark" : "light")} glass, got {c}");
             }
         }

@@ -1,0 +1,420 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>网易云跳转的合并路径与录音边界。 / NetEase seek routing across mixed clocks and recording changes.</summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class NetEaseRouteTests
+{
+    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch.AddDays(1);
+    private static PlayerInfo Info(string id) => new()
+    {
+        Identity = id, Title = "Song", Artists = "One / Two", Album = "Album", Cover = "",
+        Schedule = 30, Duration = 200, Url = "", Pause = false
+    };
+
+    private static MediaSnapshot Sample(PlayerInfo info) =>
+        MediaSnapshot.Disconnected with
+        {
+            SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Title = info.Title, Artist = info.Artists,
+            IsConnected = true, CanSeek = true, IsPlaying = true, Position = info.Schedule,
+            Duration = info.Duration, TimelineUpdatedAt = Start, NetEaseRecordingId = info.Identity
+        };
+
+    private static MediaSnapshot SystemClock(double duration) => MediaSnapshot.Disconnected with
+    {
+        SourceId = "cloudmusic.exe", Title = "Song (Alias)", Artist = "One", IsConnected = true,
+        IsPlaying = true, CanSeek = true, Duration = duration, Position = 31, TimelineUpdatedAt = Start.AddSeconds(1)
+    };
+
+    // Use the production merge without constructing a poller, reading a session or dispatching a command.
+    private static MediaSnapshot Resolve(MediaSnapshot system, MediaSnapshot? sample, bool unique = false, bool manual = false)
+    {
+        static T Shell<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+        var media = Shell<MediaSessionService>();
+        var player = Shell<NetEaseMediaProvider>();
+        void Set(string name, object? value) => typeof(MediaSessionService).GetField(name, Members)!.SetValue(media, value);
+        Set("_selection", Shell<MediaSessionSelectionService>());
+        Set("_standaloneSelection", new StandaloneMediaSelection());
+        Set("_sourceProviders", new IMediaSourceProvider[] { player });
+        Set("_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?> { [player] = sample });
+        Set("_uniqueSystemProviders", new HashSet<IMediaSourceProvider>(unique ? [player] : []));
+        if (manual) Set("_selectedProviderKey", player.ProviderKey);
+        return (MediaSnapshot)typeof(MediaSessionService).GetMethod("ResolveSnapshot", Members)!.Invoke(media, [system])!;
+    }
+
+    [TestMethod]
+    [DataRow(0d, false, false, 200d)]
+    [DataRow(0d, true, false, 200d)]
+    [DataRow(0d, true, true, 200d)]
+    [DataRow(199d, false, false, 199d)]
+    [DataRow(204.99, false, false, 204.99)]
+    public void MergedClockPreservesMemoryArtistAndCanSeek(double duration, bool unique, bool noTitle, double expected)
+    {
+        var info = Info("A");
+        var sample = Sample(info);
+        var system = SystemClock(duration);
+        var displayed = Resolve(noTitle ? system with { Title = "" } : system, sample, unique);
+        Assert.AreEqual("cloudmusic.exe", displayed.SourceId);
+        Assert.AreEqual(info.Title, displayed.Title);
+        Assert.AreEqual(info.Artists, displayed.Artist);
+        Assert.AreEqual(expected, displayed.Duration);
+        Assert.IsTrue(displayed.CanSeek);
+        Assert.IsTrue(NetEaseMediaProvider.CanDispatchSeek(displayed, 70, info, sample));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DisconnectedSystemStillAllowsStandaloneNetEase(bool manual)
+    {
+        var info = Info("A");
+        var sample = Sample(info);
+        var displayed = Resolve(MediaSnapshot.Disconnected, sample, manual: manual);
+        Assert.AreSame(sample, displayed);
+        Assert.IsTrue(NetEaseMediaProvider.CanDispatchSeek(displayed, 70, info, sample));
+    }
+
+    [TestMethod]
+    public void UnmatchedOrUnverifiedSystemRowsDoNotOfferSeeking()
+    {
+        var sample = Sample(Info("A"));
+        Assert.IsFalse(Resolve(SystemClock(0), null).CanSeek);
+        Assert.IsFalse(Resolve(SystemClock(0) with { Title = "" }, sample).CanSeek);
+        Assert.IsFalse(Resolve(SystemClock(0) with { Artist = "Three" }, sample).CanSeek);
+        Assert.IsFalse(Resolve(SystemClock(200), sample with { CanSeek = false }).CanSeek);
+    }
+
+    [TestMethod]
+    public void SameMetadataDoesNotAuthorizeANewMemoryIdentityBeforeTheDisplayCatchesUp()
+    {
+        var current = Sample(Info("A"));
+        var displayed = Resolve(SystemClock(0), current);
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(displayed, 70, Info("B"), current),
+            "A is still shown while the memory poll has already read B.");
+    }
+
+    [TestMethod]
+    public void NewProviderSnapshotDoesNotAuthorizeThePreviousDisplayedRecording()
+    {
+        var displayed = Resolve(SystemClock(0), Sample(Info("A")));
+        var next = Info("B");
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(displayed, 70, next, Sample(next)),
+            "Both provider fields refer to B but the user still sees A.");
+    }
+
+    [TestMethod]
+    public void EqualLabelsAndDurationDoNotKeepASeekForThePreviousRecordingAlive()
+    {
+        var old = Resolve(SystemClock(0), Sample(Info("A")));
+        var next = Resolve(SystemClock(0), Sample(Info("B")));
+        Assert.IsFalse(PanelSeekConfirmation.SameTrack(old, next));
+        Assert.IsTrue(PanelSeekConfirmation.SameTrack(old, old with { Position = 90 }));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug375_EqualLabelsDoNotCarryInteractionsAcrossNetEaseRecordings(bool merged)
+    {
+        MediaSnapshot Track(string id) => merged ? Resolve(SystemClock(0), Sample(Info(id))) : Sample(Info(id));
+        var before = Track("A");
+        var next = Track("B");
+        var tick = before with { Position = 34, TimelineUpdatedAt = Start.AddSeconds(4) };
+        var displayed = PlaybackIdentity.From(before);
+        Assert.IsTrue(FocusLyricsWindow.MatchesRecording(displayed, before.Duration, tick));
+        Assert.IsTrue(TaskbarFullPanelWindow.IsTimelineOnlyUpdate(before, tick));
+        Assert.AreEqual(TaskBarMediaControl.BuildProgressTrackKey(before), TaskBarMediaControl.BuildProgressTrackKey(tick));
+
+        Assert.IsFalse(FocusLyricsWindow.MatchesRecording(displayed, before.Duration, next));
+        Assert.IsFalse(TaskbarFullPanelWindow.IsTimelineOnlyUpdate(before, next));
+        Assert.AreNotEqual(TaskBarMediaControl.BuildProgressTrackKey(before), TaskBarMediaControl.BuildProgressTrackKey(next));
+        var latch = new MediaPlaybackExpectation();
+        latch.Arm(before, false, Start);
+        Assert.IsFalse(latch.Present(tick).IsPlaying);
+        Assert.IsTrue(latch.Present(next).IsPlaying);
+        Assert.AreEqual(next, latch.Apply(next, false, Start));
+        Assert.IsFalse(latch.IsActive);
+    }
+
+    [TestMethod]
+    public void Bug375_UnidentifiedClocksCannotBridgeTwoKnownRecordings()
+    {
+        var known = Sample(Info("A"));
+        var unknown = known with { NetEaseRecordingId = null };
+        Assert.IsTrue(FocusLyricsWindow.MatchesRecording(PlaybackIdentity.From(unknown), 0, unknown with { Position = 44 }));
+        Assert.IsFalse(FocusLyricsWindow.MatchesRecording(PlaybackIdentity.From(known), 0, unknown));
+        Assert.IsFalse(FocusLyricsWindow.MatchesRecording(PlaybackIdentity.From(unknown), 0, known));
+        var qq = known with { SourceId = QQMusicPlaybackMonitor.SourceId, QQRecordingVersion = 1 };
+        Assert.AreEqual(PlaybackIdentity.From(qq), PlaybackIdentity.From(qq with { NetEaseRecordingId = "B" }));
+        Assert.AreEqual(PlaybackIdentity.From(known), PlaybackIdentity.From(known with { QQRecordingVersion = 2 }));
+    }
+
+    [TestMethod]
+    public void Bug375_LyricTimingEditBelongsToTheRecordingEvenWithTheSameLyricKey()
+    {
+        var song = Sample(Info("A")) with
+        {
+            Lyrics = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01.00]Line")) { TimingKey = "QQMusic:mid:same" }
+        };
+        var a = PanelLyricTimingTarget.FromSnapshot(song);
+        var b = PanelLyricTimingTarget.FromSnapshot(song with { NetEaseRecordingId = "B" });
+        Assert.IsNotNull(a);
+        Assert.AreEqual(a.Value.Key, b?.Key);
+        Assert.AreNotEqual(a, b);
+    }
+
+    [TestMethod]
+    public void IdentitySurvivesAClockAndPlayStateMerge()
+    {
+        var current = Sample(Info("A"));
+        var merged = Resolve(SystemClock(0), current);
+        var readback = NetEaseTransport.MergeReadback(merged, SystemClock(0) with { IsPlaying = false }, Start.AddSeconds(2));
+        Assert.IsFalse(readback.IsPlaying);
+        Assert.IsTrue(NetEaseMediaProvider.CanDispatchSeek(readback, 70, Info("A"), current));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(readback, 70, Info("B"), Sample(Info("B"))));
+    }
+
+    [TestMethod]
+    [DataRow(194.99, false)]
+    [DataRow(195d, false)]
+    [DataRow(198d, true)]
+    [DataRow(198.01, true)]
+    [DataRow(200.0, true)]
+    [DataRow(201.99, true)]
+    [DataRow(202.0, true)]
+    [DataRow(205.01, false)]
+    [DataRow(195.01, true)]
+    [DataRow(204.99, true)]
+    [DataRow(205d, false)]
+    public void AVisibleSystemClockMustUseTheDispatchTolerance(double seconds, bool allowed)
+    {
+        var info = Info("A");
+        var sample = Sample(info);
+        var newer = SystemClock(seconds);
+        var displayed = Resolve(newer, sample);
+        Assert.AreEqual(seconds, displayed.Duration);
+        Assert.AreEqual(allowed, NetEaseMediaProvider.CanDispatchSeek(displayed, 70, info, sample));
+        Assert.AreEqual(allowed, displayed.CanSeek);
+
+        // An older system clock is replaced entirely. A discrepancy with that unused clock is immaterial.
+        var trusted = Resolve(newer with { TimelineUpdatedAt = Start.AddSeconds(-1) }, sample);
+        Assert.AreEqual(info.Duration, trusted.Duration);
+        Assert.IsTrue(trusted.CanSeek);
+        Assert.IsTrue(NetEaseMediaProvider.CanDispatchSeek(trusted, 70, info, sample));
+    }
+
+    [STATestMethod]
+    [DataRow("recording")]
+    [DataRow("player")]
+    [DataRow("disconnect")]
+    public void AQueuedSeekDoesNotReviveWhenTheOldLabelReturns(string change)
+    {
+        var initial = Resolve(SystemClock(0), Sample(Info("A")));
+        var other = change switch
+        {
+            "recording" => Resolve(SystemClock(0), Sample(Info("B"))),
+            "player" => SystemClock(200) with { SourceId = "other.exe" },
+            _ => MediaSnapshot.Disconnected
+        };
+        var media = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        void Set(string name, object value) => typeof(MediaSessionService).GetField(name, Members)!.SetValue(media, value);
+        Set("_lastResolvedSnapshot", MediaSnapshot.Disconnected);
+        Set("_lastSnapshot", MediaSnapshot.Disconnected);
+        Set("_sharedLyrics", new SharedLyricsPlayback());
+        Set("_seekRequests", new MediaSeekCoordinator());
+        Set("_pruneLevel", MemoryPruneLevel.DisplayOff);
+        foreach (var timer in new[] { "_appleSnapshotTimer", "_kugouTimelineTimer", "_foobarTimelineTimer" })
+            Set(timer, new DispatcherTimer());
+        var publish = typeof(MediaSessionService).GetMethod("PreparePublishDisplayLocked", Members)!;
+        publish.Invoke(media, [initial]);
+        var pending = media.BeginSeekRequest();
+        publish.Invoke(media, [initial with { Position = 31 }]);
+        Assert.IsTrue(pending.IsCurrent);
+        publish.Invoke(media, [other]);
+        publish.Invoke(media, [initial]);
+        Assert.IsFalse(pending.IsCurrent);
+    }
+
+    [TestMethod]
+    public async Task Bug368_ChangingSelectionDuringReadbackInvalidatesTheLastSample()
+    {
+        bool selected = true;
+        bool Read(out double position, out double duration, out bool paused)
+        {
+            selected = false;
+            (position, duration, paused) = (75, 200, true);
+            return true;
+        }
+        var result = await NetEaseProgress.PollSeekConfirmationAsync(20, 75, () => selected, Read, maxAttempts: 1);
+        Assert.IsTrue(result.Dispatched);
+        Assert.IsFalse(result.Confirmed);
+    }
+
+    [TestMethod]
+    public void Bug367_ASeekRequiresOneVerifiedRecordingInAllThreeSamples()
+    {
+        var info = Info("A");
+        var current = Sample(info);
+        var unknown = current with { NetEaseRecordingId = null };
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(unknown, 45, info, unknown));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current with { CanSeek = false }, 45, info, current));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, 45, info, current with { SourceId = "other.exe" }));
+        Assert.IsTrue(NetEaseMediaProvider.CanDispatchSeek(current, 45, info, current));
+    }
+
+    [TestMethod]
+    public void Bug367_BothSidesMustHaveATitleAndKnownDuration()
+    {
+        var info = Info("A");
+        var song = Sample(info);
+        foreach (var title in new[] { "", "  " })
+        {
+            var empty = song with { Title = title };
+            var blankInfo = info with { Title = title };
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(empty, 45, info, song));
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(song, 45, blankInfo, empty));
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(empty, 45, blankInfo, empty));
+        }
+        foreach (var invalid in new[] { 0d, -1d, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+        {
+            var broken = song with { Duration = invalid };
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(broken, 45, info, song));
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(song, 45, info with { Duration = invalid }, broken));
+        }
+        // Empty system metadata is still permitted in the unique-session merge.
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(SystemClock(0) with { Title = "", Artist = "" }, song));
+    }
+
+    [TestMethod]
+    [DataRow("Song (Live)", "Song (Acoustic)", false)]
+    [DataRow("Song (Live)", "Song [Remix]", false)]
+    [DataRow("Song", "Song Live", false)]
+    [DataRow("Song", "Song - Remix", false)]
+    [DataRow("Song", "Song Two", false)]
+    [DataRow("Song", "Song (Translated Alias)", true)]
+    [DataRow("Song (Alias)", "Song（Alias）", true)]
+    [DataRow("Song [Live]", "Song", true)]
+    public void Bug367_PreserveAliasesButRejectConflictingEditions(string title, string displayed, bool allowed)
+    {
+        var info = Info("A") with { Title = title };
+        var song = Sample(info);
+        var label = song with { Title = displayed };
+        Assert.AreEqual(allowed, NetEaseMediaProvider.CanDispatchSeek(label, 45, info, song));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(label with { Duration = 205 }, 45, info, song));
+    }
+
+    [TestMethod]
+    [DataRow("One,Two", "One", true)]
+    [DataRow("Alpha, Beta,Gamma", "Alpha, Beta", true)]
+    [DataRow("One,Two", "", true)]
+    [DataRow("One,Two", "Other", false)]
+    [DataRow("One,Two", "Two", false)]
+    [DataRow("One,Two", "One / Three", false)]
+    [DataRow("One,Two", "On", false)]
+    public void Bug367_AllowPrimaryArtistOmissionOnlyWhenTheCreditStillMatches(string artists, string shown, bool allowed)
+    {
+        var info = Info("A") with { Artists = artists };
+        var song = Sample(info);
+        var label = song with { Artist = shown, SourceId = "cloudmusic.exe" };
+        Assert.AreEqual(allowed, NetEaseMediaProvider.CanDispatchSeek(label, 45, info, song));
+    }
+
+    [TestMethod]
+    public void Bug367_DoNotIssueACommandOnDisconnectedUnverifiedOrDisposedState()
+    {
+        var info = Info("A");
+        var current = Sample(info);
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, double.NaN, info, current));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, 10, null, current));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, 10, info, null));
+        Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, 10, info, current, isDisposed: true));
+        foreach (var item in new[] { current with { IsConnected = false }, current with { CanSeek = false },
+            current with { SourceId = "other.exe" }, current with { Title = "Other" } })
+        {
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(item, 10, info, current));
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(current, 10, info, item));
+        }
+        foreach (var id in new[] { "", "  ", "caption:Song\u001fOne" })
+        {
+            var unverified = Info(id);
+            var sample = Sample(unverified);
+            Assert.IsFalse(NetEaseMediaProvider.CanDispatchSeek(sample, 10, unverified, sample));
+        }
+    }
+
+    [STATestMethod]
+    public async Task Bug367_CheckSelectionBeforeLookingUpAPlayer()
+    {
+        using var provider = new NetEaseMediaProvider(new LyricsService(), Dispatcher.CurrentDispatcher);
+        var info = Info("A");
+        var current = Sample(info);
+        typeof(NetEaseMediaProvider).GetProperty("CurrentInfo", Members)!.SetValue(provider, info);
+        var state = (ProviderSnapshotState)typeof(NetEaseMediaProvider).GetField("_snapshots", Members)!.GetValue(provider)!;
+        state.TryCommit(current);
+        int checks = 0;
+        Assert.IsNull(await provider.TrySeekAsync(current, 55, () => { checks++; return false; }));
+        Assert.AreEqual(1, checks);
+        Assert.AreSame(current, state.Current);
+    }
+
+    [TestMethod]
+    public void Bug368_AReadbackUpdatesOnlyTheClockOfTheSameRecording()
+    {
+        var info = Info("A");
+        var state = new ProviderSnapshotState();
+        var displayed = Sample(info);
+        var result = NetEaseSeekResult.FromConfirmed(75, 200, true, Start.AddSeconds(2));
+        var lyrics = new LyricsResult("Netease", LyricsTextParser.Parse("[00:01.00]First\n[00:03.00]Second"));
+        var enriched = displayed with { Lyrics = lyrics, TimelineUpdatedAt = Start.AddSeconds(1) };
+        state.TryCommit(enriched);
+        var committed = NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, result, false);
+        Assert.IsNotNull(committed);
+        Assert.AreSame(committed, state.Current);
+        Assert.AreSame(lyrics, committed.Lyrics);
+        Assert.AreEqual(enriched with { Position = 75, TimelineUpdatedAt = result.ObservedAt, IsPlaying = false }, committed);
+
+        var other = Info("B");
+        foreach (var (latest, observed) in new (MediaSnapshot?, PlayerInfo?)[]
+            { (Sample(other), other), (enriched, other), (null, null), (enriched, null),
+              (enriched with { TimelineUpdatedAt = Start.AddSeconds(3) }, info) })
+        {
+            state.TryCommit(latest);
+            Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, observed, result, false));
+            Assert.AreSame(latest, state.Current);
+        }
+        state.TryCommit(enriched);
+        Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, result, true));
+        Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, result with { DurationSeconds = 230 }, false));
+        Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, NetEaseSeekResult.Unconfirmed, false));
+        Assert.AreSame(enriched, state.Current);
+    }
+
+    [STATestMethod]
+    public void Bug368_EnrichmentBetweenReadbackAndUiPublicationSurvives()
+    {
+        using var provider = new NetEaseMediaProvider(new LyricsService(), Dispatcher.CurrentDispatcher);
+        var state = (ProviderSnapshotState)typeof(NetEaseMediaProvider).GetField("_snapshots", Members)!.GetValue(provider)!;
+        var confirmed = Sample(Info("A"));
+        var enriched = confirmed with { Lyrics = new LyricsResult("Netease", LyricsTextParser.Parse("[00:01.00]Test")) };
+        state.TryCommit(enriched);
+        Assert.AreSame(enriched, provider.CurrentReadback(confirmed));
+        state.TryCommit(Sample(Info("B")));
+        Assert.IsNull(provider.CurrentReadback(confirmed));
+        state.TryCommit(enriched with { TimelineUpdatedAt = Start.AddSeconds(1) });
+        Assert.IsNull(provider.CurrentReadback(confirmed));
+        state.TryCommit(null);
+        Assert.IsNull(provider.CurrentReadback(confirmed));
+    }
+}

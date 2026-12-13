@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -32,16 +31,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     private const int PausedPollMilliseconds = 1_500;
     private const int NotRunningPollMilliseconds = 5_000;
     private const int IdlePollMilliseconds = 2_500;
-    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly ApplicationVolumeService? _audioVolumes;
     private readonly BodianLocalStateReader _reader;
-    private readonly object _artworkCacheGate = new();
-    private LruCache<string, ImageSource?>? _artworkCache;
-    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
+    private readonly ProviderArtworkCache _artworkCache = new();
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
     private readonly object _stateGate = new();
@@ -52,14 +48,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
-    private MediaSnapshot? _currentSnapshot;
+    private readonly ProviderSnapshotState _snapshots = new();
     private BodianPreferences _lastPreferences = new(HotkeyOpenMedium: true, SongMode: 0);
     private bool? _lastObservedPlaying;
     private bool? _intentPlaying;
     private DateTimeOffset _intentExpiresUtc;
     private DateTimeOffset _lastAudioProbeUtc;
     private bool _cachedAudioActive;
-    private bool _hasReportedAvailability;
     private int _version;
     private volatile bool _nativeActive;
     private volatile bool _isDisposed;
@@ -77,16 +72,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     /// <inheritdoc />
     public string PruneParticipantName => "bodian-source";
 
-    internal int CachedArtworkCount
-    {
-        get
-        {
-            lock (_artworkCacheGate)
-            {
-                return _artworkCache?.Count ?? 0;
-            }
-        }
-    }
+    internal int CachedArtworkCount => _artworkCache.Count;
 
     /// <summary>
     /// 创建波点音乐媒体来源提供器。
@@ -169,7 +155,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
         if (level >= MemoryPruneLevel.Idle)
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -201,14 +187,14 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         var activeKey = _currentTrackKey;
-        if (_nativeActive || string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        if (_nativeActive || string.IsNullOrEmpty(activeKey) || _snapshots.Current is not { IsConnected: true })
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             _lyricsCache.Clear();
             return;
         }
 
-        TrimArtworkCache(activeKey);
+        _artworkCache.TrimToActive(activeKey);
         _lyricsCache.TryGetValue(activeKey, out _);
         _lyricsCache.TrimToCount(1);
     }
@@ -229,7 +215,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
-        if (_isDisposed || _nativeActive || _currentSnapshot is not { IsConnected: true })
+        if (_isDisposed || _nativeActive || _snapshots.Current is not { IsConnected: true })
         {
             return false;
         }
@@ -249,7 +235,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             await _commandGate.WaitAsync(linked.Token).ConfigureAwait(false);
             try
             {
-                if (_isDisposed || _nativeActive || _currentSnapshot is not { IsConnected: true })
+                if (_isDisposed || _nativeActive || _snapshots.Current is not { IsConnected: true })
                 {
                     return false;
                 }
@@ -261,7 +247,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                     var now = DateTimeOffset.UtcNow;
                     knownPlaying = now < _intentExpiresUtc && _intentPlaying.HasValue
                         ? _intentPlaying
-                        : _lastObservedPlaying ?? _currentSnapshot?.IsPlaying;
+                        : _lastObservedPlaying ?? _snapshots.Current?.IsPlaying;
                     hotkeyEnabled = _lastPreferences.HotkeyOpenMedium;
                 }
 
@@ -330,7 +316,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
         StopPolling();
         try
@@ -543,70 +529,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             _intentExpiresUtc = default;
         }
 
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
-        if (_currentTrackKey is not null || _currentSnapshot is not null)
+        if (_currentTrackKey is not null || _snapshots.Current is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
-        }
-    }
-
-    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
-            {
-                return true;
-            }
-        }
-
-        artwork = null;
-        return false;
-    }
-
-    private void SetCachedArtwork(string key, ImageSource? artwork)
-    {
-        if (_isDisposed || _nativeActive)
-        {
-            return;
-        }
-
-        lock (_artworkCacheGate)
-        {
-            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
-        }
-    }
-
-    private void ClearArtworkCache()
-    {
-        lock (_artworkCacheGate)
-        {
-            _artworkCache?.Clear();
-            _artworkCache = null;
-        }
-    }
-
-    private void TrimArtworkCache(string activeKey)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is null)
-            {
-                return;
-            }
-
-            if (_artworkCache.TryGetValue(activeKey, out _))
-            {
-                _artworkCache.TrimToCount(1);
-            }
-            else
-            {
-                _artworkCache.Clear();
-                _artworkCache = null;
-            }
         }
     }
 
@@ -652,11 +581,11 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         var version = _version;
-        var hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
+        var artwork = _artworkCache.Get(trackKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null && !trackChanged)
         {
-            lyrics = _currentSnapshot?.Lyrics;
+            lyrics = _snapshots.Current?.Lyrics;
         }
 
         bool canHotkeys = state.Preferences.HotkeyOpenMedium;
@@ -682,13 +611,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             PlaybackRate: 1,
             TimelineUpdatedAt: state.PositionSampledAt);
 
-        if (isPlaying || _currentSnapshot is null ||
-            snapshot != (_currentSnapshot with { TimelineUpdatedAt = snapshot.TimelineUpdatedAt }))
+        if (isPlaying || _snapshots.Current is null ||
+            snapshot != (_snapshots.Current with { TimelineUpdatedAt = snapshot.TimelineUpdatedAt }))
         {
             PublishSnapshot(snapshot);
         }
 
-        if (!hasCachedArtwork && _pendingArtwork.TryAdd(trackKey, 0))
+        if (artwork is null && _artworkCache.TryBeginLoad(trackKey))
         {
             _ = LoadArtworkAsync(trackKey, track, version, token);
         }
@@ -727,30 +656,30 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             }
 
             image ??= await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
-            if (!_isDisposed && !_nativeActive && version == _version &&
+            var current = _snapshots.Current;
+            if (!token.IsCancellationRequested && !_isDisposed && !_nativeActive && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, image);
-                if (image is not null && _currentSnapshot is { } current)
+                if (_artworkCache.Record(trackKey, image) && image is not null && current is not null)
                 {
-                    PublishSnapshot(current with { Artwork = image });
+                    PublishSnapshot(current with { Artwork = image }, current);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch
         {
-            if (!_isDisposed && !_nativeActive && version == _version &&
+            if (!token.IsCancellationRequested && !_isDisposed && !_nativeActive && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, null);
+                _artworkCache.Record(trackKey, null);
             }
         }
         finally
         {
-            _pendingArtwork.TryRemove(trackKey, out _);
+            _artworkCache.EndLoad(trackKey);
         }
     }
 
@@ -767,9 +696,9 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
         void ShowLyrics(LyricsResult? result)
         {
-            if (IsCurrentLookup() && _currentSnapshot is { } current && !ReferenceEquals(result, current.Lyrics))
+            if (_snapshots.Current is { } current && IsCurrentLookup() && !ReferenceEquals(result, current.Lyrics))
             {
-                PublishSnapshot(current with { Lyrics = result });
+                PublishSnapshot(current with { Lyrics = result }, current);
             }
         }
 
@@ -806,7 +735,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         {
             if (IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _currentSnapshot?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
             }
         }
         finally
@@ -846,22 +775,17 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
     }
 
-    private void PublishSnapshot(MediaSnapshot? snapshot)
+    private void PublishSnapshot(MediaSnapshot? snapshot, MediaSnapshot? expected = null)
     {
-        if (_isDisposed || _dispatcher.HasShutdownStarted)
-        {
+        if (_isDisposed || _dispatcher.HasShutdownStarted || !_snapshots.TryCommit(snapshot, expected))
             return;
+
+        void Notify()
+        {
+            if (!_isDisposed && ReferenceEquals(_snapshots.Current, snapshot))
+                SnapshotChanged?.Invoke(this, snapshot);
         }
 
-        if (_hasReportedAvailability && snapshot is null && _currentSnapshot is null)
-        {
-            return;
-        }
-
-        _hasReportedAvailability = true;
-        _currentSnapshot = snapshot;
-        _dispatcher.BeginInvoke(
-            () => SnapshotChanged?.Invoke(this, snapshot),
-            DispatcherPriority.Background);
+        _dispatcher.BeginInvoke(Notify, DispatcherPriority.Background);
     }
 }

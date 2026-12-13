@@ -19,7 +19,7 @@
                      Padding="5"
                      StaysOpen="False">
             <ui:MenuItem x:Name="TraySessionsMenuItem" Header="{DynamicResource Loc.Common.SwitchMediaSource}"
-                         Icon="{ui:SymbolIcon MusicNote216}" />
+                         Icon="{ui:SymbolIcon MusicNote224}" />
             <ui:MenuItem x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
                          Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
             <ui:MenuItem x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
@@ -33,12 +33,13 @@
                          Header="{DynamicResource Loc.Common.TaskbarFullSettings}"
                          ToolTip="{DynamicResource Loc.Common.TaskbarFullHint}"
                          Command="{Binding ViewModel.OpenSettingsCommand}" />
-            <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}" Icon="{ui:SymbolIcon ArrowSync24}"
+            <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}" Icon="{ui:SymbolIcon PlugConnected24}"
                          Command="{Binding ViewModel.ReconnectMediaSessionCommand}" />
             <ui:MenuItem x:Name="ReloadTaskbarHostMenuItem"
                          Header="{DynamicResource Loc.Common.ReloadTaskbarHost}"
                          Icon="{ui:SymbolIcon ArrowSync24}"
                          Click="ReloadTaskbarHostMenuItem_Click" />
+            <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24}"
                          Command="{Binding ViewModel.OpenSettingsCommand}" />
             <ui:MenuItem x:Name="TrayUpdateMenuItem"
@@ -55,7 +56,7 @@
                     </Style>
                 </ui:MenuItem.Style>
                 <ui:MenuItem.Icon>
-                    <ui:SymbolIcon x:Name="TrayUpdateMenuIcon" Symbol="ArrowSync24" />
+                    <ui:SymbolIcon x:Name="TrayUpdateMenuIcon" Symbol="ArrowCircleUp24" />
                 </ui:MenuItem.Icon>
             </ui:MenuItem>
             <Separator />

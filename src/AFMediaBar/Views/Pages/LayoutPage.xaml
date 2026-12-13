@@ -259,7 +259,8 @@
                     <ui:TextBlock Text="{DynamicResource Loc.Layout.Row.ResetPage.Description}" Appearance="Secondary" FontSize="12" />
                 </StackPanel>
             </ui:CardControl.Header>
-            <ui:Button Content="{DynamicResource Loc.Layout.Reset.Button}" Icon="{ui:SymbolIcon ArrowReset24}" Click="ResetButton_Click" />
+            <ui:Button Content="{DynamicResource Loc.Layout.Reset.Button}" Icon="{ui:SymbolIcon ArrowReset24}"
+                       IsEnabled="{DynamicResource AfSettingsResetAvailable}" Click="ResetButton_Click" />
         </ui:CardControl>
         </StackPanel>
     </StackPanel>

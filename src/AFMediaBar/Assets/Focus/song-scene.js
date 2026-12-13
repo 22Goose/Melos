@@ -21,7 +21,7 @@
         const id = motifs[hit.id] || motifs[hit.type];
         if (!id || seen.has(id)) continue;
         seen.add(id);
-        const vote = votes.get(id) || { id, note: source + '里的「' + hit.word + '」', count: 0 };
+        const vote = votes.get(id) || { id, note: source, word: hit.word, count: 0 };
         vote.count++;
         votes.set(id, vote);
       }
@@ -42,24 +42,24 @@
       const gap = lines[i + 1]?.start - lines[i].start;
       if (gap >= 0.5 && gap <= 15) gaps.push(gap);
     }
-    const match = matchImagery(texts, '歌词');
+    const match = matchImagery(texts, 'lyricMatch');
     if (match) return match;
 
     let pool = ['tide', 'gold', 'cosmic', 'mist', 'photon', 'amber', 'twilight'];
-    let note = '为这首歌选用舒缓背景';
+    let note = 'relaxed';
     if (gaps.length >= 4) {
       const median = gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
       if (median < 2.5) {
         pool = ['neon', 'cyber', 'spectrum'];
-        note = '歌词换句较快，搭配流动光影';
+        note = 'fast';
       } else if (median > 5) {
         pool = ['mist', 'tide', 'gold'];
-        note = '歌词留白较多，搭配舒缓背景';
+        note = 'slow';
       }
     }
     const seconds = Math.round(media.duration) || 0;
     return { id: pool[(seconds + media.title.length + media.artist.length) % pool.length], note };
   }
 
-  window.focusSongScene = { fromTitle: title => matchImagery([title], '歌名'), fromLyrics };
+  window.focusSongScene = { fromTitle: title => matchImagery([title], 'titleMatch'), fromLyrics };
 })();

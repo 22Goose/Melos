@@ -4,15 +4,35 @@ using System.Windows.Media;
 namespace AFMediaBar.Components;
 
 /// <summary>
-/// Sculpted 3D Hi-Fi vinyl turntable deck rendered inside <c>ArtworkPlaceholder</c> when a track
-/// has no cover artwork yet or when no media session is active.
-/// Features a recessed obsidian plinth, stepped anodized aluminum platter with stroboscope bevel,
-/// micro-grooved LP disc with silky cosine-feathered anisotropic luster, blank audiophile center
-/// label with 3D machined steel spindle, and an articulated 3D metallic tonearm + headshell + stylus
-/// with floating cast shadows that swings onto the record while playing and parks on the rest when idle.
+/// 指定无封面唱盘要为工具栏和文字预留的空间。
+/// Positions the fallback turntable within the space left by the toolbar and captions.
+/// </summary>
+public enum StandbySleeveLayout
+{
+    /// <summary>为底部文字留空。 Reserve space for captions below.</summary>
+    Captioned,
+
+    /// <summary>在独立封面区垂直居中。 Center vertically in a standalone cover.</summary>
+    Centered,
+
+    /// <summary>放在工具栏和标题之间。 Fit between the toolbar and the title.</summary>
+    ToolbarAndCaption,
+
+    /// <summary>放在来源和标题之间。 Fit between the source label and the title.</summary>
+    SourceAndCaption
+}
+
+/// <summary>
+/// 无封面时绘制灰阶唱盘，唱臂位置与转动反映播放状态。
+/// Draws the monochrome turntable shown without cover art. The arm and rotation follow playback.
 /// </summary>
 public sealed class StandbySleeveArt : FrameworkElement
 {
+    /// <summary>标识唱盘布局属性。 Identifies the turntable layout property.</summary>
+    public static readonly DependencyProperty SleeveLayoutProperty = DependencyProperty.Register(
+        nameof(SleeveLayout), typeof(StandbySleeveLayout), typeof(StandbySleeveArt),
+        new FrameworkPropertyMetadata(StandbySleeveLayout.Captioned, FrameworkPropertyMetadataOptions.AffectsRender, OnStaticStateChanged));
+
     public static readonly DependencyProperty IsConnectedProperty = DependencyProperty.Register(
         nameof(IsConnected), typeof(bool), typeof(StandbySleeveArt),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, OnStaticStateChanged));
@@ -40,6 +60,7 @@ public sealed class StandbySleeveArt : FrameworkElement
         new FrameworkPropertyMetadata(0.0, OnSheenAngleChanged));
 
     // Cached static layers rebuilt only on size/state change (zero per-frame allocations in OnRender).
+    private MatrixTransform? _deckTransform;
     private DrawingGroup? _plinthAndPlatter;
     private DrawingGroup? _anisotropicSheen;
     private DrawingGroup? _labelStatic;
@@ -75,47 +96,45 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static readonly Brush GimbalInnerBrush = CreateGimbalInnerBrush();
     private static readonly Brush GimbalCapBrush = CreateGimbalCapBrush();
     private static readonly Brush CounterweightBrush = CreateCounterweightBrush();
-    private static readonly Brush HeadshellSideBrush = CreateSolidBrush(Color.FromRgb(0x0B, 0x0D, 0x13));
+    private static readonly Brush HeadshellSideBrush = CreateSolidBrush(Gray(0x0D));
     private static readonly Brush HeadshellTopBrush = CreateHeadshellTopBrush();
-    private static readonly Brush CartridgeBrassBrush = CreateCartridgeBrassBrush();
+    private static readonly Brush CartridgeMetalBrush = CreateCartridgeMetalBrush();
     private static readonly Brush RestPostBrush = CreateRestPostBrush();
-    private static readonly Brush StylusWarmGlowBrush = CreateRadialGlow(Color.FromArgb(0x3C, 0xF0, 0xCC, 0x88), Color.FromArgb(0x14, 0xDC, 0xAE, 0x62));
-    private static readonly Brush StylusCoreBrush = CreateSolidBrush(Color.FromRgb(0xF6, 0xE6, 0xC4));
-    private static readonly Brush SpindleSpecBrush = CreateSolidBrush(Color.FromArgb(0xF2, 0xFA, 0xFC, 0xFF));
+    private static readonly Brush StylusGlowBrush = CreateRadialGlow(Gray(0xCF, 0x3C), Gray(0xB2, 0x14));
+    private static readonly Brush StylusCoreBrush = CreateSolidBrush(Gray(0xE7));
+    private static readonly Brush SpindleSpecBrush = CreateSolidBrush(Gray(0xFC, 0xF2));
 
-    private static readonly Pen PlatterWellBevelPen = CreateDirectionalBevelPen(Color.FromArgb(0x52, 0x00, 0x00, 0x00), Color.FromArgb(0x1E, 0xE6, 0xEE, 0xFA), 1.0);
-    private static readonly Pen PlatterEdgeHighlightPen = CreateDirectionalBevelPen(Color.FromArgb(0x58, 0xF2, 0xF6, 0xFF), Color.FromArgb(0x16, 0xE8, 0xC8, 0x8A), 0.9);
-    private static readonly Pen StrobeTickPen = CreatePen(Color.FromArgb(0x24, 0xE8, 0xF0, 0xFC), 0.72);
-    private static readonly Pen VinylOuterRimPen = CreateDirectionalBevelPen(Color.FromArgb(0x38, 0xEA, 0xF2, 0xFF), Color.FromArgb(0x12, 0xE8, 0xC8, 0x8A), 0.8);
-    private static readonly Pen GrooveDarkPen = CreatePen(Color.FromArgb(0x58, 0x00, 0x00, 0x00), 0.56);
-    private static readonly Pen GrooveLightPen = CreatePen(Color.FromArgb(0x18, 0xE8, 0xF0, 0xFC), 0.44);
-    private static readonly Pen GrooveFinePen = CreatePen(Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF), 0.36);
-    private static readonly Pen TrackGapPen = CreatePen(Color.FromArgb(0x94, 0x04, 0x05, 0x09), 1.25);
-    private static readonly Pen LeadOutPen = CreatePen(Color.FromArgb(0x24, 0xE8, 0xF0, 0xFC), 0.55);
-    private static readonly Pen LabelSeatShadowPen = CreatePen(Color.FromArgb(0x9C, 0x00, 0x00, 0x00), 1.45);
-    private static readonly Pen LabelInnerBevelPen = CreateDirectionalBevelPen(Color.FromArgb(0x28, 0xF0, 0xF5, 0xFF), Color.FromArgb(0x14, 0xE6, 0xC6, 0x8A), 0.7);
-    private static readonly Pen LabelAccentRingPen = CreatePen(Color.FromArgb(0x46, 0xE6, 0xC6, 0x8A), 0.65);
-    private static readonly Pen LabelInnerRulePen = CreatePen(Color.FromArgb(0x1E, 0xDC, 0xE4, 0xF2), 0.5);
-    private static readonly Pen LabelPressingMarkPen = CreatePen(Color.FromArgb(0x2C, 0xE6, 0xC6, 0x8A), 0.85, roundCaps: true);
+    private static readonly Pen PlatterWellBevelPen = CreateDirectionalBevelPen(Gray(0x00, 0x52), Gray(0xED, 0x1E), 1.0);
+    private static readonly Pen PlatterEdgeHighlightPen = CreateDirectionalBevelPen(Gray(0xF6, 0x58), Gray(0xCA, 0x16), 0.9);
+    private static readonly Pen StrobeTickPen = CreatePen(Gray(0xEF, 0x24), 0.72);
+    private static readonly Pen VinylOuterRimPen = CreateDirectionalBevelPen(Gray(0xF1, 0x38), Gray(0xCA, 0x12), 0.8);
+    private static readonly Pen GrooveDarkPen = CreatePen(Gray(0x00, 0x58), 0.56);
+    private static readonly Pen GrooveLightPen = CreatePen(Gray(0xEF, 0x18), 0.44);
+    private static readonly Pen GrooveFinePen = CreatePen(Gray(0xFF, 0x0D), 0.36);
+    private static readonly Pen TrackGapPen = CreatePen(Gray(0x05, 0x94), 1.25);
+    private static readonly Pen LeadOutPen = CreatePen(Gray(0xEF, 0x24), 0.55);
+    private static readonly Pen LabelSeatShadowPen = CreatePen(Gray(0x00, 0x9C), 1.45);
+    private static readonly Pen LabelInnerBevelPen = CreateDirectionalBevelPen(Gray(0xF5, 0x28), Gray(0xC8, 0x14), 0.7);
+    private static readonly Pen LabelPressingMarkPen = CreatePen(Gray(0x18, 0x6C), 0.85, roundCaps: true);
     private static readonly Pen SleeveRightHairlinePen = CreateSleeveRightHairlinePen();
 
     // 3D Tonearm layered coaxial pens (ambient occlusion silhouette -> brushed titanium core -> top-left specular wire)
-    private static readonly Pen ArmShadowWidePen = CreatePen(Color.FromArgb(0x26, 0x00, 0x00, 0x00), 7.2, roundCaps: true);
-    private static readonly Pen ArmShadowCorePen = CreatePen(Color.FromArgb(0x4E, 0x00, 0x00, 0x00), 3.8, roundCaps: true);
-    private static readonly Pen ArmAoOutlinePen = CreatePen(Color.FromArgb(0xC8, 0x05, 0x07, 0x0C), 4.3, roundCaps: true);
+    private static readonly Pen ArmShadowWidePen = CreatePen(Gray(0x00, 0x26), 7.2, roundCaps: true);
+    private static readonly Pen ArmShadowCorePen = CreatePen(Gray(0x00, 0x4E), 3.8, roundCaps: true);
+    private static readonly Pen ArmAoOutlinePen = CreatePen(Gray(0x07, 0xC8), 4.3, roundCaps: true);
     private static readonly Pen ArmTubeCorePen = CreateMetallicTubePen(2.9);
     private static readonly Pen ArmTubeHighlightPen = CreateMetallicHighlightPen(0.95);
-    private static readonly Pen ArmTubeWarmRimPen = CreatePen(Color.FromArgb(0x34, 0xEB, 0xCC, 0x90), 0.55, roundCaps: true);
-    private static readonly Pen HeadshellRibPen = CreatePen(Color.FromArgb(0x46, 0xE8, 0xF0, 0xFC), 0.85, roundCaps: true);
-    private static readonly Pen HeadshellGroovePen = CreatePen(Color.FromArgb(0x78, 0x05, 0x07, 0x0C), 0.8, roundCaps: true);
-    private static readonly Pen FingerLiftPen = CreatePen(Color.FromArgb(0xC0, 0xDC, 0xE4, 0xF2), 1.05, roundCaps: true);
-    private static readonly Pen FingerLiftShadowPen = CreatePen(Color.FromArgb(0x52, 0x00, 0x00, 0x00), 1.8, roundCaps: true);
-    private static readonly Pen CantileverPen = CreatePen(Color.FromArgb(0xE8, 0xF5, 0xE2, 0xBC), 0.85, roundCaps: true);
-    private static readonly Pen HeadshellRimPen = CreateDirectionalBevelPen(Color.FromArgb(0x52, 0xF0, 0xF5, 0xFF), Color.FromArgb(0x1E, 0xE6, 0xC6, 0x8A), 0.68);
-    private static readonly Pen GimbalOuterRimPen = CreateDirectionalBevelPen(Color.FromArgb(0x4C, 0xEE, 0xF4, 0xFF), Color.FromArgb(0x16, 0xE6, 0xC6, 0x8A), 0.85);
-    private static readonly Pen GimbalInnerRimPen = CreateDirectionalBevelPen(Color.FromArgb(0x3E, 0xF2, 0xF6, 0xFF), Color.FromArgb(0x24, 0x00, 0x00, 0x00), 0.72);
-    private static readonly Pen BrassAccentRingPen = CreatePen(Color.FromArgb(0x8E, 0xE6, 0xC4, 0x84), 0.9);
-    private static readonly Pen GimbalPivotYokePen = CreatePen(Color.FromArgb(0x82, 0xB8, 0xC4, 0xD6), 1.2, roundCaps: true);
+    private static readonly Pen ArmTubeEdgePen = CreatePen(Gray(0xCE, 0x34), 0.55, roundCaps: true);
+    private static readonly Pen HeadshellRibPen = CreatePen(Gray(0xEF, 0x46), 0.85, roundCaps: true);
+    private static readonly Pen HeadshellGroovePen = CreatePen(Gray(0x07, 0x78), 0.8, roundCaps: true);
+    private static readonly Pen FingerLiftPen = CreatePen(Gray(0xE3, 0xC0), 1.05, roundCaps: true);
+    private static readonly Pen FingerLiftShadowPen = CreatePen(Gray(0x00, 0x52), 1.8, roundCaps: true);
+    private static readonly Pen CantileverPen = CreatePen(Gray(0xE3, 0xE8), 0.85, roundCaps: true);
+    private static readonly Pen HeadshellRimPen = CreateDirectionalBevelPen(Gray(0xF5, 0x52), Gray(0xC8, 0x1E), 0.68);
+    private static readonly Pen GimbalOuterRimPen = CreateDirectionalBevelPen(Gray(0xF4, 0x4C), Gray(0xC8, 0x16), 0.85);
+    private static readonly Pen GimbalInnerRimPen = CreateDirectionalBevelPen(Gray(0xF6, 0x3E), Gray(0x00, 0x24), 0.72);
+    private static readonly Pen CounterweightRingPen = CreatePen(Gray(0xC7, 0x8E), 0.9);
+    private static readonly Pen GimbalPivotYokePen = CreatePen(Gray(0xC3, 0x82), 1.2, roundCaps: true);
 
     static StandbySleeveArt()
     {
@@ -137,6 +156,13 @@ public sealed class StandbySleeveArt : FrameworkElement
         _grooveClip = null;
         _cachedSize = default;
         _dirty = true;
+    }
+
+    /// <summary>选择唱盘在封面中的位置。 Selects the turntable placement within the cover.</summary>
+    public StandbySleeveLayout SleeveLayout
+    {
+        get => (StandbySleeveLayout)GetValue(SleeveLayoutProperty);
+        set => SetValue(SleeveLayoutProperty, value);
     }
 
     public bool IsConnected
@@ -230,6 +256,10 @@ public sealed class StandbySleeveArt : FrameworkElement
         if (_plinthAndPlatter is not null)
             dc.DrawDrawing(_plinthAndPlatter);
 
+        // The rotating layers and arm share the platter's transform. The plinth stays edge to edge.
+        if (_deckTransform is not null)
+            dc.PushTransform(_deckTransform);
+
         // 2. Silky polar anisotropic luster across the vinyl grooves (live MIL RotateTransform — zero OnRender on spin)
         if (!HighContrastMode && _anisotropicSheen is not null && _grooveClip is not null)
         {
@@ -268,13 +298,13 @@ public sealed class StandbySleeveArt : FrameworkElement
         if (_gimbalBaseStatic is not null)
             dc.DrawDrawing(_gimbalBaseStatic);
 
-        // Rotating 3D metallic tonearm assembly (counterweight + S-curve tube + headshell + brass cartridge + stylus)
+        // Rotating 3D metallic tonearm assembly (counterweight + S-curve tube + headshell + metal cartridge + stylus)
         if (_tonearmBody is not null)
         {
             dc.PushTransform(_armRotate);
             dc.DrawDrawing(_tonearmBody);
 
-            // Subtle warm optical contact glint right at the diamond stylus tip when playing on the grooves
+            // Subtle optical contact glint right at the diamond stylus tip when playing on the grooves
             if (!HighContrastMode && !UseFocusPalette && IsPlaying && engagement > 0.72 && _stylusGlow is not null)
             {
                 double contactAlpha = Math.Clamp((engagement - 0.72) / 0.28, 0.0, 1.0);
@@ -285,6 +315,9 @@ public sealed class StandbySleeveArt : FrameworkElement
 
             dc.Pop();
         }
+
+        if (_deckTransform is not null)
+            dc.Pop();
     }
 
     private void RebuildVisualLayers(double w, double h)
@@ -300,6 +333,20 @@ public sealed class StandbySleeveArt : FrameworkElement
         _platterRadius = side * 0.314;
         _vinylRadius = _platterRadius - 4.0;
         _labelRadius = _vinylRadius * 0.352;
+
+        _deckTransform = null;
+        if (SleeveLayout != StandbySleeveLayout.Captioned)
+        {
+            // Reserve the full row even for short source names so changing players never moves the deck.
+            var (scale, centerY) = SleeveLayout switch
+            {
+                StandbySleeveLayout.ToolbarAndCaption => (0.78, h * (112.5 / 272)), // 36–189 DIP
+                StandbySleeveLayout.SourceAndCaption => (0.92, h * (105.0 / 236)),   // 26–184 DIP
+                _ => (1.0, h * 0.5)
+            };
+            _deckTransform = new MatrixTransform(scale, 0, 0, scale, w * (1 - scale) / 2, centerY - _platterCenter.Y * scale);
+            _deckTransform.Freeze();
+        }
 
         if (_sheenRotate.CenterX != _platterCenter.X) _sheenRotate.CenterX = _platterCenter.X;
         if (_sheenRotate.CenterY != _platterCenter.Y) _sheenRotate.CenterY = _platterCenter.Y;
@@ -322,8 +369,8 @@ public sealed class StandbySleeveArt : FrameworkElement
 
         BuildPlinthAndPlatterLayer(w, h, playing, connected, focus);
         BuildAnisotropicSheenLayer(playing, connected, focus);
-        BuildLabelAndSpindleLayers(playing, focus);
-        BuildGimbalAndRestLayer(w, h, playing, connected, focus);
+        BuildLabelAndSpindleLayers(focus);
+        BuildGimbalAndRestLayer(side);
         BuildTonearmLayers(side, playing, focus);
     }
 
@@ -336,6 +383,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             ctx.DrawRectangle(PlinthBaseBrush, null, new Rect(0, 0, w, h));
             ctx.DrawRectangle(PlinthTopLightBrush, null, new Rect(0, 0, w, h));
             ctx.DrawRectangle(PlinthVignetteBrush, null, new Rect(0, 0, w, h));
+
+            if (_deckTransform is not null)
+                ctx.PushTransform(_deckTransform);
 
             // 2. Subtle recessed circular platter well carved into the obsidian plinth
             double wellR = _platterRadius + 4.4;
@@ -393,13 +443,16 @@ public sealed class StandbySleeveArt : FrameworkElement
                 idx++;
             }
 
-            // Whisper-warm atmospheric ambient bounce over the vinyl deck when playing
+            // Subtle reflection over the vinyl deck when playing
             if (!focus && (playing || connected))
             {
                 byte auraAlpha = playing ? (byte)0x10 : (byte)0x08;
-                var warmBounce = CreateRadialGlow(Color.FromArgb(auraAlpha, 0xE6, 0xC6, 0x8A));
-                ctx.DrawEllipse(warmBounce, null, new Point(_platterCenter.X + 12, _platterCenter.Y + 6), _vinylRadius * 1.15, _vinylRadius * 1.05);
+                var reflection = CreateRadialGlow(Gray(0xC8, auraAlpha));
+                ctx.DrawEllipse(reflection, null, new Point(_platterCenter.X + 12, _platterCenter.Y + 6), _vinylRadius * 1.15, _vinylRadius * 1.05);
             }
+
+            if (_deckTransform is not null)
+                ctx.Pop();
 
             // Corner-faded right architectural hairline uniting the turntable deck cleanly with the right stage
             ctx.DrawLine(SleeveRightHairlinePen, new Point(w - 0.5, 0), new Point(w - 0.5, h));
@@ -423,13 +476,13 @@ public sealed class StandbySleeveArt : FrameworkElement
             double sheenOpacity = focus ? 0.56 : (playing ? 1.0 : (connected ? 0.84 : 0.72));
             ctx.PushOpacity(sheenOpacity);
             DrawSoftAnisotropicFan(ctx, _platterCenter, _vinylRadius * 1.02, centerDeg: -128, halfSpanDeg: 38,
-                color: Color.FromRgb(0xEE, 0xF4, 0xFF), peakAlpha: 0.25, steps: 18);
+                color: Gray(0xF4), peakAlpha: 0.25, steps: 18);
             DrawSoftAnisotropicFan(ctx, _platterCenter, _vinylRadius * 1.02, centerDeg: 52, halfSpanDeg: 38,
-                color: Color.FromRgb(0xE6, 0xEE, 0xFA), peakAlpha: 0.20, steps: 18);
+                color: Gray(0xED), peakAlpha: 0.20, steps: 18);
             if (!focus)
             {
                 DrawSoftAnisotropicFan(ctx, _platterCenter, _vinylRadius * 1.02, centerDeg: 60, halfSpanDeg: 26,
-                    color: Color.FromRgb(0xEB, 0xCC, 0x90), peakAlpha: 0.11, steps: 12);
+                    color: Gray(0xCE), peakAlpha: 0.11, steps: 12);
             }
             ctx.Pop();
         }
@@ -437,22 +490,15 @@ public sealed class StandbySleeveArt : FrameworkElement
         _anisotropicSheen = group;
     }
 
-    private void BuildLabelAndSpindleLayers(bool playing, bool focus)
+    private void BuildLabelAndSpindleLayers(bool focus)
     {
-        // Clean blank audiophile center label (zero logo!) with delicate debossed foil rings + subtle pressing index arc
+        // One radial index keeps the rotation legible on a plain paper label.
         var labelGroup = new DrawingGroup();
         using (var ctx = labelGroup.Open())
         {
             ctx.DrawEllipse(null, LeadOutPen, _platterCenter, _labelRadius + 2.1, _labelRadius + 2.1);
             ctx.DrawEllipse(null, LabelSeatShadowPen, _platterCenter, _labelRadius + 0.5, _labelRadius + 0.5);
             ctx.DrawEllipse(LabelPaperBrush, LabelInnerBevelPen, _platterCenter, _labelRadius, _labelRadius);
-
-            // Fine debossed metallic champagne outer rule & inner quiet ring (minimalist collector pressing look)
-            double accentR = _labelRadius * 0.78;
-            ctx.PushOpacity(focus ? 0.45 : (playing ? 0.92 : 0.68));
-            ctx.DrawEllipse(null, LabelAccentRingPen, _platterCenter, accentR, accentR);
-            ctx.Pop();
-            ctx.DrawEllipse(null, LabelInnerRulePen, _platterCenter, _labelRadius * 0.44, _labelRadius * 0.44);
 
             // Tiny subtle radial orientation hairline on the matte label so slow vinyl rotation reads tangibly while playing
             double markR0 = _labelRadius * 0.52;
@@ -491,9 +537,8 @@ public sealed class StandbySleeveArt : FrameworkElement
         _spindleStatic = spindleGroup;
     }
 
-    private void BuildGimbalAndRestLayer(double w, double h, bool playing, bool connected, bool focus)
+    private void BuildGimbalAndRestLayer(double side)
     {
-        double side = Math.Min(w, h);
         double flangeR = side * 0.080; // ~17.9 DIP
         double innerR = flangeR * 0.67;
         double capR = flangeR * 0.34;
@@ -508,17 +553,7 @@ public sealed class StandbySleeveArt : FrameworkElement
             ctx.DrawEllipse(RestPostBrush, GimbalInnerRimPen, restPos, 4.0, 4.0);
             ctx.DrawLine(ArmTubeHighlightPen, new Point(restPos.X - 2.6, restPos.Y - 1.2), new Point(restPos.X + 1.4, restPos.Y - 1.2));
 
-            // 2. Subtle precision status cue indicator tucked below the gimbal flange
-            Point ledPos = new(_pivotCenter.X + flangeR * 0.35, _pivotCenter.Y + flangeR * 1.18);
-            ctx.DrawEllipse(HeadshellSideBrush, LabelInnerRulePen, ledPos, 2.3, 2.3);
-            Color ledColor = playing
-                ? (focus ? Color.FromRgb(0xC6, 0xB8, 0x9C) : Color.FromRgb(0xF2, 0xCE, 0x88))
-                : (connected ? Color.FromRgb(0x9C, 0xAE, 0xC8) : Color.FromRgb(0x4E, 0x56, 0x66));
-            if (playing && !focus)
-                ctx.DrawEllipse(CreateRadialGlow(Color.FromArgb(0x66, ledColor.R, ledColor.G, ledColor.B)), null, ledPos, 6.2, 6.2);
-            ctx.DrawEllipse(CreateSolidBrush(ledColor), null, ledPos, 1.35, 1.35);
-
-            // 3. 3D Tonearm Gimbal Turret Base (layered cylindrical housing with directional shadow & metallic chamfers)
+            // 2. Tonearm gimbal base (layered cylindrical housing with directional shadow & metallic chamfers)
             ctx.DrawEllipse(CreateSoftShadowBrush(0x8A, 0x50, 0x18), null,
                 new Point(_pivotCenter.X + 3.0, _pivotCenter.Y + 4.4), flangeR * 1.18, flangeR * 1.14);
 
@@ -593,7 +628,7 @@ public sealed class StandbySleeveArt : FrameworkElement
             new Point(armCtrl1.X - 0.65, armCtrl1.Y - 0.35),
             new Point(armCtrl2.X - 0.65, armCtrl2.Y - 0.35),
             new Point(collarPos.X - 0.65, collarPos.Y - 0.35));
-        var shaftWarmRimGeo = BuildBezierPath(
+        var shaftEdgeGeo = BuildBezierPath(
             new Point(armStart.X + 0.75, armStart.Y + 0.35),
             new Point(armCtrl1.X + 0.75, armCtrl1.Y + 0.35),
             new Point(armCtrl2.X + 0.75, armCtrl2.Y + 0.35),
@@ -617,7 +652,7 @@ public sealed class StandbySleeveArt : FrameworkElement
             ctx.DrawLine(ArmShadowCorePen, _pivotCenter, rearEnd);
             ctx.DrawGeometry(null, ArmShadowWidePen, shaftGeo);
             ctx.DrawGeometry(null, ArmShadowCorePen, shaftGeo);
-            ctx.DrawGeometry(CreateSolidBrush(Color.FromArgb(0x52, 0x00, 0x00, 0x00)), null, shellTopGeo);
+            ctx.DrawGeometry(CreateSolidBrush(Gray(0x00, 0x52)), null, shellTopGeo);
             ctx.DrawGeometry(null, FingerLiftShadowPen, fingerLiftGeo);
         }
         shadowGroup.Freeze();
@@ -627,7 +662,7 @@ public sealed class StandbySleeveArt : FrameworkElement
         var bodyGroup = new DrawingGroup();
         using (var ctx = bodyGroup.Open())
         {
-            // Rear counterweight stub + 3D cylindrical counterweight drum with champagne tracking-force ring
+            // Rear counterweight stub + 3D cylindrical counterweight drum with tracking-force ring
             ctx.DrawLine(ArmAoOutlinePen, _pivotCenter, rearEnd);
             ctx.DrawLine(ArmTubeCorePen, _pivotCenter, rearEnd);
 
@@ -637,7 +672,7 @@ public sealed class StandbySleeveArt : FrameworkElement
             var cwRect = new Rect(cwCenter.X - 5.4, cwCenter.Y - 6.8, 10.8, 13.6);
             ctx.DrawRoundedRectangle(HeadshellSideBrush, null, new Rect(cwRect.X + 0.9, cwRect.Y + 1.2, cwRect.Width, cwRect.Height), 2.4, 2.4);
             ctx.DrawRoundedRectangle(CounterweightBrush, HeadshellRimPen, cwRect, 2.2, 2.2);
-            ctx.DrawLine(BrassAccentRingPen, new Point(cwRect.Left + 0.8, cwRect.Bottom - 3.0), new Point(cwRect.Right - 0.8, cwRect.Bottom - 3.0));
+            ctx.DrawLine(CounterweightRingPen, new Point(cwRect.Left + 0.8, cwRect.Bottom - 3.0), new Point(cwRect.Right - 0.8, cwRect.Bottom - 3.0));
             ctx.Pop();
 
             // S-shaped 3D brushed titanium tonearm tube (ambient occlusion edge -> metallic core -> offset keylight wire)
@@ -645,7 +680,7 @@ public sealed class StandbySleeveArt : FrameworkElement
             ctx.DrawGeometry(null, ArmTubeCorePen, shaftGeo);
             ctx.DrawGeometry(null, ArmTubeHighlightPen, shaftHighlightGeo);
             if (!focus)
-                ctx.DrawGeometry(null, ArmTubeWarmRimPen, shaftWarmRimGeo);
+                ctx.DrawGeometry(null, ArmTubeEdgePen, shaftEdgeGeo);
 
             // Machined knurled locking collar joining arm tube to headshell
             double collarAngleDeg = Math.Atan2(dirY, dirX) * 180.0 / Math.PI - 90.0;
@@ -672,12 +707,12 @@ public sealed class StandbySleeveArt : FrameworkElement
                 new Point(ribStart.X - perpX * 0.35, ribStart.Y - perpY * 0.35),
                 new Point(ribEnd.X - perpX * 0.35, ribEnd.Y - perpY * 0.35));
 
-            // Machined brushed-champagne cartridge nose + diamond stylus cantilever & needle tip
+            // Brushed metal cartridge nose + diamond stylus cantilever & needle tip
             Point cartCenter = new(collarPos.X + dirX * (shellLen * 0.87), collarPos.Y + dirY * (shellLen * 0.87));
             ctx.PushTransform(new RotateTransform(collarAngleDeg, cartCenter.X, cartCenter.Y));
             ctx.DrawRoundedRectangle(HeadshellSideBrush, null,
                 new Rect(cartCenter.X - shellHalfW * 0.56 + 0.7, cartCenter.Y - 1.7 + 1.0, shellHalfW * 1.12, 4.6), 1.0, 1.0);
-            ctx.DrawRoundedRectangle(CartridgeBrassBrush, null,
+            ctx.DrawRoundedRectangle(CartridgeMetalBrush, null,
                 new Rect(cartCenter.X - shellHalfW * 0.56, cartCenter.Y - 1.9, shellHalfW * 1.12, 4.6), 1.0, 1.0);
             ctx.Pop();
 
@@ -694,11 +729,11 @@ public sealed class StandbySleeveArt : FrameworkElement
         bodyGroup.Freeze();
         _tonearmBody = bodyGroup;
 
-        // 3. Whisper-soft warm studio reflection right at the stylus contact point when playing
+        // 3. Soft studio reflection right at the stylus contact point when playing
         var glowGroup = new DrawingGroup();
         using (var ctx = glowGroup.Open())
         {
-            ctx.DrawEllipse(StylusWarmGlowBrush, null, stylusTip, 4.4, 4.4);
+            ctx.DrawEllipse(StylusGlowBrush, null, stylusTip, 4.4, 4.4);
             ctx.DrawEllipse(StylusCoreBrush, null, stylusTip, 1.0, 1.0);
         }
         glowGroup.Freeze();
@@ -719,10 +754,14 @@ public sealed class StandbySleeveArt : FrameworkElement
         using (var ctx = platter.Open())
         {
             ctx.DrawRectangle(SystemColors.WindowBrush, null, new Rect(0, 0, w, h));
+            if (_deckTransform is not null)
+                ctx.PushTransform(_deckTransform);
             ctx.DrawEllipse(null, fgPen, _platterCenter, _platterRadius, _platterRadius);
             ctx.DrawEllipse(null, mutedPen, _platterCenter, _vinylRadius * 0.72, _vinylRadius * 0.72);
             ctx.DrawEllipse(null, fgPen, _platterCenter, _labelRadius, _labelRadius);
             ctx.DrawEllipse(SystemColors.WindowTextBrush, null, _platterCenter, 3.2, 3.2);
+            if (_deckTransform is not null)
+                ctx.Pop();
             ctx.DrawLine(mutedPen, new Point(w - 0.5, 0), new Point(w - 0.5, h));
         }
         platter.Freeze();
@@ -867,6 +906,8 @@ public sealed class StandbySleeveArt : FrameworkElement
         return brush;
     }
 
+    private static Color Gray(byte level, byte alpha = 255) => Color.FromArgb(alpha, level, level, level);
+
     private static Brush CreatePlinthBaseBrush()
     {
         var brush = new LinearGradientBrush
@@ -875,9 +916,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             EndPoint = new Point(1.0, 1.0),
             ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x18, 0x1C, 0x26), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x12, 0x15, 0x1E), 0.54));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x0D, 0x10, 0x17), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x1C), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x15), 0.54));
+        brush.GradientStops.Add(new GradientStop(Gray(0x10), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -891,9 +932,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.82,
             RadiusY = 0.74
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 0xDE, 0xE8, 0xFC), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x07, 0xDE, 0xE8, 0xFC), 0.48));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xDE, 0xE8, 0xFC), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xE7, 0x18), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xE7, 0x07), 0.48));
+        brush.GradientStops.Add(new GradientStop(Gray(0xE7, 0x00), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -907,8 +948,8 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.76,
             RadiusY = 0.76
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.58));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x30, 0x03, 0x04, 0x08), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x00, 0x00), 0.58));
+        brush.GradientStops.Add(new GradientStop(Gray(0x04, 0x30), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -916,9 +957,9 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreatePlatterWellBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.15, 0.1), EndPoint = new Point(0.85, 0.9) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x09, 0x0B, 0x10), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x0E, 0x11, 0x18), 0.65));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x15, 0x19, 0x22), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x0B), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x11), 0.65));
+        brush.GradientStops.Add(new GradientStop(Gray(0x19), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -926,9 +967,9 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreatePlatterSidewallBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.15, 0.1), EndPoint = new Point(0.85, 0.9) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x2A, 0x30, 0x3C), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x14, 0x18, 0x21), 0.55));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x09, 0x0B, 0x11), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x30), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x18), 0.55));
+        brush.GradientStops.Add(new GradientStop(Gray(0x0B), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -936,10 +977,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreatePlatterRimBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.12, 0.08), EndPoint = new Point(0.88, 0.92) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x4C, 0x55, 0x67), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x28, 0x2E, 0x3B), 0.36));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x18, 0x1C, 0x25), 0.68));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x36, 0x3A, 0x45), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x54), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x2E), 0.36));
+        brush.GradientStops.Add(new GradientStop(Gray(0x1C), 0.68));
+        brush.GradientStops.Add(new GradientStop(Gray(0x3A), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -953,9 +994,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.74,
             RadiusY = 0.74
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x23, 0x28, 0x34), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x14, 0x18, 0x21), 0.55));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x0D, 0x10, 0x17), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x28), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x18), 0.55));
+        brush.GradientStops.Add(new GradientStop(Gray(0x10), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -969,9 +1010,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.75,
             RadiusY = 0.75
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x27, 0x2A, 0x35), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x19, 0x1C, 0x25), 0.60));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x11, 0x14, 0x1C), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xF4), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xD5), 0.60));
+        brush.GradientStops.Add(new GradientStop(Gray(0xAE), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -985,9 +1026,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.65,
             RadiusY = 0.65
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xF0, 0xF4, 0xFC), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x8D, 0x98, 0xAC), 0.48));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x2C, 0x32, 0x40), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xF4), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x97), 0.48));
+        brush.GradientStops.Add(new GradientStop(Gray(0x32), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -995,9 +1036,9 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreateGimbalFlangeBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.14, 0.08), EndPoint = new Point(0.86, 0.92) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x36, 0x3D, 0x4D), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x1C, 0x20, 0x2A), 0.52));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x10, 0x13, 0x1A), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x3D), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x20), 0.52));
+        brush.GradientStops.Add(new GradientStop(Gray(0x13), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1011,9 +1052,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.70,
             RadiusY = 0.70
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x46, 0x4E, 0x60), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x23, 0x28, 0x34), 0.56));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x13, 0x16, 0x1F), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x4E), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x28), 0.56));
+        brush.GradientStops.Add(new GradientStop(Gray(0x16), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1027,9 +1068,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.68,
             RadiusY = 0.68
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xD8, 0xE0, 0xEE), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x74, 0x7E, 0x92), 0.48));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x26, 0x2B, 0x38), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xDF), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x7D), 0.48));
+        brush.GradientStops.Add(new GradientStop(Gray(0x2B), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1037,10 +1078,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreateCounterweightBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x26, 0x2C, 0x38), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x9E, 0xA8, 0xBC), 0.30));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x52, 0x5B, 0x6E), 0.62));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x1E, 0x23, 0x2E), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x2C), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xA7), 0.30));
+        brush.GradientStops.Add(new GradientStop(Gray(0x5A), 0.62));
+        brush.GradientStops.Add(new GradientStop(Gray(0x23), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1048,20 +1089,20 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Brush CreateHeadshellTopBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.08, 0.05), EndPoint = new Point(0.92, 0.95) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x4C, 0x55, 0x67), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x2A, 0x30, 0x3E), 0.45));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x18, 0x1C, 0x26), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x54), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x30), 0.45));
+        brush.GradientStops.Add(new GradientStop(Gray(0x1C), 1.0));
         brush.Freeze();
         return brush;
     }
 
-    private static Brush CreateCartridgeBrassBrush()
+    private static Brush CreateCartridgeMetalBrush()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x8C, 0x70, 0x42), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xF0, 0xD2, 0x98), 0.36));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xC6, 0xA2, 0x66), 0.72));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x6C, 0x54, 0x30), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x73), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xD4), 0.36));
+        brush.GradientStops.Add(new GradientStop(Gray(0xA5), 0.72));
+        brush.GradientStops.Add(new GradientStop(Gray(0x57), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1075,9 +1116,9 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.70,
             RadiusY = 0.70
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x5A, 0x63, 0x76), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x26, 0x2B, 0x36), 0.58));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x12, 0x15, 0x1D), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x62), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x2B), 0.58));
+        brush.GradientStops.Add(new GradientStop(Gray(0x15), 1.0));
         brush.Freeze();
         return brush;
     }
@@ -1085,10 +1126,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Pen CreateMetallicTubePen(double thickness)
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.1, 0.0), EndPoint = new Point(0.9, 1.0) };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xC6, 0xD0, 0xE0), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x7E, 0x89, 0x9C), 0.44));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xA8, 0xB2, 0xC4), 0.76));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x58, 0x62, 0x74), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xCF), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x88), 0.44));
+        brush.GradientStops.Add(new GradientStop(Gray(0xB1), 0.76));
+        brush.GradientStops.Add(new GradientStop(Gray(0x61), 1.0));
         brush.Freeze();
         var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         pen.Freeze();
@@ -1098,10 +1139,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Pen CreateMetallicHighlightPen(double thickness)
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.2, 0.0), EndPoint = new Point(0.8, 1.0) };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, 0xF4, 0xF8, 0xFF), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xDC, 0xFA, 0xFC, 0xFF), 0.36));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x9C, 0xE8, 0xF0, 0xFC), 0.74));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x54, 0xDC, 0xE4, 0xF4), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xF8, 0x88), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xFC, 0xDC), 0.36));
+        brush.GradientStops.Add(new GradientStop(Gray(0xEF, 0x9C), 0.74));
+        brush.GradientStops.Add(new GradientStop(Gray(0xE3, 0x54), 1.0));
         brush.Freeze();
         var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         pen.Freeze();
@@ -1112,7 +1153,7 @@ public sealed class StandbySleeveArt : FrameworkElement
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.12, 0.06), EndPoint = new Point(0.88, 0.94) };
         brush.GradientStops.Add(new GradientStop(topLeft, 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 0.50));
+        brush.GradientStops.Add(new GradientStop(Gray(0xFF, 0x10), 0.50));
         brush.GradientStops.Add(new GradientStop(bottomRight, 1.0));
         brush.Freeze();
         var pen = new Pen(brush, thickness);
@@ -1123,10 +1164,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private static Pen CreateSleeveRightHairlinePen()
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.5, 0), EndPoint = new Point(0.5, 1) };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x1A, 0xE6, 0xEE, 0xFA), 0.16));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x14, 0xE6, 0xEE, 0xFA), 0.84));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xFF, 0x00), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0xED, 0x1A), 0.16));
+        brush.GradientStops.Add(new GradientStop(Gray(0xED, 0x14), 0.84));
+        brush.GradientStops.Add(new GradientStop(Gray(0xFF, 0x00), 1.0));
         brush.Freeze();
         var pen = new Pen(brush, 0.75);
         pen.Freeze();
@@ -1142,10 +1183,10 @@ public sealed class StandbySleeveArt : FrameworkElement
             RadiusX = 0.5,
             RadiusY = 0.5
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(innerAlpha, 0x00, 0x00, 0x00), 0.0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(midAlpha, 0x00, 0x00, 0x00), 0.68));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(outerAlpha, 0x00, 0x00, 0x00), 0.88));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 1.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x00, innerAlpha), 0.0));
+        brush.GradientStops.Add(new GradientStop(Gray(0x00, midAlpha), 0.68));
+        brush.GradientStops.Add(new GradientStop(Gray(0x00, outerAlpha), 0.88));
+        brush.GradientStops.Add(new GradientStop(Gray(0x00, 0x00), 1.0));
         brush.Freeze();
         return brush;
     }

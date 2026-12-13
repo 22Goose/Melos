@@ -52,6 +52,20 @@ public static class MediaPlaybackExpectationPolicy
     }
 }
 
+// A gesture belongs to the selected recording, even before a usable clock arrives.
+// QQ's version is local to its session reader, never a cross-source catalog ID.
+// 未知标识不能连接两次不同录音的操作。 / A missing ID must not bridge gestures between recordings.
+internal readonly record struct PlaybackIdentity(
+    string Source, string Title, string Artist, bool Connected, int? QQRecordingVersion, string? NetEaseRecordingId)
+{
+    internal static PlaybackIdentity From(MediaSnapshot snapshot) => new(
+        snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected,
+        string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)
+            ? snapshot.QQRecordingVersion : null,
+        !string.IsNullOrWhiteSpace(snapshot.NetEaseRecordingId) && NetEaseTransport.IsSource(snapshot.SourceId)
+            ? snapshot.NetEaseRecordingId : null);
+}
+
 /// <summary>Holds the displayed transport and clock while the media source catches up to a command.</summary>
 internal sealed class MediaPlaybackExpectation
 {
@@ -87,8 +101,7 @@ internal sealed class MediaPlaybackExpectation
         if (_target is not { } target)
             return reported;
 
-        if (!reported.IsConnected || target.SourceId != reported.SourceId ||
-            target.Title != reported.Title || target.Artist != reported.Artist ||
+        if (!reported.IsConnected || PlaybackIdentity.From(target) != PlaybackIdentity.From(reported) ||
             HasExpired(now) ||
             (canConfirm && reported.IsPlaying == target.IsPlaying) || HasSeeked(target, reported))
         {
@@ -102,7 +115,8 @@ internal sealed class MediaPlaybackExpectation
 
     public MediaSnapshot Present(MediaSnapshot reported)
     {
-        if (_target is not { } target || NativeMediaTransport.IsAppleMusic(target.SourceId))
+        if (_target is not { } target || NativeMediaTransport.IsAppleMusic(target.SourceId) ||
+            PlaybackIdentity.From(target) != PlaybackIdentity.From(reported))
             return reported;
 
         // A command during a track handover can predate its first usable timeline.

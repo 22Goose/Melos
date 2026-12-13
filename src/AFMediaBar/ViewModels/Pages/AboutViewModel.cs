@@ -7,6 +7,7 @@ using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.ViewModels.Pages
 {
@@ -44,9 +45,10 @@ namespace AFMediaBar.ViewModels.Pages
         /// <summary>是否启用每天自动检查更新。 / Whether daily automatic update checks are enabled.</summary>
         public bool AutoCheckEnabled
         {
-            get => SettingsManager.Current.Update.AutoCheckEnabled;
+            get => CanAutoCheck && SettingsManager.Current.Update.AutoCheckEnabled;
             set
             {
+                if (!CanAutoCheck) return;
                 var settings = SettingsManager.Current.Update;
                 if (settings.AutoCheckEnabled != value)
                     SettingsManager.SetUpdateSettings(settings with { AutoCheckEnabled = value });
@@ -55,6 +57,11 @@ namespace AFMediaBar.ViewModels.Pages
 
         /// <summary>当前运行实例是否为便携版。 / Whether the running copy is a portable build.</summary>
         public bool IsPortable => _updates.IsPortable;
+
+        public bool CanAutoCheck => !_updates.IsIsolated;
+        public bool ShowPortableGuide => CanAutoCheck && IsPortable;
+        public string AutoCheckDescription => Translations.Get(CanAutoCheck
+            ? "Update.AutoCheck.Description" : "Update.AutoCheck.Isolated");
 
         [ObservableProperty] private string _updateStatus = string.Empty;
         [ObservableProperty] private string _updateActionText = string.Empty;
@@ -81,6 +88,8 @@ namespace AFMediaBar.ViewModels.Pages
             _localization.LanguageChanged += OnLanguageChanged;
             OnPropertyChanged(nameof(AutoCheckEnabled));
             OnPropertyChanged(nameof(IsPortable));
+            OnPropertyChanged(nameof(ShowPortableGuide));
+            OnPropertyChanged(nameof(AutoCheckDescription));
             RefreshUpdateState(_updates.CurrentState);
         }
 
@@ -103,7 +112,11 @@ namespace AFMediaBar.ViewModels.Pages
             }
         }
 
-        private void OnLanguageChanged(object? sender, EventArgs e) => RefreshUpdateState(_updates.CurrentState);
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            OnPropertyChanged(nameof(AutoCheckDescription));
+            RefreshUpdateState(_updates.CurrentState);
+        }
 
         private void RefreshUpdateState(UpdateState state)
         {

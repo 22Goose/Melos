@@ -9,22 +9,6 @@
     FontFamily="{DynamicResource AfSettingsTypeface}"
     ScrollViewer.CanContentScroll="False">
 
-    <!--
-        歌词页 / Lyrics page
-
-        两个分组：显示（开关、双行、第二行内容）与对齐（歌词对齐）。全部是一行一个选项。
-
-        这里的依赖关系由展开器表达：第二行内容只属于双行歌词，因此它住在双行歌词的展开体里，
-        双行歌词关闭时整块收起，不会留下一排点不动的下拉框。
-        对齐卡片的说明与源码一致：歌词对齐只作用于歌词本身，标题与歌手的对齐是显示模式页的另一项设置。
-
-        Two groups: display (switch, two lines, second line) and alignment, every one of them a single row.
-
-        The dependency is expressed by an expander: the second line only exists for two-line lyrics, so it lives
-        inside that expander's body and disappears with it, instead of leaving a row of dead selects behind. The
-        alignment row's description matches the source: lyric alignment affects only the lyrics, while title and
-        artist alignment is a separate setting on the display-modes page.
-    -->
     <Page.Resources>
         <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
         <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
@@ -68,16 +52,19 @@
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Left" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding ViewModel.TextAlignment}" Value="{x:Static settings:LyricsTextAlignment.Left}">
-                    <Setter Property="TextAlignment" Value="Left" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding ViewModel.TextAlignment}" Value="{x:Static settings:LyricsTextAlignment.Right}">
-                    <Setter Property="TextAlignment" Value="Right" />
-                </DataTrigger>
-            </Style.Triggers>
+        </Style>
+        <Style x:Key="LyricCapsuleTextStyle" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource LyricPreviewTextStyle}">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsCapsuleTextBrush}" />
+        </Style>
+        <Style x:Key="LyricCapsuleSampleStyle" TargetType="{x:Type Border}">
+            <Setter Property="CornerRadius" Value="18" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="Background" Value="{DynamicResource AfSettingsCapsuleBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsSelectionStrokeBrush}" />
         </Style>
     </Page.Resources>
 
@@ -127,7 +114,6 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ui:SymbolIcon
                             Margin="0,1,10,0"
@@ -135,23 +121,22 @@
                             FontSize="17"
                             Foreground="{DynamicResource SystemFillColorCautionBrush}"
                             Symbol="Warning24" />
-                        <TextBlock
-                            x:Name="SystemAnimationWarningText"
-                            Grid.Column="1"
-                            VerticalAlignment="Center"
-                            FontSize="12"
-                            LineHeight="18"
-                            LineStackingStrategy="BlockLineHeight"
-                            Foreground="{DynamicResource AfSettingsPopupTextBrush}"
-                            TextWrapping="Wrap" />
-                        <ui:Button
-                            x:Name="OpenVisualEffectsSettingsButton"
-                            Grid.Column="2"
-                            Margin="12,0,0,0"
-                            VerticalAlignment="Center"
-                            Click="OpenVisualEffectsSettingsButton_Click"
-                            Icon="{ui:SymbolIcon Settings24}"
-                            Style="{StaticResource AfSettingsButtonStyle}" />
+                        <components:SettingsRowPanel Grid.Column="1">
+                            <TextBlock
+                                x:Name="SystemAnimationWarningText"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                LineHeight="18"
+                                LineStackingStrategy="MaxHeight"
+                                Foreground="{DynamicResource AfSettingsPopupTextBrush}"
+                                TextWrapping="Wrap" />
+                            <ui:Button
+                                x:Name="OpenVisualEffectsSettingsButton"
+                                VerticalAlignment="Center"
+                                Click="OpenVisualEffectsSettingsButton_Click"
+                                Icon="{ui:SymbolIcon Settings24}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRowPanel>
                     </Grid>
                 </Border>
 
@@ -167,47 +152,40 @@
                             BorderBrush="{DynamicResource AfSettingsDividerBrush}"
                             BorderThickness="1"
                             CornerRadius="14">
-                            <StackPanel>
-                                <TextBlock
-                                    Margin="0,0,0,8"
-                                    FontSize="11.5"
-                                    FontWeight="Medium"
-                                    Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
-                                    Text="{DynamicResource Loc.Settings.Lyrics.Preview}" />
-                                <TextBlock
-                                    x:Name="LyricPreviewText"
-                                    Style="{StaticResource LyricPreviewTextStyle}"
-                                    Visibility="{Binding ViewModel.LyricsEnabled, Converter={StaticResource AfBooleanToVisibilityConverter}}">
-                                    <Run Text="{DynamicResource Loc.Settings.Preview.Sung}" /><Run Text="{DynamicResource Loc.Settings.Preview.Unsung}">
-                                        <Run.Foreground>
-                                            <SolidColorBrush
-                                                Color="{Binding Foreground.Color, ElementName=LyricPreviewText}"
-                                                Opacity="{Binding ViewModel.PreviewUnsungOpacity}" />
-                                        </Run.Foreground>
-                                    </Run>
-                                </TextBlock>
-                                <TextBlock
-                                    FontSize="16"
-                                    FontWeight="Medium"
-                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
-                                    Text="{DynamicResource Loc.Settings.Preview.Track}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="{x:Type TextBlock}">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ViewModel.LyricsEnabled}" Value="False">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                                <!-- Subtle miniature optical progress slit echoing Melos's expanded lyric blade -->
-                                <Grid Height="3" Margin="0,12,0,0" IsHitTestVisible="False">
-                                    <Border CornerRadius="1.5" Background="{DynamicResource AfSettingsSliderTrackBrush}" />
-                                    <Border Width="180" HorizontalAlignment="Left" CornerRadius="1.5" Background="{DynamicResource AfSettingsSliderFillBrush}" />
-                                </Grid>
-                            </StackPanel>
+                            <Grid AutomationProperties.Name="{DynamicResource Loc.Settings.Lyrics.Preview}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{DynamicResource Loc.Settings.Lyrics.CardSample}" VerticalAlignment="Top" Margin="0,4,16,0"
+                                           FontSize="12" Foreground="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <StackPanel Grid.Column="1" MinHeight="48">
+                                    <TextBlock x:Name="LyricPreviewText" Style="{StaticResource LyricPreviewTextStyle}">
+                                        <Run Text="{Binding ViewModel.Example.Sung, Mode=OneWay}" /><Run Text="{Binding ViewModel.Example.Unsung, Mode=OneWay}">
+                                            <Run.Foreground>
+                                                <SolidColorBrush Color="{Binding Foreground.Color, ElementName=LyricPreviewText}"
+                                                                 Opacity="{Binding ViewModel.PreviewUnsungOpacity}" />
+                                            </Run.Foreground>
+                                        </Run>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource LyricPreviewTextStyle}" FontWeight="Normal" FontSize="13"
+                                               Opacity="0.8" Text="{Binding ViewModel.Example.Translation}" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="1" Text="{DynamicResource Loc.Settings.Lyrics.BarSample}" VerticalAlignment="Center" Margin="0,0,16,0"
+                                           FontSize="12" Foreground="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource LyricCapsuleSampleStyle}">
+                                    <TextBlock Style="{StaticResource LyricCapsuleTextStyle}"
+                                               TextAlignment="{Binding ViewModel.CapsulePreviewAlignment}">
+                                        <Run Text="{Binding ViewModel.Example.Capsule, Mode=OneWay}" /><Run
+                                            Text="{Binding ViewModel.Example.InlinePreview, Mode=OneWay}" FontSize="11.2"
+                                            Foreground="{DynamicResource AfSettingsCapsuleHintBrush}" />
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
                         </Border>
 
                         <components:SettingsRow
@@ -227,24 +205,32 @@
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Lyrics.Row.LanguageMode.Description}"
                             Icon="{ui:SymbolIcon Translate24}"
-                            Title="{DynamicResource Loc.Lyrics.Row.LanguageMode.Title}">
-                            <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                            Stacked="True" Title="{DynamicResource Loc.Lyrics.Row.LanguageMode.Title}">
+                            <Border VerticalAlignment="Center" HorizontalAlignment="Stretch" Style="{StaticResource AfSettingsSegmentTrackStyle}">
                                 <UniformGrid Columns="3" MinWidth="222">
+                                    <UniformGrid.Resources>
+                                        <DataTemplate x:Key="LyricLanguageLabel">
+                                            <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </UniformGrid.Resources>
                                     <RadioButton
                                         x:Name="LanguageBilingualOption"
                                         Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.Bilingual}"
+                                        ContentTemplate="{StaticResource LyricLanguageLabel}"
                                         GroupName="LyricsLanguageMode"
                                         IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Bilingual}"
                                         Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                     <RadioButton
                                         x:Name="LanguageOriginalOption"
                                         Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.OriginalOnly}"
+                                        ContentTemplate="{StaticResource LyricLanguageLabel}"
                                         GroupName="LyricsLanguageMode"
                                         IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=OriginalOnly}"
                                         Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                     <RadioButton
                                         x:Name="LanguageTranslationFirstOption"
                                         Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.TranslationFirst}"
+                                        ContentTemplate="{StaticResource LyricLanguageLabel}"
                                         GroupName="LyricsLanguageMode"
                                         IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=TranslationFirst}"
                                         Style="{StaticResource AfSettingsCompactOptionStyle}" />
@@ -272,6 +258,23 @@
                     Header="{DynamicResource Loc.Common.Group.LyricsAlignment}"
                     Style="{StaticResource AfSettingsVisualGroupStyle}">
                     <StackPanel>
+                        <TextBlock Margin="0,0,0,10">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsCardDescriptionStyle}">
+                                    <Setter Property="Text" Value="{DynamicResource Loc.Lyrics.Row.Alignment.Description}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ViewModel.LyricsEnabled}" Value="False">
+                                            <Setter Property="Text" Value="{DynamicResource Loc.Lyrics.Row.Alignment.Off}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Border Margin="0,0,0,10" Style="{StaticResource LyricCapsuleSampleStyle}">
+                            <TextBlock x:Name="AlignmentLyricPreview" Style="{StaticResource LyricCapsuleTextStyle}"
+                                       Text="{Binding ViewModel.Example.Primary}"
+                                       TextAlignment="{Binding ViewModel.LyricPreviewAlignment}" />
+                        </Border>
                         <Border Style="{StaticResource AfSettingsSegmentTrackStyle}">
                             <UniformGrid Columns="3" MinWidth="258">
                                 <RadioButton
@@ -318,31 +321,142 @@
                     Icon="{ui:SymbolIcon CloudArrowDown24}"
                     Style="{StaticResource AfSettingsFoldoutStyle}">
                     <StackPanel>
+                        <!--
+                            当前单曲临时取词工具：明确与长期设置区分，仅临时补救当前这一首歌，切歌后自动恢复默认匹配；
+                            可直接粘贴整段带中文推广文案的分享口令（支持汽水、酷我与酷狗直链/短链）。
+                            Temporary single-track lyrics lookup tool: visually separated from persistent settings,
+                            overrides only the currently playing track until track change, and accepts pasted share copy.
+                        -->
+                        <Border
+                            Margin="0,10,0,6"
+                            Padding="14,12"
+                            Background="{DynamicResource AfSettingsWellBrush}"
+                            BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4" LastChildFill="True">
+                                    <Border
+                                        DockPanel.Dock="Right"
+                                        Margin="8,0,0,0"
+                                        Padding="8,2"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource AfSettingsCalloutFillBrush}"
+                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10">
+                                        <TextBlock
+                                            FontSize="11"
+                                            FontWeight="Medium"
+                                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                            Text="{DynamicResource Loc.Lyrics.SodaShare.Badge}" />
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon
+                                            Margin="0,0,7,0"
+                                            VerticalAlignment="Center"
+                                            FontSize="15"
+                                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                            Symbol="Link24" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource AfSettingsRowTitleStyle}"
+                                            Text="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock
+                                    Margin="0,0,0,10"
+                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                    Text="{DynamicResource Loc.Lyrics.SodaShare.Description}"
+                                    TextWrapping="Wrap" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid>
+                                        <TextBox
+                                            x:Name="SodaShareLink"
+                                            MaxLength="4096"
+                                            KeyDown="SodaShareLink_KeyDown"
+                                            TextChanged="SodaShareLink_TextChanged"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.SodaShare.Description}"
+                                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
+                                        <TextBlock
+                                            Margin="12,0,12,0"
+                                            VerticalAlignment="Center"
+                                            FontSize="12.5"
+                                            Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                            IsHitTestVisible="False"
+                                            Text="{DynamicResource Loc.Lyrics.SodaShare.Placeholder}"
+                                            TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="{x:Type TextBlock}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding Text, ElementName=SodaShareLink}" Value="" />
+                                                                <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=SodaShareLink}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                    <ui:Button
+                                        x:Name="SodaShareButton"
+                                        MinWidth="90"
+                                        Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Click="SodaShareButton_Click"
+                                        Content="{DynamicResource Loc.Lyrics.SodaShare.Action}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </Grid>
+                                <DockPanel>
+                                    <ui:SymbolIcon
+                                        x:Name="SodaShareStatusIcon"
+                                        Margin="0,8,6,0"
+                                        VerticalAlignment="Top"
+                                        Focusable="False"
+                                        FontSize="14"
+                                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                        IsHitTestVisible="False"
+                                        Visibility="{Binding Visibility, ElementName=SodaShareStatus}" />
+                                    <TextBlock
+                                        x:Name="SodaShareStatus"
+                                        Margin="0,6,0,0"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                        TextWrapping="Wrap"
+                                        AutomationProperties.LiveSetting="Polite">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+                                                <Style.Triggers>
+                                                    <Trigger Property="Text" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
                         <components:SettingsCallout
                             Margin="0,0,0,12"
                             IsAccent="True"
                             Symbol="CloudArrowDown24"
                             Text="{DynamicResource Loc.Lyrics.Sources.Callout}" />
 
-                        <StackPanel Margin="12,0,12,12">
-                            <TextBlock Margin="0,0,0,5" Text="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
-                            <DockPanel LastChildFill="True">
-                                <ui:Button x:Name="SodaShareButton" DockPanel.Dock="Right" Margin="8,0,0,0"
-                                           Click="SodaShareButton_Click" Content="{DynamicResource Loc.Lyrics.SodaShare.Action}"
-                                           Style="{StaticResource AfSettingsButtonStyle}" />
-                                <TextBox x:Name="SodaShareLink" MaxLength="2048"
-                                         AutomationProperties.Name="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
-                            </DockPanel>
-                            <TextBlock x:Name="SodaShareStatus" Margin="0,5,0,0" TextWrapping="Wrap"
-                                       AutomationProperties.LiveSetting="Polite" />
-                        </StackPanel>
-
-
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Description}"
                             Icon="{ui:SymbolIcon Filter24}"
                             Title="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Title}">
-                            <ComboBox
+                            <ComboBox AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Title}"
                                 MinWidth="160"
                                 SelectedValue="{Binding ViewModel.MatchStrictness, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
@@ -354,15 +468,16 @@
 
                         <StackPanel Margin="0,10,0,4">
                             <TextBlock
-                                Margin="12,0,0,0"
+                                x:Name="SourcePriorityHeading"
+                                Margin="-8,0"
+                                Padding="8,3"
                                 Style="{StaticResource AfSettingsSectionTitleStyle}"
                                 Text="{DynamicResource Loc.Lyrics.Sources.Expander.Title}" />
                             <TextBlock
-                                Margin="12,3,12,5"
+                                Margin="0,3,0,5"
                                 Style="{StaticResource AfSettingsRowDescriptionStyle}"
                                 Text="{DynamicResource Loc.Lyrics.Sources.Expander.Description}" />
                             <components:SettingsRow
-                                Description="{DynamicResource Loc.Lyrics.Sources.Reset.Description}"
                                 Icon="{ui:SymbolIcon ArrowReset24}"
                                 IsNested="True"
                                 Title="{DynamicResource Loc.Lyrics.Sources.Reset.Title}">
@@ -373,18 +488,25 @@
                                     Style="{StaticResource AfSettingsButtonStyle}" />
                             </components:SettingsRow>
 
-                            <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SourceEntries}">
+                            <ItemsControl Focusable="False" Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SourceEntries}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <components:SettingsRow
-                                            Description="{DynamicResource Loc.Lyrics.Sources.Row.Description}"
                                             IsNested="True"
                                             Title="{Binding DisplayName}">
                                             <StackPanel Orientation="Horizontal">
-                                                <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                                <ui:ToggleSwitch
+                                                    Tag="{Binding SourceId}"
+                                                    AutomationProperties.Name="{Binding DisplayName}"
+                                                    AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Sources.Row.Description}"
+                                                    ToolTip="{DynamicResource Loc.Lyrics.Sources.Row.Description}"
+                                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                                    IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
                                                 <ui:Button
                                                     Margin="8,0,0,0"
                                                     Command="{Binding DataContext.ViewModel.MoveSourceUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveUp}"
+                                                    AutomationProperties.HelpText="{Binding DisplayName}"
                                                     CommandParameter="{Binding}"
                                                     Icon="{ui:SymbolIcon ArrowUp24}"
                                                     Style="{StaticResource AfSettingsIconButtonStyle}"
@@ -392,6 +514,8 @@
                                                 <ui:Button
                                                     Margin="4,0,0,0"
                                                     Command="{Binding DataContext.ViewModel.MoveSourceDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveDown}"
+                                                    AutomationProperties.HelpText="{Binding DisplayName}"
                                                     CommandParameter="{Binding}"
                                                     Icon="{ui:SymbolIcon ArrowDown24}"
                                                     Style="{StaticResource AfSettingsIconButtonStyle}"
@@ -427,6 +551,7 @@
                             unchanged interface is the feedback.
                         -->
                         <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Separators.Title}"
                             Icon="{ui:SymbolIcon PeopleTeam24}"
                             Style="{StaticResource AfSettingsExpanderStyle}">
                             <ui:CardExpander.Header>
@@ -439,6 +564,8 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBox
                                         Width="220"
+                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Separators.Title}"
+                                        AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Separators.Input.Placeholder}"
                                         Text="{Binding ViewModel.NewSeparatorText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                                         <TextBox.InputBindings>
                                             <KeyBinding Key="Enter" Command="{Binding ViewModel.AddSeparatorCommand}" />
@@ -456,15 +583,17 @@
                                     Style="{StaticResource AfSettingsHintTextStyle}"
                                     Text="{DynamicResource Loc.Lyrics.Separators.Hint}" />
 
-                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding ViewModel.SeparatorEntries}">
+                                <ItemsControl Focusable="False" Margin="0,4,0,0" ItemsSource="{Binding ViewModel.SeparatorEntries}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <components:SettingsRow
-                                                Description="{DynamicResource Loc.Lyrics.Separators.Row.Description}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Separators.Row.Description}"
                                                 IsNested="True"
                                                 Title="{Binding Value}">
                                                 <ui:Button
                                                     Command="{Binding DataContext.ViewModel.RemoveSeparatorCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Lyrics.Separators.Remove}"
+                                                    AutomationProperties.HelpText="{Binding Value}"
                                                     CommandParameter="{Binding}"
                                                     Icon="{ui:SymbolIcon Delete24}"
                                                     Style="{StaticResource AfSettingsIconButtonStyle}"
@@ -515,7 +644,7 @@
                             Description="{DynamicResource Loc.Lyrics.Row.InfoLines.Description}"
                             Icon="{ui:SymbolIcon TextGrammarWand24}"
                             Title="{DynamicResource Loc.Lyrics.Row.InfoLines.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.InfoLineFilterEnabled, Mode=TwoWay}" />
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.InfoLines.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.InfoLineFilterEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
 
                         <components:SettingsRow
@@ -524,12 +653,13 @@
                             Style="{StaticResource TwoLineRowStyle}"
                             Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
                             Title="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}" Style="{StaticResource AfSettingsToggleStyle}"
                                 IsChecked="{Binding ViewModel.TwoLineLyricsEnabled, Mode=TwoWay}"
                                 IsEnabled="{Binding ViewModel.CanConfigureTwoLine}" />
                         </components:SettingsRow>
 
                         <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon TextBulletListSquare24}"
                             Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
@@ -559,16 +689,18 @@
                                     顺序即优先级，与来源列表同一套写法：一行一种来源，自带上下移按钮。
                                     The order is the priority, written exactly like the source list: one source per row with its own move buttons.
                                 -->
-                                <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SecondaryLineEntries}">
+                                <ItemsControl Focusable="False" Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SecondaryLineEntries}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <components:SettingsRow
-                                                Description="{DynamicResource Loc.Lyrics.Row.SecondLine.OrderRow.Description}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Row.SecondLine.OrderRow.Description}"
                                                 IsNested="True"
                                                 Title="{Binding DisplayName}">
                                                 <StackPanel Orientation="Horizontal">
                                                     <ui:Button
                                                         Command="{Binding DataContext.ViewModel.MoveSecondaryLineUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveUp}"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
                                                         CommandParameter="{Binding}"
                                                         Icon="{ui:SymbolIcon ArrowUp24}"
                                                         Style="{StaticResource AfSettingsIconButtonStyle}"
@@ -576,6 +708,8 @@
                                                     <ui:Button
                                                         Margin="4,0,0,0"
                                                         Command="{Binding DataContext.ViewModel.MoveSecondaryLineDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveDown}"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
                                                         CommandParameter="{Binding}"
                                                         Icon="{ui:SymbolIcon ArrowDown24}"
                                                         Style="{StaticResource AfSettingsIconButtonStyle}"
@@ -606,6 +740,7 @@
                     Margin="0,16,0,40"
                     HorizontalAlignment="Left"
                     Click="ResetButton_Click"
+                    IsEnabled="{DynamicResource AfSettingsResetAvailable}"
                     Content="{DynamicResource Loc.Common.ResetPageDefaults}"
                     Icon="{ui:SymbolIcon ArrowReset24}"
                     Style="{StaticResource AfSettingsButtonStyle}" />

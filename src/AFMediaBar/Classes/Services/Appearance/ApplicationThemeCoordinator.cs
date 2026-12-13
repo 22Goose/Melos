@@ -17,6 +17,9 @@ public sealed class ApplicationThemeCoordinator : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly Action<AppearanceSettings, ApplicationTheme, AccentPalette> _updateResources;
     private DispatcherTimer? _systemThemeRefreshTimer;
+    private WindowsThemeDetector.ThemeMode _taskbarTheme = WindowsThemeDetector.ReadTaskbarTheme();
+    private bool _highContrast = SystemParameters.HighContrast;
+    internal Action? TaskbarThemeChanged { get; init; }
     private AccentPalette? _publishedAccent;
     private ApplicationTheme? _publishedTheme;
     /// <summary>
@@ -271,10 +274,19 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         // WPF-UI reports its own derived accent shade, so the raw DWM value stays authoritative: run the full Apply flow.
         Apply(SettingsManager.Current.Appearance);
 
-    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    // The taskbar can change even when the application theme is pinned.
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e) =>
+        QueueSystemThemeRefresh();
+
+    internal void ObserveTaskbarTheme(WindowsThemeDetector.ThemeMode theme, bool highContrast)
     {
-        if (SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
-            QueueSystemThemeRefresh();
+        if (_disposed) return;
+        if (theme == WindowsThemeDetector.ThemeMode.Unknown) theme = _taskbarTheme;
+        if (theme == _taskbarTheme && highContrast == _highContrast) return;
+
+        _taskbarTheme = theme;
+        _highContrast = highContrast;
+        TaskbarThemeChanged?.Invoke();
     }
 
     private void QueueSystemThemeRefresh()
@@ -285,12 +297,14 @@ public sealed class ApplicationThemeCoordinator : IDisposable
             return;
         }
 
+        if (_disposed) return;
         _systemThemeRefreshTimer ??= new DispatcherTimer(
             TimeSpan.FromMilliseconds(180),
             DispatcherPriority.DataBind,
             (_, _) =>
             {
                 _systemThemeRefreshTimer!.Stop();
+                ObserveTaskbarTheme(WindowsThemeDetector.ReadTaskbarTheme(), SystemParameters.HighContrast);
                 if (SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
                     Apply(SettingsManager.Current.Appearance);
             },

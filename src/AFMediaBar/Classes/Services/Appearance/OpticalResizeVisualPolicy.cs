@@ -58,6 +58,13 @@ internal static class OpticalResizeVisualPolicy
         Color accent = HarmonizeOpticalAccent(rawAccent, light);
         Color warmWhite = light ? Color.FromRgb(0xFF, 0xFF, 0xFF) : Color.FromRgb(0xF8, 0xFB, 0xFF);
 
+        // Only explicit grayscale themes opt out of the blue optical fallback for low-chroma art.
+        if (field.UsesNeutralSolidInk)
+        {
+            accent = Color.FromRgb(accent.G, accent.G, accent.G);
+            warmWhite = Color.FromRgb(warmWhite.G, warmWhite.G, warmWhite.G);
+        }
+
         if (light)
         {
             // Light frosted glass: crisp pearlescent specular edge + delicate inward bevel sheen in the album's own hue.
@@ -196,14 +203,15 @@ internal static class OpticalResizeVisualPolicy
     /// 创建悬浮比例胶囊的顶部受光玻璃描边画刷。
     /// Creates a top-lit specular glass border brush for the floating telemetry scale pill.
     /// </summary>
-    internal static LinearGradientBrush CreatePillSpecularBorderBrush(bool isLightSurface, Color accent)
+    internal static LinearGradientBrush CreatePillSpecularBorderBrush(bool isLightSurface, Color accent, bool neutralInk = false)
     {
         var brush = new LinearGradientBrush { StartPoint = new Point(0.5, 0), EndPoint = new Point(0.5, 1) };
         if (isLightSurface)
         {
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF), 0.0));
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x4A, accent.R, accent.G, accent.B), 0.55));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x28, 0x16, 0x1D, 0x2A), 1.0));
+            var edge = neutralInk ? Color.FromArgb(0x28, 0x1D, 0x1D, 0x1D) : Color.FromArgb(0x28, 0x16, 0x1D, 0x2A);
+            brush.GradientStops.Add(new GradientStop(edge, 1.0));
         }
         else
         {

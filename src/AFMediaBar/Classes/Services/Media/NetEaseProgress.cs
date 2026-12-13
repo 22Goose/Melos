@@ -40,6 +40,44 @@ internal static class NetEaseProgress
     private static readonly TimeSpan PrewarmCooldown = TimeSpan.FromSeconds(5);
     private static long _lastPrewarmTick;
     private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, BarTarget Bar, DateTimeOffset CachedAt)? _cachedBar;
+    private static readonly object LocateFailureGate = new();
+    private static (int Pid, long Tick)? _lastLocateFailure;
+
+    /// <summary>
+    /// 原生进度条定位失败后在该时间内如实报告「不可拖动」，避免提供松手必弹回的假进度条。
+    /// After a native progress-bar locate failure, report the source as not seekable for this window instead of offering a slider that always snaps back.
+    /// </summary>
+    internal static readonly TimeSpan LocateFailureHonestyWindow = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 纯策略：只有宿主可达，且原生进度条已缓存或最近没有定位失败时才报告可拖动。
+    /// Pure policy: report seekable only when the host is reachable and the native bar is cached or has not recently failed to locate.
+    /// </summary>
+    internal static bool ShouldReportSeekable(bool hostReachable, bool hasCachedBar, TimeSpan? sinceLocateFailure) =>
+        hostReachable &&
+        (hasCachedBar || sinceLocateFailure is not { } since || since >= LocateFailureHonestyWindow);
+
+    private static void RecordLocateFailure(int processId)
+    {
+        lock (LocateFailureGate)
+            _lastLocateFailure = (processId, Stopwatch.GetTimestamp());
+    }
+
+    private static void ClearLocateFailure()
+    {
+        lock (LocateFailureGate)
+            _lastLocateFailure = null;
+    }
+
+    private static TimeSpan? SinceLocateFailure(int processId)
+    {
+        lock (LocateFailureGate)
+        {
+            return _lastLocateFailure is { } failure && failure.Pid == processId
+                ? Stopwatch.GetElapsedTime(failure.Tick)
+                : null;
+        }
+    }
 
     internal static void PrewarmBarCache(int processId)
     {
@@ -71,6 +109,8 @@ internal static class NetEaseProgress
                     () => Owns(host, processId) && !NativeMethods.IsIconic(host)).ConfigureAwait(false);
                 if (located is { } found)
                     CacheBar(host, processId, found);
+                else
+                    RecordLocateFailure(processId);
             }
             catch
             {
@@ -86,7 +126,48 @@ internal static class NetEaseProgress
     internal static bool CanSeek(int processId)
     {
         var host = NetEaseTransport.FindHostWindow(processId);
-        return Owns(host, processId) && !NativeMethods.IsIconic(host);
+        if (!Owns(host, processId))
+            return false;
+
+        // When minimized, NetEase reparents its live Chrome_RenderWidgetHostHWND into a hidden Chrome_WidgetWin_0;
+        // allow non-activating background seek whenever a live renderer still reports non-empty client geometry.
+        var hostReachable = !NativeMethods.IsIconic(host) || HasSeekableRenderer(host, processId);
+        return ShouldReportSeekable(hostReachable, TryGetCachedBar(host, processId).HasValue, SinceLocateFailure(processId));
+    }
+
+    private static bool HasSeekableRenderer(nint host, int processId)
+    {
+        foreach (var renderer in Renderers(host, processId))
+        {
+            if (Owns(renderer, processId) &&
+                GetClientRect(renderer, out var client) &&
+                client.Right > 100 && client.Bottom > 40)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool IsProgressBarAccessibleName(string? name)
+    {
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return false;
+
+        if (trimmed.Contains("音量", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("volume", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return string.Equals(trimmed, "播放进度调节", StringComparison.Ordinal) ||
+               string.Equals(trimmed, "播放进度", StringComparison.Ordinal) ||
+               string.Equals(trimmed, "进度调节", StringComparison.Ordinal) ||
+               string.Equals(trimmed, "进度条", StringComparison.Ordinal) ||
+               string.Equals(trimmed, "Progress", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmed, "Playback progress", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool IsMainWindowForeground(int processId)
@@ -148,7 +229,10 @@ internal static class NetEaseProgress
             var elapsed = Stopwatch.GetElapsedTime(dispatchedAt);
             if (IsSeekReadbackConfirmed(initialPosition, targetSeconds, actualDur, actualPos, actualPaused, elapsed, barWidth))
             {
-                return NetEaseSeekResult.FromConfirmed(actualPos, actualDur, actualPaused, DateTimeOffset.UtcNow);
+                var observedAt = DateTimeOffset.UtcNow;
+                return stillSelected()
+                    ? NetEaseSeekResult.FromConfirmed(actualPos, actualDur, actualPaused, observedAt)
+                    : NetEaseSeekResult.Unconfirmed;
             }
         }
 
@@ -179,16 +263,8 @@ internal static class NetEaseProgress
             return false;
         }
 
-        var signedDelta = clampedTarget - initialPosition;
-        var requestedDelta = Math.Abs(signedDelta);
-        if (requestedDelta <= 1.0)
-        {
-            return true;
-        }
-
         var unseekedProjected = Math.Clamp(initialPosition + (isPaused ? 0 : elapsedSeconds), 0, duration);
-        var directionalMovement = (observedPosition - unseekedProjected) * Math.Sign(signedDelta);
-        return directionalMovement >= Math.Min(1.0, requestedDelta * 0.4);
+        return SeekMovement.IsProven(initialPosition, clampedTarget, unseekedProjected, observedPosition);
     }
 
     private static async Task<NetEaseSeekResult> SeekAsync(
@@ -202,7 +278,7 @@ internal static class NetEaseProgress
         var host = NetEaseTransport.FindHostWindow(processId);
         // Never call ShowWindow / BackgroundPlayerWindow.TryOpen on NetEase: unhiding a tray/minimized CEF host
         // can pop up or steal foreground. Click the live CEF renderer directly without changing window visibility.
-        if (!Owns(host, processId) || NativeMethods.IsIconic(host) || !stillSelected())
+        if (!Owns(host, processId) || (NativeMethods.IsIconic(host) && !HasSeekableRenderer(host, processId)) || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
         var usedCachedBar = false;
@@ -216,9 +292,15 @@ internal static class NetEaseProgress
             bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
             if (bar is { } located)
                 CacheBar(host, processId, located);
+            else
+                RecordLocateFailure(processId);
         }
         if (bar is not { } targetBar)
+        {
+            AppLogService.Current?.Info("Transport",
+                $"NetEase seek skipped: native progress bar not found in renderer accessibility tree (pid={processId})");
             return NetEaseSeekResult.Skipped;
+        }
 
         var dispatchedAt = Stopwatch.GetTimestamp();
         var dispatched = await DispatchBarClickAsync(targetBar, processId, targetSeconds, durationSeconds, stillSelected).ConfigureAwait(false);
@@ -273,9 +355,11 @@ internal static class NetEaseProgress
                 elapsedSinceFirstClick,
                 freshBar?.Width ?? targetBar.Width))
         {
+            var observedAt = DateTimeOffset.UtcNow;
+            if (!stillSelected()) return NetEaseSeekResult.Unconfirmed;
             if (freshBar is { } confirmedBar)
                 CacheBar(host, processId, confirmedBar);
-            return NetEaseSeekResult.FromConfirmed(currentPos, currentDur, currentPaused, DateTimeOffset.UtcNow);
+            return NetEaseSeekResult.FromConfirmed(currentPos, currentDur, currentPaused, observedAt);
         }
 
         if (freshBar is { } relocated)
@@ -398,6 +482,7 @@ internal static class NetEaseProgress
     {
         if (!GetClientRect(bar.Renderer, out var client) || client.Right <= 0 || client.Bottom <= 0)
             return;
+        ClearLocateFailure();
         lock (BarCacheGate)
         {
             _cachedBar = (host, bar.Renderer, processId, client.Right, client.Bottom, bar, DateTimeOffset.UtcNow);
@@ -427,6 +512,12 @@ internal static class NetEaseProgress
                 {
                     await Task.Delay(ColdStartRetryDelayMs).ConfigureAwait(false);
                     continue;
+                }
+
+                if (needsColdStartRetry)
+                {
+                    AppLogService.Current?.Info("Transport",
+                        $"NetEase renderer accessibility tree still empty after wake retry (pid={processId}, hwnd=0x{renderer:X})");
                 }
 
                 break;
@@ -493,7 +584,7 @@ internal static class NetEaseProgress
             foreach (var node in Descendants(document, 18, CancellationToken.None, acquired).Take(MaxAccessibleNodes))
             {
                 if (Role(node) is not (GroupingRole or ClientRole or SliderRole) ||
-                    !string.Equals(Name(node), "播放进度调节", StringComparison.Ordinal))
+                    !IsProgressBarAccessibleName(Name(node)))
                 {
                     continue;
                 }

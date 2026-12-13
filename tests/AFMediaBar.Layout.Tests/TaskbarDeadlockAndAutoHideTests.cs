@@ -280,6 +280,22 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
+    public void Bug003_VisibilityWriteFollowsAnEarlyReturnForAnUnresponsiveParent()
+    {
+        var source = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar",
+            "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        int start = source.IndexOf("private void ApplyMediaBarVisibility(", StringComparison.Ordinal);
+        Assert.IsTrue(start >= 0);
+        int end = source.IndexOf("\n    }", start, StringComparison.Ordinal);
+        Assert.IsTrue(end > start);
+        var body = Regex.Replace(source[start..end], @"//[^\n]*", "");
+        int write = body.IndexOf("Visibility = target;", StringComparison.Ordinal);
+        Assert.IsTrue(write > 0);
+        StringAssert.Matches(body[..write], new Regex(
+            @"var parent = GetParent\(hwnd\);[^{}]*if\s*\(parent != IntPtr.Zero && !IsParentWindowResponsive\(parent, timeout\)\)\s*\{\s*return;\s*\}"));
+    }
+
+    [TestMethod]
     public void TaskbarHostMessagePolicy_HandlesWmCancelModeAndWmMouseActivate()
     {
         Assert.IsTrue(TaskbarHostMessagePolicy.ShouldCancelDrag(TaskbarHostMessagePolicy.WmCancelMode));
@@ -310,6 +326,23 @@ public sealed class TaskbarDeadlockAndAutoHideTests
 
         // Large rapid flick (>= 48px) applies immediately even within 14ms.
         Assert.IsTrue(TaskbarWindow.ShouldApplyDragFrame(1_000_000, 1_020_000, minInterval, 505, 560, immediateJump));
+    }
+
+    [TestMethod]
+    public void DisabledCapsule_CannotMoveAnOpenPanelOrHonorAnEarlierClick()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string host = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        string refresh = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.Anchor.cs"));
+        string main = File.ReadAllText(Path.Combine(windows, "MainWindow.xaml.cs"));
+
+        StringAssert.Contains(host, "CanAnchorPanel => !_capsuleDisabled && !HostUnavailable && SettingsManager.Current.TaskbarBarEnabled");
+        int start = host.IndexOf("private void ScheduleOpenFullPanelRequested(", StringComparison.Ordinal);
+        int invoke = host.IndexOf("OpenFullPanelRequested?.Invoke", start, StringComparison.Ordinal);
+        StringAssert.Contains(host[start..invoke], "if (!CanAnchorPanel)");
+        StringAssert.Contains(refresh, "_anchorTaskbar is not { CanAnchorPanel: true }");
+        Assert.IsFalse(main.Contains("_taskbarWindows.FirstOrDefault(window => window.IsVisible", StringComparison.Ordinal),
+            "Settings, onboarding and connection panels must ignore a disabled host even before WPF Hide succeeds.");
     }
 
     [TestMethod]
@@ -357,6 +390,24 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         string applyRegionSection = dockServiceSource[applyRegionStart..];
         Assert.IsFalse(Regex.IsMatch(applyRegionSection, @"setWindowRgn\s*\([^;]+,\s*true\s*\)"),
             "ApplyInputRegionCore must never pass bRedraw=true to SetWindowRgn.");
+    }
+
+    [TestMethod]
+    public void Bug118And119_DelayedShellAttachObservesTheCurrentTrayBeforePositioning()
+    {
+        var source = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        var start = source.IndexOf("private void CalculateAndSetPosition(", StringComparison.Ordinal);
+        var observe = source.IndexOf("ObserveTaskbarMotion(taskbarRect,", start, StringComparison.Ordinal);
+        var confirm = source.IndexOf("ConfirmNativeTaskbarPlacement(", start, StringComparison.Ordinal);
+        Assert.IsTrue(observe > start && confirm > observe);
+        StringAssert.Contains(source[observe..confirm], "IsTaskbarPresentationSuspended");
+
+        start = source.IndexOf("private void ObserveTaskbarMotion(", StringComparison.Ordinal);
+        var end = source.IndexOf("private void ApplyTaskbarPresentationState(", start, StringComparison.Ordinal);
+        var motion = source[start..end];
+        Assert.IsFalse(motion.Contains("_appliedOrientation", StringComparison.Ordinal));
+        StringAssert.Contains(motion, "GetTaskbarMonitorBounds(");
+        StringAssert.Contains(motion, "Dispatcher.BeginInvoke(_hostActions.RequestTaskbarHostReload,");
     }
 
     private static RECT RectOf(int left, int top, int right, int bottom) => new()

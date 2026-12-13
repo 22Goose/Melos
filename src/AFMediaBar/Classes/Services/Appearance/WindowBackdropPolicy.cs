@@ -2,6 +2,21 @@ using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
+// The applied state belongs to the window, never to the saved preference.
+internal readonly record struct SettingsBackdrop(
+    ApplicationBackdropMode Mode, bool UsesLegacyTint = false, string? NoticeKey = null)
+{
+    internal double CanvasOpacity => Mode == ApplicationBackdropMode.FluentSolid ? 1 : UsesLegacyTint ? 0.90 : 0.96;
+
+    internal static SettingsBackdrop Solid(string reason) =>
+        new(ApplicationBackdropMode.FluentSolid, NoticeKey: reason);
+}
+
+internal interface ISettingsBackdropHost
+{
+    void SetBackdrop(SettingsBackdrop backdrop);
+}
+
 /// <summary>
 /// 计算窗口请求材质在当前系统环境下的有效材质，以及 Accent 模糊路径要用的底色。
 /// Resolves the effective window backdrop for the requested mode and current system environment, and the tint the Accent blur path
@@ -9,6 +24,28 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class WindowBackdropPolicy
 {
+    internal static SettingsBackdrop ResolveSettings(ApplicationBackdropMode requested, int build,
+        bool highContrast, bool batterySaver, bool animations, bool allowEffects, bool transparency)
+    {
+        if (requested == ApplicationBackdropMode.FluentSolid)
+            return default;
+        if (highContrast)
+            return SettingsBackdrop.Solid("Appearance.Backdrop.HighContrast");
+        if (batterySaver)
+            return SettingsBackdrop.Solid("Appearance.Backdrop.BatterySaver");
+        if (!animations)
+            return SettingsBackdrop.Solid("Appearance.Backdrop.NoAnimations");
+        if (!allowEffects)
+            return SettingsBackdrop.Solid("Appearance.Backdrop.Performance");
+        if (!transparency)
+            return SettingsBackdrop.Solid("Appearance.Backdrop.NoTransparency");
+
+        var mode = Resolve(requested, highContrast, build >= 22000, build >= 22621);
+        string? notice = mode == requested ? null : mode == ApplicationBackdropMode.Mica
+            ? "Appearance.Backdrop.UsingMica" : "Appearance.Backdrop.UsingAcrylic";
+        return new(mode, mode == ApplicationBackdropMode.Acrylic && build < 22621, notice);
+    }
+
     /// <summary>
     /// 按系统能力回退：高对比度一律纯色；云母 Alt 在拿不到它时退到云母，两种系统材质都拿不到时退到 Acrylic。
     ///

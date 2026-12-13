@@ -138,11 +138,12 @@ public sealed class QQMusicSeekConfirmationTests
             e.Keywords.Any(k => k.Contains("MIT", StringComparison.OrdinalIgnoreCase)));
         Assert.AreEqual(3, licenses.GroupIndex, "AboutPage Licenses group must point to index 3 (after Product, Update, Diagnostics).");
 
-        var desktopOtherModes = SettingsSearchIndex.Entries.Single(e =>
-            e.Page == SettingsPageKey.DisplayModes &&
-            e.Mode == SettingsSearchMode.DesktopCard &&
-            e.Keywords.Any(k => k.Contains("承载模式", StringComparison.Ordinal)));
-        Assert.AreEqual(1, desktopOtherModes.GroupIndex, "DesktopCard OtherModes foldout must point to group index 1.");
+        // BUG-054 / BUG-107: the old "Other modes" drawer is now a permanent surface picker.
+        var desktopSecondary = SettingsSearchPolicy.Search("副屏", SettingsSearchIndex.Entries).First();
+        Assert.AreEqual(SettingsSearchMode.DesktopCard, desktopSecondary.Mode);
+        Assert.AreEqual("Settings.Desktop.Secondary", desktopSecondary.GroupKey);
+        Assert.AreEqual(1, desktopSecondary.GroupIndex);
+        Assert.IsFalse(SettingsSearchIndex.Entries.Any(e => e.GroupKey == "Settings.Capsule.OtherModes"));
 
         Assert.IsTrue(SettingsSearchIndex.Entries.Any(e => e.Keywords.Any(k => k.Contains("隐藏封面", StringComparison.Ordinal))),
             "SettingsSearchIndex should index the hide-artwork feature.");

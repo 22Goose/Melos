@@ -90,6 +90,7 @@ internal sealed class QQMusicTrackPreview
             return snapshot;
 
         return snapshot with { Title = target.Title, Artist = target.Artist, Artwork = null,
+            QQAlbumTitle = null, QQTrackNumber = 0,
             Lyrics = null, LyricTimingOffsetTenths = 0, Duration = 0, Position = 0,
             TimelineUpdatedAt = default, CanSeek = false };
     }

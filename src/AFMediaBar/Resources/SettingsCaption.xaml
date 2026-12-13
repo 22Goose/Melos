@@ -74,9 +74,7 @@
                         <ui:TitleBarButton x:Name="PART_MaximizeButton" ButtonType="Maximize" Style="{StaticResource AfCaptionButton}"
                                            AutomationProperties.AutomationId="TitleBarMaximizeButton" ToolTip="{DynamicResource Loc.Settings.Window.Maximize}" />
                         <ui:TitleBarButton x:Name="PART_CloseButton" ButtonType="Close" Style="{StaticResource AfCaptionButton}"
-                                           AutomationProperties.AutomationId="TitleBarCloseButton" ToolTip="{DynamicResource Loc.Settings.Window.Close}"
-                                           MouseOverBackground="{DynamicResource AfSettingsCaptionCloseHoverBrush}"
-                                           PressedBackground="{DynamicResource AfSettingsCaptionClosePressedBrush}" />
+                                           AutomationProperties.AutomationId="TitleBarCloseButton" ToolTip="{DynamicResource Loc.Settings.Window.Close}" />
                     </StackPanel>
                 </Border>
                 <Border Margin="1" CornerRadius="17" BorderThickness="0,1,0,0"

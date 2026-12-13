@@ -13,19 +13,26 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class WebMediaSyncAndPolicyTests
 {
     [TestMethod]
-    public void LegacyBrowserFollowSwitchCannotReenableGenericBrowserSources()
+    public void AllowOtherMediaSourcesDefaultsOffAndPreservesAllowListAcrossToggles()
     {
-        var settings = (SmtcSourceFilterSettings.Default with
+        var defaultSettings = (SmtcSourceFilterSettings.Default with
         {
-            AutoFollowBrowserMedia = true,
-            AllowedSourceIds = ["Chrome.exe", "Spotify.exe"]
+            AllowedSourceIds = ["Chrome.exe", "Spotify.exe", "QuarkCloudDrive"]
         }).Normalize();
 
-        Assert.IsFalse(settings.AutoFollowBrowserMedia);
-        CollectionAssert.AreEqual(new[] { "Spotify.exe" }, settings.AllowedSourceIds!.ToArray());
-        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("chrome.exe", settings));
-        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Spotify.exe", settings));
-        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Chrome._/music.apple.com", settings));
+        Assert.IsFalse(defaultSettings.AllowOtherMediaSources);
+        // Saved non-canonical entries stay preserved in the allow-list (except always-blocked QuarkCloudDrive),
+        // while remaining blocked until AllowOtherMediaSources is explicitly turned on.
+        CollectionAssert.AreEqual(new[] { "Chrome.exe", "Spotify.exe" }, defaultSettings.AllowedSourceIds!.ToArray());
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("chrome.exe", defaultSettings));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Spotify.exe", defaultSettings));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Chrome._/music.apple.com", defaultSettings));
+
+        var optedIn = (defaultSettings with { Enabled = true, AllowOtherMediaSources = true }).Normalize();
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("chrome.exe", optedIn));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Spotify.exe", optedIn));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("vlc.exe", optedIn));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("QuarkCloudDrive", optedIn));
     }
 
     [TestMethod]

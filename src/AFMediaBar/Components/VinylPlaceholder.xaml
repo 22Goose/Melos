@@ -1,0 +1,7 @@
+<Grid x:Class="AFMediaBar.Components.VinylPlaceholder"
+      x:ClassModifier="internal"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      IsHitTestVisible="False">
+    <Ellipse x:Name="PlaceholderDiscSurface" />
+</Grid>

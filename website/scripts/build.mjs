@@ -1,3 +1,4 @@
+import { verifyFile, verifyPublishedInstaller } from './verify-downloads.mjs';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -25,12 +26,15 @@ async function downloadInfo(filename) {
   if (!info.isFile() || info.size === 0 || !sha256) {
     throw new Error(`Expected a non-empty ${filename} with an entry in ${checksumFilename}.`);
   }
+  await verifyFile(new URL(filename, artifactDir), sha256);
   return { href: `${releaseAssets}/${filename}`, size: info.size, sha256 };
 }
 
 const [installer, portable, source] = await Promise.all(
   [release.installerFilename, release.portableFilename, release.sourceFilename].map(downloadInfo),
 );
+const manifest = await readFile(new URL('../../docs/latest.json', import.meta.url), 'utf8');
+verifyPublishedInstaller(release.version, installer, JSON.parse(manifest));
 const downloads = { installer, portable, source, checksums: `${releaseAssets}/${checksumFilename}` };
 const define = { __MELOS_DOWNLOADS__: JSON.stringify(downloads) };
 const cacheDir = 'node_modules/.vite-release';
@@ -39,7 +43,7 @@ await build({ define, cacheDir });
 
 await writeFile(new URL('release.json', dist), JSON.stringify({ ...release, downloads }, null, 2) + '\n');
 await copyFile(new URL('../../COPYING', import.meta.url), new URL('COPYING.txt', dist));
-await copyFile(new URL('../../docs/latest.json', import.meta.url), new URL('latest.json', dist));
+await writeFile(new URL('latest.json', dist), manifest);
 
 // Embed the same download links in the HTML served to browsers without JavaScript.
 const server = await createServer({

@@ -135,8 +135,8 @@ public sealed class NetEaseCloudFavoriteClient
     }
 
     /// <summary>
-    /// 为当前曲目解析精确的网易云数字 songId：桌面端优先读本地 playingList / fmPlay（0ms 零误判），网页版或缺失时再走严格曲库搜索。
-    /// Resolves the numeric NetEase songId: checks local playingList/fmPlay first (instant, exact) and falls back to strict catalog search.
+    /// 本地播放列表或曲库严格匹配后，排除与已知数字录音标识冲突的候选。
+    /// Check the local list first, then a strict catalog match. Reject candidates that contradict a known numeric recording ID.
     /// </summary>
     public static async Task<(long SongId, string MatchedTitle, string MatchedArtist)?> ResolveSongIdAsync(
         MediaSnapshot snapshot,
@@ -168,9 +168,15 @@ public sealed class NetEaseCloudFavoriteClient
             cancellationToken,
             request.ArtistSeparators).ConfigureAwait(false);
 
+        return FromCatalogMatch(snapshot, match);
+    }
+
+    internal static (long SongId, string MatchedTitle, string MatchedArtist)? FromCatalogMatch(
+        MediaSnapshot snapshot, ISearchResult? match)
+    {
         if (match is NeteaseSearchResult netease &&
             long.TryParse(netease.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var songId) &&
-            songId > 0)
+            NetEaseClientFavorite.AcceptsSongId(snapshot, songId))
         {
             var matchedArtists = netease.Artists is { Length: > 0 }
                 ? string.Join(" / ", netease.Artists.Where(a => !string.IsNullOrWhiteSpace(a)))
@@ -192,7 +198,7 @@ public sealed class NetEaseCloudFavoriteClient
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            var code = root.TryGetProperty("code", out var c) && c.TryGetInt32(out var ci) ? ci : -1;
+            var code = MusicJsonNumber.ReadInt(root, "code");
             if (code == 301)
             {
                 return (QQMusicFavoriteOutcome.NotLoggedIn, []);
@@ -205,10 +211,10 @@ public sealed class NetEaseCloudFavoriteClient
             var set = new HashSet<long>();
             foreach (var item in idsEl.EnumerateArray())
             {
-                if (item.TryGetInt64(out var id) && id > 0)
-                {
-                    set.Add(id);
-                }
+                // Publishing a partial list would silently mark omitted favorites as unsaved.
+                if (MusicJsonNumber.ReadLong(item) is not long id || id <= 0)
+                    return (QQMusicFavoriteOutcome.Failed, []);
+                set.Add(id);
             }
             return (QQMusicFavoriteOutcome.Success, set);
         }
@@ -229,7 +235,7 @@ public sealed class NetEaseCloudFavoriteClient
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            var code = root.TryGetProperty("code", out var c) && c.TryGetInt32(out var ci) ? ci : -1;
+            var code = MusicJsonNumber.ReadInt(root, "code");
             return code switch
             {
                 200 => QQMusicFavoriteOutcome.Success,
@@ -264,7 +270,7 @@ public sealed class NetEaseCloudFavoriteClient
         try
         {
             using var doc = JsonDocument.Parse(body);
-            var code = doc.RootElement.TryGetProperty("code", out var c) && c.TryGetInt32(out var ci) ? ci : -1;
+            var code = MusicJsonNumber.ReadInt(doc.RootElement, "code");
             if (code == 301) return (QQMusicFavoriteOutcome.NotLoggedIn, string.Empty, string.Empty);
             if (code != 200) return (QQMusicFavoriteOutcome.Failed, string.Empty, string.Empty);
         }

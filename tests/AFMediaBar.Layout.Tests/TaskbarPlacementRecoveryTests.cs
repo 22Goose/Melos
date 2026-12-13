@@ -1,0 +1,290 @@
+using System.Windows;
+using System.Windows.Interop;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Views.Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using static AFMediaBar.Classes.Interop.NativeMethods;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>混合缩放的显隐与宿主重建。/ Mixed-DPI auto-hide and host recovery.</summary>
+[TestClass, DoNotParallelize]
+public sealed class TaskbarPlacementRecoveryTests
+{
+    [TestMethod]
+    public void Bug131_OnlyLostOrReassignedChildrenAreReplaced()
+    {
+        TaskbarRecoveryPolicy.Target primary = new("A", 10);
+        TaskbarRecoveryPolicy.Target secondary = new("B", 20);
+        TaskbarRecoveryPolicy.Target replacement = new("b", 21);
+        CollectionAssert.AreEqual(new[] { 0 }, TaskbarRecoveryPolicy.MatchHosts([primary], [primary, secondary]));
+        CollectionAssert.AreEqual(new[] { 0, -1 }, TaskbarRecoveryPolicy.MatchHosts([primary, replacement], [primary, secondary]));
+        CollectionAssert.AreEqual(new[] { -1, 0 }, TaskbarRecoveryPolicy.MatchHosts([secondary, primary], [primary]));
+        CollectionAssert.AreEqual(new[] { 1, 0 }, TaskbarRecoveryPolicy.MatchHosts([primary, secondary], [new("b", 20), primary]));
+        CollectionAssert.AreEqual(new[] { -1, -1 }, TaskbarRecoveryPolicy.MatchHosts([primary, secondary], [new("A", 0), new("C", 20)]));
+    }
+
+    [TestMethod]
+    public void Bug129_ShellStructureChangesRefreshLayoutButFocusAndProgressDoNot()
+    {
+        foreach (var type in new[] { EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, EVENT_OBJECT_REORDER, EVENT_OBJECT_LOCATIONCHANGE })
+            Assert.IsTrue(TaskbarHostMessagePolicy.IsLayoutEvent(type, OBJID_WINDOW));
+        Assert.IsTrue(TaskbarHostMessagePolicy.IsLayoutEvent(EVENT_OBJECT_REORDER, -4));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsLayoutEvent(0x8005, OBJID_WINDOW));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsLayoutEvent(0x800A, OBJID_WINDOW));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsLayoutEvent(EVENT_OBJECT_LOCATIONCHANGE, -4));
+        foreach (var name in new[] { "Button", "TrayButton", "ToolbarWindow32", "Windows.UI.Composition.DesktopWindowContentBridge" })
+            Assert.IsTrue(TaskbarHostMessagePolicy.IsLayoutChildClass(name));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsLayoutChildClass("tooltips_class32"));
+    }
+
+    [TestMethod]
+    public void Bug138_IdenticalRefreshDuringAutoHideSeparatesMissesButFailuresStillExpire()
+    {
+        var pending = new TaskbarFreeRangeCalculator.PendingProbe();
+        Assert.IsTrue(pending.CanKeepPosition(true, 0, 2));
+        Assert.IsTrue(pending.CanKeepPosition(false, 8500, 2));
+        // #3 completed silently while hidden. The next 3-second tick sees expired data again.
+        Assert.IsTrue(pending.CanKeepPosition(false, 17500, 3));
+        Assert.IsTrue(pending.CanKeepPosition(false, 20500, 3));
+        Assert.IsFalse(pending.CanKeepPosition(false, 21500, 3));
+        Assert.IsFalse(pending.CanKeepPosition(false, 24500, 0));
+        Assert.IsFalse(pending.CanKeepPosition(false, 27500, 2));
+        Assert.IsTrue(pending.CanKeepPosition(true, 30500, 7));
+        var cooldown = TimeSpan.FromMilliseconds(280.8);
+        Assert.IsTrue(TaskbarWindow.RevealVerificationDelay(cooldown) > cooldown);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(220), TaskbarWindow.RevealVerificationDelay(TimeSpan.Zero));
+    }
+
+    [TestMethod]
+    public void Bug132_ColdTaskbarGetsOneEarlyRecheckWithoutAcceleratingSteadyPolling()
+    {
+        var pending = new TaskbarFreeRangeCalculator.PendingProbe();
+        Assert.IsFalse(pending.ShouldRecheck(confirmed: true, stable: false));
+        Assert.IsFalse(pending.ShouldRecheck(confirmed: false, stable: true));
+        Assert.IsTrue(pending.ShouldRecheck(confirmed: false, stable: false));
+        Assert.IsTrue(pending.CanKeepPosition(false, 100));
+        Assert.IsFalse(pending.ShouldRecheck(confirmed: false, stable: false));
+        Assert.IsFalse(pending.CanKeepPosition(false, 8000));
+        Assert.IsFalse(pending.ShouldRecheck(confirmed: false, stable: false));
+        Assert.IsTrue(pending.CanKeepPosition(true, 8100));
+        Assert.IsTrue(pending.ShouldRecheck(confirmed: false, stable: false));
+    }
+
+    [TestMethod]
+    public void Bug130_LostIconTreeCannotRenewTheLastHitRegionForever()
+    {
+        var pending = new TaskbarFreeRangeCalculator.PendingProbe();
+        long timeout = TaskbarOccupiedAreaProbe.WorkerHardTimeoutMilliseconds;
+        Assert.IsTrue(pending.CanKeepPosition(true, 20));
+        Assert.IsTrue(pending.CanKeepPosition(false, 25));
+        Assert.IsTrue(pending.CanKeepPosition(false, 24 + timeout));
+        Assert.IsFalse(pending.CanKeepPosition(false, 25 + timeout));
+        Assert.IsFalse(pending.CanKeepPosition(false, 25 + 20 * timeout));
+        Assert.IsTrue(pending.CanKeepPosition(true, 26 + 20 * timeout));
+        Assert.IsTrue(pending.CanKeepPosition(false, 27 + 20 * timeout));
+    }
+
+    [DataTestMethod]
+    [DataRow(TaskbarEdge.Bottom, 0, 1078, 1920, 1126, 0, 1080)]
+    [DataRow(TaskbarEdge.Top, 0, -46, 1920, 2, 0, -1080)]
+    [DataRow(TaskbarEdge.Left, -46, 0, 2, 1080, -1920, 0)]
+    [DataRow(TaskbarEdge.Right, 1918, 0, 1966, 1080, 1920, 0)]
+    public void Bug118_HiddenTrayKeepsItsOwnEdgeAndStaysCollapsedUntilRevealSettles(
+        TaskbarEdge edge, int left, int top, int right, int bottom, int neighbourX, int neighbourY)
+    {
+        var hidden = new RECT { Left = left, Top = top, Right = right, Bottom = bottom };
+        var ownerBounds = new Rect(0, 0, 1920, 1080);
+        var nextBounds = new Rect(neighbourX, neighbourY, 1920, 1080);
+        foreach (bool main in new[] { false, true })
+        {
+            var owner = new DisplayMonitorInfo("A", "A", main, ownerBounds, ownerBounds, 144, 144);
+            var next = new DisplayMonitorInfo("B", "B", !main, nextBounds, nextBounds, 96, 96);
+            var monitor = TaskbarMonitorPolicy.ResolveOwner([next, owner], hidden, main);
+            Assert.IsNotNull(monitor);
+            Assert.AreSame(owner, monitor, "The 2 px trigger strip belongs to A. The other 46 px overlap B.");
+            Assert.AreEqual(edge, TaskbarDockService.ResolveEdge(hidden, monitor.MonitorArea));
+
+            double primaryScale = main ? 1.5 : 1.0;
+            double targetScale = owner.DpiX / 96d;
+            var origin = TaskbarMonitorPolicy.InitialOrigin(hidden, monitor.MonitorArea, new Size(320, 40), primaryScale, targetScale);
+            foreach (var scale in new[] { primaryScale, targetScale })
+                Assert.IsTrue(ownerBounds.Contains(new Rect(origin.X * primaryScale, origin.Y * primaryScale,
+                    320 * scale, 40 * scale)));
+
+            var state = TaskbarMotionPolicy.Observe(default, hidden, monitor.MonitorArea);
+            Assert.IsTrue(state.IsHidden);
+            Assert.AreEqual(TaskbarHostVisibility.Collapsed, TaskbarHostVisibilityPolicy.Resolve(state, false));
+            var visible = new RECT
+            {
+                Left = left - Math.Sign(neighbourX) * 46, Right = right - Math.Sign(neighbourX) * 46,
+                Top = top - Math.Sign(neighbourY) * 46, Bottom = bottom - Math.Sign(neighbourY) * 46
+            };
+            for (int i = 0; i < TaskbarMotionPolicy.RequiredStableSamples; i++)
+            {
+                state = TaskbarMotionPolicy.Observe(state, visible, monitor.MonitorArea);
+                Assert.AreEqual(TaskbarHostVisibility.Collapsed, TaskbarHostVisibilityPolicy.Resolve(state, false));
+            }
+            state = TaskbarMotionPolicy.Observe(state, visible, monitor.MonitorArea);
+            Assert.AreEqual(TaskbarHostVisibility.Visible, TaskbarHostVisibilityPolicy.Resolve(state, false));
+        }
+    }
+
+    [TestMethod]
+    public void Bug118_AdjacentSecondaryDisplaysUseTheTriggerStripOnlyWhileItOverlaps()
+    {
+        var a = new Rect(-1920, 0, 1920, 1080);
+        var b = new Rect(-1920, 1080, 1920, 1080);
+        var c = new Rect(0, 0, 1920, 1080);
+        var upper = new DisplayMonitorInfo("A", "A", false, a, a, 120, 120);
+        var lower = new DisplayMonitorInfo("B", "B", false, b, b, 192, 192);
+        var primary = new DisplayMonitorInfo("C", "C", true, c, c, 96, 96);
+        var hidden = new RECT { Left = -1920, Top = 1078, Right = 0, Bottom = 1126 };
+        var visible = new RECT { Left = -1920, Top = 1080, Right = 0, Bottom = 1128 };
+        Assert.AreSame(upper, TaskbarMonitorPolicy.ResolveOwner([primary, lower, upper], hidden, false));
+        Assert.AreSame(lower, TaskbarMonitorPolicy.ResolveOwner([primary, upper, lower], visible, false));
+        Assert.IsNull(TaskbarMonitorPolicy.ResolveOwner([], visible, false));
+        var right = new RECT { Left = -2, Top = 1080, Right = 94, Bottom = 2160 };
+        var origin = TaskbarMonitorPolicy.InitialOrigin(right, b, new Size(320, 40), 1, 2);
+        Assert.IsTrue(b.Contains(new Rect(origin, new Size(640, 80))));
+    }
+
+    [STATestMethod]
+    public void Bug119_NativeResizeRejectsChangesDuringWindowPosChangedAndCanRecover()
+    {
+        // Only hidden HWNDs from this process. The resize and parent switch are native.
+        // DPI and placement invalidation are injected on a real nested WM_WINDOWPOSCHANGED.
+        foreach (var change in new[] { "DPI", "Invalidated", "Parent" })
+        {
+            using var parent = HiddenSource("First", 800, 40);
+            using var replacement = HiddenSource("Replacement", 800, 40);
+            using var child = HiddenSource("Capsule", 150, 28);
+            var dock = new TestDock();
+            var placement = new TaskbarWindow.NativePlacement();
+            Assert.IsTrue(dock.DockWindow(child.Handle, parent.Handle));
+            Assert.IsTrue(dock.TryGetTaskbarRect(parent.Handle, out var initial));
+            bool entered = false;
+            child.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+            {
+                const int WindowPosChanged = 0x0047;
+                if (!entered && msg == WindowPosChanged)
+                {
+                    entered = true;
+                    switch (change)
+                    {
+                        case "DPI": dock.Scale = 1.5; break;
+                        case "Invalidated": placement.Invalidate(); break;
+                        case "Parent": dock.DockWindow(hwnd, replacement.Handle); break;
+                    }
+                }
+                return IntPtr.Zero;
+            });
+            Assert.IsFalse(placement.TryMeasure(dock, parent.Handle, child.Handle, initial, 1, out var stale), change);
+            Assert.IsTrue(entered, change);
+            Assert.AreEqual(default(RECT), stale, change);
+
+            var expected = change == "Parent" ? replacement.Handle : parent.Handle;
+            Assert.AreEqual(expected, GetParent(child.Handle));
+            Assert.IsTrue(dock.TryGetTaskbarRect(expected, out var current));
+            Assert.IsTrue(placement.TryMeasure(dock, expected, child.Handle, current, dock.Scale, out var fresh), change);
+            Assert.AreEqual(current, fresh, change);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug119_DestroyedHiddenParentCannotPublishAndAReplacementCan()
+    {
+        var dock = new TestDock();
+        var placement = new TaskbarWindow.NativePlacement();
+        using var child = HiddenSource("Capsule", 150, 28);
+        IntPtr previousChild = child.Handle;
+        IntPtr previousParent;
+        RECT initial;
+        using (var parent = HiddenSource("First", 800, 40))
+        {
+            previousParent = parent.Handle;
+            Assert.IsTrue(dock.DockWindow(previousChild, previousParent));
+            Assert.IsTrue(dock.TryGetTaskbarRect(previousParent, out initial));
+            Assert.IsTrue(placement.TryMeasure(dock, previousParent, previousChild, initial, 1, out _));
+        }
+        Assert.IsFalse(dock.TryGetTaskbarRect(previousParent, out _));
+        Assert.IsFalse(placement.TryMeasure(dock, previousParent, previousChild, initial, 1, out _));
+
+        using var replacement = HiddenSource("Replacement", 1200, 60);
+        using var freshChild = HiddenSource("New capsule", 150, 28);
+        dock.Scale = 1.5;
+        Assert.IsTrue(dock.DockWindow(freshChild.Handle, replacement.Handle));
+        Assert.IsTrue(dock.TryGetTaskbarRect(replacement.Handle, out var current));
+        Assert.IsTrue(placement.TryMeasure(dock, replacement.Handle, freshChild.Handle, current, 1.5, out var fresh));
+        Assert.AreEqual(current, fresh);
+    }
+
+    [STATestMethod]
+    public void Bug232_LateShellBroadcastRetainsAnAlreadyRecoveredWindowAndRepairsOnlyMissingOnes()
+    {
+        using var tray = HiddenSource("Already recovered", 960, 60);
+        using var other = HiddenSource("Secondary", 1280, 48);
+        using var child = HiddenSource("Ready capsule", 116, 38);
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockWindow(child.Handle, tray.Handle));
+        TaskbarRecoveryPolicy.Target[] targets = [new("A", tray.Handle), new("B", other.Handle)];
+        var attached = new TaskbarRecoveryPolicy.Target("a", GetParent(child.Handle));
+        CollectionAssert.AreEqual(new[] { 0, -1 },
+            TaskbarRecoveryPolicy.MatchHosts(targets, [attached, new("B", IntPtr.Zero)]));
+        using var second = HiddenSource("Restored secondary", 76, 35);
+        Assert.IsTrue(dock.DockWindow(second.Handle, other.Handle));
+        CollectionAssert.AreEqual(new[] { 0, 1 }, TaskbarRecoveryPolicy.MatchHosts(targets,
+            [attached, new("B", GetParent(second.Handle))]));
+
+        var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/MainWindow.xaml.cs"));
+        var broadcast = host[host.IndexOf("msg == _taskbarCreatedMessage", StringComparison.Ordinal)..
+            host.IndexOf("else if (msg == WM_DISPLAYCHANGE)", StringComparison.Ordinal)];
+        StringAssert.Contains(broadcast, "ReconnectSystemSessions()");
+        StringAssert.Contains(broadcast, "RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: true)");
+        var manual = host[host.IndexOf("void RequestTaskbarHostReload()", StringComparison.Ordinal)..
+            host.IndexOf("private async Task RecoverTaskbarEnvironmentAsync", StringComparison.Ordinal)];
+        StringAssert.Contains(manual, "RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: false)");
+    }
+
+    [STATestMethod]
+    public void Bug127_ClosedChildOnUnchangedTrayTriggersRecoveryButHiddenOneDoesNot()
+    {
+        using var tray = HiddenSource("Unchanged taskbar", 900, 52);
+        var dock = new TestDock();
+        var expected = TaskbarRecoveryPolicy.ResolveTargets(["A", "B", "C"],
+            id => id == "C" ? IntPtr.Zero : tray.Handle);
+        Assert.AreEqual(1, expected.Length, "The secondary monitor falls back to the primary tray.");
+        using var child = HiddenSource("Hidden child", 80, 40);
+        Assert.IsTrue(dock.DockWindow(child.Handle, tray.Handle));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("a", GetParent(child.Handle))]));
+        child.Dispose();
+        Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out _));
+        Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("A", IntPtr.Zero)]));
+        Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(expected, []));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild([], expected), "No repeated recovery while the shell is absent.");
+        using var replacement = HiddenSource("Second child", 80, 40);
+        Assert.IsTrue(dock.DockWindow(replacement.Handle, tray.Handle));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("A", GetParent(replacement.Handle))]));
+    }
+
+    [TestMethod]
+    public void Bug127_PartialRecoveryAndUnchangedCountsStillRequireMatchingParents()
+    {
+        var targets = TaskbarRecoveryPolicy.ResolveTargets(["A", "B"], id => id == "A" ? 1 : 2);
+        Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(targets, [new("A", 1)]));
+        Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(targets, [new("A", 1), new("B", 1)]));
+        Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(targets, [new("C", 1), new("B", 2)]));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(targets, targets));
+    }
+
+    private static HwndSource HiddenSource(string name, int width, int height) =>
+        new(new HwndSourceParameters(name, width, height) { WindowStyle = WS_POPUP });
+
+    private sealed class TestDock() : TaskbarDockService(new DisplayMonitorService()), ITaskbarDockService
+    {
+        internal double Scale { get; set; } = 1;
+        double ITaskbarDockService.GetTaskbarDpiScale(IntPtr taskbarHandle) => Scale;
+    }
+}

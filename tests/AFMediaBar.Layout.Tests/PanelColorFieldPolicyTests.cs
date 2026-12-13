@@ -1,6 +1,7 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -334,6 +335,25 @@ public sealed class PanelColorFieldPolicyTests
         Assert.IsFalse(noCover.IsLightSurface);
         Assert.AreEqual(Colors.White, noCover.LyricSung);
         Assert.AreEqual(Colors.White, noCover.DockInkStrong);
+    }
+
+    [TestMethod]
+    public void Bug415_NeutralOverlaysOnlyApplyToDefaultStandbyOutsideHighContrast()
+    {
+        var accent = Color.FromRgb(0xB8, 0xBE, 0xC6);
+        var fallback = PanelColorFieldPolicy.Resolve(null, accent);
+        var standby = PanelColorFieldPolicy.ResolveCardStage(null, accent, null, PlayerVisualTheme.Default, false);
+        Assert.AreEqual(fallback with { UsesNeutralSolidInk = true }, standby);
+        Assert.AreEqual(Color.FromArgb(0x11, 0xF5, 0xF5, 0xF5), standby.OverlayInk(Color.FromArgb(0x11, 0xF0, 0xF5, 0xFF)));
+        Assert.AreEqual(fallback, PanelColorFieldPolicy.ResolveCardStage(null, accent, null, PlayerVisualTheme.Default, true));
+        foreach (var theme in new[] { PlayerVisualTheme.Aurora, PlayerVisualTheme.Caustics })
+            Assert.AreEqual(fallback, PanelColorFieldPolicy.ResolveCardStage(null, accent, null, theme, false));
+        foreach (var rgb in new[] { 0x232323, 0xB8243D })
+        {
+            var art = CreateArtwork(rgb);
+            Assert.AreEqual(PanelColorFieldPolicy.Resolve(art, accent),
+                PanelColorFieldPolicy.ResolveCardStage(art, accent, null, PlayerVisualTheme.Default, false));
+        }
     }
 
     [TestMethod]

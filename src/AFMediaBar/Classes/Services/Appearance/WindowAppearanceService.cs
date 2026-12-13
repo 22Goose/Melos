@@ -26,6 +26,8 @@ public sealed class WindowAppearanceService : IDisposable
     private const int WmDpiChangedAfterParent = 0x02E3;
     private readonly NativeWindowBackdropAdapter _nativeBackdropAdapter;
     private readonly AppIconService _appIconService;
+    private readonly PowerStateMonitor? _power;
+    private Windows.UI.ViewManagement.UISettings? _effects;
     private readonly HashSet<FluentWindow> _windows = [];
     private readonly HashSet<FluentWindow> _nonActivatingTransientWindows = [];
     private readonly HashSet<FluentWindow> _customRoundedWindows = [];
@@ -46,10 +48,14 @@ public sealed class WindowAppearanceService : IDisposable
     /// 创建窗口外观协调服务并订阅外观与主题变化。
     /// Creates the window appearance coordinator and subscribes to appearance and theme changes.
     /// </summary>
-    public WindowAppearanceService(NativeWindowBackdropAdapter nativeBackdropAdapter, AppIconService appIconService)
+    public WindowAppearanceService(NativeWindowBackdropAdapter nativeBackdropAdapter, AppIconService appIconService,
+        PowerStateMonitor? power = null)
     {
         _nativeBackdropAdapter = nativeBackdropAdapter;
         _appIconService = appIconService;
+        _power = power;
+        // Battery Saver can toggle without changing the performance tier.
+        if (_power != null) _power.PowerProfileChanged += OnPowerProfileChanged;
         SettingsManager.AppearanceSettingsChanged += OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed += OnApplicationThemeChanged;
         HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
@@ -261,6 +267,8 @@ public sealed class WindowAppearanceService : IDisposable
 
     private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) => QueueApplyAll();
 
+    private void OnPowerProfileChanged(object? sender, EventArgs e) => QueueApplyAll();
+
     private void OnApplicationIconChanged() => QueueApplyAll();
 
     private void QueueApplyAll()
@@ -312,6 +320,20 @@ public sealed class WindowAppearanceService : IDisposable
         window.SetCurrentValue(Control.BorderBrushProperty, Brushes.Transparent);
     }
 
+    private bool TransparencyEnabled()
+    {
+        try
+        {
+            return (_effects ??= new Windows.UI.ViewManagement.UISettings()).AdvancedEffectsEnabled;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+            UnauthorizedAccessException or TypeLoadException or PlatformNotSupportedException)
+        {
+            // The native call below still decides whether the material is available.
+            return true;
+        }
+    }
+
     private void ApplyWindow(FluentWindow window)
     {
         // 图标先于句柄判断：没有句柄的窗口也可能已经显示过（任务栏按钮已存在），主题变化时它同样要换图。
@@ -324,15 +346,6 @@ public sealed class WindowAppearanceService : IDisposable
             return;
         }
 
-        var appearance = SettingsManager.Current.Appearance.Normalize();
-        var mode = WindowBackdropPolicy.Resolve(
-            appearance.BackdropMode,
-            SystemParameters.HighContrast,
-            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000),
-            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621));
-        if (!MotionPolicy.ResolveCurrent().UseDecorativeEffects ||
-            !HardwarePerformanceTierPolicy.CurrentBudget.AllowTranslucentBackdrop)
-            mode = ApplicationBackdropMode.FluentSolid;
         var dark = ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Dark;
         if (_customRoundedWindows.Contains(window) && window.AllowsTransparency)
         {
@@ -342,6 +355,16 @@ public sealed class WindowAppearanceService : IDisposable
             ApplyPerPixelSurface(window);
             return;
         }
+        var appearance = SettingsManager.Current.Appearance.Normalize();
+        var host = window as ISettingsBackdropHost;
+        bool allowEffects = MotionPolicy.ResolveCurrent().UseDecorativeEffects &&
+            HardwarePerformanceTierPolicy.CurrentBudget.AllowTranslucentBackdrop;
+        var backdrop = WindowBackdropPolicy.ResolveSettings(
+            appearance.BackdropMode, Environment.OSVersion.Version.Build, SystemParameters.HighContrast,
+            host != null && (_power?.IsBatterySaverActive ?? HardwarePerformanceTierPolicy.CurrentPowerProfile.IsBatterySaverActive),
+            SystemParameters.ClientAreaAnimation, allowEffects,
+            host == null || !allowEffects || appearance.BackdropMode == ApplicationBackdropMode.FluentSolid || TransparencyEnabled());
+        var mode = backdrop.Mode;
         if (mode != ApplicationBackdropMode.FluentSolid)
         {
             window.Background = Brushes.Transparent;
@@ -358,6 +381,7 @@ public sealed class WindowAppearanceService : IDisposable
             // window instead of a window that is not there.
             if (applied)
             {
+                host?.SetBackdrop(backdrop);
                 _nativeBackdropAdapter.SetNonClientColors(source.Handle, transparent: true);
                 _nativeBackdropAdapter.SetThemeAttributes(source.Handle, dark);
                 if (_customRoundedWindows.Contains(window))
@@ -365,9 +389,10 @@ public sealed class WindowAppearanceService : IDisposable
                 return;
             }
 
-            mode = ApplicationBackdropMode.FluentSolid;
+            backdrop = SettingsBackdrop.Solid("Appearance.Backdrop.Unavailable");
         }
 
+        host?.SetBackdrop(backdrop);
         _nativeBackdropAdapter.ResetBackdrop(source.Handle);
         _nativeBackdropAdapter.SetFrame(source.Handle, extended: false);
         _nativeBackdropAdapter.SetNonClientColors(source.Handle, transparent: false);
@@ -474,6 +499,7 @@ public sealed class WindowAppearanceService : IDisposable
         }
 
         _disposed = true;
+        if (_power != null) _power.PowerProfileChanged -= OnPowerProfileChanged;
         SettingsManager.AppearanceSettingsChanged -= OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed -= OnApplicationThemeChanged;
         HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;

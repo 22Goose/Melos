@@ -869,6 +869,9 @@
                             Click="Done_Click">
                             <ui:SymbolIcon FontSize="12" Symbol="Dismiss24" />
                         </Button>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center"
+                                   Margin="8,0,0,0" MaxWidth="165" TextAlignment="Right"
+                                   Text="{DynamicResource Loc.Panel.Preferences.SavedAutomatically}" />
                         <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"
                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                    Text="{DynamicResource Loc.Panel.Utility.Settings}" />
@@ -1617,7 +1620,7 @@
 
                 <StackPanel Grid.Row="2">
                     <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
-                    <Grid Margin="10,6,10,7">
+                    <Grid x:Name="PreferencesFooter" Margin="10,6,10,7">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -1641,6 +1644,26 @@
                                 HorizontalAlignment="Right" Content="{DynamicResource Loc.Panel.Preferences.Reset}"
                                 Style="{StaticResource FooterAction}" Click="Reset_Click" />
                     </Grid>
+                    <StackPanel x:Name="PanelResetPrompt" Visibility="Collapsed" Margin="16,10,16,12"
+                                KeyboardNavigation.TabNavigation="Cycle">
+                        <TextBlock x:Name="PanelResetTitle" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                        <TextBlock Margin="0,4,0,10" Style="{StaticResource Note}"
+                                   Text="{DynamicResource Loc.Settings.Reset.PanelHint}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="CancelPanelReset" Margin="0,0,4,0" Style="{StaticResource ActionButton}"
+                                    Content="{DynamicResource Loc.Common.Cancel}" Click="CancelPanelReset_Click"
+                                    AutomationProperties.Name="{DynamicResource Loc.Common.Cancel}"
+                                    AutomationProperties.HelpText="{DynamicResource Loc.Settings.Reset.PanelHint}" />
+                            <Button Grid.Column="1" Margin="4,0,0,0" Style="{StaticResource ActionButton}"
+                                    Content="{DynamicResource Loc.Common.ResetDialog.Confirm}" Click="ConfirmPanelReset_Click"
+                                    AutomationProperties.HelpText="{DynamicResource Loc.Settings.Reset.PanelHint}" />
+                        </Grid>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>

@@ -26,12 +26,14 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     private static string UnknownSourceName => Translations.Get("Service.MediaSource.Unknown");
 
     private const int ArtworkCacheCapacity = 4;
+    private static readonly TimeSpan OnlineArtworkMissCooldown = TimeSpan.FromSeconds(15);
 
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _artworkCacheGate = new();
     private LruCache<string, ImageSource?>? _artworkCache;
+    private readonly Dictionary<string, DateTimeOffset> _onlineArtworkMissUntil = new(StringComparer.Ordinal);
     private CancellationTokenSource? _lyricsLookup;
     private CancellationTokenSource? _onlineArtworkLookup;
     private CancellationTokenSource? _smtcArtworkLookup;
@@ -234,11 +236,14 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             duration = timeline?.Duration ?? 0;
             updatedAt = timeline?.UpdatedAt ?? default;
         }
-        var effectiveAlbumTitle = ResolveEffectiveAlbumTitle(sourceId, songInfo.AlbumTitle, songInfo.AlbumArtist);
+        var effectiveAlbumTitle = isQQMusic ? QQTimeline.Album :
+            ResolveEffectiveAlbumTitle(sourceId, songInfo.AlbumTitle, songInfo.AlbumArtist);
+        int? qqRecordingVersion = isQQMusic ? QQTimeline.RecordingVersion : null;
+        var cacheId = isQQMusic ? QQTimeline.RecordingCacheKey(session.Id) : session.Id;
         var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, effectiveAlbumTitle);
         var enrichmentTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
         var enrichmentArtist = normalized.Artist;
-        var smtcArtworkIdentity = BuildSmtcTrackIdentity(session.Id, title, artist);
+        var smtcArtworkIdentity = BuildSmtcTrackIdentity(session.Id, title, artist, qqRecordingVersion);
         var smtcAlbumTitle = effectiveAlbumTitle;
         var sameArtworkIdentity = string.Equals(_lastSmtcArtworkIdentity, smtcArtworkIdentity, StringComparison.Ordinal);
         var albumTitleChanged = !string.Equals(_lastSmtcAlbumTitle, smtcAlbumTitle, StringComparison.Ordinal);
@@ -274,14 +279,14 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             _smtcArtworkLookup is null &&
             !string.IsNullOrWhiteSpace(enrichmentTitle))
         {
-            var artworkKey = BuildArtworkKey(session.Id, enrichmentTitle, enrichmentArtist);
+            var artworkKey = BuildArtworkKey(cacheId, enrichmentTitle, enrichmentArtist);
             artwork = GetOnlineArtwork(
                 artworkKey,
                 enrichmentTitle,
                 enrichmentArtist,
                 string.IsNullOrEmpty(effectiveAlbumTitle) ? songInfo.AlbumTitle : effectiveAlbumTitle) ?? artwork;
         }
-        var lyrics = GetLyrics(session.Id, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
+        var lyrics = GetLyrics(cacheId, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
         var snapshot = new MediaSnapshot(
@@ -306,7 +311,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 (playbackInfo.Controls?.IsShuffleEnabled == true && playbackInfo.IsShuffleActive.HasValue),
             SystemPlaybackModePolicy.From(playbackInfo.AutoRepeatMode, playbackInfo.IsShuffleActive),
             playbackInfo.PlaybackRate is > 0 ? playbackInfo.PlaybackRate.Value : 1,
-            updatedAt);
+            updatedAt)
+        {
+            IsPlaybackChanging = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing,
+            QQRecordingVersion = qqRecordingVersion,
+            QQAlbumTitle = isQQMusic ? effectiveAlbumTitle : null,
+            QQTrackNumber = isQQMusic ? QQTimeline.TrackNumber : 0
+        };
         return _appleMusicTimeline.Apply(snapshot, session, songInfo.AlbumTitle ?? string.Empty, songInfo.TrackNumber,
             DateTimeOffset.UtcNow);
     }
@@ -342,8 +353,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     private static string BuildArtworkKey(string sessionId, string title, string artist) =>
         $"{sessionId}\u001f{title}\u001f{artist}";
 
-    internal static string BuildSmtcTrackIdentity(string sessionId, string title, string artist) =>
-        $"{sessionId}\u001f{title}\u001f{artist}";
+    internal static string BuildSmtcTrackIdentity(string sessionId, string title, string artist, int? qqRecordingVersion = null) =>
+        qqRecordingVersion is { } version ? $"{sessionId}\u001f{title}\u001f{artist}\u001f{version}" :
+            $"{sessionId}\u001f{title}\u001f{artist}";
 
     internal static ImageSource? SelectRetainedArtworkAfterEmptyRefresh(ImageSource? existingArtwork, bool sameTrack) =>
         sameTrack ? existingArtwork : null;
@@ -378,15 +390,64 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
     }
 
+    private readonly SemaphoreSlim _smtcArtworkGate = new(1, 1);
+
+    /// <summary>
+    /// 通过单通道信号量串行执行 SMTC 缩略图读取，并在底层任务真正结束前绝不提前释放信号量或取消令牌源，
+    /// 防止快速切歌/超时取消在 NPSMSvc 与播放器端堆叠并发未释放的 WinRT 流句柄。
+    /// Serializes SMTC thumbnail reads through a single-flight semaphore and never releases the gate or CTS before
+    /// the inner read completes, preventing stacked concurrent WinRT stream handles in NPSMSvc and media players.
+    /// </summary>
+    internal static async Task<T> RunSerializedThumbnailReadAsync<T>(
+        SemaphoreSlim gate,
+        CancellationTokenSource lookup,
+        Func<CancellationToken, Task<T>> readAsync)
+    {
+        var token = lookup.Token;
+        var acquired = false;
+        Task<T>? innerTask = null;
+        try
+        {
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            acquired = true;
+            token.ThrowIfCancellationRequested();
+            innerTask = Task.Run(() => readAsync(token), token);
+            return await innerTask.WaitAsync(token).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (innerTask is not null && !innerTask.IsCompleted)
+            {
+                var capturedAcquired = acquired;
+                _ = innerTask.ContinueWith(
+                    t =>
+                    {
+                        _ = t.Exception;
+                        if (capturedAcquired) gate.Release();
+                        lookup.Dispose();
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            else
+            {
+                if (acquired) gate.Release();
+                lookup.Dispose();
+            }
+        }
+    }
+
     private async Task LoadSmtcArtworkAsync(Windows.Storage.Streams.IRandomAccessStreamReference thumbnail,
         CancellationTokenSource lookup)
     {
+        var token = lookup.Token;
         try
         {
-            var token = lookup.Token;
-            var (image, hash) = await Task.Run(
-                () => ArtworkLoader.ReadThumbnailAsync(thumbnail, token),
-                token).WaitAsync(token);
+            var (image, hash) = await RunSerializedThumbnailReadAsync(
+                _smtcArtworkGate,
+                lookup,
+                ct => ArtworkLoader.ReadThumbnailAsync(thumbnail, ct));
             if (_smtcArtworkLookup != lookup || token.IsCancellationRequested) return;
             _lastSmtcArtwork = SelectRetainedArtworkAfterDecode(_lastSmtcArtwork, image);
             if (image is not null && hash != 0)
@@ -395,7 +456,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 BitmapHelper.GetDominantColorsForHash(hash, 1);
             }
         }
-        catch (OperationCanceledException) when (lookup.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             AppLogService.Current?.Warn("Artwork", $"Failed to apply SMTC thumbnail: {ex.Message}");
@@ -408,7 +469,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 _smtcArtworkLookup = null;
                 _loadingArtworkProperties = null;
             }
-            lookup.Dispose();
             if (notify)
             {
                 EnrichmentCompleted?.Invoke();
@@ -432,6 +492,15 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         if (_pendingArtwork.Contains(key))
         {
             return null;
+        }
+
+        lock (_artworkCacheGate)
+        {
+            if (_onlineArtworkMissUntil.TryGetValue(key, out var retryAfter) && DateTimeOffset.UtcNow < retryAfter)
+            {
+                return null;
+            }
+            _onlineArtworkMissUntil.Remove(key);
         }
 
         _pendingArtwork.Add(key);
@@ -464,12 +533,29 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
     }
 
+    private void RecordOnlineArtworkMiss(string key)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_onlineArtworkMissUntil.Count >= 32)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var expired = _onlineArtworkMissUntil.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToArray();
+                foreach (var k in expired) _onlineArtworkMissUntil.Remove(k);
+                if (_onlineArtworkMissUntil.Count >= 32)
+                    _onlineArtworkMissUntil.Clear();
+            }
+            _onlineArtworkMissUntil[key] = DateTimeOffset.UtcNow + OnlineArtworkMissCooldown;
+        }
+    }
+
     private void ClearOnlineArtworkCache()
     {
         lock (_artworkCacheGate)
         {
             _artworkCache?.Clear();
             _artworkCache = null;
+            _onlineArtworkMissUntil.Clear();
         }
     }
 
@@ -516,12 +602,22 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             var image = await _onlineArtworkService.GetArtworkAsync(title, artist, album, lookup.Token);
             if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
-                SetOnlineArtworkCached(key, image);
-                if (ReferenceEquals(_onlineArtworkLookup, lookup) &&
-                    ArtworkLoader.TryGetThumbnailHash(image, out var onlineHash))
+                if (image is not null)
                 {
-                    ArtworkLoader.SetCurrentHash(onlineHash);
-                    BitmapHelper.GetDominantColorsForHash(onlineHash, 1);
+                    SetOnlineArtworkCached(key, image);
+                    lock (_artworkCacheGate) _onlineArtworkMissUntil.Remove(key);
+                    if (ReferenceEquals(_onlineArtworkLookup, lookup) &&
+                        ArtworkLoader.TryGetThumbnailHash(image, out var onlineHash))
+                    {
+                        ArtworkLoader.SetCurrentHash(onlineHash);
+                        BitmapHelper.GetDominantColorsForHash(onlineHash, 1);
+                    }
+                }
+                else
+                {
+                    // BUG-102: Never permanently poison _artworkCache with null on transient network miss;
+                    // apply a short retry cooldown so returning to the track can recover artwork cleanly.
+                    RecordOnlineArtworkMiss(key);
                 }
             }
         }
@@ -532,7 +628,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         {
             if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
-                SetOnlineArtworkCached(key, null);
+                RecordOnlineArtworkMiss(key);
             }
         }
         finally
@@ -561,7 +657,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         double duration,
         bool waitingForTrack)
     {
-        var key = SelectLyrics(sessionId, sourceId, title, artist, album, duration);
+        // An outgoing clock is not evidence about the incoming recording. A confirmed
+        // duration, including one near the end of a song, must survive a delayed lookup.
+        var key = SelectLyrics(sessionId, sourceId, title, artist, album, waitingForTrack ? 0 : duration);
         if (_lyricsCache.TryGetValue(key, out var cached))
             return cached;
         if (_lyricsLookup is not null || IsProvidedBySourceProvider(sourceId) || string.IsNullOrWhiteSpace(title))
@@ -572,7 +670,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         {
             var generation = _lyricsCacheGeneration;
             if (_scheduledDelayedLyrics.Add((key, generation)))
-                _ = LoadDelayedLyricsAsync(key, request with { DurationSeconds = null }, generation, waitingForTrack
+                _ = LoadDelayedLyricsAsync(key, request, generation, waitingForTrack
                     ? QQMusicTrackTimeline.HandoverWindow + TimeSpan.FromMilliseconds(500)
                     : TimeSpan.FromMilliseconds(500));
             return null;
@@ -591,7 +689,11 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         {
             _selectedLyricsKey = key;
             _selectedLyricsRequest = new LyricsRequest(title, artist, album, duration > 0 ? duration : null,
-                NetEaseSongId: null, SourceAppId: sourceId);
+                NetEaseSongId: null, SourceAppId: sourceId)
+            {
+                QQTrackNumber = string.Equals(sourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)
+                    ? QQTimeline.TrackNumber : 0
+            };
             CancelLyricsLookup();
         }
         return key;
@@ -628,6 +730,20 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(title)) return;
         SelectLyrics(sessionId, sourceId ?? string.Empty, title, artist, string.Empty, durationSeconds ?? 0);
         RequestSelectedOnlineLyrics();
+    }
+
+    internal void ResetSelectedLyrics()
+    {
+        _selectedLyricsKey = null;
+        _selectedLyricsRequest = null;
+        CancelLyricsLookup();
+    }
+
+    internal void DisposeStandaloneLyrics()
+    {
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        ResetSelectedLyrics();
+        _lyricsCache.Clear();
     }
 
     private void CancelLyricsLookup()

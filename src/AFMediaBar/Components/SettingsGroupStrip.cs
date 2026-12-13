@@ -7,10 +7,12 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
+using System.Windows.Documents;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Resources;
 using Wpf.Ui.Controls;
+using ComboBox = System.Windows.Controls.ComboBox;
+using ToggleButton = System.Windows.Controls.Primitives.ToggleButton;
 
 namespace AFMediaBar.Components;
 
@@ -142,9 +144,17 @@ public class SettingsGroupStrip : Control
         Translations.LanguageChanged += OnLanguageChanged;
     }
 
-    private void OnStripUnloaded(object sender, RoutedEventArgs e) => Translations.LanguageChanged -= OnLanguageChanged;
+    private void OnStripUnloaded(object sender, RoutedEventArgs e)
+    {
+        Translations.LanguageChanged -= OnLanguageChanged;
+        ClearHighlight();
+    }
 
-    private void OnLanguageChanged(object? sender, EventArgs e) => Rebuild();
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_resumeSearch != null) ClearHighlight();
+        Rebuild();
+    }
 
     /// <summary>分组标签集合。/ The group tab collection.</summary>
     public ObservableCollection<SettingsGroupItem> Groups => _groups;
@@ -247,55 +257,217 @@ public class SettingsGroupStrip : Control
     /// <param name="groupIndex">目标分组序号，与页面滚动内容里的声明顺序一致。/ Target group index, matching declaration order in the page's scroll content.</param>
     public void JumpToGroup(int groupIndex) => JumpTo(groupIndex);
 
+    private (AdornerLayer Layer, SearchOutline Outline, FrameworkElement Owner, bool RestoreFocusable)? _highlight;
+    private Action<bool>? _resumeSearch;
+    private int _selectionBeforeOpen;
+
     /// <summary>
-    /// 滚动到目标分组并让它脉冲一次，用于搜索命中后的定位。
-    /// 脉冲只写 Opacity，且结束时先清除动画再落回终值，避免元素停在中间透明度上。
-    /// Scrolls to a group and pulses it once, for landing on a search hit.
-    /// The pulse writes only Opacity and clears the animation before landing the final value, so the group can
-    /// never be left sitting at an intermediate opacity.
+    /// 搜索命中只在当前可见的编辑对象中解析，按标题键确定分组，顺序变化也不会跳到错误的组。
+    /// Resolve the group by its localized resource within the visible editing surface, regardless of reordering.
     /// </summary>
-    /// <param name="groupIndex">目标分组序号。/ Target group index.</param>
-    public void RevealGroup(int groupIndex)
+    internal string? RevealSearchHit(SettingsSearchHit hit, Action<bool>? resume = null)
     {
+        ClearHighlight();
+        StopJump();
+        if (Target is not { Content: UIElement content } scroll)
+            return null;
+
+        scroll.UpdateLayout();
+        var label = Translations.Get(hit.GroupKey);
         var groups = ResolveGroups();
-        if (groupIndex < 0 || groupIndex >= groups.Count)
+        var group = groups.FirstOrDefault(item => Equals(item.Header, label));
+        if (group == null)
+            return Translations.Get("Settings.Search.NoResults");
+
+        var destination = SettingsSearchLocator.Locate(group, hit);
+        if (destination.AlternativeTarget is { } key && SettingsSearchIndex.FindTarget(key) is { } alternative &&
+            groups.FirstOrDefault(item => Equals(item.Header, Translations.Get(alternative.GroupKey))) is { } other)
         {
-            return;
+            group = other;
+            var redirect = SettingsSearchLocator.Locate(group, alternative);
+            destination = redirect with
+            {
+                Notice = destination.Notice,
+                FollowAfterActivation = destination.FollowAfterActivation || redirect.FollowAfterActivation
+            };
+        }
+        scroll.UpdateLayout();
+
+        var anchor = destination.Anchor;
+        var owner = destination.Focus ?? anchor;
+        bool restoreFocusable = destination.Focus == null && owner.IsEnabled && !owner.Focusable;
+        if (restoreFocusable)
+            owner.SetCurrentValue(FocusableProperty, true);
+        if (owner.IsEnabled)
+            owner.Focus();
+
+        // Keep short groups intact. Inside long groups the matching row needs its own scroll target.
+        var origin = group.ActualHeight + 2 * JumpTopInsetDip <= scroll.ViewportHeight ? group : anchor;
+        var top = origin.TranslatePoint(new Point(0, 0), content).Y;
+        var offset = destination.Focus is { } focus
+            ? SettingsGroupScrollPolicy.ResolveSearchOffset(top, focus.TranslatePoint(new Point(), content).Y,
+                focus.ActualHeight, JumpTopInsetDip, scroll.ViewportHeight, scroll.ExtentHeight)
+            : SettingsGroupScrollPolicy.ResolveJumpOffset(top, JumpTopInsetDip, scroll.ViewportHeight, scroll.ExtentHeight);
+        scroll.ScrollToVerticalOffset(offset);
+        scroll.UpdateLayout();
+
+        if (AdornerLayer.GetAdornerLayer(anchor) is { } layer)
+        {
+            ShowSearchOutline(layer, anchor, owner, restoreFocusable);
+            if (destination.FollowAfterActivation && resume != null && owner.IsKeyboardFocusWithin)
+            {
+                _resumeSearch = resume;
+                if (owner is ToggleButton button)
+                {
+                    button.Click += OnPrerequisiteClicked;
+                    button.PreviewMouseLeftButtonUp += OnPrerequisiteReleased;
+                }
+                if (owner is ComboBox picker)
+                {
+                    picker.PreviewKeyDown += OnModeKeyDown;
+                    picker.DropDownOpened += OnModeOpened;
+                    picker.DropDownClosed += OnModeClosed;
+                }
+            }
+        }
+        else if (restoreFocusable)
+        {
+            owner.SetCurrentValue(FocusableProperty, false);
         }
 
-        var group = groups[groupIndex];
-        group.ApplyTemplate();
-        if (group.Template?.FindName("GroupExpander", group) is Expander { IsExpanded: false } expander)
-        {
-            expander.SetCurrentValue(Expander.IsExpandedProperty, true);
-        }
-
-        // The expander's template makes its body visible during rendering.
-        Dispatcher.InvokeAsync(() => JumpTo(groupIndex, animate: false), DispatcherPriority.Background);
-        var animation = new DoubleAnimationUsingKeyFrames
-        {
-            BeginTime = TimeSpan.Zero,
-            Duration = new Duration(TimeSpan.FromMilliseconds(440)),
-            FillBehavior = FillBehavior.HoldEnd
-        };
-        animation.KeyFrames.Add(new LinearDoubleKeyFrame(1d, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        animation.KeyFrames.Add(new LinearDoubleKeyFrame(0.55d, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200))));
-        animation.KeyFrames.Add(new SplineDoubleKeyFrame(
-            1d,
-            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(440)),
-            ResolveEaseOut()));
-        animation.Completed += (_, _) =>
-        {
-            group.BeginAnimation(UIElement.OpacityProperty, null);
-            group.Opacity = 1d;
-        };
-
-        group.BeginAnimation(UIElement.OpacityProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        return destination.Notice;
     }
 
-    /// <summary>取与设置页外观一致的强 ease-out 曲线；资源缺失时用同一曲线的兜底实例。/ The strong ease-out curve shared with settings appearance, with a fallback of the same shape.</summary>
-    private static KeySpline ResolveEaseOut() =>
-        Application.Current?.TryFindResource("AfSplineEaseOut") as KeySpline ?? new KeySpline(0.23d, 1d, 0.32d, 1d);
+    // A read-only heading loses its temporary focusability as soon as search receives focus.
+    internal bool RestoreGroupTitle(FrameworkElement previous)
+    {
+        if (previous is not System.Windows.Controls.TextBlock { Name: "GroupTitle", TemplatedParent: SettingsGroup } ||
+            Target?.IsAncestorOf(previous) != true || AdornerLayer.GetAdornerLayer(previous) is not { } layer)
+            return false;
+
+        ClearHighlight();
+        previous.SetCurrentValue(FocusableProperty, true);
+        if (!previous.Focus())
+        {
+            previous.SetCurrentValue(FocusableProperty, false);
+            return false;
+        }
+        ShowSearchOutline(layer, previous, previous, restoreFocusable: true);
+        return true;
+    }
+
+    private void ShowSearchOutline(AdornerLayer layer, FrameworkElement anchor, FrameworkElement owner, bool restoreFocusable)
+    {
+        var outline = new SearchOutline(anchor) { IsHitTestVisible = false, IsClipEnabled = true };
+        layer.Add(outline);
+        _highlight = (layer, outline, owner, restoreFocusable);
+        owner.LostKeyboardFocus += OnSearchFocusLeft;
+        owner.Unloaded += OnSearchOwnerUnloaded;
+    }
+
+    // Focus and binding refreshes are not confirmation. Wait for a click, a keyboard choice or a committed list item.
+    private void OnPrerequisiteClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton { IsChecked: true }) ResumeAfterBinding();
+    }
+
+    private void OnPrerequisiteReleased(object sender, MouseButtonEventArgs e)
+    {
+        // A captured button still reports IsMouseOver when the pointer moves outside it.
+        if (sender is ToggleButton { IsMouseCaptureWithin: true } button && !new Rect(button.RenderSize).Contains(e.GetPosition(button)))
+            FinishPrerequisite(confirmed: false);
+    }
+
+    private void OnModeKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is ComboBox { IsDropDownOpen: false } picker && Keyboard.Modifiers == ModifierKeys.None &&
+            e.Key is Key.Up or Key.Down or Key.Home or Key.End)
+            ResumeAfterBinding(picker.SelectedIndex);
+    }
+
+    private void OnModeOpened(object? sender, EventArgs e) => _selectionBeforeOpen = ((ComboBox)sender!).SelectedIndex;
+    private void OnModeClosed(object? sender, EventArgs e)
+    {
+        if (sender is ComboBox picker && picker.SelectedIndex == _selectionBeforeOpen)
+            FinishPrerequisite(confirmed: false);
+        else
+            ResumeAfterBinding(_selectionBeforeOpen);
+    }
+
+    private void ResumeAfterBinding(int previousIndex = -1)
+    {
+        if (_highlight is not { } current) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_highlight?.Outline != current.Outline || !current.Owner.IsKeyboardFocusWithin ||
+                current.Owner is ComboBox picker && (picker.IsDropDownOpen || picker.SelectedIndex == previousIndex))
+                return;
+            FinishPrerequisite(confirmed: true);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void FinishPrerequisite(bool confirmed)
+    {
+        var resume = _resumeSearch;
+        ClearHighlight();
+        resume?.Invoke(confirmed);
+    }
+
+    private void OnSearchFocusLeft(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_resumeSearch != null && sender is ComboBox picker && (e.NewFocus == picker ||
+            e.NewFocus is ComboBoxItem item && ItemsControl.ItemsControlFromItemContainer(item) == picker))
+            return;
+        ClearHighlight();
+    }
+
+    private void OnSearchOwnerUnloaded(object sender, RoutedEventArgs e) => ClearHighlight();
+
+    private void ClearHighlight()
+    {
+        if (_highlight is not { } highlight)
+            return;
+
+        _highlight = null;
+        if (_resumeSearch != null)
+        {
+            _resumeSearch = null;
+            if (highlight.Owner is ToggleButton button)
+            {
+                button.Click -= OnPrerequisiteClicked;
+                button.PreviewMouseLeftButtonUp -= OnPrerequisiteReleased;
+            }
+            if (highlight.Owner is ComboBox picker)
+            {
+                picker.PreviewKeyDown -= OnModeKeyDown;
+                picker.DropDownOpened -= OnModeOpened;
+                picker.DropDownClosed -= OnModeClosed;
+            }
+        }
+        highlight.Owner.LostKeyboardFocus -= OnSearchFocusLeft;
+        highlight.Owner.Unloaded -= OnSearchOwnerUnloaded;
+        highlight.Layer.Remove(highlight.Outline);
+        if (highlight.RestoreFocusable)
+            highlight.Owner.SetCurrentValue(FocusableProperty, false);
+    }
+
+    // A static, non-interactive outline stays readable with motion disabled.
+    private sealed class SearchOutline(UIElement target) : Adorner(target)
+    {
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            var size = AdornedElement.RenderSize;
+            if (size.Width <= 3 || size.Height <= 3)
+                return;
+            var brush = TryFindResource("AfSettingsPopupAccentBrush") as Brush ?? SystemColors.HighlightBrush;
+            // Keep the outline clear of title glyphs without changing wrapping or layout.
+            bool heading = AdornedElement is System.Windows.Controls.TextBlock { Name: "GroupTitle" };
+            var x = heading || AdornedElement is SettingsRow or Expander ? -8d : 1d;
+            var y = heading ? -4d : 1d;
+            drawingContext.DrawRoundedRectangle(null, new Pen(brush, 1.5),
+                new Rect(x, y, size.Width - 2 * x, size.Height - 2 * y), 8, 8);
+        }
+    }
 
     /// <summary>
     /// 重新解析分组并重建标签。页面在内容变化后可以调用它；正常生命周期里
@@ -313,6 +485,8 @@ public class SettingsGroupStrip : Control
             return;
         }
 
+        // The previous adorner belongs to a different editing surface, even if it never took keyboard focus.
+        ClearHighlight();
         _groups.Clear();
         for (var index = 0; index < groups.Count; index++)
         {
@@ -326,12 +500,12 @@ public class SettingsGroupStrip : Control
     /// 解析滚动内容里**当前可见**的分组容器，按声明顺序返回。
     ///
     /// 显示模式页把每个模式的设置放在各自的容器里并互斥显示，因此这里必须跳过隐藏的容器：
-    /// 否则切到灵动岛模式后，标签条仍然会列出任务栏模式的分组，点一下就跳到看不见的内容。
+    /// 否则切到桌面卡片后，标签条仍然会列出任务栏模式的分组，点一下就跳到看不见的内容。
     /// 直接子级本身就是分组时也算，因此没有分区的页面不受影响。
     /// Resolves the currently visible group containers in the scroll content, in declaration order.
     ///
     /// The display-mode page keeps each mode's settings in its own mutually exclusive container, so hidden
-    /// containers must be skipped: otherwise switching to the island would leave the tabs listing taskbar groups
+    /// containers must be skipped: otherwise switching to the desktop card would leave the tabs listing taskbar groups
     /// and jumping to content that is not on screen. A direct child that is itself a group still counts, so pages
     /// without mode sections are unaffected.
     /// </summary>
@@ -348,7 +522,7 @@ public class SettingsGroupStrip : Control
         {
             switch (element)
             {
-                case SettingsGroup group:
+                case SettingsGroup group when group.Visibility == Visibility.Visible:
                     groups.Add(group);
                     break;
                 case Panel panel when panel.Visibility == Visibility.Visible:
@@ -372,6 +546,7 @@ public class SettingsGroupStrip : Control
 
         if (args.OldValue is ScrollViewer previous)
         {
+            previous.Loaded -= strip.OnTargetLoaded;
             previous.ScrollChanged -= strip.OnScrollChanged;
             previous.PreviewMouseWheel -= strip.OnUserScrollInput;
             previous.PreviewMouseLeftButtonDown -= strip.OnUserScrollInput;

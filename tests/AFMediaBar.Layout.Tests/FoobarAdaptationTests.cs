@@ -548,6 +548,60 @@ public sealed class FoobarAdaptationTests
         runTask.GetAwaiter().GetResult();
     }
 
+    [STATestMethod]
+    public async Task ArtworkReturningAfterTrackSwitchDoesNotOverwriteTheNextTrack()
+    {
+        var png = CreateSamplePngBytes();
+        var track = 1;
+        var loads = 0;
+        FoobarBeefwebProvider? active = null;
+        Task<bool>? switched = null;
+        using var handler = new StubHttpMessageHandler((_, path, _) =>
+        {
+            if (path.StartsWith("/api/player", StringComparison.Ordinal))
+            {
+                var payload = $$"""
+                    {
+                      "player": {
+                        "playbackState": "playing",
+                        "activeItem": {
+                          "playlistId": "p", "index": {{track}}, "duration": 240,
+                          "columns": ["Track {{track}}", "Artist", "Album"]
+                        }
+                      }
+                    }
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) };
+            }
+
+            loads++;
+            if (path == "/api/artwork/p/1")
+            {
+                // Complete the second poll synchronously before returning the first artwork.
+                track = 2;
+                switched = active!.PollOnceForTestAsync();
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(png) };
+        });
+
+        using var http = new HttpClient(handler);
+        using var provider = new FoobarBeefwebProvider(new LyricsService([]), new OnlineArtworkService(),
+            Dispatcher.CurrentDispatcher, http, isProcessRunning: () => true);
+        active = provider;
+        MediaSnapshot? latest = null;
+        provider.SnapshotChanged += (_, snapshot) => latest = snapshot;
+
+        Assert.IsTrue(await provider.PollOnceForTestAsync());
+        Assert.IsNotNull(switched);
+        Assert.IsTrue(await switched);
+        Assert.IsNotNull(latest);
+        Assert.AreEqual("Track 2", latest.Title);
+        Assert.IsNotNull(latest.Artwork);
+        Assert.AreEqual(1, provider.CachedArtworkCount);
+        Assert.IsTrue(await provider.PollOnceForTestAsync());
+        Assert.AreEqual(2, loads);
+    }
+
     private static byte[] CreateSamplePngBytes()
     {
         var bitmap = BitmapSource.Create(

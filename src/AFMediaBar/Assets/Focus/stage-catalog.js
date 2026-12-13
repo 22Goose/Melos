@@ -7,10 +7,20 @@
   //    upgraded `borealis` to sculpted vertical-curtain Aurora & refined `twilight` bottom glow + `newsprint` clearing.)
   // - Preserved the 6 handoff originals and added Sea to the curated collection.
 
+  function classifyBilingualScript(text) {
+    if (!text) return 'latin';
+    const cjkMatches = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu);
+    const latinMatches = text.match(/[\p{Script=Latin}]/gu);
+    const cjkCount = cjkMatches ? cjkMatches.length : 0;
+    const latinCount = latinMatches ? latinMatches.length : 0;
+    return cjkCount > 0 && cjkCount * 2 >= latinCount ? 'cjk' : 'latin';
+  }
+
   const FONT_STACKS = {
+    kai: '"Georgia","Cambria","KaiTi","STKaiti","Kaiti SC","Noto Serif SC","SimSun",serif',
     serif: '"Georgia","Cambria","Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif',
-    sans: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
-    star: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
+    sans: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
+    star: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
   };
 
   const TEXTURE_NAMES = {
@@ -404,6 +414,7 @@
   }
 
   window.focusCatalog = {
+    classifyBilingualScript,
     FONT_STACKS,
     TEXTURE_NAMES,
     GRADFLOW_PRESETS,

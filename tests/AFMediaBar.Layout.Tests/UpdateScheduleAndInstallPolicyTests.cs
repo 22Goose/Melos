@@ -86,8 +86,8 @@ public sealed class UpdateScheduleAndInstallPolicyTests
         Assert.AreEqual(UpdateTrayAction.Check, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Idle)));
         Assert.AreEqual(UpdateTrayAction.Check, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Failed)));
         Assert.AreEqual(UpdateTrayAction.None, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Checking)));
-        Assert.AreEqual(UpdateTrayAction.Cancel, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Downloading)));
-        Assert.AreEqual(UpdateTrayAction.Cancel, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Verifying)));
+        Assert.AreEqual(UpdateTrayAction.ShowUpdateWindow, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Downloading)));
+        Assert.AreEqual(UpdateTrayAction.ShowUpdateWindow, UpdatePresentationPolicy.ResolveTrayAction(State(UpdatePhase.Verifying)));
 
         // 托盘只有一行，点击"发现新版本"必须先打开亮点，而不是直接开始 70 MB 下载。
         // The tray has one line, so clicking "a newer version exists" must open the highlights rather than start a

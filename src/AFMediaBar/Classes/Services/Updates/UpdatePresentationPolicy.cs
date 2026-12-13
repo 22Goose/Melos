@@ -57,7 +57,10 @@ public enum UpdateTrayAction
     OpenUpdatePage = 3,
 
     /// <summary>立即重启并安装。/ Restart and install immediately.</summary>
-    InstallAndRestart = 4
+    InstallAndRestart = 4,
+
+    /// <summary>唤出或还原更新窗口以查看实时进度。/ Open or restore the update window to inspect active progress.</summary>
+    ShowUpdateWindow = 5
 }
 
 /// <summary>
@@ -132,7 +135,7 @@ public static class UpdatePresentationPolicy
             UpdatePhase.Downloading => Translations.Format("Update.Tray.Downloading", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Verifying => Translations.Format("Update.Tray.Verifying", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Available => Translations.Format("Update.Tray.Available", version),
-            UpdatePhase.Ready when state.IsInstallBlocked => Translations.Format("Update.Navigation.Ready", version),
+            UpdatePhase.Ready when !CanInstallNow(state) => Translations.Format("Update.Navigation.Ready", version),
             UpdatePhase.Ready => Translations.Format("Update.Tray.Ready", version),
             UpdatePhase.Skipped or UpdatePhase.ManualOnly => Translations.Format("Update.Tray.Available", version),
             UpdatePhase.Failed => Translations.Get("Update.Tray.Failed"),
@@ -141,12 +144,11 @@ public static class UpdatePresentationPolicy
     }
 
     /// <summary>
-    /// 托盘菜单项当前是否可点击：检查、下载与校验期间不可点击，因为再点一次不会改变正在发生的事。
-    /// Whether the tray entry is clickable now: it is not during a check, download or verification, because
-    /// clicking again cannot change what is already happening.
+    /// 托盘菜单项当前是否可点击：仅在检查清单期间置灰，下载与核对期间保持可点击以便随时唤出更新窗口查看进度。
+    /// Whether the tray entry is clickable now: disabled only while checking, clickable during download/verification to restore the update window.
     /// </summary>
     /// <param name="state">当前状态。/ Current state.</param>
-    public static bool IsTrayHeaderEnabled(UpdateState state) => !state.IsBusy;
+    public static bool IsTrayHeaderEnabled(UpdateState state) => state.Phase != UpdatePhase.Checking;
 
     /// <summary>
     /// 当前的主要动作。界面据此决定按钮文案与点击结果。
@@ -166,6 +168,7 @@ public static class UpdatePresentationPolicy
         UpdatePhase.Checking => UpdatePrimaryAction.None,
         UpdatePhase.Available => UpdatePrimaryAction.Download,
         UpdatePhase.Downloading or UpdatePhase.Verifying => UpdatePrimaryAction.Cancel,
+        UpdatePhase.Ready when state.IsInstallPaused => UpdatePrimaryAction.None,
         UpdatePhase.Ready when UpdateInstallPlanPolicy.IsPortableBlockedReason(state.InstallBlockedReason) =>
             UpdatePrimaryAction.OpenInstallWizard,
         UpdatePhase.Ready => UpdatePrimaryAction.InstallAndRestart,
@@ -188,6 +191,7 @@ public static class UpdatePresentationPolicy
                 "Update.Action.RetryInstall",
             UpdatePrimaryAction.InstallAndRestart => "Update.Action.InstallAndRestart",
             UpdatePrimaryAction.OpenInstallWizard => "Update.Action.OpenInstallWizard",
+            UpdatePrimaryAction.None when state.IsInstallPaused => "Update.Action.InstallAndRestart",
             UpdatePrimaryAction.OpenDownloadPage => "Update.Action.OpenDownloadPage",
             _ => "Update.Status.Checking"
         });
@@ -230,9 +234,9 @@ public static class UpdatePresentationPolicy
     public static UpdateTrayAction ResolveTrayAction(UpdateState state) => state.Phase switch
     {
         UpdatePhase.Checking => UpdateTrayAction.None,
-        UpdatePhase.Downloading or UpdatePhase.Verifying => UpdateTrayAction.Cancel,
+        UpdatePhase.Downloading or UpdatePhase.Verifying => UpdateTrayAction.ShowUpdateWindow,
         UpdatePhase.Available or UpdatePhase.Skipped or UpdatePhase.ManualOnly => UpdateTrayAction.OpenUpdatePage,
-        UpdatePhase.Ready => state.IsInstallBlocked ? UpdateTrayAction.OpenUpdatePage : UpdateTrayAction.InstallAndRestart,
+        UpdatePhase.Ready => CanInstallNow(state) ? UpdateTrayAction.InstallAndRestart : UpdateTrayAction.OpenUpdatePage,
         // 下载或校验失败时清单还在，用户需要的是回到那一页看到原因并重试，而不是再检查一遍版本。
         // When a download or verification failed the manifest is still there, so the user needs that page with its
         // reason and a retry rather than another version check.
@@ -242,7 +246,7 @@ public static class UpdatePresentationPolicy
 
     /// <summary>当前是否允许立即重启并安装。/ Whether "restart and install now" is available.</summary>
     /// <param name="state">当前状态。/ Current state.</param>
-    public static bool CanInstallNow(UpdateState state) => state.IsReady && !state.IsInstallBlocked;
+    public static bool CanInstallNow(UpdateState state) => state.IsReady && !state.IsInstallBlocked && !state.IsInstallPaused;
 
     /// <summary>当前是否应显示进度条。/ Whether a progress bar should be shown.</summary>
     /// <param name="state">当前状态。/ Current state.</param>
@@ -260,12 +264,22 @@ public static class UpdatePresentationPolicy
             ? Translations.Format("Update.Channel.Accelerated", source.HostName)
             : Translations.Get("Update.Channel.Direct");
 
-    private static string ResolveReadyText(UpdateState state)
+    internal static string ResolveInstallWaitText(UpdateState state) => Translations.Get(state.InstallMode switch
+    {
+        UpdateInstallMode.Launching => "Update.Card.Detail.LaunchingInstaller",
+        UpdateInstallMode.WaitingForInstallerExit => "Update.Status.WaitingForInstallerExit",
+        _ => "Update.Status.ReadyWaiting"
+    });
+
+    internal static string ResolveReadyText(UpdateState state)
     {
         var version = UpdateVersionPolicy.FormatDisplay(state.AvailableVersion);
+        if (state.IsInstallPaused)
+            return ResolveInstallWaitText(state);
+
         if (state.FailureReason is not null)
         {
-            return state.FailureReason;
+            return state.InstallFailureKey is { } key ? Translations.Get(key) : state.FailureReason;
         }
 
         if (UpdateInstallPlanPolicy.IsPortableBlockedReason(state.InstallBlockedReason))
@@ -278,7 +292,10 @@ public static class UpdatePresentationPolicy
             return Translations.Format("Update.Status.ReadyBlocked", version);
         }
 
-        return Translations.Format("Update.Status.Ready", version);
+        if (state.IsAutomaticInstall && state.DeferredInstall is { } deferred)
+            return Translations.Format("Update.Status.ReadyDeferred", version, deferred.UntilUtc.ToLocalTime());
+
+        return Translations.Format(state.CanInstallOnStartup ? "Update.Status.Ready" : "Update.Status.ReadyManual", version);
     }
 
     private static string ResolveCheckSuffix(UpdatePhase phase, DateTimeOffset? lastCheckUtc, DateTimeOffset now)

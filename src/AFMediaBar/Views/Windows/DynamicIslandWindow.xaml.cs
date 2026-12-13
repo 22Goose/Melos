@@ -7,11 +7,10 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
-using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Windows;
-using MenuItem = Wpf.Ui.Controls.MenuItem;
 
 namespace AFMediaBar.Views.Windows;
 
@@ -25,6 +24,7 @@ namespace AFMediaBar.Views.Windows;
 /// </summary>
 public partial class DynamicIslandWindow : Window
 {
+    internal event EventHandler<string?>? ConnectionGuideRequested;
     private const double EdgeRevealDip = 5;
     private const double EdgeDockThresholdDip = 28;
     private readonly MainWindowViewModel _viewModel;
@@ -60,6 +60,7 @@ public partial class DynamicIslandWindow : Window
         _viewModel = viewModel;
         _pruneCoordinator = pruneCoordinator;
         _trayAudio = trayAudio;
+        _trayAudio.OutputDeviceChanged += SyncTrayOutput;
         _menuAppearance = appearanceService;
         _menuMouseInput = mouseInput;
         _foregroundSamplingSession = new AdaptiveForegroundSamplingSession(
@@ -75,6 +76,7 @@ public partial class DynamicIslandWindow : Window
         MediaControl.SkipNextRequested += MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested += MediaControl_ActivateSourceRequested;
         MediaControl.DesiredSizeChanged += MediaControl_DesiredSizeChanged;
+        MediaControl.UpdateOverlayRestoreRequested += MediaControl_UpdateOverlayRestoreRequested;
         _sizeAnimationTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _sizeAnimationTimer.Tick += (_, _) => AdvanceSizeAnimation();
         _foregroundSamplingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
@@ -322,7 +324,7 @@ public partial class DynamicIslandWindow : Window
         }
     }
 
-    private Int32Rect? GetAdaptiveForegroundSampleBounds()
+    private AdaptiveForegroundSamplingSession.Region? GetAdaptiveForegroundSampleBounds()
     {
         if (_isClosing || DisplaySuspended || _isDragging || _dpiRecoveryQueued || _positionAnimationActive ||
             _sizeAnimationTimer.IsEnabled || Visibility != Visibility.Visible ||
@@ -332,7 +334,7 @@ public partial class DynamicIslandWindow : Window
             return null;
         }
 
-        return MediaControl.TryGetForegroundSampleBounds(out var bounds) ? bounds : null;
+        return MediaControl.TryGetForegroundSampleBounds(out var bounds) ? new(bounds) : null;
     }
 
     private void MediaControl_DesiredSizeChanged(object? sender, MediaBarSizeRequestEventArgs eventArgs)
@@ -383,51 +385,9 @@ public partial class DynamicIslandWindow : Window
         if (_isClosing)
             return;
 
-        SessionsMenuItem.Items.Clear();
-        foreach (var option in options)
-        {
-            SessionsMenuItem.Items.Add(new MenuItem
-            {
-                Header = option.DisplayName,
-                IsCheckable = true,
-                IsChecked = option.IsSelected,
-                Command = _viewModel.SelectMediaSessionCommand,
-                CommandParameter = option.Key
-            });
-        }
-
-        if (diagnostics is { Count: > 0 })
-        {
-            if (SessionsMenuItem.Items.Count > 0)
-                SessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
-
-            foreach (var diagnostic in diagnostics.Take(4))
-            {
-                var key = diagnostic.IsFilteredByAllowList
-                    ? "Menu.MediaSource.FilteredItem"
-                    : "Menu.MediaSource.UnconnectedItem";
-                SessionsMenuItem.Items.Add(new MenuItem
-                {
-                    Header = Translations.Format(key, diagnostic.DisplayName),
-                    Command = _viewModel.OpenSettingsCommand
-                });
-            }
-        }
-        else if (options.Count == 0)
-        {
-            SessionsMenuItem.Items.Add(new MenuItem
-            {
-                Header = Translations.Get("Menu.MediaSource.EmptyHint"),
-                IsEnabled = false
-            });
-            SessionsMenuItem.Items.Add(new MenuItem
-            {
-                Header = Translations.Get("Common.ReconnectSmtc"),
-                Command = _viewModel.ReconnectMediaSessionCommand
-            });
-        }
-
-        SessionsMenuItem.IsEnabled = SessionsMenuItem.Items.Count > 0;
+        MediaSourceMenu.Populate(SessionsMenuItem, options, diagnostics,
+            _viewModel.SelectMediaSessionCommand, _viewModel.ReconnectMediaSessionCommand,
+            playerId => ConnectionGuideRequested?.Invoke(this, playerId));
     }
 
     private void Expand(bool animated)
@@ -476,6 +436,7 @@ public partial class DynamicIslandWindow : Window
     private void Canvas_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (e.ChangedButton != System.Windows.Input.MouseButton.Left ||
+            MediaControl.IsUpdateOverlayActive ||
             e.OriginalSource is DependencyObject source &&
             (FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(source) is not null || IsMediaAction(source)))
         {
@@ -549,10 +510,20 @@ public partial class DynamicIslandWindow : Window
     }
 
     /// <summary>释放灵动岛窗口资源和消息钩子。/ Releases dynamic-island resources and message hooks.</summary>
+    /// <summary>用户点击灵动岛胶囊更新进度条时触发，请求还原完整更新窗口。 / Raised when clicking the Dynamic Island update overlay to restore the update card.</summary>
+    public event EventHandler? UpdateOverlayRestoreRequested;
+
+    /// <summary>同步最小化后的软件更新胶囊进度状态到灵动岛。 / Applies minimized software-update progress state onto the Dynamic Island capsule.</summary>
+    public void ApplyUpdateOverlay(CapsuleUpdateBannerState state) => MediaControl.ApplyUpdateOverlay(state);
+
+    private void MediaControl_UpdateOverlayRestoreRequested(object? sender, EventArgs e) =>
+        UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);
+
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
         _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
+        _trayAudio.OutputDeviceChanged -= SyncTrayOutput;
         _trayAudioMenu?.Dispose();
         if (_windowSource is not null)
         {
@@ -569,6 +540,7 @@ public partial class DynamicIslandWindow : Window
         MediaControl.SkipNextRequested -= MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested -= MediaControl_ActivateSourceRequested;
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
+        MediaControl.UpdateOverlayRestoreRequested -= MediaControl_UpdateOverlayRestoreRequested;
         base.OnClosed(e);
     }
 

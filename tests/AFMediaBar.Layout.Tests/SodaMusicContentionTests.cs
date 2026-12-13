@@ -1,0 +1,308 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>隔离汽水读取与命令争用。 / Checks contention without a real player.</summary>
+[TestClass, DoNotParallelize]
+public sealed class SodaMusicContentionTests
+{
+    private static SodaMusicMediaProvider Playing()
+    {
+        var provider = new SodaMusicMediaProvider(_ => null, (_, _, _, _) =>
+            throw new AssertFailedException("An already-playing track must not be toggled."));
+        provider.Observe(new SodaClientReading("A", "Artist", 3, 100, true), DateTimeOffset.UtcNow);
+        return provider;
+    }
+
+    private static SemaphoreSlim HoldRead(SodaMusicMediaProvider provider)
+    {
+        var access = (SemaphoreSlim)typeof(SodaMusicMediaProvider)
+            .GetField("_access", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(provider)!;
+        Assert.IsTrue(access.Wait(0));
+        return access;
+    }
+
+    [STATestMethod]
+    public async Task Bug432_StalledReadCannotHoldTheSharedTransportQueueIndefinitely()
+    {
+        using var provider = Playing();
+        var read = HoldRead(provider);
+        try
+        {
+            var queue = new PanelAudioCommandQueue();
+            var command = queue.RunAsync(() => provider.TryExecuteCommandAsync(MediaTransportCommand.Play),
+                () => true, CancellationToken.None);
+            var nextPlayer = queue.RunAsync(() => Task.FromResult(true), () => true, CancellationToken.None);
+            Assert.IsFalse(await command.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.IsTrue(await nextPlayer.WaitAsync(TimeSpan.FromSeconds(1)));
+            Assert.AreEqual(0, read.CurrentCount, "The original reader still owns its slot.");
+        }
+        finally { read.Release(); }
+    }
+
+    [STATestMethod]
+    public async Task Bug432_DisposalWakesACommandStillWaitingForTheRead()
+    {
+        using var provider = Playing();
+        var read = HoldRead(provider);
+        try
+        {
+            var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Play);
+            provider.Dispose();
+            Assert.IsFalse(await command.WaitAsync(TimeSpan.FromMilliseconds(600)));
+            Assert.AreEqual(0, read.CurrentCount);
+        }
+        finally { read.Release(); }
+    }
+
+    [STATestMethod]
+    public async Task Bug432_CallerCanCancelWithoutReleasingTheReadersSlot()
+    {
+        using var provider = Playing();
+        using var cancellation = new CancellationTokenSource();
+        var read = HoldRead(provider);
+        try
+        {
+            var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Play, cancellation.Token);
+            cancellation.Cancel();
+            try
+            {
+                await command.WaitAsync(TimeSpan.FromMilliseconds(600));
+                Assert.Fail("The caller must observe cancellation.");
+            }
+            catch (OperationCanceledException) { }
+            Assert.AreEqual(0, read.CurrentCount);
+        }
+        finally { read.Release(); }
+    }
+
+    [STATestMethod]
+    [DataRow("A", "Artist", true)]
+    [DataRow("B", "Artist", false)]
+    [DataRow("A", "Other", false)]
+    public async Task Bug432_ShortReadRechecksSongAndArtistBeforeDispatch(string title, string artist, bool expected)
+    {
+        using var provider = Playing();
+        var read = HoldRead(provider);
+        var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Play);
+        provider.Observe(new SodaClientReading(title, artist, 4, 100, true), DateTimeOffset.UtcNow);
+        read.Release();
+        Assert.AreEqual(expected, await command.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.AreEqual(1, read.CurrentCount);
+    }
+
+    [STATestMethod]
+    public async Task Bug432_ReturningToTheSameRecordingCannotReviveAnOldCommand()
+    {
+        using var provider = Playing();
+        var read = HoldRead(provider);
+        var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Play);
+        provider.Observe(new SodaClientReading("B", "Artist", 1, 100, true), DateTimeOffset.UtcNow);
+        provider.Observe(new SodaClientReading("A", "Artist", 2, 100, true), DateTimeOffset.UtcNow);
+        read.Release();
+        Assert.IsFalse(await command.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.AreEqual(1, read.CurrentCount);
+    }
+
+    [STATestMethod]
+    public void Bug432_DefaultRegistrationSharesOneSodaProvider()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<SodaMusicMediaProvider>()
+            .AddSingleton<IMediaSourceProvider>(s => s.GetRequiredService<SodaMusicMediaProvider>())
+            .AddSingleton<IMemoryPrunable>(s => s.GetRequiredService<SodaMusicMediaProvider>())
+            .BuildServiceProvider();
+        var provider = services.GetRequiredService<SodaMusicMediaProvider>();
+        Assert.AreSame(provider, services.GetRequiredService<IMediaSourceProvider>());
+        Assert.AreSame(provider, services.GetRequiredService<IMemoryPrunable>());
+    }
+
+    [STATestMethod]
+    public async Task Bug432_SystemSessionTakingOverRetiresTheWaitingCommand()
+    {
+        using var provider = Playing();
+        var read = HoldRead(provider);
+        var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Play);
+        provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected with { IsConnected = true, SourceId = provider.PrimarySourceId });
+        read.Release();
+        Assert.IsFalse(await command.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.AreEqual(1, read.CurrentCount);
+    }
+
+    private static void RunWithDispatcher(Func<Task> test)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var frame = new DispatcherFrame();
+        var started = Stopwatch.StartNew();
+        var task = dispatcher.InvokeAsync(test).Task.Unwrap();
+        var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(5), DispatcherPriority.Normal,
+            (_, _) => frame.Continue = !task.IsCompleted && started.ElapsedMilliseconds < 6000, dispatcher);
+        try { Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Assert.IsTrue(task.IsCompleted, "Timed out waiting for the provider.");
+        task.GetAwaiter().GetResult();
+    }
+
+    [STATestMethod]
+    [DataRow(120, true)]
+    [DataRow(450, true)]
+    [DataRow(1100, false)]
+    public void Bug432_CommandWaitsForAShortPollButNeverRunsAfterExpiry(int delay, bool expected) =>
+        RunWithDispatcher(async () =>
+        {
+            var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var playing = new SodaClientReading("A", "Artist", 3, 100, true);
+            int calls = 0;
+            using var release = new ManualResetEventSlim();
+            using var provider = new SodaMusicMediaProvider(_ =>
+            {
+                observed.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(4));
+                return playing;
+            }, (command, _, _, current) =>
+            {
+                if (command != MediaTransportCommand.Next || !current()) return false;
+                Interlocked.Increment(ref calls);
+                return true;
+            });
+            provider.Observe(playing, DateTimeOffset.UtcNow);
+            provider.Start();
+            try
+            {
+                await observed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                var command = provider.TryExecuteCommandAsync(MediaTransportCommand.Next);
+                await Task.Delay(delay);
+                Assert.AreEqual(0, calls);
+                Assert.AreEqual(!expected, command.IsCompleted);
+                release.Set();
+                Assert.AreEqual(expected, await command);
+                await Task.Delay(40);
+                Assert.AreEqual(expected ? 1 : 0, calls);
+            }
+            finally { release.Set(); }
+        });
+
+    [STATestMethod]
+    public void Bug432_CancellingAnEnteredCallDoesNotPermitConcurrentNativeAccess() =>
+        RunWithDispatcher(async () =>
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancellation = new CancellationTokenSource();
+            using var release = new ManualResetEventSlim();
+            int calls = 0;
+            using var provider = new SodaMusicMediaProvider(_ => null, (_, _, token, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                entered.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(4));
+                return !token.IsCancellationRequested;
+            });
+            provider.Observe(new SodaClientReading("A", "Artist", 3, 100, true), DateTimeOffset.UtcNow);
+            var first = provider.TryExecuteCommandAsync(MediaTransportCommand.Next, cancellation.Token);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                cancellation.Cancel();
+                Assert.IsFalse(await provider.TryExecuteCommandAsync(MediaTransportCommand.Next));
+                Assert.IsFalse(first.IsCompleted);
+                Assert.AreEqual(1, calls);
+            }
+            finally { release.Set(); }
+            Assert.IsFalse(await first);
+            Assert.IsTrue(await provider.TryExecuteCommandAsync(MediaTransportCommand.Next));
+            Assert.AreEqual(2, calls);
+        });
+
+    [STATestMethod]
+    [DataRow("same")]
+    [DataRow("returned")]
+    [DataRow("newer")]
+    [DataRow("returned-in-client")]
+    [DataRow("newer-in-client")]
+    [DataRow("toggle-then-play")]
+    [DataRow("next-then-play")]
+    public void Bug432_QueuedTransportBelongsOnlyToTheOriginalSelectionAndCurrentIntent(string change) =>
+        RunWithDispatcher(async () =>
+        {
+            bool inClient = change.EndsWith("-in-client", StringComparison.Ordinal);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var continueClient = new ManualResetEventSlim(!inClient);
+            var calls = new List<MediaTransportCommand>();
+            using var provider = new SodaMusicMediaProvider(_ => null, (command, _, _, current) =>
+            {
+                entered.TrySetResult();
+                if (!continueClient.Wait(TimeSpan.FromSeconds(3)) || !current()) return false;
+                calls.Add(command);
+                return true;
+            });
+            provider.Observe(new SodaClientReading("A", "Artist", 3, 100, true), DateTimeOffset.UtcNow);
+
+            // Keep the service's real selection checks, shared transport queue and playback intent.
+            using var catalog = new MediaSessionCatalog();
+            catalog.Dispose();
+            var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            void Set(string field, object value) => typeof(MediaSessionService).GetField(field, flags)!.SetValue(service, value);
+            var track = MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, SourceId = provider.PrimarySourceId, Title = "A", Artist = "Artist", IsPlaying = true,
+                CanPlayPause = true
+            };
+            var expected = new MediaPlaybackExpectation();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            Set("_catalog", catalog);
+            Set("_selection", RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionSelectionService)));
+            Set("_sourceProviders", new IMediaSourceProvider[] { provider });
+            Set("_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?> { [provider] = track });
+            Set("_sessionSnapshot", MediaSnapshot.Disconnected);
+            Set("_lastResolvedSnapshot", track);
+            Set("<CurrentSnapshot>k__BackingField", track);
+            Set("_transportCommands", new PanelAudioCommandQueue());
+            Set("_playbackExpectation", expected);
+            Set("_playbackConfirmationTimer", timer);
+            Set("_qqOwner", new QQMusicProcessRecovery());
+
+            var read = HoldRead(provider);
+            try
+            {
+                bool next = change == "next-then-play";
+                var pause = change == "toggle-then-play" || next ? null : service.SetPlaybackAsync(false);
+                Task first = pause ?? (next ? service.SkipNextAsync() : service.TogglePlayPauseAsync());
+                if (inClient)
+                {
+                    read.Release();
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                }
+                // A -> another source -> A has the same current provider but a new version.
+                if (change.StartsWith("returned", StringComparison.Ordinal))
+                    Set("_transportSourceVersion", service.TransportSourceVersion + 2);
+                var play = pause is null || change.StartsWith("newer", StringComparison.Ordinal)
+                    ? service.SetPlaybackAsync(true) : null;
+                if (!inClient) read.Release();
+                continueClient.Set();
+                await first;
+                if (pause is not null) Assert.AreEqual(change == "same", await pause);
+                if (play is not null)
+                {
+                    Assert.IsTrue(await play);
+                    Assert.AreEqual(true, expected.PendingPlaying);
+                }
+                MediaTransportCommand[] wanted = change switch
+                {
+                    "same" => [MediaTransportCommand.Pause],
+                    "next-then-play" => [MediaTransportCommand.Next],
+                    _ => []
+                };
+                CollectionAssert.AreEqual(wanted, calls, string.Join(", ", calls));
+            }
+            finally { continueClient.Set(); timer.Stop(); }
+        });
+}

@@ -158,6 +158,7 @@ public sealed class UpdatePackageDownloader
                 }
 
                 await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+                destination.Flush(flushToDisk: true);
             }
 
             var actual = Convert.ToHexString(hash.GetHashAndReset());
@@ -169,15 +170,9 @@ public sealed class UpdatePackageDownloader
                     source.HostName);
             }
 
-            File.Move(temporary, target, true);
+            cancellationToken.ThrowIfCancellationRequested();
+            var record = _store.CommitDownload(temporary, target, version, asset, received);
             progress?.Report(100d);
-            var record = UpdatePendingFilePolicy.CreateRecord(
-                target,
-                version,
-                asset,
-                received,
-                new DateTimeOffset(File.GetLastWriteTimeUtc(target), TimeSpan.Zero));
-            _store.WritePendingRecord(record);
             return UpdateDownloadOutcome.Success(record, source.HostName);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -246,20 +241,14 @@ public sealed class UpdatePackageDownloader
             var actual = Convert.ToHexString(hash.GetHashAndReset());
             if (!string.Equals(actual, asset.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                _store.RemoveInstaller(path);
-                _store.ClearPendingRecord();
+                _store.DiscardInvalidInstaller(path);
                 return UpdateDownloadOutcome.Failure(
                     Translations.Get("Update.Reason.VerifyHashMismatch"),
                     null);
             }
 
-            var record = UpdatePendingFilePolicy.CreateRecord(
-                path,
-                version,
-                asset,
-                read,
-                new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero));
-            _store.WritePendingRecord(record);
+            cancellationToken.ThrowIfCancellationRequested();
+            var record = _store.RecordVerified(path, version, asset, read);
             progress?.Report(100d);
             return UpdateDownloadOutcome.Success(record, null);
         }
@@ -270,8 +259,8 @@ public sealed class UpdatePackageDownloader
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[Update] Re-verification of {path} failed: {exception.Message}");
-            _store.RemoveInstaller(path);
-            _store.ClearPendingRecord();
+            // Only a confirmed digest mismatch invalidates the package. A locked file or
+            // failed metadata write can be retried without destroying the last good pair.
             return UpdateDownloadOutcome.Failure(Translations.Get("Update.Reason.VerifyUnreadable"), null);
         }
     }

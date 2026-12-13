@@ -63,9 +63,9 @@ UsePreviousGroup=no
 DisableDirPage=no
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
-; 默认按当前用户安装（不需要 UAC）；向导首屏允许改为"为所有用户安装"，那一档才会提权。
-; The default is a per-user install that needs no UAC; the wizard's first page can switch to an all-users
-; install, and only that choice elevates.
+; Melos 默认仅为当前用户安装。为所有用户安装需要提权，微软的 Visual C++ 安装程序也可能单独请求权限。
+; Melos defaults to a per-user install. Installing for all users requires elevation.
+; Microsoft's Visual C++ installer may request elevation separately.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
@@ -85,11 +85,10 @@ UninstallDisplayName={#MyAppName}
 ; 升级必须落回原目录，否则静默更新会把程序装到第二个位置。
 ; An upgrade must land in the existing directory, otherwise a silent update installs a second copy.
 UsePreviousAppDir=yes
-; 运行中的应用由 Restart Manager 关闭；Setup 自己不去重启它，"重启"由 AUTORELAUNCH 参数与程序侧决定。
-; A running instance is closed through the Restart Manager; Setup never restarts it itself, because the
-; relaunch contract belongs to the AUTORELAUNCH parameter and the application.
+; 仅交互向导登记目标主程序。静默安装不能替用户同意关闭仍有未保存设置的进程。
+; Exclude automatic registration. Only an interactive wizard registers the target executable below.
 CloseApplications=yes
-CloseApplicationsFilter={#MyAppExeName}
+CloseApplicationsFilterExcludes=*
 RestartApplications=no
 SetupLogging=yes
 
@@ -117,32 +116,36 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ShowLanguageDialog=yes
 
 [Messages]
+chinesesimplified.ApplicationsFound=以下应用正在使用要更新的文件。自动关闭可能丢失未保存的设置。如有更改尚未保存，请取消安装，保存后再试。
+english.ApplicationsFound=These apps are using files that need updating. Closing them automatically can discard unsaved settings. If you have unsaved changes, cancel Setup, save them, then try again.
 chinesesimplified.ErrorCloseApplications=仍有应用正在使用要更新的文件。请在通知区域右键单击仍在运行的 Melos 图标，选择“退出”，再点击“重试”。也可以取消安装，稍后再试。
 english.ErrorCloseApplications=Files to be updated are still in use. Right-click each remaining Melos icon in the notification area, choose Exit, then try again. You can also cancel Setup and try later.
 
 [CustomMessages]
+chinesesimplified.UpdateTargetBusy=暂时无法更新 Melos。请先保存更改，右键单击通知区域的 Melos 图标并选择“退出”，然后重试。
+english.UpdateTargetBusy=Melos cannot be updated right now. Save your changes, right-click its notification area icon, choose Exit, then try again.
 chinesesimplified.UpdateWaitFailed=安装程序无法确认发起更新的 Melos 已退出。请在通知区域右键单击它的图标，选择“退出”，然后重新运行安装包。
 english.UpdateWaitFailed=Setup could not confirm that the Melos instance that started the update has exited. Right-click its icon in the notification area, choose Exit, then run Setup again.
-chinesesimplified.PrereqMemoHeader=运行环境检查：
-english.PrereqMemoHeader=Runtime prerequisites:
-chinesesimplified.PrereqAllReady=所有必需运行库均已就绪，无需额外下载
-english.PrereqAllReady=All required runtimes are already installed
-chinesesimplified.PrereqNeedVCRedist=将自动下载并安装 Microsoft Visual C++ 2015-2022 (x64) 运行库
-english.PrereqNeedVCRedist=Will download and install Microsoft Visual C++ 2015-2022 (x64) Runtime
-chinesesimplified.PrereqNeedWebView2=将自动下载并安装 Microsoft Edge WebView2 运行时（专注模式所需）
-english.PrereqNeedWebView2=Will download and install Microsoft Edge WebView2 Runtime (for Focus Mode)
-chinesesimplified.PrereqDownloadTitle=正在准备运行环境
-english.PrereqDownloadTitle=Preparing Runtime Environment
-chinesesimplified.PrereqDownloadDesc=正在从微软官方服务器下载缺失的系统运行库，请稍候…
-english.PrereqDownloadDesc=Downloading missing Microsoft runtime components, please wait...
-chinesesimplified.PrereqDownloadFailed=未能从微软官方服务器下载前置运行库（可能处于离线状态或网络超时）：%n%1%n%nMelos 将继续完成安装；如首次启动报错或专注模式不可用，联网后重新运行一次安装包即可自动补装。
-english.PrereqDownloadFailed=Could not download prerequisite runtimes from Microsoft (offline or network timeout):%n%1%n%nMelos will continue installing. If launch or Focus Mode reports a missing runtime later, rerun Setup while online to install it automatically.
-chinesesimplified.PrereqInstallingVC=正在安装 Microsoft Visual C++ 2015-2022 (x64) 运行库…
-english.PrereqInstallingVC=Installing Microsoft Visual C++ 2015-2022 (x64) Runtime...
-chinesesimplified.PrereqInstallingWV2=正在安装 Microsoft Edge WebView2 运行时…
-english.PrereqInstallingWV2=Installing Microsoft Edge WebView2 Runtime...
-chinesesimplified.PrereqVCIncomplete=Microsoft Visual C++ 2015-2022 (x64) 运行库未能自动完成安装（可能取消了权限确认）。若首次启动 Melos 时出现报错，请重新运行安装包并在提示时允许安装运行库。
-english.PrereqVCIncomplete=Microsoft Visual C++ 2015-2022 (x64) Runtime did not finish installing (elevation may have been canceled). If Melos fails to start, rerun Setup and allow the runtime installer.
+chinesesimplified.PrereqMemoHeader=其他组件：
+english.PrereqMemoHeader=Additional components:
+chinesesimplified.PrereqAllReady=无需另外下载组件。
+english.PrereqAllReady=No additional downloads are planned.
+chinesesimplified.PrereqNeedVCRedist=将尝试下载并安装 Microsoft Visual C++ 组件。微软安装程序可能单独请求管理员权限。
+english.PrereqNeedVCRedist=Setup will try to download and install Microsoft Visual C++. Its installer may ask separately for administrator permission.
+chinesesimplified.PrereqNeedWebView2=将尝试下载并安装浏览器组件，仅专注模式需要它。
+english.PrereqNeedWebView2=Setup will try to download and install a browser component used only by Focus Mode.
+chinesesimplified.PrereqDownloadTitle=正在准备其他组件
+english.PrereqDownloadTitle=Preparing additional components
+chinesesimplified.PrereqDownloadDesc=正在从微软下载组件，请稍候…
+english.PrereqDownloadDesc=Downloading components from Microsoft. Please wait...
+chinesesimplified.PrereqInstallingVC=正在安装 Microsoft Visual C++ 组件…
+english.PrereqInstallingVC=Installing Microsoft Visual C++...
+chinesesimplified.PrereqInstallingWV2=正在安装专注模式需要的浏览器组件…
+english.PrereqInstallingWV2=Installing the browser component for Focus Mode...
+chinesesimplified.PrereqVCIncomplete=未能确认 Visual C++ 组件是否已安装。若 Melos 无法启动，请联网后重新运行安装向导。
+english.PrereqVCIncomplete=Setup couldn't verify Visual C++. If Melos won't start, rerun Setup online.
+chinesesimplified.PrereqWebView2Incomplete=未能确认浏览器组件是否已安装。仅专注模式需要它，可联网后打开专注模式，按提示补装。
+english.PrereqWebView2Incomplete=Setup couldn't verify the browser component. Only Focus Mode needs it. Open Focus Mode while online for help.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -280,6 +283,8 @@ end;
 
 procedure InitializeWizard;
 begin
+  WizardForm.ReadyMemo.ScrollBars := ssVertical;
+  WizardForm.ReadyMemo.WordWrap := True;
   RefreshPrerequisiteState;
   DownloadPage := CreateDownloadPage(
     CustomMessage('PrereqDownloadTitle'),
@@ -341,9 +346,6 @@ begin
         Result := False;
       end else begin
         Log('Prerequisite download failed: ' + GetExceptionMessage);
-        SuppressibleMsgBox(
-          FmtMessage(CustomMessage('PrereqDownloadFailed'), [GetExceptionMessage]),
-          mbInformation, MB_OK, IDOK);
         DownloadedVCRedist := NeedVCRedist and FileExists(ExpandConstant('{tmp}\' + VCRedistFileName));
         DownloadedWebView2 := NeedWebView2 and FileExists(ExpandConstant('{tmp}\' + WebView2FileName));
         Result := True;
@@ -368,11 +370,10 @@ begin
       Log('Launching VC++ Redistributable installer: ' + VCPath);
       if not ShellExec('', VCPath, '/install /passive /norestart', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ErrorCode) then begin
         Log(Format('VC++ installer launch failed or canceled (ErrorCode=%d).', [ErrorCode]));
-        SuppressibleMsgBox(CustomMessage('PrereqVCIncomplete'), mbInformation, MB_OK, IDOK);
       end else if not IsVCRedistInstalled then begin
         Log('VC++ installer exited, but runtime verification still reports missing.');
-        SuppressibleMsgBox(CustomMessage('PrereqVCIncomplete'), mbInformation, MB_OK, IDOK);
       end else begin
+        NeedVCRedist := False;
         Log('VC++ 2015-2022 (x64) Runtime installed and verified.');
       end;
     end;
@@ -383,11 +384,41 @@ begin
     if FileExists(WV2Path) then begin
       WizardForm.StatusLabel.Caption := CustomMessage('PrereqInstallingWV2');
       Log('Launching WebView2 Evergreen Bootstrapper: ' + WV2Path);
-      if Exec(WV2Path, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) then
-        Log(Format('WebView2 bootstrapper finished (ExitCode=%d, Verified=%d).', [ErrorCode, Ord(IsWebView2Installed)]))
-      else
+      if Exec(WV2Path, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) then begin
+        NeedWebView2 := not IsWebView2Installed;
+        Log(Format('WebView2 bootstrapper finished (ExitCode=%d, Verified=%d).', [ErrorCode, Ord(not NeedWebView2)]));
+      end else
         Log(Format('WebView2 bootstrapper failed to start (ErrorCode=%d).', [ErrorCode]));
     end;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Notes: String;
+  PreviousHeight, ExtraHeight: Integer;
+begin
+  if (CurPageID <> wpFinished) or WizardSilent then Exit;
+
+  { Only a successful verification clears each note, including after a partial download. }
+  Notes := '';
+  if NeedVCRedist then
+    Notes := Notes + #13#10 + CustomMessage('PrereqVCIncomplete');
+  if NeedWebView2 then
+    Notes := Notes + #13#10 + CustomMessage('PrereqWebView2Incomplete');
+  if Notes = '' then Exit;
+
+  with WizardForm do begin
+    PreviousHeight := FinishedLabel.Height;
+    FinishedLabel.Caption := FinishedLabel.Caption + Notes;
+    FinishedLabel.AdjustHeight;
+    ExtraHeight := FinishedLabel.Height - PreviousHeight + ScaleY(8);
+    if RunList.Height - ExtraHeight >= NextButton.Height then
+      IncTopDecHeight(RunList, ExtraHeight)
+    else
+      RunList.Top := RunList.Top + ExtraHeight;
+    YesRadio.Top := YesRadio.Top + ExtraHeight;
+    NoRadio.Top := NoRadio.Top + ExtraHeight;
   end;
 end;
 
@@ -397,6 +428,42 @@ begin
     CleanDotNetExtractCache
   else if CurStep = ssPostInstall then
     InstallPrerequisitesAfterExtract;
+end;
+
+function OpenExistingTarget(Path: String; Access, Sharing: DWORD; Security: THandle;
+  Disposition, Flags: DWORD; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Target: THandle;
+  Reason: DWORD;
+begin
+  Result := '';
+  if not WizardSilent then Exit;
+
+  { Probe the selected installation, not every copy in this Windows session.
+    FILE_WRITE_DATA, full sharing, OPEN_EXISTING. Never create or modify the file. }
+  Target := OpenExistingTarget(ExpandConstant('{app}\{#MyAppExeName}'), 2, 7, 0, 3, 0, 0);
+  if Target <> THandle(-1) then begin
+    CloseHandle(Target);
+    Exit;
+  end;
+  Reason := DLLGetLastError;
+  if (Reason = 2) or (Reason = 3) then Exit; { First install, no target yet. }
+  Log(Format('Silent update stopped before file replacement (Windows error %d).', [Reason]));
+  Result := CustomMessage('UpdateTargetBusy');
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  { A copy started after the probe must not be silently shut down either. }
+  if not WizardSilent then
+    RegisterExtraCloseApplicationsResource(
+#if VER < 0x07000000
+      True, { Inno 6 takes DisableFsRedir for this 64-bit install. }
+#endif
+      ExpandConstant('{app}\{#MyAppExeName}'));
 end;
 
 function InitializeSetup: Boolean;

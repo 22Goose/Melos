@@ -4,19 +4,24 @@ using Windows.Media.Control;
 
 namespace AFMediaBar.Classes.Services;
 
-/// <summary>QQ's long-lived SMTC session can lag by ten seconds, even when a newly requested
-/// Windows session already reports the native player's current transport state.</summary>
+/// <summary>One subscribed QQ session for passive monitoring. Keep transport transitions anchored to the
+/// last trusted clock while the session replays pre-pause positions. Active seeks use QQMusicProgress.</summary>
 internal sealed class QQMusicPlaybackMonitor : IDisposable
 {
     internal const string SourceId = "Tencent.QQMusic";
     internal readonly record struct Sample(bool Playing, double Position, double Duration, DateTimeOffset UpdatedAt,
         string Title, string Artist)
     {
+        internal string? Album { get; init; }
+        internal long TrackNumber { get; init; }
         public GlobalSystemMediaTransportControlsSession? ControlSession { get; init; }
         public GlobalSystemMediaTransportControlsSessionMediaProperties? MediaProperties { get; init; }
     }
 
-    private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromSeconds(5);
+    // MediaPropertiesChanged 事件已在切歌时即时使元数据失效，稳态保底重读拉长至 15 秒以减少跨进程 WinRT 属性封送。
+    // MediaPropertiesChanged already invalidates metadata immediately on track changes; extend the steady-state fallback refresh to 15 s.
+    private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan StalePrePauseReadingAge = TimeSpan.FromMilliseconds(750);
     private readonly Func<Task<Sample?>> _readAsync;
     private readonly TimeProvider _clock;
     private readonly QQMusicTrackTimeline _trackTimeline;
@@ -32,9 +37,12 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     private string _title = "";
     private string _artist = "";
     private Sample? _fresh;
-    public bool NeedsTrackRefresh => _fresh is { } fresh && (fresh.Title != _title || fresh.Artist != _artist);
+    private int _recordingVersion;
+    public bool NeedsTrackRefresh => _fresh is { } fresh && (fresh.Title != _title || fresh.Artist != _artist ||
+        _trackTimeline.IsDifferentEdition(fresh.Album, fresh.TrackNumber));
     public object? StaleSession => NeedsTrackRefresh ? _session : null;
-    private int _generation;
+    private volatile int _generation;
+    private int _managerGeneration;
     private int? _readingGeneration;
     private Sample? _sample;
     private Sample? _lastTimeline;
@@ -74,10 +82,12 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         _baseline = snapshot;
         if (!snapshot.IsConnected || !string.Equals(snapshot.SourceId, SourceId, StringComparison.OrdinalIgnoreCase))
             session = null;
+        var sameName = _title == snapshot.Title && _artist == snapshot.Artist;
         if (ReferenceEquals(_session, session) &&
-            (session is null || (_title == snapshot.Title && _artist == snapshot.Artist)))
+            (session is null || (sameName && _recordingVersion == _trackTimeline.RecordingVersion)))
             return;
 
+        _generation++;
         if (!ReferenceEquals(_session, session))
         {
             _fresh = null;
@@ -91,11 +101,17 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                 _metadataChange.Invalidate();
             }
         }
+        else if (sameName && _sample.HasValue)
+        {
+            // The catalog discovered another edition before this reader.
+            // Do not replay the preceding edition's pause or cached timeline.
+            _fresh = null;
+        }
         _session = session;
         _title = snapshot.Title;
         _artist = snapshot.Artist;
         _trackTimeline.Select(session, _title, _artist);
-        _generation++;
+        _recordingVersion = _trackTimeline.RecordingVersion;
         _sample = _lastTimeline = null;
         _lastObservedPause = default;
         _lastMetadataReadAt = default;
@@ -103,7 +119,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         WaitingForCommandSample = false;
         // The same poll that discovered a new title also read its transport and clock.
         // Publish those with the rebuilt snapshot, including when QQ is already paused.
-        if (_fresh is { } fresh && fresh.Title == _title && fresh.Artist == _artist)
+        if (_fresh is { } fresh && !NeedsTrackRefresh)
             Accept(fresh, snapshot);
         else
             _fresh = null;
@@ -116,10 +132,17 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         _metadataChange.Invalidate();
         _sessionsDirty = true;
         WaitingForCommandSample = true;
+        // Keep the existing subscriptions. A command may invalidate a pending read, never the manager.
     }
 
     internal void ResetNativeConnection()
     {
+        // The directory reconnects asynchronously. Retire old samples immediately,
+        // even when the replacement will have the same AUMId and song title.
+        _generation++;
+        _fresh = _sample = _lastTimeline = null;
+        _lastMetadataReadAt = default;
+        WaitingForCommandSample = false;
         ResetNativeManager();
     }
 
@@ -129,6 +152,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return;
 
         _disposed = true;
+        _generation++;
         _session = null;
         _fresh = null;
         _sample = null;
@@ -182,13 +206,17 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     internal bool ApplyConfirmedSeek(MediaSnapshot displayed, QQMusicTrackTimeline.Reading reading)
     {
         if (_fresh is not { } sample || displayed.SourceId != SourceId || _title != displayed.Title ||
-            _artist != displayed.Artist || sample.Title != _title || sample.Artist != _artist ||
-            !_trackTimeline.CanSeek(reading.Duration) || _trackTimeline.Observe(reading) is not { } accepted ||
+            _artist != displayed.Artist || NeedsTrackRefresh ||
+            (displayed.QQRecordingVersion is { } version && version != _trackTimeline.RecordingVersion) ||
+            !_trackTimeline.CanSeek(displayed.Duration) ||
+            _trackTimeline.AcceptConfirmedSeek(_session, _title, _artist, reading) is not { } accepted ||
             accepted.UpdatedAt != reading.UpdatedAt || Math.Abs(accepted.Position - reading.Position) > 0.01) return false;
 
-        // Share the clock read at the seek destination with the panel and later QQ polls.
+        // A heartbeat already reading the previous position cannot publish its
+        // transport or metadata after a verified jump.
+        _generation++;
         WaitingForCommandSample = false;
-        _sample = _lastTimeline = sample with
+        _fresh = _sample = _lastTimeline = sample with
         {
             Position = accepted.Position, Duration = accepted.Duration, UpdatedAt = accepted.UpdatedAt
         };
@@ -197,9 +225,10 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
     private Sample ResolveTimeline(Sample report, MediaSnapshot before)
     {
-        // A fresh manager sees play/pause immediately. Its position can still be the
+        // A transport change can arrive before its timeline. The reported position can still be the
         // previous pause's timestamp and position, even three seconds into the next play.
         var now = _clock.GetUtcNow();
+        bool wasObservingPlaying = _sample is { Playing: true };
         var stateChanged = report.Playing != before.IsPlaying;
         if (!report.Playing)
         {
@@ -208,6 +237,16 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         }
         else if (stateChanged && _lastObservedPause == default)
             _lastObservedPause = before.TimelineUpdatedAt;
+        // More than one old heartbeat may arrive after a pause. A second stale sample must not
+        // replace the projected pause anchor, including on the first poll reporting a resume.
+        if (_sample is { Playing: false } && !before.IsPlaying && before.Duration > 0 &&
+            before.TimelineUpdatedAt - report.UpdatedAt > StalePrePauseReadingAge)
+        {
+            _waitingForResumeTimeline = report.Playing;
+            return report with { Position = before.Position, Duration = before.Duration,
+                UpdatedAt = report.Playing ? now : before.TimelineUpdatedAt };
+        }
+
         var moved = false;
         if (report.Duration > 0 && (_lastTimeline is not { } last || report.UpdatedAt >= last.UpdatedAt))
         {
@@ -237,6 +276,17 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                     return report with { UpdatedAt = now };
                 }
                 return report with { Position = before.Position, UpdatedAt = before.TimelineUpdatedAt };
+            }
+            // BUG-101: When transitioning Playing -> Paused, a stale SMTC reading stamped seconds before the
+            // pause was captured while playing; never freeze the paused clock backwards at that stale position.
+            if (!report.Playing && wasObservingPlaying && stateChanged &&
+                report.Duration > 0 && report.UpdatedAt != default && now - report.UpdatedAt > StalePrePauseReadingAge)
+            {
+                double frozenPosition = report.UpdatedAt > before.TimelineUpdatedAt
+                    ? TaskbarExperiencePolicy.GetPosition(before with { Position = report.Position,
+                        Duration = report.Duration, TimelineUpdatedAt = report.UpdatedAt }, now)
+                    : TaskbarExperiencePolicy.GetPosition(before, now);
+                return report with { Position = frozenPosition, UpdatedAt = now };
             }
             return report;
         }
@@ -275,20 +325,20 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_disposed)
             return null;
 
+        int managerGeneration;
         lock (_nativeGate)
         {
             if (_cachedManager is not null)
                 return _cachedManager;
+            managerGeneration = _managerGeneration;
         }
 
         await _managerInitGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_disposed)
-                return null;
-
             lock (_nativeGate)
             {
+                if (_disposed || managerGeneration != _managerGeneration) return null;
                 if (_cachedManager is not null)
                     return _cachedManager;
             }
@@ -297,18 +347,16 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             if (created is null)
                 return null;
 
-            if (_disposed)
-                return null;
-
             lock (_nativeGate)
             {
+                if (_disposed || managerGeneration != _managerGeneration) return null;
                 if (_cachedManager is null)
                 {
                     try
                     {
                         created.SessionsChanged += OnManagerSessionsChanged;
                     }
-                    catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
                     {
                         return null;
                     }
@@ -327,16 +375,17 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         }
     }
 
-    private void AttachActiveSession(GlobalSystemMediaTransportControlsSession? next)
+    private void AttachActiveSession(GlobalSystemMediaTransportControlsSession? next, int generation)
     {
         GlobalSystemMediaTransportControlsSession? previous;
+        GlobalSystemMediaTransportControlsSession? partiallyAttached = null;
         lock (_nativeGate)
         {
-            if (ReferenceEquals(_attachedSession, next))
+            if (_disposed || generation != _generation || ReferenceEquals(_attachedSession, next))
                 return;
 
             previous = _attachedSession;
-            _attachedSession = _disposed ? null : next;
+            _attachedSession = next;
             _metadataChange.Invalidate();
             if (_attachedSession is not null)
             {
@@ -346,25 +395,30 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                     _attachedSession.TimelinePropertiesChanged += OnSessionTimelinePropertiesChanged;
                     _attachedSession.MediaPropertiesChanged += OnSessionMediaPropertiesChanged;
                 }
-                catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
                 {
+                    partiallyAttached = _attachedSession;
                     _attachedSession = null;
                     _sessionsDirty = true;
                 }
             }
         }
 
+        // If a later WinRT add fails, earlier subscriptions may already be live.
+        UnsubscribeSessionEvents(partiallyAttached);
         UnsubscribeSessionEvents(previous);
     }
 
-    private void DetachActiveSession() => AttachActiveSession(null);
+    private void DetachActiveSession() => AttachActiveSession(null, _generation);
 
-    private void ResetNativeManager()
+    private void ResetNativeManager(int? generation = null)
     {
         GlobalSystemMediaTransportControlsSessionManager? manager;
         GlobalSystemMediaTransportControlsSession? session;
         lock (_nativeGate)
         {
+            if (generation.HasValue && generation != _generation) return;
+            _managerGeneration++;
             manager = _cachedManager;
             _cachedManager = null;
             session = _attachedSession;
@@ -380,7 +434,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             {
                 manager.SessionsChanged -= OnManagerSessionsChanged;
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
             {
             }
         }
@@ -392,13 +446,13 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return;
 
         try { session.PlaybackInfoChanged -= OnSessionPlaybackInfoChanged; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException) { }
 
         try { session.TimelinePropertiesChanged -= OnSessionTimelinePropertiesChanged; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException) { }
 
         try { session.MediaPropertiesChanged -= OnSessionMediaPropertiesChanged; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException) { }
     }
 
     private void OnManagerSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
@@ -441,10 +495,11 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_disposed)
             return null;
 
+        var generation = _generation;
         try
         {
             var manager = await GetOrCreateManagerAsync().ConfigureAwait(false);
-            if (manager is null)
+            if (manager is null || generation != _generation)
                 return null;
 
             GlobalSystemMediaTransportControlsSession? selected = null;
@@ -467,18 +522,23 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                 IReadOnlyList<GlobalSystemMediaTransportControlsSession>? sessions;
                 try
                 {
-                    sessions = manager.GetSessions();
                     _sessionsDirty = false;
+                    sessions = manager.GetSessions();
                 }
                 catch (COMException)
                 {
-                    ResetNativeManager();
+                    ResetNativeManager(generation);
+                    return null;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                {
+                    _sessionsDirty = true;
                     return null;
                 }
 
                 if (sessions is null)
                 {
-                    DetachActiveSession();
+                    AttachActiveSession(null, generation);
                     return null;
                 }
 
@@ -494,9 +554,10 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                     // Use only an unambiguous match with the surviving desktop client's caption.
                     foreach (var candidate in matches)
                     {
+                        if (generation != _generation) return null;
                         GlobalSystemMediaTransportControlsSessionMediaProperties? props;
-                        try { props = await candidate.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false); }
-                        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.IO.IOException)
+                        try { props = await MediaSessionGuard.ReadNativePropertiesAsync(candidate).ConfigureAwait(false); }
+                        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.IO.IOException or OperationCanceledException)
                         { continue; }
                         if (props is null || QQMusicTrackPreview.Track.From(props.Title ?? "", props.Artist ?? "") != caption) continue;
                         if (selected is not null) return null;
@@ -508,11 +569,12 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             if (selected is null)
             {
-                DetachActiveSession();
+                AttachActiveSession(null, generation);
                 return null;
             }
 
-            AttachActiveSession(selected);
+            AttachActiveSession(selected, generation);
+            if (generation != _generation) return null;
 
             GlobalSystemMediaTransportControlsSessionPlaybackInfo? playback;
             try
@@ -522,7 +584,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             catch (COMException)
             {
                 _sessionsDirty = true;
-                DetachActiveSession();
+                AttachActiveSession(null, generation);
                 return null;
             }
 
@@ -544,6 +606,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             }
             var duration = timeline is null ? 0 : Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
             var position = timeline is null ? 0 : Math.Clamp((timeline.Position - timeline.StartTime).TotalSeconds, 0, duration);
+            var updatedAt = timeline?.LastUpdatedTime ?? default;
 
             var now = _clock.GetUtcNow();
             var previous = _fresh;
@@ -561,8 +624,8 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             var metadata = canReuseMetadata ? previous?.MediaProperties : matchedProps;
             if (metadata is null)
             {
-                metadata = await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
-                if (metadata is null)
+                metadata = await MediaSessionGuard.ReadNativePropertiesAsync(selected).ConfigureAwait(false);
+                if (metadata is null || generation != _generation)
                     return null;
                 _metadataChange.MarkRead(readStamp);
                 _lastMetadataReadAt = now;
@@ -573,16 +636,18 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                 _lastMetadataReadAt = now;
             }
 
-            return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default,
+            return new Sample(playing, position, duration, updatedAt,
                 metadata.Title ?? "", metadata.Artist ?? "")
             {
+                Album = canReuseMetadata ? previous!.Value.Album : metadata.AlbumTitle,
+                TrackNumber = canReuseMetadata ? previous!.Value.TrackNumber : metadata.TrackNumber,
                 ControlSession = selected,
                 MediaProperties = metadata
             };
         }
         catch (COMException)
         {
-            ResetNativeManager();
+            ResetNativeManager(generation);
             return null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.IO.IOException)

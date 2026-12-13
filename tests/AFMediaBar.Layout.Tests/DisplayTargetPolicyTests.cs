@@ -12,6 +12,31 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class DisplayTargetPolicyTests
 {
     [TestMethod]
+    public void MapUsesPhysicalBoundsOnceForNegativePortraitAndHighDpiPrimary()
+    {
+        var main = Monitor("A", true, new Rect(0, 0, 3840, 2160), 168);
+        var left = Monitor("B", false, new Rect(-1080, 363, 1080, 1920), 96);
+        var screens = DisplayMapLayout.Arrange([main, left]);
+        Assert.AreEqual(2, screens.Length);
+        Assert.IsTrue(screens[1].Right < screens[0].Left);
+        Assert.IsTrue(screens[1].Top > screens[0].Top && screens[1].Bottom > screens[0].Bottom);
+        Assert.IsTrue(screens[1].Height > screens[1].Width && screens[0].Width > screens[0].Height);
+        Assert.IsTrue(screens.All(r => r.Width >= 34 && r.Height >= 32 && new Rect(0, 0, 192, 96).Contains(r)));
+        CollectionAssert.AreEqual(screens, DisplayMapLayout.Arrange([main with { DpiX = 96, DpiY = 96 }, left]));
+    }
+
+    [TestMethod]
+    public void MapLeavesSingleMirroredAndTinyScreensToTheAccessibleList()
+    {
+        var main = Monitor("A", true, new Rect(0, 0, 3840, 2160), 168);
+        var clone = Monitor("B", false, main.MonitorArea, 96);
+        var small = Monitor("C", false, new Rect(3840, 0, 720, 480), 96);
+        Assert.AreEqual(0, DisplayMapLayout.Arrange([main]).Length);
+        Assert.AreEqual(0, DisplayMapLayout.Arrange([main, clone]).Length);
+        Assert.AreEqual(0, DisplayMapLayout.Arrange([main, small]).Length);
+    }
+
+    [TestMethod]
     public void FixedTargetFallsBackWithoutDiscardingReconnectPreference()
     {
         var primary = Monitor("DISPLAY1", true, new Rect(0, 0, 1920, 1040), 96);

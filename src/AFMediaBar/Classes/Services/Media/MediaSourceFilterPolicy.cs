@@ -7,18 +7,22 @@ public static class MediaSourceFilterPolicy
 {
     public static bool IsAllowed(string? sourceId, SmtcSourceFilterSettings settings)
     {
-        if (MediaSourceKindPolicy.IsBlockedSource(sourceId)) return false;
+        if (string.IsNullOrWhiteSpace(sourceId) || MediaSourceKindPolicy.IsAlwaysBlockedSource(sourceId))
+            return false;
         settings = settings.Normalize();
+        if (!settings.AllowOtherMediaSources && !MediaSourceKindPolicy.IsSupportedMusicSource(sourceId))
+            return false;
         if (!settings.Enabled)
             return true;
-        if (string.IsNullOrWhiteSpace(sourceId))
-            return false;
-        var trimmed = sourceId.Trim();
-        if (settings.AllowedSourceIds!.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
-            return true;
+        return IsListed(sourceId.Trim(), settings.AllowedSourceIds!);
+    }
 
-        var family = MediaSourceKindPolicy.TryResolveCanonicalFamily(trimmed);
-        return family is not null && settings.AllowedSourceIds!.Any(allowed =>
-            string.Equals(MediaSourceKindPolicy.TryResolveCanonicalFamily(allowed), family, StringComparison.Ordinal));
+    // Stored membership is independent of both switches. Unknown applications match only their own ID.
+    internal static bool IsListed(string sourceId, IEnumerable<string> entries)
+    {
+        if (entries.Contains(sourceId, StringComparer.OrdinalIgnoreCase)) return true;
+        var family = MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId);
+        return family is not null && entries.Any(entry =>
+            string.Equals(MediaSourceKindPolicy.TryResolveCanonicalFamily(entry), family, StringComparison.Ordinal));
     }
 }

@@ -1,3 +1,4 @@
+using Windows.Media.Control;
 using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
@@ -14,12 +15,21 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 internal static class MediaSessionGuard
 {
+    // Bound all passive metadata reads, including QQ. One stuck operation must not
+    // keep a reader busy forever and silence subsequent session notifications.
+    internal static async Task<GlobalSystemMediaTransportControlsSessionMediaProperties?> ReadNativePropertiesAsync(
+        GlobalSystemMediaTransportControlsSession session)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return await session.TryGetMediaPropertiesAsync().AsTask(timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
+    }
+
     /// <summary>
-    /// 判定会话是否仍持有可用的 SMTC 控制会话；已关闭的会话返回 <see langword="false"/>。
-    /// Returns whether the session still holds a usable SMTC control session; a closed session returns <see langword="false"/>.
+    /// 判定会话是否仍持有可用的 SMTC 控制会话；已关闭或始终拦截的非音乐噪声会话返回 <see langword="false"/>。
+    /// Returns whether the session still holds a usable SMTC control session; closed or always-blocked non-music noise sessions return <see langword="false"/>.
     /// </summary>
     public static bool IsUsable(MediaSession? session) =>
-        session?.ControlSession is not null && !MediaSourceKindPolicy.IsBlockedSource(GetSourceId(session));
+        session?.ControlSession is not null && !MediaSourceKindPolicy.IsAlwaysBlockedSource(GetSourceId(session));
 
     /// <summary>
     /// 返回与 SMTC 来源标识等价的稳定字符串；<c>Id</c> 由 <c>SourceAppUserModelId</c> 在构造时写入且不再变更，

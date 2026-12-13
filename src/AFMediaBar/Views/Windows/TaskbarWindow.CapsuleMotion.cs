@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
@@ -16,7 +17,7 @@ public partial class TaskbarWindow
     private readonly Stopwatch _sizeAnimationStopwatch = new();
     private bool _sizeAnimationFrameCallbackActive;
     private bool _sizeDeferredForSafeRange;
-    private const double ReadingDwellMilliseconds = 110;
+    private const double ReadingDwellMilliseconds = 680;
     private double? _readingOpensAt;
     private bool _readingExpanded;
 
@@ -132,7 +133,7 @@ public partial class TaskbarWindow
         double target = TaskbarExperiencePolicy.ResolvePrimaryLength(request.PrimaryLength, minimum,
             double.PositiveInfinity, TaskbarLengthMode.FollowContent, request.PrimaryLength);
         return _readingExpanded && IsContentSizedHorizontalCapsule
-            ? target + Math.Clamp(target * 0.14, 18, 48)
+            ? target + Math.Clamp(target * 0.07, 10, 24)
             : target;
     }
 
@@ -270,9 +271,28 @@ public partial class TaskbarWindow
         ApplyMediaBarVisibility();
     }
 
-    private void ApplyCapsulePaintRegion(IntPtr handle, AFMediaBar.Classes.Interop.NativeMethods.RECT rect, double dpiScale)
+    internal static NativeMethods.RECT ResolveCapsulePaintBounds(
+        NativeMethods.RECT rect, bool canPresent, bool needsRim, double dpiScale)
     {
-        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+        if (!canPresent || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            return default;
+        if (!needsRim)
+            return rect;
+        int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
+        rect.Left -= padding;
+        rect.Top -= padding;
+        rect.Right += padding;
+        rect.Bottom += padding;
+        return rect;
+    }
+
+    private void ApplyCapsulePaintRegion(IntPtr handle, NativeMethods.RECT rect, double dpiScale)
+    {
+        if (handle != _windowHandle || handle == IntPtr.Zero)
+            return;
+        bool canPresent = rect.Right > rect.Left && rect.Bottom > rect.Top && CanPresentCapsule;
+        rect = ResolveCapsulePaintBounds(rect, canPresent, canPresent && MediaControl.NeedsExteriorRimLightRegion, dpiScale);
+        if (!canPresent)
         {
             var emptyKey = (handle, false, 0, 0, 0, 0);
             if (_lastAppliedPaintRegion == emptyKey)
@@ -283,11 +303,6 @@ public partial class TaskbarWindow
                 : null;
             return;
         }
-        int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
-        rect.Left -= padding;
-        rect.Top -= padding;
-        rect.Right += padding;
-        rect.Bottom += padding;
         var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
         if (_lastAppliedPaintRegion == regionKey)
             return;

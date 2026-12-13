@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using AFMediaBar.Classes.Models;
@@ -213,5 +214,140 @@ public sealed class NetEaseTransportTests
     {
         const string path = @"C:\Program Files\NetEase\cloudmusic.exe";
         Assert.AreEqual(matches, NetEaseTransport.MatchesProtocolHandler(registration, path));
+    }
+
+    [TestMethod]
+    public void PlaybackModeResolverHandlesCompoundTokensChineseLabelsHeartbeatAndConflicts()
+    {
+        Assert.AreEqual(MediaRepeatMode.Off, NetEasePlaybackMode.ResolveMode("order", "order"));
+        Assert.AreEqual(MediaRepeatMode.All, NetEasePlaybackMode.ResolveMode("loop 列表循环", "loop"));
+        Assert.AreEqual(MediaRepeatMode.One, NetEasePlaybackMode.ResolveMode("单曲循环", null));
+        Assert.AreEqual(MediaRepeatMode.Shuffle, NetEasePlaybackMode.ResolveMode("", "shuffle"));
+        Assert.AreEqual(MediaRepeatMode.Radar, NetEasePlaybackMode.ResolveMode("心动模式", "heartbeat"));
+        Assert.AreEqual(MediaRepeatMode.Unavailable, NetEasePlaybackMode.ResolveMode("loop", "shuffle"));
+        Assert.AreEqual(MediaRepeatMode.Unavailable, NetEasePlaybackMode.ResolveMode("上一首", "pre"));
+    }
+
+    [TestMethod]
+    public void ProgressBarNameMatcherRecognizesLocalizedProgressSlidersAndRejectsVolume()
+    {
+        Assert.IsTrue(NetEaseProgress.IsProgressBarAccessibleName("播放进度调节"));
+        Assert.IsTrue(NetEaseProgress.IsProgressBarAccessibleName("播放进度"));
+        Assert.IsTrue(NetEaseProgress.IsProgressBarAccessibleName("Playback progress"));
+        Assert.IsFalse(NetEaseProgress.IsProgressBarAccessibleName("音量调节"));
+        Assert.IsFalse(NetEaseProgress.IsProgressBarAccessibleName("Volume"));
+        Assert.IsFalse(NetEaseProgress.IsProgressBarAccessibleName(""));
+    }
+
+    [TestMethod]
+    public void SystemCommandFallbackPreventsDoubleSkipWhenSmtcAcceptedWhileAllowingSafeFallbacks()
+    {
+        // Confirmed always returns true.
+        Assert.AreEqual(true, NetEaseTransport.ResolveSystemCommandResult("next", accepted: true, confirmed: true));
+        Assert.AreEqual(true, NetEaseTransport.ResolveSystemCommandResult("play", accepted: true, confirmed: true));
+
+        // Rejected (accepted == false) safely returns null so background MSAA fallback can run for every command.
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("next", accepted: false, confirmed: false));
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("previous", accepted: false, confirmed: false));
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("pause", accepted: false, confirmed: false));
+
+        // Accepted-but-unconfirmed skips must return false (no blind second MSAA click -> zero double-skip),
+        // while idempotent play/pause/toggle can still fall back safely.
+        Assert.AreEqual(false, NetEaseTransport.ResolveSystemCommandResult("next", accepted: true, confirmed: false));
+        Assert.AreEqual(false, NetEaseTransport.ResolveSystemCommandResult("previous", accepted: true, confirmed: false));
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("play", accepted: true, confirmed: false));
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("pause", accepted: true, confirmed: false));
+        Assert.IsNull(NetEaseTransport.ResolveSystemCommandResult("toggle", accepted: true, confirmed: false));
+
+        // Standalone NetEase memory mode ("cloudmusic") must route repeat cycling through native NetEasePlaybackMode
+        // rather than the default IMediaSourceProvider.TryCycleRepeatModeAsync() no-op.
+        Assert.IsFalse(MediaRepeatAvailability.ShouldUseProviderRepeatControl(NetEaseMediaProvider.MemoryPlayerSourceId));
+        Assert.IsFalse(MediaRepeatAvailability.ShouldUseProviderRepeatControl("cloudmusic.exe"));
+        Assert.IsTrue(MediaRepeatAvailability.ShouldUseProviderRepeatControl("foobar2000.exe"));
+    }
+
+    [TestMethod]
+    public void NetEaseSeekPrefersRendererReadbackBecauseSmtcPositionChangesAreSilentlyIgnored()
+    {
+        // BUG-096：网易云 3.1.44 接受 SMTC 跳转指令却从不真的跳（时间轴恒为 0:00 / 0:00，播放位置不动），
+        // 旧顺序先发系统指令，面板等满 4 秒才提示「播放器尚未确认跳转」，而用户拖的那一下其实没生效。
+        // BUG-096: NetEase 3.1.44 accepts an SMTC position change and never applies it (its timeline stays
+        // 0:00 / 0:00), so the old system-command-first order timed out on a seek the player never honoured.
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src", "AFMediaBar", "Classes", "Services", "Media", "MediaSessionService.cs"));
+        int branch = source.IndexOf("if (NetEaseTransport.IsSource(displayed.SourceId))", StringComparison.Ordinal);
+        Assert.IsTrue(branch > 0, "NetEase seek branch not found in MediaSessionService.");
+        int branchEnd = source.IndexOf("FindMatchingControlProvider(displayed, sample => sample.CanSeek)",
+            branch, StringComparison.Ordinal);
+        Assert.IsTrue(branchEnd > branch, "NetEase seek branch end not found in MediaSessionService.");
+
+        string netEaseBranch = source[branch..branchEnd];
+        int nativeSeek = netEaseBranch.IndexOf("TrySeekNetEaseAsync(netEasePlayer", StringComparison.Ordinal);
+        int systemSeek = netEaseBranch.IndexOf("SeekSystemAsync(", StringComparison.Ordinal);
+        Assert.IsTrue(nativeSeek >= 0, "NetEase branch must keep the renderer seek.");
+        Assert.AreEqual(-1, systemSeek,
+            "NetEase must never fall back to the SMTC position change: the desktop client acknowledges it without moving playback.");
+
+        // Without the memory-clock provider the merged NetEase snapshot must not claim to be seekable.
+        StringAssert.Contains(source, "NetEaseTransport.IsSource(snapshot.SourceId) && snapshot.CanSeek ? snapshot with { CanSeek = false } : snapshot");
+        StringAssert.Contains(source, "CanSeek = provider is NetEaseMediaProvider");
+    }
+
+    [TestMethod]
+    public void NativeSeekCapabilityIsReportedHonestlyAfterTheRendererProgressBarCannotBeLocated()
+    {
+        // Host reachable and no failure history: seekable.
+        Assert.IsTrue(NetEaseProgress.ShouldReportSeekable(hostReachable: true, hasCachedBar: false, sinceLocateFailure: null));
+        // A cached bar keeps the slider usable regardless of an older failure.
+        Assert.IsTrue(NetEaseProgress.ShouldReportSeekable(true, hasCachedBar: true, TimeSpan.FromSeconds(1)));
+        // Recent locate failure (e.g. renderer accessibility tree unavailable): honestly not seekable.
+        Assert.IsFalse(NetEaseProgress.ShouldReportSeekable(true, hasCachedBar: false, TimeSpan.FromSeconds(5)));
+        // After the honesty window a fresh attempt is allowed again.
+        Assert.IsTrue(NetEaseProgress.ShouldReportSeekable(true, hasCachedBar: false, NetEaseProgress.LocateFailureHonestyWindow));
+        // Unreachable host is never seekable.
+        Assert.IsFalse(NetEaseProgress.ShouldReportSeekable(hostReachable: false, hasCachedBar: true, sinceLocateFailure: null));
+
+        // The seek path must self-heal a detached memory reader instead of refusing with memory=0.
+        var provider = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src", "AFMediaBar", "Classes", "Services", "Media", "NetEaseMediaProvider.cs"));
+        int seek = provider.IndexOf("internal async Task<bool?> TrySeekAsync(", StringComparison.Ordinal);
+        int ensure = provider.IndexOf("TryEnsureMemoryReader(playerId, out var attachFailure)", seek, StringComparison.Ordinal);
+        int clock = provider.IndexOf("if (!TryReadClock(out var initialPosition", seek, StringComparison.Ordinal);
+        Assert.IsTrue(seek > 0 && ensure > seek && clock > ensure,
+            "TrySeekAsync must re-attach the memory reader before reading the live clock.");
+        int poll = provider.IndexOf("private async Task PollAsync(", StringComparison.Ordinal);
+        int cancelGuard = provider.IndexOf("if (token.IsCancellationRequested)", poll, StringComparison.Ordinal);
+        int publish = provider.IndexOf("PublishPlayerInfo(info,", poll, StringComparison.Ordinal);
+        Assert.IsTrue(poll > 0 && cancelGuard > poll && publish > cancelGuard,
+            "The poller must not publish a sample after StopPolling cancelled it.");
+    }
+
+    [TestMethod]
+    public void CanReportSeekableKeepsForegroundProtocolAvailableWhenRendererLocateFails()
+    {
+        // Background + renderer locate failure: honestly disabled (no fake 4s timeout).
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: true, isMainWindowForeground: false));
+        // Foreground + protocol available: foreground orpheus:// seek still works cleanly without stealing focus.
+        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: true, isMainWindowForeground: true));
+        // Foreground without transport executable: still disabled.
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: false, isMainWindowForeground: true));
+        // Renderer seekable in background: enabled.
+        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: true, canSendTransport: false, isMainWindowForeground: false));
+        // Non-positive or NaN duration: never seekable.
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 0, rendererSeekable: true, canSendTransport: true, isMainWindowForeground: true));
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: double.NaN, rendererSeekable: true, canSendTransport: true, isMainWindowForeground: true));
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "src", "AFMediaBar.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root containing src/AFMediaBar.slnx.");
     }
 }

@@ -227,6 +227,30 @@ public static class TaskbarRestLayoutPolicy
         };
     }
 
+    // The preview and real taskbar use different icon sizes. Both must shorten playback controls,
+    // then drop optional widgets from the configured tail before sacrificing the track title.
+    internal static (bool PlayOnly, bool IconsOnly) Fit(List<TaskbarRestComponent> visible, bool connected,
+        double available, double required, double gap, Func<TaskbarRestComponent, double> widthOf, double playWidth)
+    {
+        bool playOnly = required > available && visible.Contains(TaskbarRestComponent.MediaControls);
+        if (playOnly) required -= widthOf(TaskbarRestComponent.MediaControls) - playWidth;
+        if (connected && required > available)
+        {
+            if (visible.Remove(TaskbarRestComponent.Spectrum))
+                required -= widthOf(TaskbarRestComponent.Spectrum) + gap;
+            for (int i = visible.Count - 1; required > available && i >= 0; i--)
+            {
+                var item = visible[i];
+                if (item is TaskbarRestComponent.Performance or TaskbarRestComponent.OutputDevice or TaskbarRestComponent.Volume)
+                {
+                    required -= widthOf(item) + gap;
+                    visible.RemoveAt(i);
+                }
+            }
+        }
+        return (playOnly, required > available || (visible.Count == 1 && visible[0] != TaskbarRestComponent.MediaText));
+    }
+
     /// <summary>Center complete icons when there is no room for a readable text row.</summary>
     public static TaskbarRestLayout ArrangeIcons(IReadOnlyList<TaskbarRestComponent> visible,
         Func<TaskbarRestComponent, double> widthOf, double innerWidth, double sectionGap)

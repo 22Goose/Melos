@@ -45,6 +45,39 @@ public readonly record struct DesktopCardGeometrySpec(
 /// </summary>
 public static class DesktopCardLayoutPolicy
 {
+    internal static DesktopCardGeometrySpec Resolve(DesktopCardSettings desktop) =>
+        Resolve(desktop.Style, desktop.Scale, desktop.LyricsVisible, desktop.HideArtwork);
+
+    internal static DesktopCardGeometrySpec Resolve(DesktopCardStyle style, double scale, bool lyricsVisible, bool hideArtwork)
+    {
+        var spec = Resolve(style, scale, lyricsVisible);
+        if (!hideArtwork) return spec;
+        return spec.Style switch
+        {
+            DesktopCardStyle.LandscapeVinyl => spec with { BaseWidth = 364 },
+            DesktopCardStyle.FlagshipWidescreen => spec with { BaseWidth = 432 },
+            DesktopCardStyle.PortraitVinyl => spec with { BaseHeight = lyricsVisible ? 284 : 194 },
+            _ => spec
+        };
+    }
+
+    // Only the temporary view adapts to a small secondary screen. The saved scale is unchanged.
+    internal static DesktopCardGeometrySpec FitToWorkArea(DesktopCardGeometrySpec spec, double widthDip, double heightDip)
+    {
+        if (!double.IsFinite(widthDip) || !double.IsFinite(heightDip) || widthDip < 1 || heightDip < 1 ||
+            (spec.WindowWidth <= widthDip && spec.WindowHeight <= heightDip))
+            return spec;
+
+        double ratio = Math.Min(widthDip / spec.WindowWidth, heightDip / spec.WindowHeight);
+        return spec with
+        {
+            ScaleFactor = Math.Floor(spec.ScaleFactor * ratio * 1000) / 1000,
+            ShadowMarginHorizontal = Math.Floor(spec.ShadowMarginHorizontal * ratio),
+            ShadowMarginTop = Math.Floor(spec.ShadowMarginTop * ratio),
+            ShadowMarginBottom = Math.Floor(spec.ShadowMarginBottom * ratio)
+        };
+    }
+
     /// <summary>
     /// 解析指定样式、连续缩放倍率与歌词显隐下的桌面卡片几何规格；倍率自动夹紧在 [0.72, 1.65]，阴影留白同步等比扩展以避免任何倍率下的阴影裁切。
     /// Resolves the geometry specification for the requested desktop card style, continuous scale factor (clamped to [0.72, 1.65]), and lyrics visibility, scaling shadow margins proportionally to prevent clipping at any scale.
@@ -108,6 +141,16 @@ public static class DesktopCardLayoutPolicy
 
         return safeStyle switch
         {
+            DesktopCardStyle.LandscapeVinyl => new DesktopCardGeometrySpec(
+                safeStyle, safeSize,
+                BaseWidth: 536,
+                BaseHeight: 170,
+                CornerRadius: 21,
+                ScaleFactor: scale,
+                ShadowMarginHorizontal: hMargin,
+                ShadowMarginTop: topMargin,
+                ShadowMarginBottom: bottomMargin),
+
             DesktopCardStyle.FlagshipWidescreen => new DesktopCardGeometrySpec(
                 safeStyle, safeSize,
                 BaseWidth: 636,

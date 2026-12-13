@@ -1,6 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static AFMediaBar.Classes.Services.MediaSessionSelectionService;
 
@@ -9,6 +13,99 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class MediaSourceCompatibilityTests
 {
+    [TestMethod]
+    public void Bug447_BackgroundArtworkCannotRewindTheSameBrowserTrack()
+    {
+        var latest = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "egolite", Title = "One", Artist = "A",
+            IsPlaying = false, Position = 18, TimelineUpdatedAt = DateTimeOffset.UnixEpoch.AddSeconds(18)
+        };
+        var stale = latest with { IsPlaying = true, Position = 3, TimelineUpdatedAt = DateTimeOffset.UnixEpoch, CanSeek = true };
+        var safe = MediaSessionService.PreserveNewerBrowserClock(latest, stale);
+        Assert.AreEqual(latest with { CanSeek = true }, safe);
+        foreach (var other in new[]
+        {
+            stale with { Title = "Two" }, stale with { Artist = "B" }, stale with { IsConnected = false },
+            stale with { SourceId = "chrome" }, stale with { TimelineUpdatedAt = default },
+            stale with { TimelineUpdatedAt = latest.TimelineUpdatedAt.AddSeconds(1) }
+        })
+            Assert.AreSame(other, MediaSessionService.PreserveNewerBrowserClock(latest, other));
+        var client = stale with { SourceId = "QQMusic" };
+        Assert.AreSame(client, MediaSessionService.PreserveNewerBrowserClock(latest with { SourceId = "QQMusic" }, client));
+    }
+
+    [TestMethod]
+    public void Bug447_ConfirmedPlaybackIsNotOverwrittenByThePreviousBrowserState()
+    {
+        foreach (var command in new[] { "play", "pause", "toggle" })
+        {
+            Assert.IsFalse(MediaSessionService.ShouldRefreshAfterNativeReadback(command, published: true));
+            Assert.IsTrue(MediaSessionService.ShouldRefreshAfterNativeReadback(command, published: false));
+        }
+        foreach (var command in new[] { "next", "previous" })
+            Assert.IsTrue(MediaSessionService.ShouldRefreshAfterNativeReadback(command, published: true));
+    }
+
+    [TestMethod]
+    [DataRow("spotify", "Spotify", "https://open.spotify.com/?utm_source=pwa_install")]
+    [DataRow("tidal", "TIDAL", "https://tidal.com/com.tidal.web")]
+    [DataRow("soundcloud", "SoundCloud", "https://soundcloud.com/discover")]
+    public void Bug445_ManifestIdentityRoutesOnlyTheDedicatedMusicApp(string family, string name, string manifestId)
+    {
+        // Chrome 158 Page.getAppId, 2026-12-14. Chromium converts the first 16 bytes of a double SHA-256 to a-p.
+        var digest = SHA256.HashData(SHA256.HashData(Encoding.UTF8.GetBytes(manifestId)));
+        var id = string.Concat(Convert.ToHexString(digest, 0, 16).Select(hex => (char)('a' + Convert.ToInt32(hex.ToString(), 16))));
+        foreach (var (browser, process) in new[] { ("Chrome", "chrome"), ("MSEdge", "msedge") })
+        {
+            var source = $"{browser}._crx_{id}";
+            Assert.AreEqual(family, MediaSourceKindPolicy.TryResolveCanonicalFamily(source), source);
+            Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp(source));
+            Assert.IsFalse(MediaSourceKindPolicy.IsBrowser(source));
+            Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(source, SmtcSourceFilterSettings.Default));
+            Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(source, new(true, ["QQMusic.exe"])));
+            Assert.AreEqual(name, MediaSourceNameFormatter.GetDisplayName(source, "Unknown"));
+            var track = MediaSnapshot.Disconnected with { SourceId = source, Title = "Track", IsConnected = true };
+            Assert.IsTrue(ConnectionPanelStatePolicy.HasGuideTitle(track, family));
+            var processes = new MediaSourceProcessResolver().ResolveProcessNames(source).ToArray();
+            CollectionAssert.Contains(processes, process);
+            CollectionAssert.DoesNotContain(processes, name);
+            foreach (var unrelated in new[] { browser + ".exe", $"{browser}._crx_{id[..^1]}z", $"{browser}.{id}" })
+                Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(unrelated, SmtcSourceFilterSettings.Default), unrelated);
+        }
+    }
+
+    [TestMethod]
+    public void Bug444_SodaChineseSessionUsesTheDesktopIdentityWithoutRenamingIt()
+    {
+        const string native = "汽水音乐";
+        const string desktop = "SodaMusic.exe";
+        Assert.AreEqual("sodamusic", MediaSourceKindPolicy.TryResolveCanonicalFamily(native));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(native, SmtcSourceFilterSettings.Default));
+        Assert.IsFalse(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(native, null));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(native, new(true, [desktop])));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("qishui.exe", new(true, [native])));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(native, new(true, ["cloudmusic.exe"])));
+        Assert.AreEqual(MediaSourceNameFormatter.GetDisplayName(desktop, "Unknown"),
+            MediaSourceNameFormatter.GetDisplayName(native, "Unknown"));
+        CollectionAssert.AreEqual(new[] { "SodaMusic" }, new MediaSourceProcessResolver().ResolveProcessNames(native).ToArray());
+        var track = MediaSnapshot.Disconnected with { SourceId = native, Title = "Demo", IsConnected = true };
+        Assert.IsTrue(ConnectionPanelStatePolicy.HasGuideTitle(track, "sodamusic"));
+        Assert.IsTrue(SodaFavorite.Supports(track));
+        Assert.AreEqual(native, track.SourceId);
+    }
+
+    [TestMethod]
+    [DataRow("Chrome.汽水音乐")]
+    [DataRow("汽水音乐助手")]
+    [DataRow("Douyin.汽水音乐")]
+    public void Bug444_OnlyTheExactLocalizedIdMayClaimTheDesktopPlayer(string unrelated)
+    {
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(unrelated, SmtcSourceFilterSettings.Default));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(unrelated, new(true, ["SodaMusic.exe"], true)));
+        CollectionAssert.DoesNotContain(new MediaSourceProcessResolver().ResolveProcessNames(unrelated).ToArray(), "SodaMusic");
+    }
+
     [DataTestMethod]
     [DataRow("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", "YouTube Music")]
     [DataRow("MSEdge._crx_cinhimbnkkaeohfgghhklpknlkffjgod", "YouTube Music")]
@@ -72,7 +169,7 @@ public sealed class MediaSourceCompatibilityTests
     }
 
     [TestMethod]
-    public void AutomaticSelectionPrefersMusicPlayersAndOnlyAutoSelectsFreshPlayingBrowsersWhenAlone()
+    public void AutomaticSelectionPrefersMusicPlayersAndNeverAutoSelectsGenericBrowsers()
     {
         // 1. Desktop music player wins even when paused and browser is actively playing.
         var desktopAndBrowser = new[]
@@ -82,13 +179,13 @@ public sealed class MediaSourceCompatibilityTests
         };
         Assert.AreEqual(1, ResolveAutomaticIndex(desktopAndBrowser));
 
-        // 2. When NO desktop music player exists, an actively playing browser with a fresh timeline IS auto-selected.
+        // 2. Even when NO desktop music player exists, generic browser sessions never auto-connect (manual selection only).
         var freshPlayingBrowserOnly = new[]
         {
             new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: true, IsPlayingTrusted: false, IsPlayingClaimed: true, IsFocused: false),
             new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: true, IsPlayingTrusted: true, IsPlayingClaimed: true, IsFocused: true)
         };
-        Assert.AreEqual(1, ResolveAutomaticIndex(freshPlayingBrowserOnly));
+        Assert.AreEqual(-1, ResolveAutomaticIndex(freshPlayingBrowserOnly));
 
         // 3. Stale 0:00 browser claiming Playing or paused browser is NEVER auto-selected.
         var staleAndPausedBrowsers = new[]

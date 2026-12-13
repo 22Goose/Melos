@@ -41,9 +41,9 @@ public static class TaskbarHorizontalLayout
             CornerRadius = HeightDip / 2,
             Border = new BorderConfig
             {
-                Thickness = 1.25,
+                Thickness = 1.0,
                 Color = "#00FFFFFF",
-                TopOnly = true
+                TopOnly = false
             },
             Effects = new EffectsConfig
             {

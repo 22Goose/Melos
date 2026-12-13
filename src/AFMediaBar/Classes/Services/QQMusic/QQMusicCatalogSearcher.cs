@@ -50,7 +50,8 @@ internal static class QQMusicCatalogSearcher
         bool playingFromQqMusic,
         IReadOnlySet<string>? preferredLikedMids,
         IReadOnlySet<long>? preferredLikedIds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireTrackNumber = false)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TotalSearchBudget);
@@ -63,7 +64,7 @@ internal static class QQMusicCatalogSearcher
             primarySearch: (query, ct) => QueryDirectMobileSearchAsync(http, query, ct),
             secondarySearch: (query, existingMids, ct) => QuerySmartboxHydratedAsync(http, query, request, existingMids, ct),
             fallbackSearch: QueryLyricifyFallbackAsync,
-            budget.Token).ConfigureAwait(false);
+            budget.Token, requireTrackNumber).ConfigureAwait(false);
     }
 
     internal static async Task<QQMusicCatalogSearchReport> ExecuteWaterfallAsync(
@@ -74,8 +75,10 @@ internal static class QQMusicCatalogSearcher
         Func<string, CancellationToken, Task<IReadOnlyList<QQMusicTrackCandidate>>> primarySearch,
         Func<string, IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<QQMusicTrackCandidate>>> secondarySearch,
         Func<string, CancellationToken, Task<IReadOnlyList<QQMusicTrackCandidate>>>? fallbackSearch,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireTrackNumber = false)
     {
+        var edition = playingFromQqMusic ? QQMusicFavoriteEdition.For(request, requireTrackNumber) : default;
         var queries = QQMusicTrackMatchScorer.BuildSearchQueries(request.Title, request.Artist, request.ArtistSeparators);
         if (queries.Count == 0)
         {
@@ -98,6 +101,11 @@ internal static class QQMusicCatalogSearcher
                 {
                     continue;
                 }
+
+                // Do not let a near-identical but conflicting album win an early Exact exit,
+                // even if that mid is liked. A later catalog response may carry the right release.
+                if (!edition.Accepts(RecordingAlbum.From(candidate.Album), candidate.TrackNumber))
+                    continue;
 
                 if (!pool.ContainsKey(candidate.Mid))
                 {
@@ -542,7 +550,7 @@ internal static class QQMusicCatalogSearcher
     internal static IReadOnlyList<(string Mid, string Name, string Singer)> ParseSmartboxSuggestions(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object ||
-            ReadInt(root, "code") != 0 ||
+            MusicJsonNumber.ReadInt(root, "code") != 0 ||
             !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
             !data.TryGetProperty("song", out var song) || song.ValueKind != JsonValueKind.Object ||
             !song.TryGetProperty("itemlist", out var items) || items.ValueKind != JsonValueKind.Array)
@@ -558,9 +566,9 @@ internal static class QQMusicCatalogSearcher
                 continue;
             }
 
-            var mid = ReadNonEmptyString(item, "mid");
-            var name = ReadNonEmptyString(item, "name");
-            var singer = ReadNonEmptyString(item, "singer") ?? string.Empty;
+            var mid = QQMusicJson.ReadNonEmptyString(item, "mid");
+            var name = QQMusicJson.ReadNonEmptyString(item, "name");
+            var singer = QQMusicJson.ReadNonEmptyString(item, "singer") ?? string.Empty;
             if (!string.IsNullOrEmpty(mid) && !string.IsNullOrEmpty(name))
             {
                 result.Add((mid, QQMusicTrackMatchScorer.StripHtml(name), QQMusicTrackMatchScorer.StripHtml(singer)));
@@ -574,7 +582,7 @@ internal static class QQMusicCatalogSearcher
     internal static QQMusicTrackCandidate? ParseSingleSongDetail(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object ||
-            ReadInt(root, "code") != 0 ||
+            MusicJsonNumber.ReadInt(root, "code") != 0 ||
             !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
         {
             return null;
@@ -600,7 +608,7 @@ internal static class QQMusicCatalogSearcher
                 continue;
             }
 
-            if (ReadInt(req, "code") is { } code && code != 0)
+            if (MusicJsonNumber.ReadInt(req, "code") is { } code && code != 0)
             {
                 continue;
             }
@@ -631,28 +639,28 @@ internal static class QQMusicCatalogSearcher
 
     private static QQMusicTrackCandidate? ParseSongObject(JsonElement song, int searchRank)
     {
-        var mid = ReadNonEmptyString(song, "mid") ?? ReadNonEmptyString(song, "songmid");
-        var id = ReadLong(song, "id") ?? ReadLong(song, "songid") ?? 0;
+        var mid = QQMusicJson.ReadNonEmptyString(song, "mid") ?? QQMusicJson.ReadNonEmptyString(song, "songmid");
+        var id = MusicJsonNumber.ReadLong(song, "id") ?? MusicJsonNumber.ReadLong(song, "songid") ?? 0;
         if (string.IsNullOrEmpty(mid) || id <= 0)
         {
             return null;
         }
 
-        var rawTitle = ReadNonEmptyString(song, "title");
-        var rawName = ReadNonEmptyString(song, "name") ?? ReadNonEmptyString(song, "songname");
+        var rawTitle = QQMusicJson.ReadNonEmptyString(song, "title");
+        var rawName = QQMusicJson.ReadNonEmptyString(song, "name") ?? QQMusicJson.ReadNonEmptyString(song, "songname");
         var displayTitle = QQMusicTrackMatchScorer.StripHtml(rawTitle ?? rawName ?? string.Empty).Trim();
         var baseName = QQMusicTrackMatchScorer.StripHtml(rawName ?? string.Empty).Trim();
-        var subtitle = QQMusicTrackMatchScorer.StripHtml(ReadNonEmptyString(song, "subtitle") ?? string.Empty).Trim();
+        var subtitle = QQMusicTrackMatchScorer.StripHtml(QQMusicJson.ReadNonEmptyString(song, "subtitle") ?? string.Empty).Trim();
 
         if (string.IsNullOrEmpty(displayTitle))
         {
             return null;
         }
 
-        var artists = ReadArtists(song);
-        var album = ReadAlbum(song);
-        var intervalSeconds = ReadInt(song, "interval");
-        int? durationMs = intervalSeconds is > 0 ? intervalSeconds.Value * 1000 : null;
+        var artists = QQMusicJson.ReadArtists(song);
+        var album = QQMusicJson.ReadAlbum(song);
+        var intervalSeconds = MusicJsonNumber.ReadInt(song, "interval");
+        int? durationMs = intervalSeconds is > 0 and <= int.MaxValue / 1000 ? intervalSeconds.Value * 1000 : null;
 
         return new QQMusicTrackCandidate(
             Mid: mid,
@@ -663,57 +671,7 @@ internal static class QQMusicCatalogSearcher
             DurationMs: durationMs,
             BaseName: string.IsNullOrEmpty(baseName) ? null : baseName,
             Subtitle: string.IsNullOrEmpty(subtitle) ? null : subtitle,
-            SearchRank: searchRank);
-    }
-
-    private static IReadOnlyList<string> ReadArtists(JsonElement song)
-    {
-        var list = new List<string>();
-        if (song.TryGetProperty("singer", out var singer))
-        {
-            if (singer.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var entry in singer.EnumerateArray())
-                {
-                    if (entry.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    // Prefer clean "name" before "title" because search results sometimes wrap "title" in <em> tags.
-                    var name = ReadNonEmptyString(entry, "name") ?? ReadNonEmptyString(entry, "title");
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        var cleaned = QQMusicTrackMatchScorer.StripHtml(name).Trim();
-                        if (cleaned.Length > 0)
-                        {
-                            list.Add(cleaned);
-                        }
-                    }
-                }
-            }
-            else if (singer.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(singer.GetString()))
-            {
-                list.Add(QQMusicTrackMatchScorer.StripHtml(singer.GetString()!).Trim());
-            }
-        }
-
-        return list;
-    }
-
-    private static string? ReadAlbum(JsonElement song)
-    {
-        if (song.TryGetProperty("album", out var album) && album.ValueKind == JsonValueKind.Object)
-        {
-            var name = ReadNonEmptyString(album, "name") ?? ReadNonEmptyString(album, "title");
-            if (!string.IsNullOrEmpty(name))
-            {
-                return QQMusicTrackMatchScorer.StripHtml(name).Trim();
-            }
-        }
-
-        var flat = ReadNonEmptyString(song, "albumname");
-        return string.IsNullOrEmpty(flat) ? null : QQMusicTrackMatchScorer.StripHtml(flat).Trim();
+            SearchRank: searchRank) { TrackNumber = QQMusicJson.ReadTrackNumber(song) };
     }
 
     private static IReadOnlyList<string> SelectSmartboxQueries(IReadOnlyList<string> waterfall)
@@ -789,42 +747,5 @@ internal static class QQMusicCatalogSearcher
         {
             return null;
         }
-    }
-
-    private static string? ReadNonEmptyString(JsonElement element, string property)
-    {
-        if (element.ValueKind != JsonValueKind.Object ||
-            !element.TryGetProperty(property, out var value) ||
-            value.ValueKind != JsonValueKind.String)
-        {
-            return null;
-        }
-
-        var text = value.GetString();
-        return string.IsNullOrWhiteSpace(text) ? null : text;
-    }
-
-    private static int? ReadInt(JsonElement element, string property)
-    {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var value))
-        {
-            return null;
-        }
-
-        if (value.TryGetInt32(out var number)) return number;
-        if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out var parsed)) return parsed;
-        return null;
-    }
-
-    private static long? ReadLong(JsonElement element, string property)
-    {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var value))
-        {
-            return null;
-        }
-
-        if (value.TryGetInt64(out var number)) return number;
-        if (value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), out var parsed)) return parsed;
-        return null;
     }
 }

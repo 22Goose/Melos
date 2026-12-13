@@ -3,6 +3,10 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Media;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Windows;
@@ -94,6 +98,18 @@ public sealed class DesktopCardResizeInteractionTests
         var bottomRight = FindByName(doc, "ResizeGripBottomRight");
         Assert.AreEqual("20", (string?)bottomRight.Attribute("Width"));
         Assert.AreEqual("20", (string?)bottomRight.Attribute("Height"));
+    }
+
+    [TestMethod]
+    public void Bug035_ResizeStageBadgeFollowsEachCardStyle()
+    {
+        var resolve = typeof(DesktopMusicCardWindow).GetMethod("ResolveStageBadgeAnchor",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .CreateDelegate<Func<DesktopCardStyle, DesktopCardStageBadgeAnchor>>();
+        Assert.AreEqual(DesktopCardStageBadgeAnchor.TopLeft, resolve(DesktopCardStyle.FlagshipWidescreen));
+        Assert.AreEqual(DesktopCardStageBadgeAnchor.RightCenter, resolve(DesktopCardStyle.MinimalLyricBar));
+        Assert.AreEqual(DesktopCardStageBadgeAnchor.TopCenter, resolve(DesktopCardStyle.SquareSleeve));
+        Assert.AreEqual(DesktopCardStageBadgeAnchor.PortraitUpper, resolve(DesktopCardStyle.PortraitVinyl));
     }
 
     [TestMethod]
@@ -323,6 +339,50 @@ public sealed class DesktopCardResizeInteractionTests
             "Spring reset should subscribe to CompositionTarget.Rendering while animating.");
         Assert.IsTrue(stylesCode.Contains("CompositionTarget.Rendering -= OnScaleResetRendering;", StringComparison.Ordinal),
             "Spring reset must explicitly unsubscribe from CompositionTarget.Rendering on completion/cancel/close.");
+    }
+
+    [STATestMethod]
+    [DataRow("DesktopMusicCardWindow.xaml", "BarArtworkPlaybackButton", 54)]
+    [DataRow("DesktopMusicCardWindow.xaml", "WideArtworkPlaybackButton", 236)]
+    [DataRow("DesktopMusicCardWindow.xaml", "ArtworkPlaybackButton", 256)]
+    [DataRow("TaskbarFullPanelWindow.xaml", "ArtworkPlaybackButton", 224)]
+    public void Bug405_ArtworkButtonsKeepARealTargetUnderWpfUi(string file, string name, int size)
+    {
+        var doc = XDocument.Load(Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Views", "Windows", file));
+        _ = Application.Current; // Register WPF pack resources in the headless test process.
+        var controls = new Wpf.Ui.Markup.ControlsDictionary();
+        // Keep the real transparent template, without the window's event handlers and media bindings.
+        var xaml = new XElement(FindByName(doc, name));
+        xaml.Attributes().Where(a => a.Name.LocalName is not ("HorizontalAlignment" or "VerticalAlignment" or
+            "Width" or "Height" or "Padding" or "BorderThickness" or "Background")).Remove();
+        var button = (Button)XamlReader.Parse(xaml.ToString());
+        var host = new Grid { Children = { button } };
+        host.Resources.MergedDictionaries.Add(controls);
+        host.Measure(new Size(size, size));
+        host.Arrange(new Rect(0, 0, size, size));
+        Assert.AreEqual((double)size, button.ActualWidth, name);
+        Assert.AreEqual((double)size, button.ActualHeight, name);
+        foreach (var p in new[] { new Point(8, 8), new Point(size / 2, size / 2), new Point(size - 8, size - 8) })
+        {
+            var hit = VisualTreeHelper.HitTest(host, p)?.VisualHit;
+            Assert.IsTrue(hit != null && (hit == button || button.IsAncestorOf(hit)), name);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug405_CompactRimTracksCoverVisibilityInBothDirections()
+    {
+        var doc = LoadDesktopCardXaml();
+        var image = FindByName(doc, "BarArtworkImage");
+        var rim = FindByName(doc, "BarArtworkPlaybackButton").ElementsAfterSelf().Single();
+        var markup = new XElement(image.Name.Namespace + "Grid", new XAttribute(XNamespace.Xmlns + "x", XamlNs), image, rim);
+        var host = (Grid)XamlReader.Parse(markup.ToString());
+        foreach (var state in new[] { Visibility.Collapsed, Visibility.Visible, Visibility.Collapsed, Visibility.Visible })
+        {
+            host.Children[0].Visibility = state;
+            host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.DataBind);
+            Assert.AreEqual(state, host.Children[1].Visibility);
+        }
     }
 
     private static XDocument LoadDesktopCardXaml()

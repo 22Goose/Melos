@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -26,14 +25,11 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     private const int IdlePollMilliseconds = 2_000;
     private const int NotRunningPollMilliseconds = 3_500;
     private const int BusyRetryMilliseconds = 180;
-    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService? _lyricsService;
     private OnlineArtworkService? _onlineArtworkService;
-    private readonly object _artworkCacheGate = new();
-    private LruCache<string, ImageSource?>? _artworkCache;
-    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
+    private readonly ProviderArtworkCache _artworkCache = new();
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -42,8 +38,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
-    private MediaSnapshot? _currentSnapshot;
-    private bool _hasReportedAvailability;
+    private readonly ProviderSnapshotState _snapshots = new();
     private int _version;
     private volatile bool _nativeActive;
     private volatile bool _isDisposed;
@@ -62,16 +57,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     /// <summary>当酷我音乐快照变化时触发。/ Raised when the KuWo Music snapshot changes.</summary>
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
 
-    internal int CachedArtworkCount
-    {
-        get
-        {
-            lock (_artworkCacheGate)
-            {
-                return _artworkCache?.Count ?? 0;
-            }
-        }
-    }
+    internal int CachedArtworkCount => _artworkCache.Count;
 
     internal int CachedLyricsCount => _lyricsCache.Count;
 
@@ -161,7 +147,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         _pruneLevel = level;
         if (level >= MemoryPruneLevel.Idle)
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             CancelLyricsLookup();
             _lyricsCache.Clear();
             KuwoFooter.ReleaseCachedBitmap();
@@ -197,14 +183,14 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         KuwoFooter.ReleaseCachedBitmap();
 
         var activeKey = _currentTrackKey;
-        if (_nativeActive || string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        if (_nativeActive || string.IsNullOrEmpty(activeKey) || _snapshots.Current is not { IsConnected: true })
         {
-            ClearArtworkCache();
+            _artworkCache.Clear();
             _lyricsCache.Clear();
             return;
         }
 
-        TrimArtworkCache(activeKey);
+        _artworkCache.TrimToActive(activeKey);
         _lyricsCache.TryGetValue(activeKey, out _);
         _lyricsCache.TrimToCount(1);
     }
@@ -212,7 +198,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
-        var expected = _currentSnapshot;
+        var expected = _snapshots.Current;
         if (_isDisposed || _nativeActive || expected is not { IsConnected: true })
         {
             return false;
@@ -236,7 +222,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
                 await KuwoClientControls.Access.WaitAsync(linked.Token).ConfigureAwait(false);
                 acquired = true;
 
-                var latest = _currentSnapshot;
+                var latest = _snapshots.Current;
                 if (_isDisposed || _nativeActive || latest is null ||
                     !string.Equals(latest.Title, expected.Title, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(latest.Artist, expected.Artist, StringComparison.OrdinalIgnoreCase))
@@ -275,7 +261,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         Func<bool>? stillSelected = null,
         CancellationToken cancellationToken = default)
     {
-        var expected = _currentSnapshot;
+        var expected = _snapshots.Current;
         if (_isDisposed || _nativeActive || expected is not { IsConnected: true } ||
             !double.IsFinite(positionSeconds) || positionSeconds < 0 ||
             stillSelected?.Invoke() == false ||
@@ -306,7 +292,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
                 }
 
                 acquired = true;
-                var latest = _currentSnapshot;
+                var latest = _snapshots.Current;
                 if (_isDisposed || _nativeActive || latest is null || stillSelected?.Invoke() == false ||
                     !string.Equals(latest.Title, expected.Title, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(latest.Artist, expected.Artist, StringComparison.OrdinalIgnoreCase))
@@ -350,7 +336,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
         KuwoFooter.ReleaseCachedBitmap();
         KuwoFooter.ClearCachedLayout();
@@ -370,7 +356,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     internal void SeedCachesForTest(string trackKey, ImageSource? artwork, LyricsResult? lyrics)
     {
         _currentTrackKey = trackKey;
-        SetCachedArtwork(trackKey, artwork);
+        _artworkCache.Record(trackKey, artwork);
         _lyricsCache.Set(trackKey, lyrics);
     }
 
@@ -526,11 +512,11 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         int version = _version;
-        bool hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
+        var artwork = _artworkCache.Get(trackKey);
         bool hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null && !trackChanged)
         {
-            lyrics = _currentSnapshot?.Lyrics;
+            lyrics = _snapshots.Current?.Lyrics;
         }
 
         bool isPlaying = reading.Playing == true;
@@ -555,14 +541,14 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
             PlaybackRate: reading.PlaybackRate,
             TimelineUpdatedAt: sampledAt);
 
-        if (isPlaying || _currentSnapshot is null ||
-            snapshot != (_currentSnapshot with { TimelineUpdatedAt = snapshot.TimelineUpdatedAt }))
+        if (isPlaying || _snapshots.Current is null ||
+            snapshot != (_snapshots.Current with { TimelineUpdatedAt = snapshot.TimelineUpdatedAt }))
         {
             PublishSnapshot(snapshot);
         }
 
         var artworkService = ResolveOnlineArtworkService();
-        if (artworkService is not null && !hasCachedArtwork && _pendingArtwork.TryAdd(trackKey, 0))
+        if (artworkService is not null && artwork is null && _artworkCache.TryBeginLoad(trackKey))
         {
             _ = LoadArtworkAsync(artworkService, trackKey, reading, version, token);
         }
@@ -613,30 +599,30 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
             ImageSource? image = await artworkService
                 .GetArtworkAsync(reading.Title, reading.Artist, album: null, token)
                 .ConfigureAwait(false);
-            if (!_isDisposed && !_nativeActive && version == _version &&
+            var current = _snapshots.Current;
+            if (!token.IsCancellationRequested && !_isDisposed && !_nativeActive && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, image);
-                if (image is not null && _currentSnapshot is { } current)
+                if (_artworkCache.Record(trackKey, image) && image is not null && current is not null)
                 {
-                    PublishSnapshot(current with { Artwork = image });
+                    PublishSnapshot(current with { Artwork = image }, current);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch
         {
-            if (!_isDisposed && !_nativeActive && version == _version &&
+            if (!token.IsCancellationRequested && !_isDisposed && !_nativeActive && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                SetCachedArtwork(trackKey, null);
+                _artworkCache.Record(trackKey, null);
             }
         }
         finally
         {
-            _pendingArtwork.TryRemove(trackKey, out _);
+            _artworkCache.EndLoad(trackKey);
         }
     }
 
@@ -653,9 +639,9 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
 
         void ShowLyrics(LyricsResult? result)
         {
-            if (IsCurrentLookup() && _currentSnapshot is { } current && !ReferenceEquals(result, current.Lyrics))
+            if (_snapshots.Current is { } current && IsCurrentLookup() && !ReferenceEquals(result, current.Lyrics))
             {
-                PublishSnapshot(current with { Lyrics = result });
+                PublishSnapshot(current with { Lyrics = result }, current);
             }
         }
 
@@ -692,7 +678,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         {
             if (IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _currentSnapshot?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
             }
         }
         finally
@@ -711,70 +697,13 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
 
     private void ClearActiveTrack()
     {
-        ClearArtworkCache();
+        _artworkCache.Clear();
         _lyricsCache.Clear();
-        if (_currentTrackKey is not null || _currentSnapshot is not null)
+        if (_currentTrackKey is not null || _snapshots.Current is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
-        }
-    }
-
-    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
-            {
-                return true;
-            }
-        }
-
-        artwork = null;
-        return false;
-    }
-
-    private void SetCachedArtwork(string key, ImageSource? artwork)
-    {
-        if (_isDisposed || _nativeActive)
-        {
-            return;
-        }
-
-        lock (_artworkCacheGate)
-        {
-            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
-        }
-    }
-
-    private void ClearArtworkCache()
-    {
-        lock (_artworkCacheGate)
-        {
-            _artworkCache?.Clear();
-            _artworkCache = null;
-        }
-    }
-
-    private void TrimArtworkCache(string activeKey)
-    {
-        lock (_artworkCacheGate)
-        {
-            if (_artworkCache is null)
-            {
-                return;
-            }
-
-            if (_artworkCache.TryGetValue(activeKey, out _))
-            {
-                _artworkCache.TrimToCount(1);
-            }
-            else
-            {
-                _artworkCache.Clear();
-                _artworkCache = null;
-            }
         }
     }
 
@@ -801,22 +730,17 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         }
     }
 
-    private void PublishSnapshot(MediaSnapshot? snapshot)
+    private void PublishSnapshot(MediaSnapshot? snapshot, MediaSnapshot? expected = null)
     {
-        if (_isDisposed || _dispatcher.HasShutdownStarted)
-        {
+        if (_isDisposed || _dispatcher.HasShutdownStarted || !_snapshots.TryCommit(snapshot, expected))
             return;
+
+        void Notify()
+        {
+            if (!_isDisposed && ReferenceEquals(_snapshots.Current, snapshot))
+                SnapshotChanged?.Invoke(this, snapshot);
         }
 
-        if (_hasReportedAvailability && snapshot is null && _currentSnapshot is null)
-        {
-            return;
-        }
-
-        _hasReportedAvailability = true;
-        _currentSnapshot = snapshot;
-        _dispatcher.BeginInvoke(
-            () => SnapshotChanged?.Invoke(this, snapshot),
-            DispatcherPriority.Background);
+        _dispatcher.BeginInvoke(Notify, DispatcherPriority.Background);
     }
 }

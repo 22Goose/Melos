@@ -19,7 +19,8 @@ public enum DisplayModeSelection
     Taskbar = 0,
     DynamicIsland = 1,
     DesktopCard = 2,
-    FloatingBall = 3
+    FloatingBall = 3,
+    FullPanel = 4
 }
 
 /// <summary>四种显示模式及任务栏轻度自定义。 / Four display modes and light taskbar customization.</summary>
@@ -52,13 +53,67 @@ public partial class DisplayModesViewModel : ObservableObject
     public IReadOnlyList<DisplayMonitorOption> MonitorOptions => _monitorOptions;
     /// <summary>可逐项勾选的任务栏目标列表；至少保留一项，既支持单选也支持多选。/ Individually selectable taskbar targets; at least one remains selected, supporting one or many.</summary>
     public IReadOnlyList<TaskbarMonitorSelectionItem> TaskbarMonitorOptions => _taskbarMonitorOptions;
+    public IReadOnlyList<TaskbarMonitorSelectionItem> MonitorMap { get; private set; } = [];
+    public bool HasMonitorMap => MonitorMap.Count > 0;
+    public bool UsesPrimaryFallback => _taskbarMonitorOptions.Any(item => item.IsAvailable && item.IsPrimary) &&
+        !_taskbarMonitorOptions.Any(item => item.IsAvailable && item.IsSelected);
+    public string MonitorPickerHint => Translations.Get(HasMonitorMap
+        ? "DisplayModes.Monitor.PickerHint" : "DisplayModes.Placement.Row.Monitor.Description");
     public WindowMode CurrentWindowMode => SettingsManager.Current.WindowMode;
     public DisplayModeSelection SelectedMode => _selectedMode;
     public bool IsTaskbarMode => SelectedMode == DisplayModeSelection.Taskbar;
     public bool IsDynamicIslandMode => SelectedMode == DisplayModeSelection.DynamicIsland;
     public bool IsDesktopCardMode => SelectedMode == DisplayModeSelection.DesktopCard;
     public bool IsFloatingBallMode => SelectedMode == DisplayModeSelection.FloatingBall;
-    public bool IsUnimplementedMode => !IsTaskbarMode;
+    public bool IsFullPanelMode => SelectedMode == DisplayModeSelection.FullPanel;
+    public bool IsUnimplementedMode => IsDynamicIslandMode || IsFloatingBallMode;
+    internal SurfaceEditHistory Edits { get; } = new();
+
+    private void EditCapsule(Action action)
+    {
+        if (!_isRefreshing && IsTaskbarMode) Edits.Edit(SettingsResetScope.DisplayModes, action);
+    }
+
+    internal void EditDesktop(DesktopCardSettings settings)
+    {
+        if (!_isRefreshing && IsDesktopCardMode)
+            Edits.Edit(SettingsResetScope.DesktopCard, () => SettingsManager.SetDesktopCardSettings(settings));
+    }
+
+    /// <summary>自动模式按当前目标的任务栏边缘预览。 / Preview the target taskbar's actual edge in automatic mode.</summary>
+    public LayoutOrientationMode EffectiveOrientation => PreviewDirection.Orientation;
+    /// <summary>竖向胶囊有空间显示歌名。 / The vertical host has space for text.</summary>
+    public bool IsWideVertical => PreviewDirection.WideVertical;
+    internal TaskbarPreviewDirection PreviewDirection { get; private set; } = new(LayoutOrientationMode.Horizontal, false, false, false);
+    public bool CanHideCapsuleArtwork => EffectiveOrientation != LayoutOrientationMode.Vertical;
+    public bool CanHideDesktopArtwork => DesktopLayout != DesktopCardStyle.SquareSleeve;
+    public DesktopCardStyle DesktopLayout
+    {
+        get => SettingsManager.Current.DesktopCard.Style;
+        set
+        {
+            if (!_isRefreshing && IsDesktopCardMode && value != DesktopLayout)
+                EditDesktop(SettingsManager.Current.DesktopCard with { Style = value });
+        }
+    }
+
+    public PanelLayoutChoice CardLayout
+    {
+        get => PanelLayoutSelection.Read(SettingsManager.Current);
+        set { if (!_isRefreshing && IsFullPanelMode) Edits.Edit(SettingsResetScope.FullPanel, () => PanelLayoutSelection.Select(value)); }
+    }
+
+    private static FullPanelPresentationSettings Panel => SettingsManager.Current.FullPanelPresentation;
+    private void SetPanel(FullPanelPresentationSettings preferences)
+    {
+        if (!_isRefreshing && IsFullPanelMode && preferences != Panel)
+            Edits.Edit(SettingsResetScope.FullPanel, () => SettingsManager.SetFullPanelPresentationSettings(preferences));
+    }
+
+    public PlayerVisualTheme CardTheme { get => Panel.VisualTheme; set => SetPanel(Panel with { VisualTheme = value }); }
+    public bool CardCompact { get => Panel.Compact; set => SetPanel(Panel with { Compact = value }); }
+    public bool CardStayOpen { get => Panel.StayOpen; set => SetPanel(Panel with { StayOpen = value }); }
+    public bool CardHideArtwork { get => Panel.HideArtwork; set => SetPanel(Panel with { HideArtwork = value }); }
 
     /// <summary>
     /// 当前显示模式的文本，供页头状态芯片显示。它读的是真实 <see cref="WindowMode"/>，
@@ -171,6 +226,10 @@ public partial class DisplayModesViewModel : ObservableObject
         get => SettingsManager.Current.TaskbarExperience.MediaTextAlignment;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { MediaTextAlignment = value });
     }
+
+    // WPF's enum orders Center and Right differently. Bind by name, never by integer value.
+    public string PreviewTextAlignment => MediaTextAlignment.ToString();
+    public double PreviewTitleSize => 19 * SettingsManager.Current.TaskbarExperience.MediaFontSizePercent / 100d;
 
     /// <summary>
     /// 静置层与悬停层是否提供进入完整层的入口（文字区顶部细杠与悬停层按钮）。界面开关在本页静置层分区，
@@ -348,7 +407,7 @@ public partial class DisplayModesViewModel : ObservableObject
             if (current.AutoShowOnSecondaryWhenPrimaryFullscreen == value)
                 return;
 
-            SettingsManager.SetDesktopCardSettings(current with { AutoShowOnSecondaryWhenPrimaryFullscreen = value });
+            EditDesktop(current with { AutoShowOnSecondaryWhenPrimaryFullscreen = value });
             OnPropertyChanged();
         }
     }
@@ -366,10 +425,34 @@ public partial class DisplayModesViewModel : ObservableObject
             if (current.HideArtwork == value)
                 return;
 
-            SettingsManager.SetDesktopCardSettings(current with { HideArtwork = value });
+            EditDesktop(current with { HideArtwork = value });
             OnPropertyChanged();
         }
     }
+
+    private TaskbarMonitorSelectionItem? _secondaryMonitor;
+
+    /// <summary>按实际全屏策略显示目标屏、分辨率与角落。 / Show the monitor, resolution and corner selected by the fullscreen policy.</summary>
+    public string SecondaryTargetSummary
+    {
+        get
+        {
+            string corner = Translations.Get("DisplayModes.SecondaryCorner." + DesktopCardAutoShowSecondaryCorner);
+            if (_secondaryMonitor is not { } target)
+                return Translations.Format("DisplayModes.SecondaryCorner.Offline", corner);
+
+            return Translations.Format("DisplayModes.SecondaryCorner.Target", target.Number, target.Resolution, corner);
+        }
+    }
+
+    /// <summary>说明自动卡片的前置条件，预选角落不会打开开关。 / Explain auto-show conditions without enabling the feature.</summary>
+    public string SecondaryCornerHint => Translations.Get(_secondaryMonitor is null
+        ? "DisplayModes.SecondaryCorner.Waiting"
+        : !DesktopCardAutoShowOnSecondaryFullscreen
+            ? "DisplayModes.SecondaryCorner.Disabled"
+            : SettingsManager.Current.DesktopCard.IsOpen
+                ? "DisplayModes.SecondaryCorner.Manual"
+                : "DisplayModes.Row.DesktopCardSecondaryCorner.Description");
 
     /// <summary>主屏全屏时在副屏工作区自动弹出桌面卡片的目标角落。 / Target corner of the secondary monitor work area where the desktop card auto-shows during primary fullscreen.</summary>
     public SecondaryMonitorCorner DesktopCardAutoShowSecondaryCorner
@@ -385,7 +468,7 @@ public partial class DisplayModesViewModel : ObservableObject
             if (current.AutoShowSecondaryCorner == normalized)
                 return;
 
-            SettingsManager.SetDesktopCardSettings(current with { AutoShowSecondaryCorner = normalized });
+            EditDesktop(current with { AutoShowSecondaryCorner = normalized });
             OnPropertyChanged();
         }
     }
@@ -516,18 +599,9 @@ public partial class DisplayModesViewModel : ObservableObject
                 entry.DisplayName = Translations.Get(TaskbarRestComponentSettingItem.ResolveNameKey(entry.Component));
                 entry.Description = Translations.Get(TaskbarRestComponentSettingItem.ResolveDescriptionKey(entry.Component));
             }
+            RefreshOrderVisibility();
 
-            foreach (var entry in IdleComponentEntries)
-            {
-                var isNote = entry.Component == TaskbarRestComponent.Artwork;
-                entry.DisplayName = Translations.Get(isNote
-                    ? TaskbarRestComponentSettingItem.QuickLaunchNoteNameKey
-                    : TaskbarRestComponentSettingItem.ResolveNameKey(entry.Component));
-                entry.Description = Translations.Get(isNote
-                    ? TaskbarRestComponentSettingItem.QuickLaunchNoteDescriptionKey
-                    : TaskbarRestComponentSettingItem.ResolveDescriptionKey(entry.Component));
-            }
-
+            RefreshIdleLabels();
             return;
         }
 
@@ -564,8 +638,46 @@ public partial class DisplayModesViewModel : ObservableObject
             IdleComponentEntries.Add(entry);
         }
 
+        RefreshIdleLabels();
+        RefreshMoveActions();
+        RefreshOrderVisibility();
         OnPropertyChanged(nameof(RestOrderEntries));
         OnPropertyChanged(nameof(IdleComponentEntries));
+    }
+
+    // 横向和纵向任务栏可以共存。预览方向只影响说明，另一块屏幕上的选择仍然可用。
+    // A horizontal bar may still be active on a second monitor. Keep its choices editable.
+    private void RefreshIdleLabels()
+    {
+        bool vertical = EffectiveOrientation == LayoutOrientationMode.Vertical;
+        foreach (var entry in IdleComponentEntries)
+        {
+            entry.DisplayName = Translations.Get(entry.Component == TaskbarRestComponent.Artwork
+                ? TaskbarRestComponentSettingItem.QuickLaunchNoteNameKey
+                : TaskbarRestComponentSettingItem.ResolveNameKey(entry.Component));
+            entry.Description = Translations.Get(entry.Component switch
+            {
+                TaskbarRestComponent.Artwork => TaskbarRestComponentSettingItem.QuickLaunchNoteDescriptionKey,
+                TaskbarRestComponent.MediaControls => "Settings.Preview.IdleControlsHint",
+                TaskbarRestComponent.Spectrum when vertical => "Settings.Preview.VerticalIdleSpectrum",
+                TaskbarRestComponent.OutputDevice when vertical => "DisplayModes.Rest.Row.DeviceButton.Vertical",
+                TaskbarRestComponent.Volume when vertical => "DisplayModes.Rest.Row.VolumeButton.Vertical",
+                _ => TaskbarRestComponentSettingItem.ResolveDescriptionKey(entry.Component)
+            });
+        }
+    }
+
+    internal CapsulePreviewLayout CreateCapsulePreview(bool idle) =>
+        PreviewDirection.NoRoom ? new([], false, true, idle, Trimmed: true) :
+        CapsulePreviewLayout.Create(SettingsManager.Current, idle, TaskbarWidthPreviewDip, AvailableTaskbarLengthDip,
+            EffectiveOrientation, IsWideVertical);
+
+    private void RefreshOrderVisibility()
+    {
+        var settings = SettingsManager.Current;
+        var playing = CreateCapsulePreview(idle: false);
+        for (var index = 0; index < RestOrderEntries.Count; index++)
+            RestOrderEntries[index].RefreshOrderStatus(settings.TaskbarExperience, playing, index + 1, RestOrderEntries.Count);
     }
 
     /// <summary>
@@ -638,6 +750,7 @@ public partial class DisplayModesViewModel : ObservableObject
     /// <summary>把可排序段的顺序写回设置：恰好等于默认顺序时写回"未配置"，与歌词来源列表同一处理。/ Writes the reorderable order back into the settings: an order exactly equal to the default is stored as "never configured", the same handling as the lyric-source list.</summary>
     private void SaveRestComponentOrder()
     {
+        RefreshMoveActions();
         var ordered = RestOrderEntries
             .Where(entry => entry.CanMove)
             .Select(entry => entry.Component)
@@ -648,6 +761,16 @@ public partial class DisplayModesViewModel : ObservableObject
         {
             RestComponentOrder = isDefault ? null : ordered
         });
+    }
+
+    private void RefreshMoveActions()
+    {
+        for (int index = 0; index < RestOrderEntries.Count; index++)
+        {
+            var entry = RestOrderEntries[index];
+            entry.CanMoveUp = entry.CanMove && index > TaskbarRestLayoutPolicy.FixedOrder.Count;
+            entry.CanMoveDown = entry.CanMove && index < RestOrderEntries.Count - 1;
+        }
     }
 
     [RelayCommand]
@@ -713,31 +836,38 @@ public partial class DisplayModesViewModel : ObservableObject
     public TaskbarLengthMode TaskbarWidthMode
     {
         get => SettingsManager.Current.TaskbarExperience.LengthMode;
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with
-        {
-            LengthMode = value,
-            FixedLengthDip = value == TaskbarLengthMode.Fixed
-                ? Math.Clamp(SettingsManager.Current.TaskbarExperience.FixedLengthDip, FixedTaskbarLengthMinimum, FixedTaskbarLengthMaximum)
-                : SettingsManager.Current.TaskbarExperience.FixedLengthDip
-        });
+        // Changing mode must not replace the saved width with a temporary monitor constraint.
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { LengthMode = value });
     }
 
     public bool UsesFixedTaskbarLength => TaskbarWidthMode == TaskbarLengthMode.Fixed;
-    public double FixedTaskbarLengthMinimum => Math.Ceiling(_taskbarLengthConstraints.MinimumLengthDip);
-    public double FixedTaskbarLengthMaximum => Math.Max(FixedTaskbarLengthMinimum, Math.Floor(_taskbarLengthConstraints.MaximumLengthDip));
+    public double FixedTaskbarLengthMinimum => Math.Clamp(Math.Ceiling(_taskbarLengthConstraints.MinimumLengthDip),
+        TaskbarExperienceSettings.MinimumStoredFixedLengthDip, TaskbarExperienceSettings.MaximumStoredFixedLengthDip);
+    public double FixedTaskbarLengthMaximum => Math.Max(FixedTaskbarLengthMinimum,
+        Math.Min(TaskbarExperienceSettings.MaximumStoredFixedLengthDip, Math.Floor(_taskbarLengthConstraints.MaximumLengthDip)));
+    public bool CanAdjustFixedTaskbarLength => FixedTaskbarLengthMaximum > FixedTaskbarLengthMinimum;
+    private bool _previewHasTimeline = true;
 
+    internal void SetPreviewTimeline(bool available)
+    {
+        if (_previewHasTimeline == available) return;
+        _previewHasTimeline = available;
+        RaiseWidthPreviewProperties();
+        RefreshOrderVisibility();
+    }
+
+    internal double AvailableTaskbarLengthDip => _taskbarLengthConstraints.AvailableLengthDip;
+
+    /// <summary>按可用空间限制的实际长度，自动宽度由内容决定。/ Effective length in DIP, or automatic sizing for content width.</summary>
     public double TaskbarWidthPreviewDip
     {
         get
         {
-            // Let the preview measure the actual track title in automatic mode.
             if (!UsesFixedTaskbarLength) return double.NaN;
-            const double shortestPreview = 208;
-            const double longestPreview = 400;
-            double minimum = FixedTaskbarLengthMinimum;
-            double maximum = FixedTaskbarLengthMaximum;
-            double length = FixedTaskbarLengthDip;
-            return shortestPreview + (longestPreview - shortestPreview) * (length - minimum) / Math.Max(1, maximum - minimum);
+            var settings = SettingsManager.Current;
+            double requested = Math.Max(_taskbarLengthConstraints.MinimumLengthDip, settings.TaskbarExperience.FixedLengthDip);
+            if (requested >= AvailableTaskbarLengthDip) return AvailableTaskbarLengthDip;
+            return Math.Min(AvailableTaskbarLengthDip, Math.Max(requested, CapsulePreviewLayout.MinimumPlayingWidth(settings, _previewHasTimeline)));
         }
     }
 
@@ -747,15 +877,35 @@ public partial class DisplayModesViewModel : ObservableObject
             SettingsManager.Current.TaskbarExperience.FixedLengthDip,
             FixedTaskbarLengthMinimum,
             FixedTaskbarLengthMaximum);
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with
+        set
         {
-            FixedLengthDip = Math.Clamp(value, FixedTaskbarLengthMinimum, FixedTaskbarLengthMaximum)
-        });
+            if (!CanAdjustFixedTaskbarLength || !double.IsFinite(value)) return;
+            var requested = Math.Clamp(value, FixedTaskbarLengthMinimum, FixedTaskbarLengthMaximum);
+            if (requested != FixedTaskbarLengthDip)
+                UpdateExperience(SettingsManager.Current.TaskbarExperience with { FixedLengthDip = requested });
+        }
     }
 
-    /// <summary>固定宽度的可用范围提示，随任务栏长度约束变化；单位与默认值一样放在括号与数字里。/ Tooltip for the fixed width's available range, which follows the taskbar length constraints; the unit sits with the numbers as it does for every default value.</summary>
-    public string FixedTaskbarLengthRangeText =>
-        Translations.Format("DisplayModes.Width.RangeText", FixedTaskbarLengthMinimum, FixedTaskbarLengthMaximum);
+    /// <summary>区分保存宽度与当前窄任务栏的显示宽度。/ Distinguishes the stored length from the current constrained width.</summary>
+    public string FixedTaskbarLengthNotice
+    {
+        get
+        {
+            if (!UsesFixedTaskbarLength) return string.Empty;
+            double saved = SettingsManager.Current.TaskbarExperience.FixedLengthDip;
+            double effective = TaskbarWidthPreviewDip;
+            if (!CanAdjustFixedTaskbarLength)
+                return Translations.Format("DisplayModes.Width.NoRange", saved, effective);
+            return Math.Round(saved) == Math.Round(effective)
+                ? string.Empty : Translations.Format("DisplayModes.Width.Limited", saved, effective);
+        }
+    }
+
+    /// <summary>固定宽度的可选范围和当前限制。/ Selectable width range and any active limit.</summary>
+    public string FixedTaskbarLengthRangeText => CanAdjustFixedTaskbarLength
+        ? (Translations.Format("DisplayModes.Width.RangeText", FixedTaskbarLengthMinimum, FixedTaskbarLengthMaximum)
+            + " " + FixedTaskbarLengthNotice).TrimEnd()
+        : FixedTaskbarLengthNotice;
 
     public bool FullPanelMediaInfoVisible
     {
@@ -835,7 +985,7 @@ public partial class DisplayModesViewModel : ObservableObject
         set
         {
             if (_isRefreshing || SettingsManager.Current.LayoutOrientationMode == value) return;
-            SettingsManager.Current.LayoutOrientationMode = value;
+            EditCapsule(() => SettingsManager.Current.LayoutOrientationMode = value);
             SettingsManager.RaiseLayoutSettingsChanged(SettingsManager.Current.WindowMode, value);
             OnPropertyChanged();
         }
@@ -846,18 +996,49 @@ public partial class DisplayModesViewModel : ObservableObject
         get => SettingsManager.Current.Position;
         set
         {
-            if (_isRefreshing || SettingsManager.Current.Position == value) return;
-            SettingsManager.Current.TaskbarBarManualPadding = 0;
-            SettingsManager.Current.Position = value;
-            SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
-            OnPropertyChanged();
+            if (_isRefreshing || !IsTaskbarMode ||
+                SettingsManager.Current.TaskbarDock == (value, 0, null))
+                return;
+            EditCapsule(() => SettingsManager.Current.TaskbarDock = (value, 0, null));
         }
+    }
+
+    [RelayCommand]
+    private void ChooseTaskbarPosition(TaskbarBarPosition position) => TaskbarPosition = position;
+
+    public string TaskbarDockHint =>
+        SettingsManager.Current.TaskbarBarManualPadding != 0 || SettingsManager.Current.TaskbarBarSlotCenter is not null
+        ? Translations.Format("DisplayModes.Placement.Manual", TaskbarPosition switch
+        {
+            TaskbarBarPosition.Start => DockStartLabel,
+            TaskbarBarPosition.Center => Translations.Get("DisplayModes.Placement.Zone.Center"),
+            TaskbarBarPosition.End => DockEndLabel,
+            _ => Translations.Get("DisplayModes.Placement.Zone.Auto")
+        })
+        : Translations.Get(TaskbarPosition switch
+        {
+            TaskbarBarPosition.Start => "DisplayModes.Placement.Zone.Start.Hint",
+            TaskbarBarPosition.Center => "DisplayModes.Placement.Zone.Center.Hint",
+            TaskbarBarPosition.End => "DisplayModes.Placement.Zone.End.Hint",
+            _ => "DisplayModes.Placement.Row.Position.Description"
+        });
+
+    public string DockStartLabel => Translations.Get(EffectiveOrientation == LayoutOrientationMode.Vertical
+        ? "DisplayModes.Placement.Zone.Top" : "DisplayModes.Placement.Zone.Start");
+
+    public string DockEndLabel => Translations.Get(EffectiveOrientation == LayoutOrientationMode.Vertical
+        ? "DisplayModes.Placement.Zone.Bottom" : "DisplayModes.Placement.Zone.End");
+
+    public bool IsCapsuleEnabled
+    {
+        get => SettingsManager.Current.TaskbarBarEnabled;
+        set => EditCapsule(() => SettingsManager.Current.TaskbarBarEnabled = value);
     }
 
     public bool IsTaskbarPositionLocked
     {
         get => SettingsManager.Current.TaskbarBarPositionLocked;
-        set { SettingsManager.Current.TaskbarBarPositionLocked = value; OnPropertyChanged(); }
+        set => EditCapsule(() => SettingsManager.Current.TaskbarBarPositionLocked = value);
     }
 
     public bool IsTaskbarAvoidingIcons
@@ -865,9 +1046,8 @@ public partial class DisplayModesViewModel : ObservableObject
         get => SettingsManager.Current.TaskbarBarAvoidIcons;
         set
         {
-            SettingsManager.Current.TaskbarBarAvoidIcons = value;
+            EditCapsule(() => SettingsManager.Current.TaskbarBarAvoidIcons = value);
             SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
-            OnPropertyChanged();
         }
     }
 
@@ -876,9 +1056,8 @@ public partial class DisplayModesViewModel : ObservableObject
         get => SettingsManager.Current.TaskbarBarCrossAxisOffsetDip;
         set
         {
-            SettingsManager.Current.TaskbarBarCrossAxisOffsetDip = value;
+            EditCapsule(() => SettingsManager.Current.TaskbarBarCrossAxisOffsetDip = value);
             SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
-            OnPropertyChanged();
         }
     }
 
@@ -911,6 +1090,7 @@ public partial class DisplayModesViewModel : ObservableObject
         SettingsManager.DesktopCardSettingsChanged += OnDesktopCardSettingsChanged;
         _displayMonitorService.MonitorsChanged += OnMonitorsChanged;
         _taskbarLengthConstraints.Changed += OnTaskbarLengthConstraintsChanged;
+        _taskbarLengthConstraints.DirectionChanged += (_, _) => RefreshEffectiveOrientation();
 
         // 代码拼出来的文案不会随 XAML 的动态资源一起更新，因此在语言变化时重新通知一遍。
         // Text composed in code does not follow the XAML dynamic resources, so it is announced again when the language
@@ -946,6 +1126,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(string.Empty);
     }
 
+    [RelayCommand] private void SwitchToFullPanelMode() => SelectMode(DisplayModeSelection.FullPanel);
     [RelayCommand] private void SwitchToTaskbarMode() => SelectMode(DisplayModeSelection.Taskbar);
     [RelayCommand] private void SwitchToDynamicIslandMode() => SelectMode(DisplayModeSelection.DynamicIsland);
     [RelayCommand] private void SwitchToDesktopCardMode() => SelectMode(DisplayModeSelection.DesktopCard);
@@ -975,9 +1156,12 @@ public partial class DisplayModesViewModel : ObservableObject
     [RelayCommand]
     private void ResetTaskbarPosition()
     {
-        SettingsManager.Current.Position = TaskbarBarPosition.Auto;
-        SettingsManager.Current.TaskbarBarManualPadding = 0;
-        TaskbarCrossAxisOffsetDip = 0;
+        EditCapsule(() =>
+        {
+            SettingsManager.Current.TaskbarDock = (TaskbarBarPosition.Auto, 0, null);
+            SettingsManager.Current.TaskbarBarCrossAxisOffsetDip = 0;
+        });
+        OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
         OnPropertyChanged(nameof(TaskbarPosition));
         SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
     }
@@ -987,6 +1171,7 @@ public partial class DisplayModesViewModel : ObservableObject
         if (_selectedMode == mode) return;
         _selectedMode = mode;
         OnPropertyChanged(nameof(SelectedMode));
+        OnPropertyChanged(nameof(IsFullPanelMode));
         OnPropertyChanged(nameof(IsTaskbarMode));
         OnPropertyChanged(nameof(IsDynamicIslandMode));
         OnPropertyChanged(nameof(IsDesktopCardMode));
@@ -996,17 +1181,12 @@ public partial class DisplayModesViewModel : ObservableObject
 
     private void UpdateExperience(TaskbarExperienceSettings value)
     {
-        // 页面上高亮一个未实现的承载模式时，任务栏专属设置不接受写入——这是既有且受测试保护的不变量。
-        // 代价是那些控件会“看着能改、实际不保存”，因此页面在同一状态下会显示一条明确的只读提示，
-        // 而不是让用户自己猜。提示由 DisplayModesPage 绑定 IsUnimplementedMode 呈现。
-        // While an unimplemented hosting mode is highlighted, taskbar-only settings refuse writes: that is an
-        // existing invariant guarded by a test. The cost is controls that look editable without saving, so the
-        // page shows an explicit read-only notice in that state instead of leaving the user to guess.
+        // 编辑其他对象时，隐藏的胶囊控件不能写回。 / Hidden capsule controls cannot change another surface.
         if (_isRefreshing || !IsTaskbarMode) return;
         _isUpdatingExperience = true;
         try
         {
-            SettingsManager.SetTaskbarExperienceSettings(value.Normalize());
+            EditCapsule(() => SettingsManager.SetTaskbarExperienceSettings(value.Normalize()));
         }
         finally
         {
@@ -1047,8 +1227,15 @@ public partial class DisplayModesViewModel : ObservableObject
         UpdateFullPanel(updated);
     }
 
-    private void UpdateFullPanel(TaskbarFullPanelSettings settings) =>
-        UpdateExperience(SettingsManager.Current.TaskbarExperience with { FullPanel = settings.Normalize() });
+    private void UpdateFullPanel(TaskbarFullPanelSettings settings)
+    {
+        if (_isRefreshing || IsUnimplementedMode) return;
+        var updated = SettingsManager.Current.TaskbarExperience with { FullPanel = settings.Normalize() };
+        if (IsFullPanelMode)
+            Edits.Edit(SettingsResetScope.FullPanel, () => SettingsManager.SetTaskbarExperienceSettings(updated));
+        else
+            UpdateExperience(updated);
+    }
 
     private bool CanToggleFullPanelGroup(bool visible) => !visible || VisibleFullPanelGroupCount() > 1;
 
@@ -1065,8 +1252,44 @@ public partial class DisplayModesViewModel : ObservableObject
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
-        if (e.ResetScope is SettingsResetScope.DisplayModes or SettingsResetScope.Layout or SettingsResetScope.All)
+        if (e.ResetScope is SettingsResetScope.DisplayModes or SettingsResetScope.DesktopCard or SettingsResetScope.FullPanel or SettingsResetScope.Layout or SettingsResetScope.All)
             RaiseAll();
+        else if (e.ResetScope == SettingsResetScope.Appearance)
+            OnPropertyChanged(nameof(PreviewTitleSize));
+        else if (e.PropertyName == nameof(AppSettings.TaskbarBarEnabled))
+            OnPropertyChanged(nameof(IsCapsuleEnabled));
+        else if (e.PropertyName == nameof(AppSettings.TaskbarBarPositionLocked))
+            OnPropertyChanged(nameof(IsTaskbarPositionLocked));
+        else if (e.PropertyName == nameof(AppSettings.TaskbarBarAvoidIcons))
+            OnPropertyChanged(nameof(IsTaskbarAvoidingIcons));
+        else if (e.PropertyName == nameof(AppSettings.TaskbarBarCrossAxisOffsetDip))
+            OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+        else if (e.PropertyName == nameof(AppSettings.FullPanelPresentation))
+            RaiseFullPanel();
+        else if (e.PropertyName == nameof(AppSettings.LayoutOrientationMode))
+        {
+            RefreshEffectiveOrientation();
+            OnPropertyChanged(nameof(Orientation));
+        }
+        else if (e.ResetScope == SettingsResetScope.ExtraFeatures ||
+                 e.PropertyName is nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.LayoutThicknessScalePercent))
+        {
+            RaiseWidthPreviewProperties();
+            RefreshOrderVisibility();
+        }
+        else if (e is { ResetScope: null, PropertyName: null })
+        {
+            RefreshMonitorOptions();
+            OnPropertyChanged(nameof(Orientation));
+            OnPropertyChanged(nameof(PreviewTitleSize));
+            RefreshRestComponentEntries();
+        }
+        else if (e.PropertyName is nameof(AppSettings.Position) or nameof(AppSettings.TaskbarBarManualPadding)
+                 or nameof(AppSettings.TaskbarBarSlotCenter))
+        {
+            OnPropertyChanged(nameof(TaskbarPosition));
+            OnPropertyChanged(nameof(TaskbarDockHint));
+        }
         else if (!_isRefreshing && e.PropertyName is nameof(AppSettings.TaskbarTargetMonitorDeviceIds) or nameof(AppSettings.TaskbarTargetMonitorDeviceId))
             RefreshMonitorOptions();
         else if (!_isRefreshing && !_isUpdatingExperience && e.PropertyName == nameof(AppSettings.TaskbarExperience))
@@ -1078,9 +1301,13 @@ public partial class DisplayModesViewModel : ObservableObject
 
     private void OnDesktopCardSettingsChanged(object? sender, EventArgs e)
     {
+        OnPropertyChanged(nameof(DesktopLayout));
+        OnPropertyChanged(nameof(CanHideDesktopArtwork));
         OnPropertyChanged(nameof(DesktopCardHideArtwork));
         OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
         OnPropertyChanged(nameof(DesktopCardAutoShowSecondaryCorner));
+        OnPropertyChanged(nameof(SecondaryTargetSummary));
+        OnPropertyChanged(nameof(SecondaryCornerHint));
     }
 
     private void SyncSolidCapsuleColorFromSettings()
@@ -1095,11 +1322,41 @@ public partial class DisplayModesViewModel : ObservableObject
 
     private void OnMonitorsChanged(object? sender, EventArgs e) => RefreshMonitorOptions();
 
+    private void RefreshEffectiveOrientation(IReadOnlyList<DisplayMonitorInfo>? monitors = null)
+    {
+        var next = _taskbarLengthConstraints.ResolveDirection(
+            SettingsManager.Current, monitors ?? _displayMonitorService.GetMonitors());
+        if (PreviewDirection == next) return;
+        PreviewDirection = next;
+        OnPropertyChanged(nameof(EffectiveOrientation));
+        OnPropertyChanged(nameof(IsWideVertical));
+        OnPropertyChanged(nameof(CanHideCapsuleArtwork));
+        OnPropertyChanged(nameof(DockStartLabel));
+        OnPropertyChanged(nameof(DockEndLabel));
+        OnPropertyChanged(nameof(TaskbarDockHint));
+        RefreshIdleLabels();
+        RefreshOrderVisibility();
+        RaiseWidthPreviewProperties();
+    }
+
     private void OnTaskbarLengthConstraintsChanged(object? sender, EventArgs e)
+    {
+        RaiseWidthProperties();
+        RefreshOrderVisibility();
+    }
+
+    private void RaiseWidthProperties()
     {
         OnPropertyChanged(nameof(FixedTaskbarLengthMinimum));
         OnPropertyChanged(nameof(FixedTaskbarLengthMaximum));
         OnPropertyChanged(nameof(FixedTaskbarLengthDip));
+        OnPropertyChanged(nameof(CanAdjustFixedTaskbarLength));
+        RaiseWidthPreviewProperties();
+    }
+
+    private void RaiseWidthPreviewProperties()
+    {
+        OnPropertyChanged(nameof(FixedTaskbarLengthNotice));
         OnPropertyChanged(nameof(FixedTaskbarLengthRangeText));
         OnPropertyChanged(nameof(TaskbarWidthPreviewDip));
     }
@@ -1115,6 +1372,7 @@ public partial class DisplayModesViewModel : ObservableObject
         var primarySuffix = Translations.Get("Common.Monitor.PrimarySuffix");
         var disconnectedSuffix = Translations.Get("DisplayModes.Monitor.DisconnectedSuffix");
         var monitors = _displayMonitorService.GetMonitors();
+        RefreshEffectiveOrientation(monitors);
         var availableOptions = monitors
             .Select((monitor, index) => new DisplayMonitorOption(
                 monitor.DeviceId,
@@ -1125,14 +1383,22 @@ public partial class DisplayModesViewModel : ObservableObject
         var options = availableOptions.ToList();
 
         var selectedTaskbarIds = ResolveConfiguredTaskbarSelection(monitors);
-        var taskbarOptions = availableOptions
-            .Select(option => new TaskbarMonitorSelectionItem(
-                option.DeviceId,
-                option.DisplayName,
-                option.IsPrimary,
-                option.IsAvailable,
-                selectedTaskbarIds.Contains(option.DeviceId)))
-            .ToList();
+        var layout = DisplayMapLayout.Arrange(monitors);
+        var taskbarOptions = availableOptions.Select((option, index) =>
+        {
+            var area = monitors[index].MonitorArea;
+            var kind = option.IsPrimary ? "Primary" : area.Height > area.Width ? "Portrait" : "Landscape";
+            return new TaskbarMonitorSelectionItem(option.DeviceId, option.DisplayName, option.IsPrimary,
+                option.IsAvailable, selectedTaskbarIds.Contains(option.DeviceId))
+            {
+                Number = index + 1,
+                MapBounds = layout.Length == 0 ? default : layout[index],
+                Label = $"{index + 1}   {Translations.Get("DisplayModes.Monitor." + kind)}",
+                Resolution = $"{area.Width:0} × {area.Height:0}",
+                ShowOnlyLabel = Translations.Format("DisplayModes.Monitor.Only", index + 1)
+            };
+        }).ToList();
+        MonitorMap = layout.Length == 0 ? [] : taskbarOptions.ToArray();
 
         static void AddDisconnected(
             List<DisplayMonitorOption> target,
@@ -1156,22 +1422,32 @@ public partial class DisplayModesViewModel : ObservableObject
         foreach (var deviceId in selectedTaskbarIds.Where(deviceId =>
                      availableOptions.All(option => !string.Equals(option.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))))
         {
+            string label = Translations.Get("DisplayModes.Monitor.Offline");
+            int start = deviceId.LastIndexOf("DISPLAY", StringComparison.OrdinalIgnoreCase);
+            if (start >= 0 && int.TryParse(deviceId[(start + 7)..], out int number))
+                label = $"{number}   {label}";
             taskbarOptions.Add(new TaskbarMonitorSelectionItem(
-                deviceId,
-                $"{deviceId}{disconnectedSuffix}",
-                false,
-                false,
-                true));
+                deviceId, $"{deviceId}{disconnectedSuffix}", false, false, true) { Label = label });
         }
 
+        foreach (var option in _taskbarMonitorOptions)
+            option.SelectionChanged -= OnTaskbarMonitorSelectionChanged;
         foreach (var option in taskbarOptions)
             option.SelectionChanged += OnTaskbarMonitorSelectionChanged;
 
         _monitorOptions = options;
         _taskbarMonitorOptions = taskbarOptions;
+        var secondary = FullscreenSecondaryCardPolicy.SelectSecondaryMonitor(monitors);
+        _secondaryMonitor = secondary is null ? null
+            : taskbarOptions.FirstOrDefault(item => item.IsAvailable && item.DeviceId == secondary.DeviceId);
+        OnPropertyChanged(nameof(SecondaryTargetSummary));
+        OnPropertyChanged(nameof(SecondaryCornerHint));
         UpdateTaskbarMonitorToggleState();
         OnPropertyChanged(nameof(MonitorOptions));
         OnPropertyChanged(nameof(TaskbarMonitorOptions));
+        OnPropertyChanged(nameof(MonitorMap));
+        OnPropertyChanged(nameof(HasMonitorMap));
+        OnPropertyChanged(nameof(MonitorPickerHint));
         OnPropertyChanged(nameof(TrackChangeNotificationFixedMonitorDeviceId));
     }
 
@@ -1193,6 +1469,15 @@ public partial class DisplayModesViewModel : ObservableObject
         return selected;
     }
 
+    internal void ShowOnlyOnMonitor(TaskbarMonitorSelectionItem target)
+    {
+        if (_isRefreshing || !IsTaskbarMode || !target.IsAvailable || !_taskbarMonitorOptions.Contains(target))
+            return;
+        if (target.IsSelected && _taskbarMonitorOptions.Count(option => option.IsSelected) == 1)
+            return;
+        ApplyMonitorSelection([target]);
+    }
+
     private void OnTaskbarMonitorSelectionChanged(TaskbarMonitorSelectionItem changed)
     {
         if (_isRefreshing)
@@ -1201,24 +1486,37 @@ public partial class DisplayModesViewModel : ObservableObject
         var selected = _taskbarMonitorOptions.Where(option => option.IsSelected).ToArray();
         if (selected.Length == 0)
         {
-            changed.IsSelected = true;
+            _isRefreshing = true;
+            try { changed.IsSelected = true; }
+            finally { _isRefreshing = false; }
             return;
         }
 
+        ApplyMonitorSelection(selected);
+    }
+
+    private void ApplyMonitorSelection(IReadOnlyList<TaskbarMonitorSelectionItem> selected)
+    {
         var deviceIds = selected.Select(option => option.DeviceId).ToArray();
         var current = SettingsManager.Current.TaskbarTargetMonitorDeviceIds ?? [];
         _isRefreshing = true;
         try
         {
-            if (!current.SequenceEqual(deviceIds, StringComparer.OrdinalIgnoreCase))
-                SettingsManager.Current.TaskbarTargetMonitorDeviceIds = deviceIds;
-            SettingsManager.Current.TaskbarTargetMonitorDeviceId = null;
+            foreach (var option in _taskbarMonitorOptions)
+                option.IsSelected = selected.Contains(option);
+            Edits.Edit(SettingsResetScope.DisplayModes, () =>
+            {
+                if (!current.SequenceEqual(deviceIds, StringComparer.OrdinalIgnoreCase))
+                    SettingsManager.Current.TaskbarTargetMonitorDeviceIds = deviceIds;
+                SettingsManager.Current.TaskbarTargetMonitorDeviceId = null;
+            });
         }
         finally
         {
             _isRefreshing = false;
         }
         UpdateTaskbarMonitorToggleState();
+        RefreshEffectiveOrientation();
     }
 
     private void UpdateTaskbarMonitorToggleState()
@@ -1226,6 +1524,7 @@ public partial class DisplayModesViewModel : ObservableObject
         var selectedCount = _taskbarMonitorOptions.Count(option => option.IsSelected);
         foreach (var option in _taskbarMonitorOptions)
             option.CanToggle = !option.IsSelected || selectedCount > 1;
+        OnPropertyChanged(nameof(UsesPrimaryFallback));
     }
 
     private void RaiseAll()
@@ -1233,6 +1532,9 @@ public partial class DisplayModesViewModel : ObservableObject
         _isRefreshing = true;
         try
         {
+            OnPropertyChanged(nameof(CanHideCapsuleArtwork));
+            OnPropertyChanged(nameof(DesktopLayout));
+            OnPropertyChanged(nameof(CanHideDesktopArtwork));
             OnPropertyChanged(nameof(CurrentWindowMode)); OnPropertyChanged(nameof(IsTaskbarMode)); OnPropertyChanged(nameof(IsDynamicIslandMode));
             OnPropertyChanged(nameof(IsDesktopCardMode)); OnPropertyChanged(nameof(IsFloatingBallMode)); OnPropertyChanged(nameof(IsUnimplementedMode));
             OnPropertyChanged(nameof(HostingModeText)); OnPropertyChanged(nameof(IsTaskbarHostingActive));
@@ -1240,6 +1542,10 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(IslandSurfaceStyle)); OnPropertyChanged(nameof(IslandSurfaceOpacityPercent));
             OnPropertyChanged(nameof(IslandSurfaceCornerRadiusDip));
             SyncSolidCapsuleColorFromSettings();
+            OnPropertyChanged(nameof(IsCapsuleEnabled));
+            OnPropertyChanged(nameof(TaskbarDockHint));
+            OnPropertyChanged(nameof(DockStartLabel));
+            OnPropertyChanged(nameof(DockEndLabel));
             RaiseExperience(); OnPropertyChanged(nameof(Orientation)); OnPropertyChanged(nameof(TaskbarPosition)); OnPropertyChanged(nameof(IsTaskbarPositionLocked));
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons)); OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
             OnPropertyChanged(nameof(DesktopCardHideArtwork));
@@ -1256,6 +1562,8 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(HoverLayerEnabled)); OnPropertyChanged(nameof(FullLayerEnabled));
         OnPropertyChanged(nameof(Density));
         OnPropertyChanged(nameof(MediaTextAlignment));
+        OnPropertyChanged(nameof(PreviewTextAlignment));
+        OnPropertyChanged(nameof(PreviewTitleSize));
         OnPropertyChanged(nameof(FullPanelEntryVisible));
         OnPropertyChanged(nameof(RestProgressVisible));
         OnPropertyChanged(nameof(RhythmModeEnabled));
@@ -1287,9 +1595,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(HoverProgressVisible));
         OnPropertyChanged(nameof(ComponentSpacingDip));
         OnPropertyChanged(nameof(TaskbarWidthMode)); OnPropertyChanged(nameof(UsesFixedTaskbarLength));
-        OnPropertyChanged(nameof(FixedTaskbarLengthMinimum)); OnPropertyChanged(nameof(FixedTaskbarLengthMaximum));
-        OnPropertyChanged(nameof(FixedTaskbarLengthDip)); OnPropertyChanged(nameof(FixedTaskbarLengthRangeText));
-        OnPropertyChanged(nameof(TaskbarWidthPreviewDip));
+        RaiseWidthProperties();
         OnPropertyChanged(nameof(RestOutputDeviceVisible)); OnPropertyChanged(nameof(RestVolumeVisible));
         // 顺序列表与"没有媒体时显示"列表是两份内容，重建它们同时刷新了两者（也在语言变化后重取显示名）。
         // The order list and the "shown without media" list are the two contents, and rebuilding them refreshes both (and re-reads the display
@@ -1314,6 +1620,11 @@ public partial class DisplayModesViewModel : ObservableObject
 
     private void RaiseFullPanel()
     {
+        OnPropertyChanged(nameof(CardLayout));
+        OnPropertyChanged(nameof(CardTheme));
+        OnPropertyChanged(nameof(CardCompact));
+        OnPropertyChanged(nameof(CardStayOpen));
+        OnPropertyChanged(nameof(CardHideArtwork));
         OnPropertyChanged(nameof(FullPanelMediaInfoVisible));
         OnPropertyChanged(nameof(FullPanelMediaControlsVisible));
         OnPropertyChanged(nameof(FullPanelAudioControlsVisible));

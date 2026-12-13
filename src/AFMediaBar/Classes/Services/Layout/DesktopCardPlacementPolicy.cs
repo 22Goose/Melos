@@ -7,6 +7,56 @@ internal readonly record struct DesktopCardWorkArea(PixelRect Bounds, uint DpiX 
 
 internal static class DesktopCardPlacementPolicy
 {
+    // WPF can report Left/Top in the previous monitor's units during a DPI transition.
+    // Persist system DIPs from the HWND rectangle, the same units WPF uses before creating the next HWND.
+    internal static (double Left, double Top) Capture(PixelPoint origin, uint systemDpi)
+    {
+        double scale = Scale(systemDpi);
+        return (Math.Round(origin.X / scale, 1), Math.Round(origin.Y / scale, 1));
+    }
+
+    internal static PixelPoint? Restore(double left, double top, uint systemDpi, IReadOnlyList<DesktopCardWorkArea> monitors)
+    {
+        PixelPoint? Project(uint dpiX, uint dpiY)
+        {
+            double x = Math.Round(left * Scale(dpiX));
+            double y = Math.Round(top * Scale(dpiY));
+            // Leave room for the HWND size when forming a native rectangle.
+            return Math.Abs(x) <= int.MaxValue / 2 && Math.Abs(y) <= int.MaxValue / 2
+                ? new PixelPoint((int)x, (int)y)
+                : null;
+        }
+
+        var canonical = Project(systemDpi, systemDpi);
+        if (canonical is not { } origin || monitors.Any(m => m.Bounds.Contains(origin)))
+            return canonical;
+
+        // Older versions could persist secondary-screen DIPs. Only reinterpret an off-screen
+        // origin when that monitor's own transform puts the origin back inside its work area.
+        foreach (var monitor in monitors)
+            if (Project(monitor.DpiX, monitor.DpiY) is { } legacy && monitor.Bounds.Contains(legacy))
+                return legacy;
+        return canonical;
+    }
+
+    // Preserve the local edge when swapping card shapes, including portrait screens left of the primary.
+    internal static PixelPoint Reflow(PixelRect window, double widthDip, double heightDip, DesktopCardWorkArea monitor)
+    {
+        var work = monitor.Bounds;
+        if (work.Width <= 0 || work.Height <= 0)
+            return window.Location;
+
+        static int Align(int start, int end, int min, int max, int size)
+        {
+            int proposed = end > min + (max - min) * 0.55 ? end - size : start;
+            return Math.Clamp(proposed, min, Math.Max(min, max - size));
+        }
+
+        return new PixelPoint(
+            Align(window.Left, window.Right, work.Left, work.Right, (int)Math.Round(widthDip * Scale(monitor.DpiX))),
+            Align(window.Top, window.Bottom, work.Top, work.Bottom, (int)Math.Round(heightDip * Scale(monitor.DpiY))));
+    }
+
     // 判断真实工作区的物理像素交集，不把错位屏幕之间的空白当成可见屏幕。
     // Check actual work-area intersections in physical pixels, not the virtual desktop's bounding box.
     internal static PixelPoint? FindRecoveryPosition(

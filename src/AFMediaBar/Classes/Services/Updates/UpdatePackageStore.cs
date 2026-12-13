@@ -44,11 +44,19 @@ public sealed class UpdatePackageStore
     /// <param name="directoryPath">更新目录；为 null 时使用 <c>%LOCALAPPDATA%\AFMediaBar\updates\melos</c>。/ Update directory, or <c>%LOCALAPPDATA%\AFMediaBar\updates\melos</c> when null.</param>
     public UpdatePackageStore(string? directoryPath = null)
     {
-        _directoryPath = directoryPath ?? Path.Combine(
-            SettingsPersistenceService.ResolveDefaultDataDirectory(),
-            "updates",
-            UpdateManifestClient.ProductId);
+        IsIsolated = directoryPath is null && SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
+        _directoryPath = directoryPath ?? ResolveDirectory(SettingsPersistenceService.ResolveDefaultDataDirectory());
     }
+
+    internal bool IsIsolated { get; }
+
+    internal static string ResolveDirectory(string profile) =>
+        Path.Combine(profile, "updates", UpdateManifestClient.ProductId);
+
+    // A profile with no settings can still contain a pending installer. Query
+    // the directory entry without opening a file another process may have locked.
+    internal static bool HasPendingRecord(string profile) =>
+        File.Exists(Path.Combine(ResolveDirectory(profile), PendingRecordFileName));
 
     /// <summary>更新目录的完整路径。/ Full path of the update directory.</summary>
     public string DirectoryPath => _directoryPath;
@@ -86,15 +94,13 @@ public sealed class UpdatePackageStore
     public string ResolveLogPath(string version) => Path.Combine(_directoryPath, $"install-{SanitizeFileName(version)}.log");
 
     /// <summary>读取待安装记录；不存在或已损坏时返回 null。/ Reads the pending record, returning null when it is missing or damaged.</summary>
-    public UpdatePendingFileRecord? ReadPendingRecord()
+    public UpdatePendingFileRecord? ReadPendingRecord() => ReadPendingRecord(out _);
+
+    internal UpdatePendingFileRecord? ReadPendingRecord(out bool unavailable)
     {
+        unavailable = false;
         try
         {
-            if (!File.Exists(PendingRecordPath))
-            {
-                return null;
-            }
-
             var record = JsonSerializer.Deserialize<UpdatePendingFileRecord>(File.ReadAllText(PendingRecordPath), JsonOptions);
             if (record is null || !UpdateVersionPolicy.TryParse(record.Version, out _) ||
                 record.Sha256 is not { Length: 64 } || !record.Sha256.All(Uri.IsHexDigit) ||
@@ -107,8 +113,14 @@ public sealed class UpdatePackageStore
                 ? record with { Path = path }
                 : null;
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            // An unreadable pointer may still refer to a valid installer. Do not purge its target.
+            unavailable = exception is IOException or UnauthorizedAccessException;
             Debug.WriteLine($"[Update] Pending record could not be read: {exception.Message}");
             return null;
         }
@@ -122,13 +134,85 @@ public sealed class UpdatePackageStore
         var temporary = PendingRecordPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(record, JsonOptions));
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, record, JsonOptions);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(temporary, PendingRecordPath, overwrite: true);
         }
         finally
         {
             RemoveInstaller(temporary);
         }
+    }
+
+    // Transfer the recovery restriction to the existing package only. A locked
+    // record keeps the profile flag set, so the next startup can safely retry.
+    internal bool TryRequireManualInstall(ref UpdatePendingFileRecord? pending)
+    {
+        if (pending is not { InstallAttempted: false }) return true;
+        try
+        {
+            var manual = pending with { InstallAttempted = true };
+            WritePendingRecord(manual);
+            pending = manual;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"[Update] Pending setup still needs confirmation: {error.Message}");
+            return false;
+        }
+    }
+
+    // Never overwrite a file the previous pending.json may still point at. Publishing the new
+    // record is the commit point, so even a crash between moves leaves the old pair usable.
+    internal UpdatePendingFileRecord CommitDownload(string temporary, string target, string version,
+        UpdatePackageAsset asset, long receivedBytes)
+    {
+        if (File.Exists(target))
+            target = Path.Combine(_directoryPath, $"Melos-Setup-{Guid.NewGuid():N}.exe");
+
+        File.Move(temporary, target);
+        try
+        {
+            return RecordVerified(target, version, asset, receivedBytes);
+        }
+        catch
+        {
+            RemoveInstaller(target);
+            throw;
+        }
+    }
+
+    internal UpdatePendingFileRecord RecordVerified(string path, string version, UpdatePackageAsset asset, long size)
+    {
+        var previous = ReadPendingRecord(out var unavailable);
+        if (unavailable)
+            throw new IOException("The previous pending record is unavailable.");
+
+        var record = UpdatePendingFilePolicy.CreateRecord(
+            path, version, asset, size, new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero));
+        if (previous is { InstallAttempted: true } &&
+            string.Equals(previous.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase) &&
+            UpdateVersionPolicy.TryParse(previous.Version, out var before) &&
+            UpdateVersionPolicy.TryParse(version, out var after) && before == after)
+            record = record with { InstallAttempted = true };
+
+        WritePendingRecord(record);
+        return record;
+    }
+
+    internal void DiscardInvalidInstaller(string path)
+    {
+        RemoveInstaller(path);
+        // An attempted setup stays manual across cache damage and even a restart before
+        // the replacement arrives. A missing file cannot become Ready or be reused.
+        // RecordVerified carries the flag forward only for the same version AND digest.
+        if (ReadPendingRecord() is { InstallAttempted: false } pending &&
+            string.Equals(pending.Path, path, StringComparison.OrdinalIgnoreCase))
+            ClearPendingRecord();
     }
 
     /// <summary>删除待安装记录。/ Deletes the pending record.</summary>

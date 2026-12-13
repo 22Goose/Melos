@@ -20,44 +20,12 @@ public partial class TaskBarMediaControl
 
     private void OnVolumeWaterStageChanged(CapsuleWaterStageState stage)
     {
-        double mediaRaw = Math.Clamp(stage.MediaPresence, 0.0, 1.0);
-        double mediaEase = stage.IsEntering
-            ? mediaRaw * mediaRaw * (3.0 - 2.0 * mediaRaw)
-            : 1.0 - Math.Pow(1.0 - mediaRaw, 3.0);
-
-        double shellRaw = Math.Clamp(stage.ShellPresence, 0.0, 1.0);
-        double shellSmooth = shellRaw * shellRaw * (3.0 - 2.0 * shellRaw);
-        double shellEase = 1.0 - Math.Pow(1.0 - shellRaw, 3.0);
-
-        // Smoothly tuck away media stage BEFORE volume numerals appear, and resurface gently AFTER volume UI dissolves — zero text collision!
-        double contentScale = 0.956 + 0.044 * mediaEase;
-        double contentShiftY = mediaEase >= 0.999
-            ? 0.0
-            : (stage.IsEntering
-                ? (1.0 - mediaEase) * (stage.LastDirection >= 0 ? -2.6 : 2.6)
-                : (1.0 - mediaEase) * 2.2);
-
-        CapsuleContentStage.Opacity = mediaEase;
-        CapsuleContentStageScale.ScaleX = contentScale;
-        CapsuleContentStageScale.ScaleY = contentScale;
-        CapsuleContentStageTranslate.Y = contentShiftY;
-
-        // Prevent invisible hover/device buttons from stealing focus highlights or wheel scrolls while the capsule is crystal water.
-        bool mediaInteractive = mediaRaw >= 0.30;
-        if (CapsuleContentStage.IsHitTestVisible != mediaInteractive)
-            CapsuleContentStage.IsHitTestVisible = mediaInteractive;
-
-        // Complementary 1:1 optical handoff between resting album glass and crystal water chamber (zero dark dip or double rim).
-        CapsuleShellInterior.Opacity = Math.Clamp(1.0 - shellSmooth * 0.96, 0.04, 1.0);
-        CapsuleRimBreathHost.Opacity = Math.Clamp(1.0 - shellEase * 1.02, 0.0, 1.0);
-
-        // Keep tooltips out of the liquid transition. Update the same attached-owner gate as the settings toggle.
-        bool suppress = stage.OverallReveal > 0.001 || mediaRaw < 0.999;
-        if (_wheelHintSuppressedByVolumeTransition != suppress)
-        {
-            _wheelHintSuppressedByVolumeTransition = suppress;
-            RefreshWheelTooltip();
-        }
+        _volumeOverlayMediaPresence = Math.Clamp(stage.MediaPresence, 0.0, 1.0);
+        _volumeOverlayShellPresence = Math.Clamp(stage.ShellPresence, 0.0, 1.0);
+        _volumeOverlayEntering = stage.IsEntering;
+        _volumeOverlayDirection = stage.LastDirection;
+        _volumeOverlayOverallReveal = stage.OverallReveal;
+        RefreshCapsuleOverlayVisibility();
     }
 
     /// <summary>

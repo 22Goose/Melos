@@ -21,7 +21,7 @@ public partial class TaskbarFullPanelWindow
     private bool _trackTransitionsDisposed;
     private bool _fadeIncomingArtwork;
 
-    private TimeSpan TrackTransitionDuration => TimeSpan.FromMilliseconds(360 * (0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1)));
+    private TimeSpan TrackTransitionDuration => TimeSpan.FromMilliseconds(385 * (0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1)));
 
     private void BeginTrackPresentationTransition(MediaSnapshot next)
     {
@@ -38,7 +38,8 @@ public partial class TaskbarFullPanelWindow
             IsVisible && MediaInfoSection.IsVisible, next.IsConnected, _isClosing, ResolvePanelMotion(), PanelMotionStrength);
         _presentedTrack = next;
         _pendingTrackChange = default;
-        if (!animate)
+        // Clear the outgoing recording before an untitled guide. A new title may arrive before the fade finishes.
+        if (!animate || (_onboardingBannerMode == PanelOnboardingBannerMode.None && !ConnectionPanelStatePolicy.HasTitledTrack(next)))
         {
             if (change.HasChanges || _outgoingArtwork?.Children.Count > 0 || _outgoingCaptions?.Children.Count > 0 || _paletteDestinations.Count > 0)
                 SettleTrackPresentationTransitions();
@@ -51,7 +52,7 @@ public partial class TaskbarFullPanelWindow
         if (change.ArtworkChanged)
         {
             EnsureOutgoingArtwork();
-            if (ArtworkImage.Source is { } source)
+            if (ArtworkBorder.IsVisible && ArtworkImage.Source is { } source)
             {
                 FrameworkElement previous = PanoramicPortrait.IsVisible
                     ? new ContentPresenter { Content = source, ContentTemplate = PanoramicPortrait.ContentTemplate }
@@ -65,7 +66,7 @@ public partial class TaskbarFullPanelWindow
             _fadeIncomingArtwork = ArtworkImage.Source is null && next.Artwork is not null;
             GlassControlMotion.Animate(ArtworkImage, OpacityProperty, _fadeIncomingArtwork ? 0 : 1, TimeSpan.Zero, false);
         }
-        if (change.CaptionChanged && TryCaptureCaption() is { } oldCaption)
+        if (change.CaptionChanged && MediaTextPanel.IsVisible && TryCaptureCaption() is { } oldCaption)
         {
             EnsureOutgoingCaptions();
             _outgoingCaptions!.Children.Add(oldCaption);
@@ -90,7 +91,7 @@ public partial class TaskbarFullPanelWindow
             GlassControlMotion.Animate(ArtworkImage, OpacityProperty, 1, TrackTransitionDuration, true, completed: () =>
             {
                 if (_trackTransitionsDisposed || version != _trackPresentationVersion) return;
-                if (_snapshot.Artwork is not null)
+                if (_snapshot.Artwork is not null && ArtworkBorder.Visibility == Visibility.Visible)
                     ArtworkPlaceholder.Visibility = Visibility.Collapsed;
             });
         }
@@ -215,7 +216,8 @@ public partial class TaskbarFullPanelWindow
             GlassControlMotion.Animate(element, OpacityProperty, 1, TimeSpan.Zero, false);
         GlassControlMotion.Animate(ArtworkImage, OpacityProperty, 1, TimeSpan.Zero, false);
         if (ArtworkPlaceholder is not null)
-            ArtworkPlaceholder.Visibility = _snapshot.Artwork is null ? Visibility.Visible : Visibility.Collapsed;
+            ArtworkPlaceholder.Visibility = _snapshot.Artwork is null || ArtworkBorder.Visibility == Visibility.Collapsed
+                ? Visibility.Visible : Visibility.Collapsed;
         foreach (var layers in new Panel?[] { _outgoingArtwork, _outgoingCaptions })
         {
             if (layers is null) continue;

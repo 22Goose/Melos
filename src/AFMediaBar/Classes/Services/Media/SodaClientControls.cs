@@ -10,7 +10,8 @@ using static AFMediaBar.Classes.Services.NetEaseClientFavorite;
 namespace AFMediaBar.Classes.Services;
 
 internal sealed record SodaClientReading(string Title, string Artist, double? Position, double? Duration,
-    bool? IsPlaying, double? ProgressFraction = null, bool? Liked = null, bool Confirmed = false);
+    bool? IsPlaying, double? ProgressFraction = null, bool? Liked = null, bool Confirmed = false,
+    IReadOnlyList<string>? ArtistCredits = null);
 
 internal static class SodaClientControls
 {
@@ -22,9 +23,9 @@ internal static class SodaClientControls
 
     internal static SodaClientReading? Favorite(MediaSnapshot track, bool? target, CancellationToken token,
         bool? confirmation = null) =>
-        Access(null, track.Title.Trim(), token, track.Artist.Trim(), target, confirmation);
+        Access(null, track, token, target, confirmation);
 
-    internal static bool Invoke(MediaTransportCommand command, string expectedTitle, CancellationToken token)
+    internal static bool Invoke(MediaTransportCommand command, MediaSnapshot track, CancellationToken token, Func<bool> canSend)
     {
         int button = command switch
         {
@@ -33,18 +34,19 @@ internal static class SodaClientControls
             MediaTransportCommand.Next => 2,
             _ => -1
         };
-        return button >= 0 && !string.IsNullOrWhiteSpace(expectedTitle) &&
-               Access(button, expectedTitle.Trim(), token) is not null;
+        return button >= 0 && !string.IsNullOrWhiteSpace(track.Title) && canSend() &&
+               Access(button, track, token, canSend: canSend) is not null;
     }
 
-    private static SodaClientReading? Access(int? button, string? expectedTitle, CancellationToken token,
-        string? favoriteArtist = null, bool? favoriteTarget = null, bool? confirmation = null)
+    private static SodaClientReading? Access(int? button, MediaSnapshot? expected, CancellationToken token,
+        bool? favoriteTarget = null, bool? confirmation = null, Func<bool>? canSend = null)
     {
         var acquired = new List<IAccessible>();
         try
         {
             token.ThrowIfCancellationRequested();
-            if (FindPlayer() is not { } player) return null;
+            if (FindPlayer() is not { } player || IsHungAppWindow(player.Host) || IsHungAppWindow(player.Renderer))
+                return null;
             var iid = typeof(IAccessible).GUID;
             if (AccessibleObjectFromWindow(player.Renderer, unchecked((uint)-4), ref iid, out var root) != 0 ||
                 root is null) return null;
@@ -68,9 +70,10 @@ internal static class SodaClientControls
             var track = footer.HasClass("is-player") ? ExpandedTrack(layout) : CompactTrack(footer);
             if (track.Title.Length == 0) return null;
 
-            if (favoriteArtist is not null)
+            if (expected is not null && (track.Title != expected.Title.Trim() || track.Artist != expected.Artist.Trim()))
+                return null;
+            if (button is null && expected is not null)
             {
-                if (track.Title != expectedTitle || track.Artist != favoriteArtist) return null;
                 // The compact bar stays in the accessibility tree underneath the account dialog.
                 if (layout.At(0)?.ByClass("douyin_login_new_class") is not null) return null;
                 var confirmed = confirmation.HasValue && HasFavoriteConfirmation(layout, confirmation.Value);
@@ -94,9 +97,8 @@ internal static class SodaClientControls
 
             if (button is { } index)
             {
-                if (!string.Equals(track.Title, expectedTitle, StringComparison.Ordinal) ||
-                    !BackgroundPlayerWindow.Owns(player.Host, player.Pid) ||
-                    !BackgroundPlayerWindow.Owns(player.Renderer, player.Pid)) return null;
+                if (!BackgroundPlayerWindow.Owns(player.Host, player.Pid) ||
+                    !BackgroundPlayerWindow.Owns(player.Renderer, player.Pid) || canSend?.Invoke() != true) return null;
                 token.ThrowIfCancellationRequested();
                 controls[index].Accessible.accDoDefaultAction(0);
                 return new(track.Title, track.Artist, null, null, null);
@@ -106,7 +108,7 @@ internal static class SodaClientControls
                 .FirstOrDefault(n => n.Role == TextRole)?.Name;
             bool hasTime = KugouClientControls.TryReadClock(clock ?? string.Empty, out var position, out var duration);
             return new(track.Title, track.Artist, hasTime ? position : null, hasTime ? duration : null,
-                null, ProgressFraction(footer));
+                null, ProgressFraction(footer), ArtistCredits: track.Credits);
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or Win32Exception or
                                    InvalidOperationException or ArgumentException or UnauthorizedAccessException)
@@ -119,6 +121,9 @@ internal static class SodaClientControls
             ReleaseAccessibles(acquired);
         }
     }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool IsHungAppWindow(nint window);
 
     private static (nint Host, nint Renderer, int Pid)? FindPlayer()
     {
@@ -143,24 +148,20 @@ internal static class SodaClientControls
         node.Role == GroupRole && node.HasClass("button") && node.HasClass("large") == large &&
         string.Equals(node.Accessible.get_accDefaultAction(0), "click", StringComparison.OrdinalIgnoreCase);
 
-    private static (string Title, string Artist) CompactTrack(Node footer)
+    private static (string Title, string Artist, string[] Credits) CompactTrack(Node footer)
     {
         // The compact footer groups the song link and the artist links in a single row.
         var row = footer.ByClass("track")?.ByClass("marquee")?.ByClass("content");
         var title = row?.Children.FirstOrDefault(n => n.Role == LinkRole && n.HasClass("title"));
-        var artists = row?.ByClass("desc");
-        if (title is null) return (string.Empty, string.Empty);
-        return (title.Name, ArtistNames(artists));
+        return ReadCredits(title, row?.ByClass("desc"));
     }
 
-    private static (string Title, string Artist) ExpandedTrack(Node layout)
+    private static (string Title, string Artist, string[] Credits) ExpandedTrack(Node layout)
     {
         // The expanded player moves this metadata out of the footer, alongside its cover and lyrics.
         var detail = ExpandedPlayerDetail(layout);
         var title = detail?.ByClass("marquee")?.ByClass("content")?.Children.FirstOrDefault(n => n.Role == TextRole);
-        var artists = detail?.ByClass("artists");
-        if (title is null) return (string.Empty, string.Empty);
-        return (title.Name, ArtistNames(artists));
+        return ReadCredits(title, detail?.ByClass("artists"));
     }
 
     private static Node? ExpandedPlayerDetail(Node layout)
@@ -189,9 +190,13 @@ internal static class SodaClientControls
         return SodaFavorite.ReadPlayerIcon(host, x, y, width, height);
     }
 
-    private static string ArtistNames(Node? artists) =>
-        string.Join(", ", (artists?.Children ?? []).Where(n => n.Role == LinkRole && n.HasClass("artist-link"))
-            .Select(n => n.Name).Where(name => name.Length != 0));
+    private static (string Title, string Artist, string[] Credits) ReadCredits(Node? title, Node? artists)
+    {
+        if (title is null) return (string.Empty, string.Empty, []);
+        var credits = (artists?.Children ?? []).Where(n => n.Role == LinkRole && n.HasClass("artist-link"))
+            .Select(n => n.Name).Where(name => name.Length != 0).ToArray();
+        return (title.Name, string.Join(", ", credits), credits);
+    }
 
     private static double? ProgressFraction(Node footer)
     {

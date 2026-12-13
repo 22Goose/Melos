@@ -1,0 +1,167 @@
+# BUG-147. Real file locks and replacements, fake application/WMI. Never touch the live profile.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$fixtures = [IO.Directory]::CreateTempSubdirectory('MelosRelaunch-')
+$priorProfile = $env:LOCALAPPDATA
+$focus = @('focus.html', 'interface-text.js', 'viewer.js', 'stage.css', 'sea\water.mp4', 'sea\water-4k.mp4', 'atmosphere\mist-loop.mp4')
+$project = 'src\AFMediaBar\AFMediaBar.csproj'
+[xml]$xml = Get-Content -LiteralPath (Join-Path $root $project) -Raw -Encoding UTF8
+$native = @($xml.SelectNodes('/Project/ItemGroup/MelosNativeRuntime') | ForEach-Object { $_.Include })
+$files = @('AFMediaBar.exe') + $native + @($focus | ForEach-Object { "Assets\Focus\$_" })
+$failures = [System.Collections.Generic.List[string]]::new()
+
+function Write-Fixture([string]$path, [string]$content) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+    [IO.File]::WriteAllText($path, $content)
+}
+
+# The process doubles are in the test's child scope even if the caller dot-sources the test.
+function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
+    $env:LOCALAPPDATA = Join-Path $fixtures.FullName $case
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\AFMediaBar'
+    $published = Join-Path $env:LOCALAPPDATA 'publish'
+    $expectedExe = Join-Path $installed 'AFMediaBar.exe'
+    $existing = $case -ne 'empty-install'
+    $success = $case -in @('success','graceful')
+    foreach ($name in $files) {
+        Write-Fixture (Join-Path $published $name) "new $name"
+        if ($existing -and !($case -eq 'mixed-install' -and $name -eq $native[0])) { Write-Fixture (Join-Path $installed $name) "old $name" }
+    }
+    Write-Fixture (Join-Path $installed 'settings.json') 'user preferences'
+    Write-Fixture (Join-Path $installed 'unrelated.dll') 'unmanaged by this installer'
+    if ($case -eq 'stale-runtime') {
+        Write-Fixture (Join-Path $published 'MicaWPFRuntimeComponent.dll') 'retired runtime'
+    }
+    $trace = @{ Closed = 0; Launched = 0; RecoveryLock = $null; Signal = $null }
+    function Get-Process {
+        [CmdletBinding()] param([string]$Name, [int]$Id)
+        if ($Id) {
+            if ($case -eq 'early-exit' -and $trace.Launched -eq 1) { throw 'The new process exited at startup.' }
+            return [pscustomobject]@{ Id = $Id; Path = $expectedExe }
+        }
+        if ($Name -ne 'AFMediaBar' -or !$existing -or $trace.Closed -gt 0) { return }
+        $process = [pscustomobject]@{ Path = $expectedExe; HasExited = $false; Id = $PID }
+        $process | Add-Member ScriptMethod CloseMainWindow {
+            if ($trace.Signal) { throw 'Do not close a settings window to exit the process' }
+            $trace.Closed++
+            $this.HasExited = $true
+            return $true
+        }
+        $process | Add-Member ScriptMethod WaitForExit {
+            if ($trace.Signal) {
+                if (!$trace.Signal.WaitOne(0)) { throw 'Host signal missing' }
+                if ($case -eq 'unsaved') { return $false }
+                $trace.Closed++
+                $this.HasExited = $true
+            }
+            return $true
+        }
+        return $process
+    }
+    function New-CimInstance { param($ClassName, [switch]$ClientOnly, $Property) return $Property }
+    function Invoke-CimMethod {
+        param($ClassName, $MethodName, $Arguments)
+        if ($Arguments.CurrentDirectory -ne $installed -or $Arguments.CommandLine -ne ('"{0}"' -f $expectedExe)) {
+            throw 'Unexpected launch path'
+        }
+        $trace.Launched++
+        if ($trace.Launched -eq 1 -and $case -in @('launch', 'empty-install', 'recovery-lock')) {
+            if ($case -eq 'recovery-lock') {
+                $trace.RecoveryLock = [IO.File]::Open((Join-Path $installed $native[0]), 'Open', 'Read', 'None')
+            }
+            return @{ReturnValue=31}
+        }
+        return @{ReturnValue=0; ProcessId=12345}
+    }
+    function Start-Sleep { param($Milliseconds) }
+    $held = $null
+    $failure = $null
+    try {
+        if ($case -in @('graceful','unsaved')) {
+            $user = [Security.Principal.WindowsIdentity]::GetCurrent()
+            try { $eventName = "Local\Melos.$($user.User.Value).ExitForUpdate.$PID" }
+            finally { $user.Dispose() }
+            $trace.Signal = [Threading.EventWaitHandle]::new($false,'AutoReset',$eventName)
+        }
+        if ($lockedRelative) {
+            $folder = if ($case -eq 'source') { $published } else { $installed }
+            $held = [IO.File]::Open((Join-Path $folder $lockedRelative), 'Open', 'Read', 'None')
+        }
+        try { & (Join-Path $fixtures.FullName 'tools\relaunch-app.ps1') -SkipPublish -PublishPath $published *> $null }
+        catch { $failure = $_.Exception.Message }
+    } finally {
+        if ($trace.Signal) { $trace.Signal.Dispose() }
+        if ($held) { $held.Dispose() }
+        if ($trace.RecoveryLock) { $trace.RecoveryLock.Dispose() }
+    }
+
+    if ($case -eq 'stale-runtime' -and
+        ($failure -notmatch 'MicaWPFRuntimeComponent' -or
+        (Test-Path -LiteralPath (Join-Path $installed 'MicaWPFRuntimeComponent.dll')) -or
+        [IO.File]::ReadAllText((Join-Path $published 'MicaWPFRuntimeComponent.dll')) -ne 'retired runtime')) {
+        throw "Stale DLL should be rejected before any copying, closing or cleanup. $failure"
+    }
+    if ($case -eq 'unsaved' -and $failure -notmatch 'unsaved preferences') { throw "Wrong response to veto $failure" }
+    if ($success -ne ($null -eq $failure)) { throw "Unexpected update outcome $failure" }
+    $bad = @()
+    foreach ($name in $files) {
+        $path = Join-Path $installed $name
+        if (!$existing -or ($case -eq 'mixed-install' -and $name -eq $native[0])) {
+            if (Test-Path -LiteralPath $path) { $bad += $name }
+            continue
+        }
+        if ($case -eq 'recovery-lock' -and $name -eq $native[0]) { continue }
+        $want = if ($success) { "new $name" } else { "old $name" }
+        if (![IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -ne $want) { $bad += $name }
+    }
+    if ($bad.Count) { throw "Wrong file versions ($($bad.Count)): $($bad -join ', ')" }
+    if ([IO.File]::ReadAllText((Join-Path $installed 'settings.json')) -ne 'user preferences' -or
+        [IO.File]::ReadAllText((Join-Path $installed 'unrelated.dll')) -ne 'unmanaged by this installer') {
+        throw 'Unrelated files changed'
+    }
+    $recovery = @(Get-ChildItem -LiteralPath $installed -Directory -Force -Filter '.melos-install-*')
+    if ($case -eq 'recovery-lock') {
+        if ($recovery.Count -ne 1 -or !$failure.Contains($recovery[0].FullName) -or
+            [IO.File]::ReadAllText((Join-Path $recovery[0].FullName "previous\$($native[0])")) -ne "old $($native[0])") {
+            throw 'Failed rollback must preserve and identify the previous file'
+        }
+    } elseif ($recovery.Count) { throw 'Staging directory survived a completed transaction' }
+    $closes = if ($case -in @('source','empty-install','unsaved','stale-runtime')) {0} else {1}
+    $launches = if ($case -in @('source','unsaved','stale-runtime')) {0} elseif ($case -in @('launch','early-exit')) {2} else {1}
+    if ($trace.Closed -ne $closes -or $trace.Launched -ne $launches) {
+        throw "Expected close + launch $closes + $launches, saw $($trace.Closed) + $($trace.Launched). $failure"
+    }
+    Write-Output "PASS $case"
+}
+
+try {
+    if (!('Melos.Development.LegacyMelosHost' -as [type])) {
+        Add-Type -Path (Join-Path $root 'tools\LegacyMelosHost.cs')
+    }
+    foreach ($relative in @('tools\relaunch-app.ps1','tools\LegacyMelosHost.cs','installer\verify-native-runtime.ps1','installer\verify-focus-assets.ps1',$project)) {
+        $dest = Join-Path $fixtures.FullName $relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+        [IO.File]::Copy((Join-Path $root $relative),$dest)
+    }
+    foreach ($name in $focus) {
+        Write-Fixture (Join-Path $fixtures.FullName "src\AFMediaBar\Assets\Focus\$name") "new Assets\Focus\$name"
+    }
+    $cases = [ordered]@{
+        'source' = $native[-1]; 'asset' = 'Assets\Focus\viewer.js'; 'runtime' = $native[-1]
+        'executable' = 'AFMediaBar.exe'; 'mixed-install' = 'AFMediaBar.exe'
+        'launch' = ''; 'early-exit' = ''; 'empty-install' = ''; 'recovery-lock' = ''; 'success' = ''
+        'graceful' = ''; 'unsaved' = ''; 'stale-runtime' = ''
+    }
+    foreach ($item in $cases.GetEnumerator()) {
+        try { Invoke-RelaunchCase $item.Key $item.Value }
+        catch { $failures.Add("$($item.Key) -> $($_.Exception.Message)") }
+    }
+    if ($failures.Count) { $failures | Write-Output; throw "$($failures.Count) relaunch cases failed" }
+} finally {
+    $env:LOCALAPPDATA = $priorProfile
+    $path = (Resolve-Path -LiteralPath $fixtures.FullName).Path
+    if ([IO.Path]::GetDirectoryName($path) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+        [IO.Path]::GetFileName($path) -like 'MelosRelaunch-*') {
+        Remove-Item -LiteralPath $path -Recurse -Force
+    }
+}

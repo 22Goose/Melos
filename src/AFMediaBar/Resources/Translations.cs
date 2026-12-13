@@ -43,6 +43,11 @@ public static class Translations
     /// <summary>当前生效的界面语言。/ The interface language currently in effect.</summary>
     public static LocalizationLanguage ActiveLanguage => _activeLanguage;
 
+    /// <summary>文字度量与文案共享当前语言，异步回调可能仍携带旧的线程区域性。
+    /// Measure text in the active language even in callbacks that captured the previous thread culture.</summary>
+    internal static CultureInfo ActiveCulture { get; private set; } =
+        CultureInfo.GetCultureInfo(InterfaceLanguagePolicy.ToCultureName(_activeLanguage));
+
     /// <summary>已登记的文案键；切换语言时按它整批重发 XAML 资源。/ Every registered text key, which the language switch republishes into the XAML resources.</summary>
     public static IReadOnlyCollection<string> Keys => Table.Keys;
 
@@ -122,7 +127,12 @@ public static class Translations
     /// and the opposite order would make it snapshot the old language once more.
     /// </summary>
     /// <param name="language">新的生效语言。/ The new active language.</param>
-    internal static void SetActiveLanguage(LocalizationLanguage language) => _activeLanguage = language;
+    internal static void SetActiveLanguage(LocalizationLanguage language)
+    {
+        if (_activeLanguage == language) return;
+        _activeLanguage = language;
+        ActiveCulture = CultureInfo.GetCultureInfo(InterfaceLanguagePolicy.ToCultureName(language));
+    }
 
     /// <summary>通知语言变化的订阅者；只由 <c>LocalizationService</c> 在资源重发之后调用。/ Notifies the language-change subscribers; only <c>LocalizationService</c> calls it, after the resources were republished.</summary>
     internal static void RaiseLanguageChanged() => LanguageChanged?.Invoke(null, EventArgs.Empty);

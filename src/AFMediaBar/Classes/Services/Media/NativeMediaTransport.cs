@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AFMediaBar.Classes.Settings;
 using Windows.Media.Control;
 using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
 using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
@@ -10,9 +11,15 @@ internal static class NativeMediaTransport
     internal static bool IsAppleMusic(string? sourceId) =>
         string.Equals(sourceId, AppleMusicTimeline.SourceId, StringComparison.OrdinalIgnoreCase);
 
-    internal static async Task<Session[]> FindCurrentAsync(string sourceId, CancellationToken cancellationToken = default)
+    internal static Task<Session[]> FindCurrentAsync(string sourceId, CancellationToken cancellationToken = default) =>
+        FindCurrentAsync(sourceId, SettingsManager.Current.SmtcSourceFilter, cancellationToken);
+
+    internal static async Task<Session[]> FindCurrentAsync(
+        string sourceId,
+        SmtcSourceFilterSettings filterSettings,
+        CancellationToken cancellationToken = default)
     {
-        if (MediaSourceKindPolicy.IsBlockedSource(sourceId)) return [];
+        if (!MediaSourceFilterPolicy.IsAllowed(sourceId, filterSettings)) return [];
         var request = GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
         var manager = cancellationToken.CanBeCanceled
             ? await request.AsTask(cancellationToken).WaitAsync(cancellationToken)
@@ -39,7 +46,7 @@ internal static class NativeMediaTransport
         Func<bool> stillSelected, Func<Session, Task> publish)
     {
         var source = selected.SourceAppUserModelId;
-        if (MediaSourceKindPolicy.IsBlockedSource(source)) return false;
+        if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return false;
         var apple = IsAppleMusic(source);
         var matches = await FindCurrentAsync(source);
         var session = SelectTarget(matches, apple ? null : selected);
@@ -69,8 +76,18 @@ internal static class NativeMediaTransport
     internal static async Task<(bool Confirmed, Session? Observed)> SendAndReadBackAsync(string name, Session session,
         Func<Session, Task<bool>> send, Func<bool> stillSelected)
     {
+        var result = await SendAndReadBackWithStatusAsync(name, session, send, stillSelected).ConfigureAwait(false);
+        return (result.Confirmed, result.Observed);
+    }
+
+    internal static async Task<(bool Accepted, bool Confirmed, Session? Observed)> SendAndReadBackWithStatusAsync(
+        string name,
+        Session session,
+        Func<Session, Task<bool>> send,
+        Func<bool> stillSelected)
+    {
         var source = session.SourceAppUserModelId;
-        if (MediaSourceKindPolicy.IsBlockedSource(source)) return (false, null);
+        if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return (false, false, null);
         bool skip = name is "previous" or "next";
         var before = skip ? await session.TryGetMediaPropertiesAsync() : null;
         var position = skip ? session.GetTimelineProperties()?.Position : null;
@@ -82,14 +99,14 @@ internal static class NativeMediaTransport
             "toggle" => playback?.PlaybackStatus != Status.Playing,
             _ => (bool?)null
         };
-        if (!stillSelected()) return (false, null);
+        if (!stillSelected()) return (false, false, null);
         bool accepted = await send(session);
         var deadline = Stopwatch.StartNew();
         do
         {
             if (accepted) await Task.Delay(50);
             var fresh = SelectTarget(await FindCurrentAsync(source), null);
-            if (fresh is null || !stillSelected()) return (false, null);
+            if (fresh is null || !stillSelected()) return (accepted, false, null);
             var status = fresh.GetPlaybackInfo()?.PlaybackStatus;
             var confirmed = target switch
             {
@@ -105,13 +122,13 @@ internal static class NativeMediaTransport
                     before?.AlbumTitle != after.AlbumTitle || before?.AlbumArtist != after.AlbumArtist ||
                     before?.TrackNumber != after.TrackNumber || position - fresh.GetTimelineProperties()?.Position > TimeSpan.FromSeconds(1));
             }
-            if (!stillSelected()) return (false, null);
+            if (!stillSelected()) return (accepted, false, null);
             if (!accepted || confirmed || deadline.Elapsed >= TimeSpan.FromSeconds(1.5))
             {
                 AppLogService.Current?.Info("Transport", $"{source} {name} accepted={accepted} confirmed={confirmed} status={status}");
-                return (confirmed && (accepted || target.HasValue), fresh);
+                return (accepted, confirmed && (accepted || target.HasValue), fresh);
             }
         } while (stillSelected());
-        return (false, null);
+        return (accepted, false, null);
     }
 }

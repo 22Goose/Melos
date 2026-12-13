@@ -21,6 +21,7 @@ public sealed class UpdateService : IDisposable
     private readonly UpdatePackageStore _store;
     private readonly InstalledApplicationProbe _probe;
     private readonly InstallCoordinatorMutex _installMutex;
+    private readonly SettingsPersistenceService? _preferences;
     private readonly Dispatcher _dispatcher;
     private readonly object _gate = new();
 
@@ -28,11 +29,14 @@ public sealed class UpdateService : IDisposable
     private CancellationTokenSource? _operation;
     private DispatcherTimer? _scheduleTimer;
     private DispatcherTimer? _firstCheck;
-    private InstalledApplicationInfo _installInfo = InstalledApplicationInfo.NotInstalled;
+    private InstalledApplicationInfo? _installInfo;
     private bool _started;
     private bool _disposed;
-    private bool _installHandoffStarted;
     private int _lastReportedPercent = -1;
+
+    // The delegate returns immediately after creation. Its task tracks the process lifetime
+    // so a deferred shutdown cannot open a second installer behind the first.
+    internal Func<ProcessStartInfo, CancellationToken, Task?> StartSetup { private get; init; } = StartSetupProcess;
 
     /// <summary>
     /// 创建协调器并捕获 UI Dispatcher。构造函数不执行任何网络、注册表或文件访问。
@@ -44,18 +48,21 @@ public sealed class UpdateService : IDisposable
     /// <param name="store">更新目录的所有者。/ Owner of the update directory.</param>
     /// <param name="probe">安装记录探测器。/ Installation record probe.</param>
     /// <param name="installMutex">安装协调互斥体，启动安装包前必须释放。/ Install-coordination mutex, released before starting the installer.</param>
+    /// <param name="preferences">应用注入的配置存储。独立检查器没有需要保存的本地设置。 / Application preferences, absent for a standalone updater.</param>
     public UpdateService(
         UpdateManifestClient manifestClient,
         UpdatePackageDownloader downloader,
         UpdatePackageStore store,
         InstalledApplicationProbe probe,
-        InstallCoordinatorMutex installMutex)
+        InstallCoordinatorMutex installMutex,
+        SettingsPersistenceService? preferences = null)
     {
         _manifestClient = manifestClient;
         _downloader = downloader;
         _store = store;
         _probe = probe;
         _installMutex = installMutex;
+        _preferences = preferences;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
 
         var assemblyVersion = typeof(UpdateService).Assembly.GetName().Version;
@@ -67,16 +74,9 @@ public sealed class UpdateService : IDisposable
     /// <summary>当前运行的版本，已按显示格式去掉尾部零。/ Running version, formatted without trailing zeros.</summary>
     public string CurrentVersion { get; }
 
-    public bool IsPortable
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return !_installInfo.IsInstalled;
-            }
-        }
-    }
+    public bool IsPortable => !GetInstallInfo().IsInstalled;
+
+    internal bool IsIsolated => _store.IsIsolated;
 
     /// <summary>当前状态。/ Current state.</summary>
     public UpdateState CurrentState
@@ -103,6 +103,8 @@ public sealed class UpdateService : IDisposable
     /// </summary>
     public void Start()
     {
+        UpdatePendingFileRecord? pending = null;
+        bool reviewed = false;
         lock (_gate)
         {
             if (_started || _disposed)
@@ -111,16 +113,31 @@ public sealed class UpdateService : IDisposable
             }
 
             _started = true;
+
+            // Settings recovery can delay Start until after a manual download has begun.
+            // Under the same gate as TryBeginOperation, leave in-flight .part and newly
+            // moved installers alone. A later launch can reclaim any leftovers.
+            if (!IsIsolated && !_state.IsBusy && !_state.IsInstallerActive)
+            {
+                pending = _store.ReadPendingRecord(out var unavailable);
+                if (!unavailable)
+                {
+                    if (SettingsManager.Current.Update.PendingInstallNeedsReview)
+                        reviewed = _store.TryRequireManualInstall(ref pending);
+                    _store.CleanupObsolete(pending?.Path);
+                }
+            }
         }
 
-        // 保留待安装的那一个，删掉其余安装包、未完成的 .part 与过期日志。
-        // Keep the pending installer and delete the other packages, unfinished .part files and expired logs.
-        var pending = _store.ReadPendingRecord();
-        _store.CleanupObsolete(pending?.Path);
-        RefreshInstallInfo();
+        if (reviewed)
+            ClearPendingReview();
         SettingsManager.SettingsChanged += OnSettingsChanged;
+        // An isolated profile can manually read release information. Setup would modify the shared installation.
+        if (IsIsolated) return;
+        RefreshInstallInfo();
 
-        if (CurrentState.Phase == UpdatePhase.Idle && pending is not null &&
+        var current = CurrentState;
+        if (current.Phase == UpdatePhase.Idle && pending is not null &&
             File.Exists(pending.Path) &&
             UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, pending.Version) &&
             !UpdateCheckSchedulePolicy.IsSkipped(SettingsManager.Current.Update, pending.Version))
@@ -131,6 +148,14 @@ public sealed class UpdateService : IDisposable
             // the user download 70 MB again. The full manifest returns with the next check, so the pending record's
             // version and hash build the minimal manifest that drives the ready state and the install hand-off.
             PublishState(CreateReadyState(pending));
+        }
+        else if (!current.IsInstallerActive && current.Phase is UpdatePhase.Ready or UpdatePhase.Available or UpdatePhase.ManualOnly)
+        {
+            // Manual checks and downloads can finish before the profile lock clears.
+            // Keep the offer, but reconcile its skip and startup behaviour with the saved choice.
+            var updated = WithInstallOptions(current, pending);
+            if (updated != current)
+                PublishState(updated);
         }
 
         _scheduleTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
@@ -164,6 +189,7 @@ public sealed class UpdateService : IDisposable
     /// <returns>检查完成时结束的任务。/ A task that completes when the check finishes.</returns>
     public async Task CheckAsync(bool manual)
     {
+        if (IsIsolated && !manual) return;
         var previous = CurrentState;
         if (!TryBeginOperation(previous, UpdatePhase.Checking, out var token))
             return;
@@ -273,7 +299,7 @@ public sealed class UpdateService : IDisposable
     public void StartDownload()
     {
         var state = CurrentState;
-        if (state.Phase is not (UpdatePhase.Available or UpdatePhase.Failed) ||
+        if (IsIsolated || state.Phase is not (UpdatePhase.Available or UpdatePhase.Failed) ||
             state.Manifest is not { HasInstallablePackage: true } manifest ||
             !TryBeginOperation(state, UpdatePhase.Downloading, out var token))
             return;
@@ -308,14 +334,8 @@ public sealed class UpdateService : IDisposable
     public void RequestInstallAndExit()
     {
         var ready = CurrentState;
-        if (ready.IsReady && TryBeginOperation(ready, UpdatePhase.Verifying, out var token))
-            _ = InstallAndExitAsync(ready, token);
-    }
-
-    private async Task InstallAndExitAsync(UpdateState ready, CancellationToken token)
-    {
-        if (await Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: false, token)).ConfigureAwait(false))
-            RaiseOnDispatcher(() => RestartRequested?.Invoke(this, EventArgs.Empty));
+        if (!IsIsolated && ready.IsReady && !ready.IsInstallPaused && TryBeginOperation(ready, UpdatePhase.Verifying, out var token))
+            _ = Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: false, token));
     }
 
     /// <summary>
@@ -339,6 +359,9 @@ public sealed class UpdateService : IDisposable
     /// <summary>Before starting the host, try Setup once. If the user cancels Setup it remains manually retryable.</summary>
     public Task<bool> TryLaunchPendingInstallOnStartupAsync()
     {
+        if (IsIsolated || _preferences?.IsStartupReadPending == true || SettingsManager.Current.Update.PendingInstallNeedsReview)
+            return Task.FromResult(false);
+
         var record = _store.ReadPendingRecord();
         if (record is null)
             return Task.FromResult(false);
@@ -351,13 +374,11 @@ public sealed class UpdateService : IDisposable
         }
 
         RefreshInstallInfo();
-        if (record.InstallAttempted || IsPortable ||
-            UpdateCheckSchedulePolicy.IsSkipped(SettingsManager.Current.Update, record.Version) ||
-            _probe.HasOtherInstanceInCurrentInstallation())
-            return Task.FromResult(false);
-
         var previous = CurrentState;
         var ready = CreateReadyState(record);
+        if (!ready.CanInstallOnStartup || _probe.HasOtherInstanceInCurrentInstallation())
+            return Task.FromResult(false);
+
         return TryBeginOperation(previous, UpdatePhase.Verifying, out var token)
             ? Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: true, token))
             : Task.FromResult(false);
@@ -365,16 +386,22 @@ public sealed class UpdateService : IDisposable
 
     private async Task<bool> LaunchVerifiedInstallerAsync(UpdateState ready, bool automatic, CancellationToken token)
     {
-        RefreshInstallInfo();
-        var installation = _installInfo;
+        var installation = RefreshInstallInfo();
         var blocked = UpdateInstallPlanPolicy.GetBlockedReason(installation);
+        ready = ready with { InstallBlockedReason = blocked, FailureReason = null, InstallFailureKey = null };
         if (automatic && !installation.IsInstalled)
         {
-            PublishState(ready with { InstallBlockedReason = blocked, FailureReason = null });
+            PublishState(ready);
             return false;
         }
 
-        var record = _store.ReadPendingRecord();
+        var record = _store.ReadPendingRecord(out var unavailable);
+        if (unavailable)
+        {
+            PublishInstallFailure(ready, "Update.Reason.InstallerInUse");
+            return false;
+        }
+
         var asset = ready.Manifest!.Packages[0];
         if (record is null || record.Version != ready.Manifest.Version ||
             !string.Equals(record.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -383,6 +410,18 @@ public sealed class UpdateService : IDisposable
             return false;
         }
 
+        if (automatic)
+        {
+            ready = WithInstallOptions(ready, record);
+            if (!ready.CanInstallOnStartup)
+            {
+                PublishState(ready);
+                return false;
+            }
+        }
+
+        Task? setupExit = null;
+        var heldMutex = _installMutex.IsHeld;
         try
         {
             // Deny writes and replacement until CreateProcess has opened this verified executable.
@@ -391,11 +430,17 @@ public sealed class UpdateService : IDisposable
             if (string.Equals(Convert.ToHexString(hash), asset.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 token.ThrowIfCancellationRequested();
-                if (StartInstaller(record, installation, automatic))
-                    return true;
-
-                PublishState(ready with { InstallBlockedReason = blocked, FailureReason = Translations.Get("Update.Reason.InstallerStartFailed") });
-                return false;
+                if (_preferences != null && !await _preferences.TryFlushForUpdateAsync(token).ConfigureAwait(false))
+                {
+                    PublishInstallFailure(ready, "Update.Reason.SettingsNotSaved");
+                    return false;
+                }
+                setupExit = StartInstaller(record, installation, ready, automatic, token);
+                if (setupExit is null)
+                {
+                    if (heldMutex) _installMutex.Acquire();
+                    return false;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -406,23 +451,66 @@ public sealed class UpdateService : IDisposable
         catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
         {
             // A Windows sharing or lock violation is retryable using the same verified download.
-            PublishState(ready with { InstallBlockedReason = blocked, FailureReason = Translations.Get("Update.Reason.InstallerInUse") });
+            PublishInstallFailure(ready, "Update.Reason.InstallerInUse");
             return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[Update] Pending installer could not be read: {ex.Message}");
-            _store.RemoveInstaller(record.Path);
-            _store.ClearPendingRecord();
-            PublishPackageFailure(ready, "Update.Reason.VerifyUnreadable");
+            if (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                if (!record.InstallAttempted)
+                    _store.ClearPendingRecord();
+                PublishPackageFailure(ready, "Update.Reason.VerifyUnreadable");
+            }
+            else
+            {
+                PublishInstallFailure(ready, "Update.Reason.VerifyUnreadable");
+            }
             return false;
         }
 
-        _store.RemoveInstaller(record.Path);
-        _store.ClearPendingRecord();
-        PublishPackageFailure(ready, "Update.Reason.VerifyHashMismatch");
+        if (setupExit is null)
+        {
+            _store.DiscardInvalidInstaller(record.Path);
+            PublishPackageFailure(ready, "Update.Reason.VerifyHashMismatch");
+            return false;
+        }
+
+        // The user can still edit settings during process creation. Setup waits for our PID
+        // before replacing files. Flush those edits off-thread, then check and signal shutdown
+        // in one dispatcher turn. During startup the host UI has not been created yet.
+        try
+        {
+            if (_preferences is null || await _preferences.TryFlushForUpdateAsync(token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                if (automatic) return true;
+                if (await _dispatcher.InvokeAsync(() =>
+                {
+                    if (_disposed || _dispatcher.HasShutdownStarted || _preferences?.CanExitForUpdate == false)
+                        return false;
+                    RestartRequested?.Invoke(this, EventArgs.Empty);
+                    return true;
+                }, DispatcherPriority.Normal, token).Task.ConfigureAwait(false))
+                    return true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        // Keep the running app usable, with ordinary guarded tray exit. Never replay a
+        // failed restart automatically when saving recovers, even if Setup is still open.
+        PublishState(ready with { InstallMode = UpdateInstallMode.WaitingForInstallerExit });
+        _ = RestoreAfterSetupAsync(setupExit, ready, heldMutex, token);
         return false;
     }
+
+    // Keep the key for an open card or About page when the UI language changes after a failure.
+    private void PublishInstallFailure(UpdateState ready, string key) =>
+        PublishState(ready with { FailureReason = Translations.Get(key), InstallFailureKey = key });
 
     private void PublishPackageFailure(UpdateState ready, string key) =>
         PublishState(ready with
@@ -433,30 +521,73 @@ public sealed class UpdateService : IDisposable
             FailureReason = Translations.Get(key)
         });
 
-    private bool StartInstaller(UpdatePendingFileRecord record, InstalledApplicationInfo installation, bool automatic)
+    private Task? StartInstaller(UpdatePendingFileRecord record, InstalledApplicationInfo installation,
+        UpdateState ready, bool automatic, CancellationToken token)
     {
-        var wasHeld = _installMutex.IsHeld;
         try
         {
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                PublishState(ready with { InstallMode = UpdateInstallMode.Launching });
+            }
             // Setup can still be cancelled after its bootstrapper starts (including at UAC).
             _store.WritePendingRecord(record with { InstallAttempted = true });
+            ready = ready with { InstallMode = UpdateInstallMode.Manual };
             var arguments = UpdateInstallPlanPolicy.BuildArguments(installation, _store.ResolveLogPath(record.Version), Environment.ProcessId, automatic);
-            _installMutex.Release();
-            using var process = Process.Start(new ProcessStartInfo(record.Path, arguments)
+            var command = new ProcessStartInfo(record.Path, arguments)
             {
                 UseShellExecute = false,
                 WorkingDirectory = _store.DirectoryPath
-            });
-            _installHandoffStarted = process is not null;
+            };
+            token.ThrowIfCancellationRequested();
+            if (_preferences?.CanExitForUpdate == false)
+            {
+                PublishInstallFailure(ready, "Update.Reason.SettingsNotSaved");
+                return null;
+            }
+            _installMutex.Release();
+            if (StartSetup(command, token) is { } exit)
+                return exit;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
             Debug.WriteLine($"[Update] Installer could not be started: {exception.Message}");
         }
 
-        if (!_installHandoffStarted && wasHeld)
-            _installMutex.Acquire();
-        return _installHandoffStarted;
+        PublishInstallFailure(ready, "Update.Reason.InstallerStartFailed");
+        return null;
+    }
+
+    private static Task? StartSetupProcess(ProcessStartInfo command, CancellationToken token)
+    {
+        var process = Process.Start(command);
+        return process is null ? null : ObserveExitAsync(process, token);
+
+        static async Task ObserveExitAsync(Process process, CancellationToken token)
+        {
+            using (process)
+            {
+                try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+        }
+    }
+
+    private async Task RestoreAfterSetupAsync(Task setupExit, UpdateState ready, bool heldMutex, CancellationToken token)
+    {
+        await setupExit.ConfigureAwait(false);
+        if (token.IsCancellationRequested) return;
+        if (heldMutex) _installMutex.Acquire();
+        ready = ready with { InstallMode = UpdateInstallMode.Manual };
+        if (_preferences?.CanExitForUpdate == false)
+            PublishInstallFailure(ready, "Update.Reason.SettingsNotSaved");
+        else
+            PublishState(ready);
     }
 
     public void Dispose()
@@ -507,7 +638,23 @@ public sealed class UpdateService : IDisposable
         await CheckAsync(manual: false).ConfigureAwait(false);
     }
 
-    private void OnScheduleTick(object? sender, EventArgs e) => _ = TryAutoCheckAsync();
+    private void OnScheduleTick(object? sender, EventArgs e)
+    {
+        RefreshInstallDeferral();
+        _ = TryAutoCheckAsync();
+    }
+
+    private void RefreshInstallDeferral()
+    {
+        // Keep an open About page current without reading the package or starting Setup.
+        lock (_gate)
+        {
+            if (!_state.IsAutomaticInstall) return;
+            var deferred = UpdateCardSnoozePolicy.ResolveDeferral(SettingsManager.Current.Update, _state.AvailableVersion, DateTimeOffset.UtcNow);
+            if (_state.DeferredInstall != deferred)
+                PublishState(_state with { DeferredInstall = deferred });
+        }
+    }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
@@ -516,6 +663,7 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
+        RefreshInstallDeferral();
         var state = CurrentState;
 
         // 取消"跳过此版本"后，可用版本要重新出现，否则那一页会一直显示"已跳过"。
@@ -523,9 +671,12 @@ public sealed class UpdateService : IDisposable
         if (state.Phase == UpdatePhase.Skipped &&
             !UpdateCheckSchedulePolicy.IsSkipped(SettingsManager.Current.Update, state.AvailableVersion))
         {
-            PublishState(state with { Phase = UpdatePhase.Available, IsSkipped = false });
+            PublishState(state with { Phase = OfferPhase(state.Manifest), IsSkipped = false });
         }
     }
+
+    private UpdatePhase OfferPhase(UpdateManifest? manifest) =>
+        !IsIsolated && manifest?.HasInstallablePackage == true ? UpdatePhase.Available : UpdatePhase.ManualOnly;
 
     private void ApplyManifest(UpdateManifest manifest, bool manual)
     {
@@ -557,14 +708,12 @@ public sealed class UpdateService : IDisposable
             IsSkipped = skipped,
             // 提前显示安装方式。便携版下载完成后，用户可以打开安装向导。
             // Show the installation options before downloading. Portable users can then open the setup wizard.
-            InstallBlockedReason = ResolveBlockedReason()
+            InstallBlockedReason = IsIsolated ? null : ResolveBlockedReason()
         };
 
-        if (!manifest.HasInstallablePackage)
+        if (OfferPhase(manifest) == UpdatePhase.ManualOnly)
         {
-            // 清单有效、版本更新，只是没有带哈希的安装包直链，因此只能人工下载。这不是失败。
-            // The manifest is valid and newer, it simply has no hashed installer link, so only manual download is
-            // possible. That is not a failure.
+            // A check without an in-app install path can still lead to the official download page.
             PublishState(state with { Phase = UpdatePhase.ManualOnly });
             return;
         }
@@ -580,7 +729,7 @@ public sealed class UpdateService : IDisposable
         var pending = _store.ReadPendingRecord();
         if (pending?.Version == manifest.Version && _store.Evaluate(manifest.Packages[0]) == UpdatePendingFileAction.Reuse)
         {
-            PublishState(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d });
+            PublishState(WithInstallOptions(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d }, pending));
             return;
         }
         PublishState(state with { Phase = UpdatePhase.Available });
@@ -591,14 +740,14 @@ public sealed class UpdateService : IDisposable
         lock (_gate)
         {
             token = default;
-            if (_disposed || _installHandoffStarted || _state.IsBusy || !ReferenceEquals(previous, _state))
+            if (_disposed || _state.IsInstallerActive || _state.IsBusy || !ReferenceEquals(previous, _state))
                 return false;
 
             _operation?.Dispose();
             _operation = new CancellationTokenSource();
             token = _operation.Token;
             _lastReportedPercent = -1;
-            PublishState(previous with { Phase = phase, ProgressPercent = 0, FailureReason = null, ActiveSource = null });
+            PublishState(previous with { Phase = phase, ProgressPercent = 0, FailureReason = null, InstallFailureKey = null, ActiveSource = null });
             return true;
         }
     }
@@ -607,7 +756,7 @@ public sealed class UpdateService : IDisposable
     {
         var asset = manifest.Packages[0];
         var progress = new DownloadProgress(this);
-        var pending = _store.ReadPendingRecord();
+        var pending = _store.ReadPendingRecord(out var unavailable);
         UpdateDownloadOutcome? outcome = null;
         if (pending?.Version == manifest.Version)
         {
@@ -650,12 +799,23 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
+        // A successful download of a different package supersedes the record that
+        // could not be marked during recovery. Rechecking the same package does not.
+        if (SettingsManager.Current.Update.PendingInstallNeedsReview && !unavailable &&
+            (pending is null || !UpdateVersionPolicy.IsSameVersion(pending.Version, manifest.Version) ||
+             !string.Equals(pending.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase)))
+            ClearPendingReview();
+
+        if (SettingsManager.Current.Update.PendingInstallDeferral is { } deferred &&
+            !UpdateVersionPolicy.IsSameVersion(deferred.Version, manifest.Version))
+            WriteUpdateSettings(settings => settings with { PendingInstallDeferral = null });
+
         RefreshInstallInfo();
-        PublishState(CurrentState with
+        PublishState(WithInstallOptions(CurrentState with
         {
             Phase = UpdatePhase.Ready, ProgressPercent = 100, ActiveSource = active,
             FailureReason = null, InstallBlockedReason = ResolveBlockedReason()
-        });
+        }, outcome.Record));
     }
 
     private sealed class DownloadProgress(UpdateService service) : IProgress<double>
@@ -677,17 +837,32 @@ public sealed class UpdateService : IDisposable
             [new UpdatePackageAsset(string.Empty, record.Size, record.Sha256)],
             null,
             null);
-        return CurrentState with
+        return WithInstallOptions(CurrentState with
         {
             Phase = UpdatePhase.Ready,
             Manifest = manifest,
             ProgressPercent = 100d,
             FailureReason = null,
             IsMandatory = UpdateVersionPolicy.IsMandatory(CurrentVersion, manifest),
-            IsSkipped = false,
             InstallBlockedReason = ResolveBlockedReason()
+        }, record);
+    }
+
+    private UpdateState WithInstallOptions(UpdateState state, UpdatePendingFileRecord? pending)
+    {
+        var settings = SettingsManager.Current.Update;
+        return state with
+        {
+            IsSkipped = UpdateCheckSchedulePolicy.IsSkipped(settings, state.AvailableVersion),
+            DeferredInstall = UpdateCardSnoozePolicy.ResolveDeferral(settings, pending?.Version, DateTimeOffset.UtcNow),
+            InstallMode = _preferences?.IsStartupReadPending == true ? UpdateInstallMode.WaitingForSettings
+                : pending is not { InstallAttempted: false } || settings.PendingInstallNeedsReview
+                    ? UpdateInstallMode.Manual : UpdateInstallMode.Automatic
         };
     }
+
+    private void ClearPendingReview() =>
+        WriteUpdateSettings(settings => settings with { PendingInstallNeedsReview = false });
 
     private void ReportProgress(double percent)
     {
@@ -708,25 +883,25 @@ public sealed class UpdateService : IDisposable
         PublishState(CurrentState with { Phase = phase, ProgressPercent = progress, FailureReason = failureReason });
     }
 
-    private void RefreshInstallInfo()
+    private InstalledApplicationInfo RefreshInstallInfo()
     {
         var probed = _probe.Probe();
-        lock (_gate)
-        {
-            _installInfo = probed;
-        }
+        lock (_gate) _installInfo = probed;
+        return probed;
     }
 
-    private string? ResolveBlockedReason()
+    // About and a manual check can run before Start when the settings file is locked.
+    // An installation which has not been probed yet is not necessarily portable.
+    private InstalledApplicationInfo GetInstallInfo()
     {
-        InstalledApplicationInfo info;
         lock (_gate)
         {
-            info = _installInfo;
+            if (_installInfo is not null) return _installInfo;
         }
-
-        return UpdateInstallPlanPolicy.GetBlockedReason(info);
+        return RefreshInstallInfo();
     }
+
+    private string? ResolveBlockedReason() => UpdateInstallPlanPolicy.GetBlockedReason(GetInstallInfo());
 
     private static bool TryOpenUrl(string url)
     {

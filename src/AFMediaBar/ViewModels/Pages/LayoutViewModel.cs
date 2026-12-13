@@ -216,8 +216,7 @@ namespace AFMediaBar.ViewModels.Pages
         [RelayCommand]
         private void OnResetTaskbarPosition()
         {
-            SettingsManager.Current.Position = TaskbarBarPosition.Start;
-            SettingsManager.Current.TaskbarBarManualPadding = 0;
+            SettingsManager.Current.TaskbarDock = (TaskbarBarPosition.Start, 0, null);
             if (TaskbarCrossAxisOffsetDip.Equals(0d))
             {
                 RaiseLayoutSettingsChanged();

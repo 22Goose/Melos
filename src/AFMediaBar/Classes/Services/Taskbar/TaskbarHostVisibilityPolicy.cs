@@ -46,6 +46,10 @@ public static class TaskbarHostVisibilityPolicy
         in TaskbarMotionState motion,
         bool restLayerEmpty,
         bool hasSafeLayout,
-        bool nativePlacementVerified) =>
-        hasSafeLayout && nativePlacementVerified ? Resolve(motion, restLayerEmpty) : TaskbarHostVisibility.Collapsed;
+        bool nativePlacementVerified,
+        bool hostUnavailable,
+        bool capsuleEnabled) =>
+        capsuleEnabled && !hostUnavailable && hasSafeLayout && nativePlacementVerified
+            ? Resolve(motion, restLayerEmpty)
+            : TaskbarHostVisibility.Collapsed;
 }

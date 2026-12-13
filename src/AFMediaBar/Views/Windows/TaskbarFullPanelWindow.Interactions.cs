@@ -16,10 +16,10 @@ public partial class TaskbarFullPanelWindow
     private readonly PanelSeekConfirmation _seekConfirmation = new();
     private readonly CancellationTokenSource _interactionLifetime = new();
     private readonly PanelAudioCommandQueue _audioCommandQueue = new();
-    private readonly PanelAudioCommandQueue _seekCommandQueue = new();
     private int _seekDispatchVersion;
     private int _keyboardSeekVersion;
     private bool _isKeyboardSeeking;
+    private MediaSeekCoordinator.Request? _pointerSeekIntent;
     private double _seekGrabOffset;
     private bool _isWritingProgress;
     private bool _isApplyingAudioUi;
@@ -29,7 +29,9 @@ public partial class TaskbarFullPanelWindow
     private bool? _pendingMuteTarget;
     private bool _deviceChangePending;
     private int _audioEnvironmentVersion;
-    private IReadOnlyList<AudioDeviceOption>? _deferredDevices;
+    private int _listedOutputVersion = -1;
+    private (int Output, IReadOnlyList<AudioDeviceOption> Devices)? _deferredDevices;
+    private string? _volumeOutputDeviceId;
     private DateTimeOffset _lastAudioRefreshAt = DateTimeOffset.MinValue;
     private bool _seekFeedbackActive;
     private long _lastPositionDisplaySeconds = long.MinValue;
@@ -54,41 +56,52 @@ public partial class TaskbarFullPanelWindow
     private void ProgressSlider_MouseEnter(object sender, MouseEventArgs e) =>
         _mediaSessionService.PrewarmSeekTarget();
 
+    private void CancelPanelSeeking(bool includeSubmitted = true)
+    {
+        if (!includeSubmitted && !_isSeeking && !_isKeyboardSeeking)
+            return;
+        _seekDispatchVersion++;
+        _keyboardSeekVersion++;
+        if (includeSubmitted)
+            _seekConfirmation.Cancel();
+        EndPointerSeek();
+        _isKeyboardSeeking = false;
+    }
+
     private void HandleInteractionSnapshotChange(MediaSnapshot next)
     {
         if (!PanelSeekConfirmation.SameTrack(_snapshot, next))
-        {
-            _seekDispatchVersion++;
-            _keyboardSeekVersion++;
-            _seekConfirmation.Cancel();
-            EndPointerSeek();
-            _isKeyboardSeeking = false;
-        }
+            CancelPanelSeeking();
         if (!string.Equals(_snapshot.SourceId, next.SourceId, StringComparison.Ordinal))
         {
             _audioRefreshVersion++;
-            _volumeApplyVersion++;
-            _pendingMuteTarget = null;
-            _currentVolume = null;
-            ApplyVolumeToUi();
+            _lastAudioRefreshAt = DateTimeOffset.MinValue;
+            InvalidatePanelVolume();
             HideAudioFeedback();
         }
+    }
+
+    private void InvalidatePanelVolume()
+    {
+        _volumeApplyVersion++;
+        _pendingMuteTarget = null;
+        _currentVolume = null;
+        ApplyVolumeToUi();
     }
 
     private void CancelPanelInteractions()
     {
         if (!_interactionLifetime.IsCancellationRequested)
             _interactionLifetime.Cancel();
-        _seekDispatchVersion++;
-        _keyboardSeekVersion++;
+        CancelPanelSeeking();
         _deviceApplyVersion++;
+        _deviceChangePending = false;
+        _deferredDevices = null;
         _volumeApplyVersion++;
         _audioRefreshVersion++;
         _audioEnvironmentVersion++;
-        _seekConfirmation.Cancel();
         _pendingMuteTarget = null;
-        EndPointerSeek();
-        _isKeyboardSeeking = _isVolumeMouseAdjusting = false;
+        _volumeDragProcess = null;
         HideAudioFeedback();
     }
 
@@ -137,6 +150,8 @@ public partial class TaskbarFullPanelWindow
         _seekConfirmation.Cancel();
         _isKeyboardSeeking = false;
         _seekGrabOffset = offset;
+        // Reserve on capture so a disconnect/reconnect inside a single dispatcher turn retires this drag.
+        _pointerSeekIntent = _mediaSessionService.BeginSeekRequest();
         _isSeeking = true;
         _mediaSessionService.PrewarmSeekTarget();
         if (_seekFeedbackActive) HideAudioFeedback();
@@ -196,6 +211,7 @@ public partial class TaskbarFullPanelWindow
     private void EndPointerSeek()
     {
         _isSeeking = false;
+        _pointerSeekIntent = null;
         _seekGrabOffset = 0;
         _lastScrubLyricPreviewTicks = 0;
         if (ProgressSlider.IsMouseCaptured) ProgressSlider.ReleaseMouseCapture();
@@ -208,9 +224,10 @@ public partial class TaskbarFullPanelWindow
         // because WPF can coalesce the last move before the button-up event.
         UpdatePointerTime(e.GetPosition(ProgressSlider));
         var target = ProgressSlider.Value;
+        var intent = _pointerSeekIntent;
         e.Handled = true;
         EndPointerSeek();
-        await CommitSeekAsync(target);
+        await CommitSeekAsync(target, pointerIntent: intent);
     }
 
     private void ProgressSlider_LostMouseCapture(object sender, MouseEventArgs e)
@@ -218,6 +235,8 @@ public partial class TaskbarFullPanelWindow
         if (!_isSeeking) return;
         EndPointerSeek();
         UpdateProgress();
+        // A paused panel may stop its timer as soon as the drag ends.
+        UpdateLyrics();
     }
 
     private void ProgressSlider_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -260,42 +279,63 @@ public partial class TaskbarFullPanelWindow
         if (_isSeeking || _isKeyboardSeeking)
             DisplayPositionText(e.NewValue);
         if (!_isSeeking && _isKeyboardSeeking && _snapshot.CanSeek)
-        {
-            _seekDispatchVersion++;
-            var version = ++_keyboardSeekVersion;
-            _ = SeekFromKeyboardAsync(e.NewValue, version);
-        }
+            _ = CommitSeekAsync(e.NewValue, fromKeyboard: true);
     }
 
-    private async Task SeekFromKeyboardAsync(double position, int version)
+    private async Task CommitSeekAsync(double position, bool fromKeyboard = false,
+        MediaSeekCoordinator.Request? pointerIntent = null)
     {
-        var track = _snapshot;
-        try
+        if (_isClosing) return;
+        if (pointerIntent?.IsCurrent == false)
         {
-            await Task.Delay(250, _interactionLifetime.Token);
-            if (_isClosing || version != _keyboardSeekVersion || !PanelSeekConfirmation.SameTrack(track, _snapshot))
-                return;
-            _isKeyboardSeeking = false;
-            await CommitSeekAsync(position);
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private async Task CommitSeekAsync(double position)
-    {
-        if (_isClosing || !_snapshot.CanSeek || _snapshot.Duration <= 0)
+            // The queued display update may not have run yet. Leave a newer seek's confirmation intact.
+            UpdateProgress();
+            UpdateLyrics();
             return;
+        }
         var dispatch = ++_seekDispatchVersion;
+        ++_keyboardSeekVersion;
+        _isKeyboardSeeking = fromKeyboard;
         var track = _snapshot;
-        // Selection can advance on the service thread before its queued UI snapshot arrives. Never send an
-        // old card's delayed seek into that newer selection.
-        if (_mediaSessionService.CurrentSnapshot is not { } current || !PanelSeekConfirmation.SameTrack(track, current))
+
+        // The service can advance before the panel receives its queued UI snapshot.
+        bool IsSelected() => _snapshot.CanSeek && _snapshot.Duration > 0 &&
+            PanelSeekConfirmation.SameTrack(track, _snapshot) &&
+            _mediaSessionService.CurrentSnapshot is { CanSeek: true } current &&
+            PanelSeekConfirmation.SameTrack(track, current);
+
+        void RestoreProgress()
         {
+            _isKeyboardSeeking = false;
             _seekConfirmation.Cancel();
             UpdateProgress();
+            UpdateLyrics();
+        }
+
+        if (!IsSelected())
+        {
+            RestoreProgress();
             return;
         }
-        var request = _seekConfirmation.Begin(track, position, DateTimeOffset.UtcNow);
+
+        // Reserve at input time. A click on another surface during key repeat must win.
+        var intent = pointerIntent ?? _mediaSessionService.BeginSeekRequest();
+        if (fromKeyboard)
+        {
+            try { await Task.Delay(250, _interactionLifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            if (_isClosing || dispatch != _seekDispatchVersion) return;
+            if (!intent.IsCurrent || !IsSelected())
+            {
+                RestoreProgress();
+                return;
+            }
+            _isKeyboardSeeking = false;
+            // The confirmation clock starts at dispatch, after the key-repeat delay.
+            track = _snapshot;
+        }
+
+        var request = _seekConfirmation.Begin(track, Math.Clamp(position, 0, track.Duration), DateTimeOffset.UtcNow, intent);
         if (request == 0)
             return;
         UpdateProgress();
@@ -307,19 +347,12 @@ public partial class TaskbarFullPanelWindow
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_interactionLifetime.Token);
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
-            bool CurrentRequest() => !token.IsCancellationRequested && !_isClosing && dispatch == _seekDispatchVersion;
-            var result = SeekDispatchResult.PendingAsync;
-            var executed = await _seekCommandQueue.RunAsync(
-                async () =>
-                {
-                    result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest);
-                    return true;
-                },
-                () => CurrentRequest() &&
-                _mediaSessionService.CurrentSnapshot is { } selected && PanelSeekConfirmation.SameTrack(track, selected),
-                token).WaitAsync(token);
-            if (!executed || _isClosing || dispatch != _seekDispatchVersion)
+            bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
+            var result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest, intent, token)
+                .WaitAsync(token);
+            if (!intent.IsCurrent || !CurrentRequest())
                 return;
+
             if (result == SeekDispatchResult.Verified &&
                 _mediaSessionService.CurrentSnapshot is { } confirmed && PanelSeekConfirmation.SameTrack(track, confirmed))
             {
@@ -344,7 +377,7 @@ public partial class TaskbarFullPanelWindow
         }
         catch (OperationCanceledException)
         {
-            if (!_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
+            if (intent.IsCurrent && !_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
             {
                 ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
                 UpdateProgress();
@@ -353,7 +386,7 @@ public partial class TaskbarFullPanelWindow
         }
         catch (Exception exception)
         {
-            if (!_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
+            if (intent.IsCurrent && !_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
             {
                 ShowAudioFeedback("Panel.Feedback.SeekFailed", error: true);
                 UpdateProgress();
@@ -377,24 +410,25 @@ public partial class TaskbarFullPanelWindow
         _lastAudioRefreshAt = now;
         _isRefreshingAudio = true;
         var version = ++_audioRefreshVersion;
+        var output = _audioMonitor.DefaultOutputVersion;
         var source = _snapshot.SourceId;
         var hadVolume = _currentVolume is not null;
         var previousDefault = (DeviceCombo.SelectedItem as AudioDeviceOption)?.Id;
         try
         {
-            // WinRT's default-device lookup runs synchronously before its first
-            // await. Keep that COM work off the opening/rendering thread as well.
-            var devices = await Task.Run(_audioInteractionService.GetOutputDevicesAsync)
+            var devices = await _audioInteractionService.GetOutputDevicesAsync()
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
             var volume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume)
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
-            if (_isClosing || Dispatcher.HasShutdownStarted || version != _audioRefreshVersion || source != _snapshot.SourceId)
+            if (_isClosing || Dispatcher.HasShutdownStarted || version != _audioRefreshVersion ||
+                source != _snapshot.SourceId || output != _audioMonitor.DefaultOutputVersion)
                 return;
             if (!Dispatcher.CheckAccess())
             {
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId)
+                    if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId ||
+                        output != _audioMonitor.DefaultOutputVersion)
                         return;
                     ApplyAudioRefreshResult(devices, volume, hadVolume, previousDefault);
                 });
@@ -410,7 +444,7 @@ public partial class TaskbarFullPanelWindow
             {
                 void ApplyFailure()
                 {
-                    if (_isClosing || version != _audioRefreshVersion) return;
+                    if (_isClosing || version != _audioRefreshVersion || output != _audioMonitor.DefaultOutputVersion) return;
                     _currentVolume = null;
                     ApplyVolumeToUi();
                     VolumeUnavailableText.ToolTip = Translations.Format("Audio.Status.ReadFailed", exception.Message);
@@ -424,8 +458,10 @@ public partial class TaskbarFullPanelWindow
         finally
         {
             _isRefreshingAudio = false;
-            if (!_isClosing && !Dispatcher.HasShutdownStarted && source != _snapshot.SourceId &&
-                (Dispatcher.CheckAccess() ? IsVisible : false))
+            // A → B → A can retire this read even though the source ID matches again.
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && Dispatcher.CheckAccess() && IsVisible &&
+                !_interactionLifetime.IsCancellationRequested && !_deviceChangePending &&
+                ((_currentVolume is null && version != _audioRefreshVersion) || output != _audioMonitor.DefaultOutputVersion))
                 _ = RefreshAudioCoreAsync(force: true);
         }
     }
@@ -448,26 +484,34 @@ public partial class TaskbarFullPanelWindow
 
     private void ApplyDeviceOptions(IReadOnlyList<AudioDeviceOption> devices)
     {
+        var output = devices.FirstOrDefault(device => device.IsDefault);
+        if (_volumeOutputDeviceId is not null &&
+            !string.Equals(_volumeOutputDeviceId, output?.Id, StringComparison.OrdinalIgnoreCase))
+            InvalidatePanelVolume();
+        _volumeOutputDeviceId = output?.Id;
+
         if (DeviceCombo.IsDropDownOpen && DeviceCombo.Items.Count > 0)
         {
-            _deferredDevices = devices;
+            _deferredDevices = (_audioMonitor.DefaultOutputVersion, devices);
             return;
         }
         _isLoadingDevices = true;
         try
         {
+            _listedOutputVersion = _audioMonitor.DefaultOutputVersion;
             DeviceCombo.ItemsSource = devices;
-            DeviceCombo.SelectedItem = devices.FirstOrDefault(device => device.IsDefault);
+            DeviceCombo.SelectedItem = output;
         }
         finally { _isLoadingDevices = false; }
     }
 
     private void DeviceCombo_DropDownClosed(object? sender, EventArgs e)
     {
-        if (_deferredDevices is not { } devices || _isClosing)
-            return;
+        if (_deferredDevices is not { } deferred || _isClosing) return;
         _deferredDevices = null;
-        ApplyDeviceOptions(devices);
+        if (_deviceChangePending) return;
+        if (deferred.Output == _audioMonitor.DefaultOutputVersion) ApplyDeviceOptions(deferred.Devices);
+        else _ = RefreshAudioCoreAsync(force: true);
     }
 
     private void OnAudioEnvironmentChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs e)
@@ -494,21 +538,36 @@ public partial class TaskbarFullPanelWindow
     {
         _audioRefreshVersion++;
         _deviceChangePending = true;
+        // 滚轮使用列表当时的端点，直接点选则明确指定了目标。 / A wheel uses the displayed list's origin. A click names its target.
+        var output = delay > TimeSpan.Zero ? _listedOutputVersion : _audioMonitor.DefaultOutputVersion;
+        var initialId = delay > TimeSpan.Zero
+            ? DeviceCombo.Items.OfType<AudioDeviceOption>().FirstOrDefault(d => d.IsDefault)?.Id : null;
+        bool Latest() => !_isClosing && version == _deviceApplyVersion && !_interactionLifetime.IsCancellationRequested;
+        Task RestoreAsync()
+        {
+            HideAudioFeedback();
+            return RefreshAudioCoreAsync(force: true);
+        }
         try
         {
             if (delay > TimeSpan.Zero)
                 await Task.Delay(delay, _interactionLifetime.Token);
-            if (_isClosing || version != _deviceApplyVersion)
-                return;
-            ShowAudioFeedback("Panel.Feedback.DeviceSwitching");
+            if (!Latest()) return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_interactionLifetime.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
-            await RunSerializedAudioWriteAsync(async () =>
+            bool Current() => Latest() && !timeout.IsCancellationRequested && output == _audioMonitor.DefaultOutputVersion;
+            if (Current()) ShowAudioFeedback("Panel.Feedback.DeviceSwitching");
+            var accepted = Current() && await RunSerializedAudioWriteAsync(async () =>
+                await _audioInteractionService.SwitchOutputIfNeededAsync(device, output, initialId, Current) is not null,
+                Current, timeout.Token).WaitAsync(timeout.Token);
+            if (!Latest()) return;
+            if (!accepted)
             {
-                await _audioInteractionService.SetOutputDeviceAsync(device);
-                return true;
-            }, () => version == _deviceApplyVersion, timeout.Token).WaitAsync(timeout.Token);
+                await RestoreAsync();
+                return;
+            }
 
+            var confirmedOutput = _audioMonitor.DefaultOutputVersion;
             IReadOnlyList<AudioDeviceOption> devices = Array.Empty<AudioDeviceOption>();
             for (var attempt = 0; attempt < 4; attempt++)
             {
@@ -519,17 +578,23 @@ public partial class TaskbarFullPanelWindow
                     break;
                 await Task.Delay(200, timeout.Token);
             }
-            if (_isClosing || version != _deviceApplyVersion)
+            if (!Latest()) return;
+            if (confirmedOutput != _audioMonitor.DefaultOutputVersion)
+            {
+                await RestoreAsync();
                 return;
+            }
             ApplyDeviceOptions(devices);
             var confirmed = PanelAudioConfirmationPolicy.DeviceConfirmed(device.Id, devices);
             ShowAudioFeedback(confirmed ? "Panel.Feedback.DeviceSwitched" : "Panel.Feedback.DeviceFailed", error: !confirmed);
+            var source = _snapshot.SourceId;
+            var volumeVersion = _volumeApplyVersion;
             var actualVolume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume).WaitAsync(timeout.Token);
-            if (!_isClosing && version == _deviceApplyVersion)
-            {
-                _currentVolume = actualVolume;
-                ApplyVolumeToUi();
-            }
+            if (!Latest()) return;
+            if (confirmedOutput != _audioMonitor.DefaultOutputVersion)
+                await RestoreAsync();
+            else if (!TryApplyVolumeReadback(volumeVersion, source, actualVolume) && _currentVolume is null)
+                await RefreshAudioCoreAsync(force: true);
         }
         catch (OperationCanceledException)
         {
@@ -575,10 +640,8 @@ public partial class TaskbarFullPanelWindow
                 _audioInteractionService.SetApplicationVolume(volume.ProcessName, value)),
                 () => IsCurrentVolumeWrite(version, source), timeout.Token).WaitAsync(timeout.Token);
             var actual = await Task.Run(_audioInteractionService.GetCurrentMediaVolume).WaitAsync(timeout.Token);
-            if (!IsCurrentVolumeWrite(version, source))
+            if (!TryApplyVolumeReadback(version, source, PanelAudioConfirmationPolicy.SameProcess(volume.ProcessName, actual) ? actual : null))
                 return;
-            _currentVolume = PanelAudioConfirmationPolicy.SameProcess(volume.ProcessName, actual) ? actual : null;
-            ApplyVolumeToUi();
             var confirmed = PanelAudioConfirmationPolicy.VolumeConfirmed(applied, volume.ProcessName, value, actual);
             ShowAudioFeedback(confirmed ? "Panel.Feedback.VolumeSet" : "Panel.Feedback.VolumeFailed", !confirmed,
                 actual?.VolumePercent ?? value);
@@ -602,6 +665,15 @@ public partial class TaskbarFullPanelWindow
         }
     }
 
+    private bool TryApplyVolumeReadback(int version, string source, ApplicationVolumeSnapshot? actual)
+    {
+        if (!IsCurrentVolumeWrite(version, source))
+            return false;
+        _currentVolume = actual;
+        ApplyVolumeToUi();
+        return true;
+    }
+
     private bool IsCurrentVolumeWrite(int version, string source) =>
         !_isClosing && version == _volumeApplyVersion && source == _snapshot.SourceId;
 
@@ -623,10 +695,8 @@ public partial class TaskbarFullPanelWindow
                 _audioInteractionService.SetApplicationMute(volume.ProcessName, target)),
                 () => IsCurrentVolumeWrite(version, source), timeout.Token).WaitAsync(timeout.Token);
             var actual = await Task.Run(_audioInteractionService.GetCurrentMediaVolume).WaitAsync(timeout.Token);
-            if (!IsCurrentVolumeWrite(version, source))
+            if (!TryApplyVolumeReadback(version, source, PanelAudioConfirmationPolicy.SameProcess(volume.ProcessName, actual) ? actual : null))
                 return;
-            _currentVolume = PanelAudioConfirmationPolicy.SameProcess(volume.ProcessName, actual) ? actual : null;
-            ApplyVolumeToUi();
             var confirmed = PanelAudioConfirmationPolicy.MuteConfirmed(applied, volume.ProcessName, target, actual);
             ShowAudioFeedback(confirmed ? (target ? "Panel.Feedback.Muted" : "Panel.Feedback.Unmuted") : "Panel.Feedback.MuteFailed",
                 error: !confirmed);
@@ -652,6 +722,8 @@ public partial class TaskbarFullPanelWindow
     private Task<bool> RunSerializedAudioWriteAsync(Func<Task<bool>> action, Func<bool> isCurrent, CancellationToken token) =>
         _audioCommandQueue.RunAsync(action, () => !_isClosing && isCurrent(), token);
 
+    private bool _showingPlaybackChange;
+
     private void ShowAudioFeedback(string key, bool error = false, params object[] values)
     {
         if (_isClosing || Dispatcher.HasShutdownStarted)
@@ -661,6 +733,7 @@ public partial class TaskbarFullPanelWindow
             _ = Dispatcher.BeginInvoke(() => ShowAudioFeedback(key, error, values));
             return;
         }
+        _showingPlaybackChange = key is "Panel.Feedback.Buffering" or "Panel.Feedback.Loading";
         var text = Translations.Format(key, values);
         var feedback = FindName("AudioFeedbackText") as TextBlock;
         var version = ++_feedbackVersion;
@@ -676,7 +749,7 @@ public partial class TaskbarFullPanelWindow
         // with a string and later restoring it throws WPF's "ToolTip cannot have a logical or visual parent"
         // and duplicates the inline AudioFeedbackText banner over the track title.
         _seekFeedbackActive = key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal);
-        _ = ExpireAudioFeedbackAsync(version, error ? 4200 : 2300);
+        if (!_showingPlaybackChange) _ = ExpireAudioFeedbackAsync(version, error ? 4200 : 2300);
     }
 
     private async Task ExpireAudioFeedbackAsync(int version, int delay)
@@ -708,6 +781,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
         _feedbackVersion++;
+        _showingPlaybackChange = false;
         if (FindName("AudioFeedbackText") is TextBlock feedback)
         {
             feedback.BeginAnimation(OpacityProperty, null);
@@ -732,7 +806,7 @@ public partial class TaskbarFullPanelWindow
         }
         else
         {
-            AudioFlyoutPopup.IsOpen = false;
+            SetAudioDock(false, false);
             AudioPopoverButton.Focus();
         }
         e.Handled = true;
@@ -744,7 +818,7 @@ public partial class TaskbarFullPanelWindow
             return;
         if (e.Key == Key.Escape)
         {
-            if (AudioFlyoutPopup.IsOpen)
+            if (_audioDockOpen)
                 CloseAudioLayer(e);
             else if (!DeviceCombo.IsDropDownOpen)
             {
@@ -755,17 +829,12 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        var nativeInput = DeviceCombo.IsDropDownOpen;
-        var buttonOwnsSpace = false;
-        for (DependencyObject? current = Keyboard.FocusedElement as DependencyObject; current is not null;)
-        {
-            nativeInput |= current is TextBoxBase or PasswordBox or Selector or Slider or ScrollBar;
-            buttonOwnsSpace |= current is ButtonBase;
-            current = current is Visual or System.Windows.Media.Media3D.Visual3D
-                ? VisualTreeHelper.GetParent(current)
-                : LogicalTreeHelper.GetParent(current);
-        }
-        var action = PanelKeyboardShortcutPolicy.Resolve(e.Key, Keyboard.Modifiers, nativeInput, buttonOwnsSpace, e.IsRepeat);
+        if (DeviceCombo.IsDropDownOpen || !CantileverDockHost.IsEnabled)
+            return;
+        var action = PlaybackKeyboardRouting.Resolve(
+            (Keyboard.FocusedElement ?? e.OriginalSource) as DependencyObject, e.Key, Keyboard.Modifiers, e.IsRepeat);
+        if (!PanelKeyboardShortcutPolicy.IsAvailable(action, _sections))
+            return;
         switch (action)
         {
             case PanelKeyboardAction.TogglePlayback when _snapshot.CanPlayPause:
@@ -814,8 +883,7 @@ public partial class TaskbarFullPanelWindow
             _timer.Stop();
             return;
         }
-        var activeTimeline = (MediaControlsSection.Visibility == Visibility.Visible ||
-            (MediaInfoSection.Visibility == Visibility.Visible && PanelPreferences.LyricsVisible)) &&
+        var activeTimeline = _sections.MediaControlsVisible &&
             (_snapshot.IsPlaying || _isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending);
         if (!activeTimeline && !_toggleLatched && _anchorTaskbar is null)
         {

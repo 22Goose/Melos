@@ -101,7 +101,10 @@ public partial class TaskbarFullPanelWindow
         _lastSolidSurfaceColor = solidColor;
         _lastSolidFollowArtwork = PanelPreferences.SolidFollowArtwork;
 
-        var field = SolidCardThemePalette.BuildColorFieldPalette(solidColor);
+        var field = SolidCardThemePalette.BuildColorFieldPalette(solidColor,
+            fromArtwork: PanelPreferences.SolidFollowArtwork && _snapshot.Artwork is not null,
+            highContrast: SystemParameters.HighContrast);
+        bool neutral = field.UsesNeutralSolidInk;
         _activeColorField = field;
 
         // 关闭 GPU 流体着色器、环境光云与高光薄纱，确保零着色器开销与纯净单色表面。
@@ -143,8 +146,8 @@ public partial class TaskbarFullPanelWindow
         TintSolid("HiFiDockHoverBrush", field.DockHover, animate, duration);
         TintSolid("HiFiDockDividerBrush", field.DockBorder, animate, duration);
         TintSolid("HiFiContextLyricBrush", field.LyricContext, animate, duration);
-        TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Color.FromArgb(0x16, 0x18, 0x1C, 0x24) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), animate, duration);
-        TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x1C, 0x24) : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF), animate, duration);
+        TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Alpha(field.DockInkStrong, 0x16) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), animate, duration);
+        TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Alpha(field.DockInkStrong, 0x22) : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF), animate, duration);
 
         TintSolid("HiFiAccent", field.LyricPeak, animate, duration);
         TintSolid("HiFiToggleChecked", Alpha(field.DockInkStrong, 0x22), animate, duration);
@@ -153,7 +156,7 @@ public partial class TaskbarFullPanelWindow
         TintGradient("HiFiPlayOrbFillBrush", [field.OrbButtonStart, field.OrbButtonEnd], animate, duration);
         TintGradient("HiFiPlayOrbBorderBrush",
             field.IsLightSurface
-                ? [Color.FromArgb(0x2E, 0x18, 0x1C, 0x24), Color.FromArgb(0x1C, 0x18, 0x1C, 0x24), Color.FromArgb(0x14, 0x18, 0x1C, 0x24)]
+                ? [Alpha(field.DockInkStrong, 0x2E), Alpha(field.DockInkStrong, 0x1C), Alpha(field.DockInkStrong, 0x14)]
                 : [field.OrbButtonBorder, Alpha(field.OrbButtonBorder, (byte)(field.OrbButtonBorder.A / 3)), Alpha(field.OrbButtonBorder, 0x08)],
             animate, duration);
         TintSolid("HiFiPlayOrbInkBrush", field.OrbButtonInk, animate, duration);
@@ -177,7 +180,7 @@ public partial class TaskbarFullPanelWindow
         TintSolid("HiFiEdgeTrackBrush", field.ProgressTrack, animate, duration);
         TintGradient("HiFiEdgeProgressFill", [field.ProgressTail, field.ProgressTip, field.ProgressTip], animate, duration);
         TintGradient("HiFiEdgeProgressTipSheen",
-            [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), field.IsLightSurface ? Color.FromArgb(0x1E, 0x18, 0x1C, 0x24) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)],
+            [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), field.IsLightSurface ? Alpha(field.DockInkStrong, 0x1E) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)],
             animate, duration);
         TintSolid("HiFiEdgeProgressGlow", field.ProgressGlow, animate, duration);
         TintGradient("HiFiEdgeProgressGlowBrush",
@@ -187,10 +190,10 @@ public partial class TaskbarFullPanelWindow
             [field.ProgressGlow, Alpha(field.ProgressGlow, (byte)(field.ProgressGlow.A * 0.40)), Alpha(field.ProgressGlow, 0x00)],
             animate, duration);
         TintSolid("HiFiEdgeHoverPreviewBrush",
-            field.IsLightSurface ? Color.FromArgb(0x18, 0x18, 0x1C, 0x24) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
+            field.IsLightSurface ? Alpha(field.DockInkStrong, 0x18) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
             animate, duration);
         TintSolid("HiFiEdgeHoverTipBrush",
-            field.IsLightSurface ? Color.FromArgb(0x3C, 0x18, 0x1C, 0x24) : Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF),
+            field.IsLightSurface ? Alpha(field.DockInkStrong, 0x3C) : Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF),
             animate, duration);
         TintSolid("HiFiEdgeThumbBrush", field.DockInkStrong, animate, duration);
 
@@ -204,7 +207,7 @@ public partial class TaskbarFullPanelWindow
 
         if (SleeveContactShadow is not null)
         {
-            var seamTint = field.IsLightSurface ? Color.FromRgb(0x18, 0x1C, 0x24) : Color.FromRgb(0x06, 0x08, 0x0D);
+            var seamTint = field.IsLightSurface ? field.DockInkStrong : neutral ? Color.FromRgb(8, 8, 8) : Color.FromRgb(6, 8, 13);
             byte[] seamAlphas = [0x26, 0x10, 0x04, 0x00];
             if (_seamShadowStops is { Length: 4 })
             {
@@ -216,24 +219,24 @@ public partial class TaskbarFullPanelWindow
 
         // 左侧封面叠字始终维持柔和暗底渐晕与高对比白字，保证任意明暗封面上的歌名清晰可读。
         // Keep the album-jacket overlay caption dark-scrimmed with crisp white text for legibility over any cover art.
-        var jacketShade = Color.FromRgb(7, 6, 9);
+        var jacketShade = neutral ? Color.FromRgb(6, 6, 6) : Color.FromRgb(7, 6, 9);
         byte[] captionAlpha = [0x00, 0x12, 0x44, 0x8C, 0xC8, 0xE6];
         for (int i = 0; i < captionAlpha.Length && i < SleeveCaptionShade.GradientStops.Count; i++)
             AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(jacketShade, captionAlpha[i]), animate, duration);
-        AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, Color.FromRgb(0xFC, 0xFD, 0xFF), animate, duration);
-        AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, Color.FromRgb(0xE2, 0xE9, 0xF4), animate, duration);
+        AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, neutral ? Colors.White : Color.FromRgb(0xFC, 0xFD, 0xFF), animate, duration);
+        AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, neutral ? Color.FromRgb(0xE9, 0xE9, 0xE9) : Color.FromRgb(0xE2, 0xE9, 0xF4), animate, duration);
 
         AnimateColor(CardInnerRimTop, GradientStop.ColorProperty,
-            field.IsLightSurface ? Color.FromArgb(0x26, 0x18, 0x1C, 0x24) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF), animate, duration);
+            field.IsLightSurface ? Alpha(field.DockInkStrong, 0x26) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF), animate, duration);
         AnimateColor(CardInnerRimMid, GradientStop.ColorProperty,
-            field.IsLightSurface ? Color.FromArgb(0x1A, 0x18, 0x1C, 0x24) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), animate, duration);
+            field.IsLightSurface ? Alpha(field.DockInkStrong, 0x1A) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), animate, duration);
         AnimateColor(CardInnerRimBottom, GradientStop.ColorProperty,
-            field.IsLightSurface ? Color.FromArgb(0x12, 0x18, 0x1C, 0x24) : Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), animate, duration);
+            field.IsLightSurface ? Alpha(field.DockInkStrong, 0x12) : Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), animate, duration);
         AnimateColor(CardContourBrush, SolidColorBrush.ColorProperty, field.OuterAura, animate, duration);
 
         KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
             UsesFocusPalette, animate, duration);
-        SyncLyricDrumAccentsTheme(field, animate, duration);
+        ApplyRestingDrumGeometry();
         MelodyStage?.ConfigurePalette(field, animate: false);
 
         if (_lastFavoriteState is { } favorite)

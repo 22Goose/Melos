@@ -34,22 +34,27 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private readonly MediaSessionService _mediaSessionService;
     private readonly ShellTrayIconService _trayIconService;
     private readonly NativeMouseInputMonitor _mouseInputMonitor;
-    private readonly AudioMonitorService _audioMonitorService;
     private readonly LocalizationService _localization;
     private readonly Dictionary<string, int> _volumeApplyVersions = new(StringComparer.OrdinalIgnoreCase);
     private readonly PanelAudioCommandQueue _volumeWrites = new();
     private int _nextVolumeApplyVersion;
     private int _deviceApplyVersion;
+    private int _listedOutputVersion = -1;
+    private int _pendingTrayOutputVersion;
+    private (int Version, string Id)? _devicePreview;
+    private int OutputVersion => _audioInteraction.OutputMonitor.DefaultOutputVersion;
     private bool _isRefreshing;
     private bool _isPreviewingOutputDevice;
     private int _pendingTrayDeviceSteps;
     private bool _isProcessingTrayDevice;
     private int _pendingTrayVolumeSteps;
-    private string? _pendingTrayVolumeSource;
+    private AudioInteractionService.VolumeContext _pendingTrayVolumeContext;
     private bool _isProcessingTrayVolume;
     private int _tooltipRefreshVersion;
     private string? _tooltipSourceId;
     private string? _tooltipSourceName;
+    private bool _checkingTrayPointer;
+    private long _trayActionVersion;
     private long _trayLeftWheelPress;
     private long _trayRightWheelPress;
     private readonly DispatcherTimer _trayTooltipTimer;
@@ -69,7 +74,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     public ICommand OpenSpatialAudioSettingsCommand { get; }
 
     public event Action<TrayIconBounds?, long>? FlyoutToggleRequested;
-    public event Action<TrayIconBounds?>? TrayContextMenuRequested;
+    internal event Action<TrayMenuRequest>? TrayContextMenuRequested;
     public event EventHandler? SettingsOpenRequested;
 
     /// <summary>
@@ -93,7 +98,6 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         MediaSessionService mediaSessionService,
         ShellTrayIconService trayIconService,
         NativeMouseInputMonitor mouseInputMonitor,
-        AudioMonitorService audioMonitorService,
         LocalizationService localization)
     {
         _deviceService = deviceService;
@@ -103,7 +107,6 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _mediaSessionService = mediaSessionService;
         _trayIconService = trayIconService;
         _mouseInputMonitor = mouseInputMonitor;
-        _audioMonitorService = audioMonitorService;
         _localization = localization;
 
         RefreshCommand = new AsyncRelayCommand(RefreshAsync);
@@ -112,6 +115,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.LeftClicked += OnTrayLeftClicked;
         _trayIconService.ContextMenuRequested += OnTrayContextMenuRequested;
         _trayIconService.TooltipOpening += OnTrayTooltipOpening;
+        ConfigureTrayWheel();
         _mouseInputMonitor.WheelChanged += OnTrayWheelChanged;
         _mediaSessionService.SnapshotChanged += OnMediaSnapshotChanged;
         SettingsManager.InteractionSettingsChanged += OnInteractionSettingsChanged;
@@ -120,6 +124,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         // show up in the tooltip immediately.
         _trayTooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _trayTooltipTimer.Tick += OnTrayTooltipTimerTick;
+        _audioInteraction.OutputMonitor.DefaultOutputChanged += OnDefaultOutputChanged;
         _mouseInputMonitor.Start();
         ApplyLightweightTrayHint();
     }
@@ -138,12 +143,14 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
+            var output = OutputVersion;
             var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
-            _isRefreshing = true;
-            ReconcileItems(OutputDevices, devices);
-            SelectedOutputDevice = devices.FirstOrDefault(device => device.IsDefault) ?? devices.FirstOrDefault();
-            _isRefreshing = false;
-            RefreshSpatialAudio();
+            if (_disposed) return;
+            if (output == OutputVersion)
+            {
+                ApplyOutputDevices(devices, output);
+                RefreshSpatialAudio();
+            }
 
             var editVersions = Applications.Where(row => !_volumeApplyVersions.ContainsKey(row.ProcessName))
                 .ToDictionary(row => row.ProcessName, row => row.EditVersion, StringComparer.OrdinalIgnoreCase);
@@ -194,7 +201,12 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// <param name="delta">滚轮增量 / Wheel delta.</param>
     public void PreviewOutputDeviceWheel(int delta)
     {
-        PreviewOutputDeviceSteps(TrayWheelPolicy.GetDeviceSteps(delta));
+        if (_disposed || delta == 0) return;
+        var output = OutputVersion;
+        if (_pendingTrayOutputVersion != output) _pendingTrayDeviceSteps = 0;
+        _pendingTrayOutputVersion = output;
+        _pendingTrayDeviceSteps += TrayWheelPolicy.GetDeviceSteps(delta);
+        _ = ProcessTrayDeviceAsync();
     }
 
     private void PreviewOutputDeviceSteps(int signedSteps)
@@ -230,8 +242,16 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
-    internal Task<IReadOnlyList<AudioDeviceOption>> ReadMenuDevicesAsync() =>
-        _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    internal (int Version, string? Id) CurrentOutput => _audioInteraction.OutputMonitor.DefaultOutput;
+    internal event Action? OutputDeviceChanged;
+
+    internal async Task<IReadOnlyList<AudioDeviceOption>> ReadMenuDevicesAsync()
+    {
+        var output = OutputVersion;
+        var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        if (!_disposed && output == OutputVersion) ApplyOutputDevices(devices, output);
+        return devices;
+    }
 
     internal async Task<ApplicationVolumeItemViewModel?> ReadMenuVolumeAsync(MediaSnapshot source)
     {
@@ -243,22 +263,24 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     internal async Task<bool> SelectOutputDeviceAsync(AudioDeviceOption device, bool defer, Func<bool>? stillOpen = null)
     {
+        var output = OutputVersion;
+        if (_isPreviewingOutputDevice && _listedOutputVersion != output) return false;
+        var initialId = _listedOutputVersion == output
+            ? OutputDevices.FirstOrDefault(d => d.IsDefault)?.Id : _audioInteraction.OutputMonitor.DefaultOutput.Id;
         var version = ++_deviceApplyVersion;
+        _devicePreview = (output, device.Id);
         SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device), wheelFeedback: defer);
         try
         {
             if (defer) await Task.Delay(DeviceApplyDelay);
 
-            if (!AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion) || stillOpen?.Invoke() == false)
-                return false;
+            bool Current() => AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion) &&
+                output == OutputVersion && stillOpen?.Invoke() != false;
+            if (!Current()) return false;
 
-            // 缓冲结束后再次读取系统默认设备；循环滚回原设备时不要重复切换而打断音频。
-            // Recheck the system default after buffering so cycling back does not interrupt audio with a redundant switch.
-            if (_deviceService.IsDefaultRenderDevice(device.Id)) return true;
-
-            await Task.Run(() => _deviceService.SetDefaultRenderDevice(device.PolicyId));
-            _audioMonitorService.ResetAfterEnvironmentChange();
-            await RefreshAsync();
+            var changed = await _audioInteraction.SwitchOutputIfNeededAsync(device, output, defer ? initialId : null, Current);
+            if (changed is null || !AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion)) return false;
+            if (changed.Value) await RefreshAsync();
             return AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion);
         }
         catch (Exception exception)
@@ -269,6 +291,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"), wheelFeedback: defer);
             }
             return false;
+        }
+        finally
+        {
+            if (version == _deviceApplyVersion) _devicePreview = null;
         }
     }
 
@@ -336,11 +362,17 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ConfigureTrayWheel() => _mouseInputMonitor.TrayWheel.Configure(
+        SettingsManager.Current.Interaction, () => _audioInteraction.CurrentVolumeContext);
+
     private void OnTrayWheelChanged(object? sender, TrayWheelEventArgs e)
     {
+        if (_disposed) return;
         var interaction = SettingsManager.Current.Interaction.Normalize();
         var behavior = GlobalWheelGesturePolicy.ResolveTray(interaction, e.IsShiftDown, e.IsLeftButtonDown, e.IsRightButtonDown);
         if (e.Delta == 0 || behavior == TrayWheelBehavior.Disabled) return;
+        var context = _audioInteraction.CurrentVolumeContext;
+        if (e.VolumeContext is { } captured && captured != context) return;
         if (interaction.Modifier == InteractionModifier.LeftMouseButton && e.IsLeftButtonDown)
             _trayLeftWheelPress = e.LeftPressId;
         if (interaction.Modifier == InteractionModifier.RightMouseButton && e.IsRightButtonDown)
@@ -349,16 +381,14 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         switch (behavior)
         {
             case TrayWheelBehavior.AdjustVolume:
-                var source = _mediaSessionService.CurrentSnapshot?.SourceId;
-                if (!string.Equals(_pendingTrayVolumeSource, source, StringComparison.OrdinalIgnoreCase))
+                if (_pendingTrayVolumeContext != context)
                     _pendingTrayVolumeSteps = 0;
-                _pendingTrayVolumeSource = source;
+                _pendingTrayVolumeContext = context;
                 _pendingTrayVolumeSteps += TrayWheelPolicy.GetVolumeSteps(e.Delta);
                 _ = ProcessTrayVolumeAsync();
                 break;
             case TrayWheelBehavior.SwitchOutputDevice:
-                _pendingTrayDeviceSteps += TrayWheelPolicy.GetDeviceSteps(e.Delta);
-                _ = ProcessTrayDeviceAsync();
+                PreviewOutputDeviceWheel(e.Delta);
                 break;
         }
     }
@@ -373,10 +403,14 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         {
             while (_pendingTrayDeviceSteps != 0)
             {
-                if (OutputDevices.Count == 0)
-                    await LoadOutputDevicesForTrayAsync();
-                if (_disposed)
-                    return;
+                var output = _pendingTrayOutputVersion;
+                if (output != OutputVersion || !await LoadOutputDevicesForTrayAsync(output))
+                {
+                    // 旧查询失败也不能吞掉新端点的第一格。 / An obsolete query must not consume the next endpoint's first step.
+                    if (_pendingTrayOutputVersion == output) _pendingTrayDeviceSteps = 0;
+                    continue;
+                }
+                if (_disposed) return;
                 if (OutputDevices.Count == 0)
                 {
                     _pendingTrayDeviceSteps = 0;
@@ -403,19 +437,59 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task LoadOutputDevicesForTrayAsync()
+    private async Task<bool> LoadOutputDevicesForTrayAsync(int output)
     {
-        var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
-        if (_disposed)
+        if (_listedOutputVersion == output && _deviceService.IsCurrentRenderList(OutputDevices))
+            return true;
+
+        var selection = _deviceApplyVersion;
+        try
+        {
+            var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            if (_disposed || output != OutputVersion || selection != _deviceApplyVersion) return false;
+            ApplyOutputDevices(devices, output);
+            return true;
+        }
+        catch (Exception) when (_disposed || output != OutputVersion || selection != _deviceApplyVersion)
+        {
+            return false;
+        }
+    }
+
+    private void OnDefaultOutputChanged()
+    {
+        if (_disposed) return;
+        var dispatcher = _trayTooltipTimer.Dispatcher;
+        if (!dispatcher.CheckAccess())
+        {
+            _ = dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(OnDefaultOutputChanged));
             return;
+        }
+
+        var output = _audioInteraction.OutputMonitor.DefaultOutput;
+        if (_listedOutputVersion == output.Version) return;
+        if (_pendingTrayOutputVersion != output.Version) _pendingTrayDeviceSteps = 0;
+        _deviceService.InvalidateRenderList();
+        ApplyOutputDevices(AudioApplyPolicy.RebaseOutput(OutputDevices, output.Id), output.Version);
+        OutputDeviceChanged?.Invoke();
+    }
+
+    private void ApplyOutputDevices(IReadOnlyList<AudioDeviceOption> devices, int output)
+    {
+        var selected = devices.ElementAtOrDefault(AudioApplyPolicy.OutputIndex(devices, output, _devicePreview));
+        if (_devicePreview is { } pending && pending.Version == output &&
+            !string.Equals(selected?.Id, pending.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _deviceApplyVersion++;
+            _devicePreview = null;
+        }
 
         _isRefreshing = true;
         try
         {
-            OutputDevices.Clear();
-            foreach (var device in devices)
-                OutputDevices.Add(device);
-            SelectedOutputDevice = devices.FirstOrDefault(device => device.IsDefault) ?? devices.FirstOrDefault();
+            ReconcileItems(OutputDevices, devices);
+            SelectedOutputDevice = selected;
+            _listedOutputVersion = output;
         }
         finally
         {
@@ -437,12 +511,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             {
                 var steps = _pendingTrayVolumeSteps;
                 _pendingTrayVolumeSteps = 0;
-                var source = _pendingTrayVolumeSource;
-                bool SameSource() => string.Equals(source, _mediaSessionService.CurrentSnapshot?.SourceId,
-                    StringComparison.OrdinalIgnoreCase);
-                if (!SameSource()) continue;
+                var context = _pendingTrayVolumeContext;
+                if (context != _audioInteraction.CurrentVolumeContext) continue;
                 var result = await _audioInteraction.AdjustCurrentMediaVolumeDetailedAsync(steps);
-                if (_disposed || !SameSource()) continue;
+                if (_disposed || context != _audioInteraction.CurrentVolumeContext) continue;
                 if (result.VolumePercent is int next)
                     Applications.FirstOrDefault(item => string.Equals(item.ProcessName, result.ProcessName,
                         StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
@@ -494,51 +566,85 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnTrayLeftClicked(bool fromKeyboard)
     {
+        var version = ++_trayActionVersion;
         var press = fromKeyboard ? 0 : _mouseInputMonitor.LastLeftButtonPressId;
+        var request = TrayMenuRequest.Capture(fromKeyboard);
         // A Shell notification can arrive before WPF runs the hook's queued tray hit test.
-        _trayTooltipTimer.Dispatcher.BeginInvoke(() => DispatchTrayLeftClick(press), DispatcherPriority.Input);
+        _trayTooltipTimer.Dispatcher.BeginInvoke(async () =>
+        {
+            if (await CanDispatchTrayClickAsync(press, left: true) && version == _trayActionVersion)
+                await DispatchTrayLeftClick(press, request);
+        }, DispatcherPriority.Input);
     }
 
-    private void DispatchTrayLeftClick(long press)
+    private async Task<bool> CanDispatchTrayClickAsync(long press, bool left)
     {
-        if (_disposed) return;
-        if (press != 0 && press == _trayLeftWheelPress)
-        {
-            _trayLeftWheelPress = 0;
-            return;
-        }
+        if (_disposed || press == 0) return !_disposed;
+        await _mouseInputMonitor.TrayWheel.WaitForPressAsync(press, left);
+        return !_disposed && (left
+            ? press == _mouseInputMonitor.LastLeftButtonPressId && press != _trayLeftWheelPress
+            : press == _mouseInputMonitor.LastRightButtonPressId && press != _trayRightWheelPress);
+    }
 
-        switch (SettingsManager.Current.Interaction.TrayClickAction)
+    private async Task DispatchTrayLeftClick(long press, TrayMenuRequest request)
+    {
+        var action = SettingsManager.Current.Interaction.TrayClickAction;
+        TrayIconBounds? bounds = null;
+        if (action is TrayClickAction.OpenAudioControl or TrayClickAction.OpenOutputDeviceMenu or TrayClickAction.OpenCurrentAppVolumeMenu)
+        {
+            var version = _trayActionVersion;
+            long left = _mouseInputMonitor.LastLeftButtonPressId, right = _mouseInputMonitor.LastRightButtonPressId;
+            var lookup = _trayIconService.ReadInteractionBoundsAsync(out var generation);
+            if (lookup.IsCompletedSuccessfully)
+                bounds = lookup.Result;
+            else
+            {
+                var input = InputManager.Current;
+                bool cancelled = false;
+                void CancelOnEscape(object sender, PreProcessInputEventArgs e)
+                {
+                    if (e.StagingItem.Input is KeyEventArgs { Key: Key.Escape } key &&
+                        key.RoutedEvent == Keyboard.PreviewKeyDownEvent)
+                        cancelled = true;
+                }
+                input.PreProcessInput += CancelOnEscape;
+                try { bounds = await lookup; }
+                finally { input.PreProcessInput -= CancelOnEscape; }
+                if (cancelled || _disposed || version != _trayActionVersion ||
+                    left != _mouseInputMonitor.LastLeftButtonPressId || right != _mouseInputMonitor.LastRightButtonPressId ||
+                    (press != 0 && press == _trayLeftWheelPress) || action != SettingsManager.Current.Interaction.TrayClickAction ||
+                    !_trayIconService.Bounds.IsCurrent(generation) || !request.HasCurrentForeground) return;
+            }
+        }
+        switch (action)
         {
             case TrayClickAction.OpenSettings:
                 SettingsOpenRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case TrayClickAction.OpenAudioControl:
-                FlyoutToggleRequested?.Invoke(GetTrayBounds(), press);
+                FlyoutToggleRequested?.Invoke(bounds, press);
                 break;
             case TrayClickAction.OpenOutputDeviceMenu:
-                OutputDeviceMenuRequested?.Invoke(GetTrayBounds(), press);
+                OutputDeviceMenuRequested?.Invoke(bounds, press);
                 break;
             case TrayClickAction.OpenCurrentAppVolumeMenu:
-                CurrentAppVolumeMenuRequested?.Invoke(GetTrayBounds(), press);
+                CurrentAppVolumeMenuRequested?.Invoke(bounds, press);
                 break;
             case TrayClickAction.OpenContextMenu:
-                TrayContextMenuRequested?.Invoke(GetTrayBounds());
+                TrayContextMenuRequested?.Invoke(request);
                 break;
         }
     }
+
     private void OnTrayContextMenuRequested(bool fromKeyboard)
     {
+        var version = ++_trayActionVersion;
         var press = fromKeyboard ? 0 : _mouseInputMonitor.LastRightButtonPressId;
-        _trayTooltipTimer.Dispatcher.BeginInvoke(() =>
+        var request = TrayMenuRequest.Capture(fromKeyboard);
+        _trayTooltipTimer.Dispatcher.BeginInvoke(async () =>
         {
-            if (_disposed) return;
-            if (press != 0 && press == _trayRightWheelPress)
-            {
-                _trayRightWheelPress = 0;
-                return;
-            }
-            TrayContextMenuRequested?.Invoke(GetTrayBounds());
+            if (await CanDispatchTrayClickAsync(press, left: false) && version == _trayActionVersion)
+                TrayContextMenuRequested?.Invoke(request);
         }, DispatcherPriority.Input);
     }
 
@@ -591,7 +697,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
 
         if (_disposed) return;
+        _trayActionVersion++;
         // Invalidate a pending device/volume query before replacing the Shell text.
+        ConfigureTrayWheel();
         _tooltipRefreshVersion++;
         _appliedTrayWheelSlot = null;
         _trayWheelResultShown = false;
@@ -625,7 +733,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.UpdateTooltip(WheelTooltipPolicy.BuildHintWithValue(hint, null));
     }
 
-    private void OnTrayTooltipTimerTick(object? sender, EventArgs e) => AdvanceTrayTooltipPoll();
+    private void OnTrayTooltipTimerTick(object? sender, EventArgs e) => _ = AdvanceTrayTooltipPoll();
 
     private void QueueTrayTooltipRefresh()
     {
@@ -716,15 +824,17 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// The tray tooltip's key poll: it starts when the bubble opens and stops once the pointer leaves the icon, so a modifier change
     /// switches the hint to its own slot immediately.
     /// </summary>
-    private void AdvanceTrayTooltipPoll()
+    private async Task AdvanceTrayTooltipPoll()
     {
-        if (!_mouseInputMonitor.IsPointerOverTray())
-        {
-            _trayTooltipTimer.Stop();
-            return;
-        }
-
-        QueueTrayTooltipRefresh();
+        if (_disposed || _checkingTrayPointer || !_trayTooltipTimer.IsEnabled) return;
+        _checkingTrayPointer = true;
+        var version = _tooltipRefreshVersion;
+        bool over;
+        try { over = await _mouseInputMonitor.IsPointerOverTrayAsync(); }
+        finally { _checkingTrayPointer = false; }
+        if (_disposed || version != _tooltipRefreshVersion || !_trayTooltipTimer.IsEnabled) return;
+        if (over) QueueTrayTooltipRefresh();
+        else _trayTooltipTimer.Stop();
     }
 
     private void SetTrayTooltip(string text, bool wheelFeedback = false)
@@ -741,8 +851,6 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.UpdateTooltip(text);
     }
 
-    private TrayIconBounds? GetTrayBounds() => _trayIconService.TryGetBounds(out var bounds) ? bounds : null;
-
     /// <summary>
     /// 取消托盘与媒体事件订阅、取消语言订阅并释放输入监听器。
     /// Unsubscribes tray and media events, unsubscribes from the language, and releases the input monitor.
@@ -753,6 +861,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _tooltipRefreshVersion++;
         _trayTooltipTimer.Stop();
         _trayTooltipTimer.Tick -= OnTrayTooltipTimerTick;
+        _audioInteraction.OutputMonitor.DefaultOutputChanged -= OnDefaultOutputChanged;
         _localization.LanguageChanged -= OnLanguageChanged;
         _trayIconService.LeftClicked -= OnTrayLeftClicked;
         _trayIconService.ContextMenuRequested -= OnTrayContextMenuRequested;

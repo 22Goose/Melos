@@ -89,54 +89,62 @@ public static class SliderInputBehavior
             slider.Focus();
     }
 
+    private static SliderAdjustmentDirection? DirectionFor(Key key) => key switch
+    {
+        Key.Left => SliderAdjustmentDirection.Decrease,
+        Key.Right => SliderAdjustmentDirection.Increase,
+        _ => null
+    };
+
     private static void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (sender is not Slider slider)
+        if (sender is not Slider slider || DirectionFor(e.Key) is not { } direction)
             return;
 
-        var direction = e.Key switch
-        {
-            Key.Left => SliderAdjustmentDirection.Decrease,
-            Key.Right => SliderAdjustmentDirection.Increase,
-            _ => (SliderAdjustmentDirection?)null
-        };
-        if (direction is null)
-            return;
-
-        // 方向键由本行为独占：WPF 自带的小步长会让一次按键移动两格，而长按加速也无从实现。
-        // The arrow keys belong to this behavior alone: WPF's own small change would move two steps per press and leave no room
-        // for hold acceleration.
+        // 重复由当前方向的计时器独占，系统连发不能重启已取消的按键或抢回方向。
+        // The active timer owns repeat. OS repeats cannot revive a cancelled key or reclaim the direction.
         e.Handled = true;
-        var state = GetHold(slider);
-        if (state is { IsHolding: true } && state.Direction == direction.Value)
+        if (e.IsRepeat || GetHold(slider)?.Direction == direction)
             return;
 
         StopHold(slider);
-        state = new HoldState { Direction = direction.Value };
+        var state = new HoldState { Direction = direction };
         slider.SetValue(HoldProperty, state);
-        // 第一次按键立刻走一格，短按因此不需要等计时器。
-        // The first press moves one step immediately, so a short press never waits for the timer.
-        ApplyStep(slider, ResolveBaseStep(slider), direction.Value);
+        // A locally declared one-tick SmallChange keeps the first arrow precise even when the
+        // taskbar's available span changes. Holding or scrolling still covers large ranges quickly.
+        var step = slider.IsSnapToTickEnabled && slider.ReadLocalValue(Slider.SmallChangeProperty) is double declared &&
+            declared > 0 && declared == slider.TickFrequency ? declared : ResolveBaseStep(slider);
+        if (!AdvanceHold(slider, state, step))
+            return;
+
         state.StartedAt = Stopwatch.GetTimestamp();
-        state.Timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = SliderAdjustmentPolicy.RepeatInterval };
-        state.Timer.Tick += (_, _) => OnHoldTick(slider);
+        state.Timer = new DispatcherTimer(DispatcherPriority.Input)
+        {
+            Interval = SliderAdjustmentPolicy.AccelerationStartDelay,
+            Tag = slider
+        };
+        state.Timer.Tick += OnHoldTick;
         state.Timer.Start();
     }
 
+    // Alt can be pressed between the initial arrow and its release.
+    internal static Key ReleasedKey(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
+
     private static void OnPreviewKeyUp(object sender, KeyEventArgs e)
     {
-        if (sender is Slider slider && e.Key is Key.Left or Key.Right)
+        var key = ReleasedKey(e);
+        if (sender is Slider slider && GetHold(slider) is { } state && DirectionFor(key) == state.Direction)
             StopHold(slider);
     }
 
-    private static void OnHoldTick(Slider slider)
+    private static void OnHoldTick(object? sender, EventArgs e)
     {
-        var state = GetHold(slider);
-        if (state is not { IsHolding: true })
-        {
-            StopHold(slider);
+        if (sender is not DispatcherTimer { Tag: Slider slider } timer ||
+            GetHold(slider) is not { } state || state.Timer != timer)
             return;
-        }
+
+        if (timer.Interval != SliderAdjustmentPolicy.RepeatInterval)
+            timer.Interval = SliderAdjustmentPolicy.RepeatInterval;
 
         var held = Stopwatch.GetElapsedTime(state.StartedAt);
         var step = SliderAdjustmentPolicy.ResolveRepeatStep(
@@ -144,12 +152,23 @@ public static class SliderInputBehavior
             held,
             slider.Minimum,
             slider.Maximum);
-        if (!ApplyStep(slider, step, state.Direction))
-        {
-            // 已经顶到边界：继续每 110 ms 走一次只会空转，因此直接结束本次长按。
-            // The value has reached its bound: repeating every 110 ms would only spin, so the hold ends here.
-            StopHold(slider);
-        }
+        AdvanceHold(slider, state, step);
+    }
+
+    private static bool AdvanceHold(Slider slider, HoldState state, double step)
+    {
+        var moved = ApplyStep(slider, step, state.Direction);
+        // ValueChanged 可同步失焦、卸载或切换方向。旧按键不能再启动计时器，也不能结束新按键。
+        // ValueChanged can cancel or replace this hold synchronously. Never arm a retired timer or stop its successor.
+        if (GetHold(slider) != state)
+            return false;
+
+        if (moved && (state.Direction == SliderAdjustmentDirection.Increase
+            ? slider.Value < slider.Maximum : slider.Value > slider.Minimum))
+            return true;
+
+        StopHold(slider);
+        return false;
     }
 
     /// <summary>
@@ -207,9 +226,12 @@ public static class SliderInputBehavior
         if (GetHold(slider) is not { } state)
             return;
 
-        state.Timer?.Stop();
-        state.Timer = null;
-        state.IsHolding = false;
+        if (state.Timer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= OnHoldTick;
+            timer.Tag = null;
+        }
         slider.ClearValue(HoldProperty);
     }
 
@@ -221,7 +243,5 @@ public static class SliderInputBehavior
         public long StartedAt { get; set; }
 
         public DispatcherTimer? Timer { get; set; }
-
-        public bool IsHolding { get; set; } = true;
     }
 }

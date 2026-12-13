@@ -31,11 +31,27 @@ jobs:
       - name: Build
         run: dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
 
+      - name: Check architecture and browser-side regressions
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File .\tools\verify-architecture.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Architecture check failed.' }
+          .\tests\verify-focus-assets.tests.ps1
+          .\tests\relaunch-app.tests.ps1
+          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs
+
       - name: Test layout, policies and settings
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
 
       - name: Validate self-contained single-file publish
-        run: dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false -o .\artifacts\publish
+        shell: pwsh
+        run: |
+          # BUG-139: an unchanged second publish used to delete all seven native libraries.
+          foreach ($attempt in 1, 2) {
+            dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false -o .\artifacts\publish
+            if ($LASTEXITCODE -ne 0) { throw "Publish attempt $attempt failed." }
+            .\installer\verify-native-runtime.ps1 -PublishDir .\artifacts\publish
+          }
 
       - name: Verify publish payload and build installer
         shell: pwsh

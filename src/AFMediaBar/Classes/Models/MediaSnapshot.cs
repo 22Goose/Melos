@@ -55,6 +55,10 @@ public sealed record MediaSnapshot(
     double PlaybackRate,
     DateTimeOffset TimelineUpdatedAt)
 {
+    // Only set when the player explicitly publishes a transition. A quiet
+    // passage, a paused clock or a missing cover is not evidence of buffering.
+    internal bool IsPlaybackChanging { get; init; }
+
     public string? LyricTimingKey => IsConnected && Lyrics?.Document is
         { Lines.Count: > 0, SyncType: LyricsSyncType.LineSynced or LyricsSyncType.SyllableSynced or LyricsSyncType.MixedSynced }
         ? Lyrics.TimingKey : null;
@@ -64,6 +68,18 @@ public sealed record MediaSnapshot(
 
     // Keep the original SMTC position and publication time for transport acknowledgements.
     internal AppleMusicDisplayClock? AppleMusicClock { get; init; }
+
+    // A seek must not follow QQ across two editions with identical names and lengths.
+    internal int? QQRecordingVersion { get; init; }
+    // 同名、同艺人和同时长也可能是不同录音。 / Identical labels and durations can represent different recordings.
+    internal string? NetEaseRecordingId { get; init; }
+
+    // Album/track are independent edition evidence. A title-only preview carries neither.
+    internal string? QQAlbumTitle { get; init; }
+    internal long QQTrackNumber { get; init; }
+
+    // Individual performer links when the source supplies them. Punctuation can belong to a name.
+    internal IReadOnlyList<string>? ArtistCredits { get; init; }
 
     /// <summary>
     /// 断开状态的快照：表示没有可用的媒体会话。

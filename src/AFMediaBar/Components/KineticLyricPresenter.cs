@@ -8,6 +8,7 @@ using System.Windows.Media;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Components;
 
@@ -344,13 +345,14 @@ public sealed class KineticLyricPresenter : Grid
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var typeface = new Typeface(LyricFontFamily, FontStyles.Normal, _isPlaceholder ? FontWeights.Medium : FontWeights.SemiBold, FontStretches.Normal);
+        var culture = Translations.ActiveCulture;
 
-        // Adaptive editorial sizing: lush 20.5pt for concise lines, smoothly scaling for longer English/CJK lines
-        double[] candidateSizes = _isPlaceholder ? [16.5, 15.0] : [20.5, 18.8, 17.4, 16.0];
+        // Adaptive editorial sizing: 22.7 DIP for concise lines, smoothly scaling for longer English/CJK lines
+        double[] candidateSizes = _isPlaceholder ? [16.5, 15.0] : [22.7, 20.5, 18.8, 17.4, 16.0];
         chosenFontSize = candidateSizes[^1];
         foreach (double size in candidateSizes)
         {
-            var probe = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, size, Brushes.White, dpi);
+            var probe = new FormattedText(text, culture, FlowDirection.LeftToRight, typeface, size, Brushes.White, dpi);
             totalWidth = probe.WidthIncludingTrailingWhitespace;
             chosenFontSize = size;
             if (totalWidth <= stageWidth - 6)
@@ -369,7 +371,7 @@ public sealed class KineticLyricPresenter : Grid
         for (int i = 0; i < tokens.Count; i++)
         {
             string measureText = tokens[i].IsWhitespace ? " " : tokens[i].Text;
-            var ft = new FormattedText(measureText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, chosenFontSize, Brushes.White, dpi);
+            var ft = new FormattedText(measureText, culture, FlowDirection.LeftToRight, typeface, chosenFontSize, Brushes.White, dpi);
             double w = ft.WidthIncludingTrailingWhitespace;
             startXs[i] = cursorX;
             if (_cues is not null)

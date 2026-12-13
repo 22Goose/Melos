@@ -67,7 +67,7 @@
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="LineHeight" Value="19" />
-        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
         <Setter Property="Margin" Value="0,3,0,0" />
@@ -562,6 +562,7 @@
 
     <Style x:Key="AfSettingsRowSliderStyle" TargetType="{x:Type Slider}"
            BasedOn="{StaticResource AfAccentSliderStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Title, RelativeSource={RelativeSource AncestorType=components:SettingsRow}}" />
         <Setter Property="Width" Value="{StaticResource AfSettingsRowSliderWidth}" />
         <Setter Property="Height" Value="24" />
         <Setter Property="IsMoveToPointEnabled" Value="True" />
@@ -664,6 +665,11 @@
     </Style>
 
     <Style x:Key="AfSettingsSegmentFocusVisualStyle" TargetType="Control">
+        <Style.Resources>
+            <CornerRadius x:Key="OptionFocusRadius">7</CornerRadius>
+            <CornerRadius x:Key="OptionFocusInsetRadius">5</CornerRadius>
+        </Style.Resources>
+        <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Control">
@@ -671,11 +677,29 @@
                         Margin="0"
                         BorderBrush="{DynamicResource AfSettingsFocusBrush}"
                         BorderThickness="1"
-                        CornerRadius="7"
-                        IsHitTestVisible="False" />
+                        CornerRadius="{DynamicResource OptionFocusRadius}"
+                        IsHitTestVisible="False">
+                        <Border Margin="1" BorderThickness="1" CornerRadius="{DynamicResource OptionFocusInsetRadius}"
+                                BorderBrush="{TemplateBinding BorderBrush}" />
+                    </Border>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsOptionFocusVisualStyle" TargetType="Control" BasedOn="{StaticResource AfSettingsSegmentFocusVisualStyle}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding AdornedElement.IsChecked, RelativeSource={RelativeSource AncestorType=Adorner}}" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsCheckedFocusBrush}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AfSettingsVisualOptionFocusVisualStyle" TargetType="Control" BasedOn="{StaticResource AfSettingsOptionFocusVisualStyle}">
+        <Style.Resources>
+            <CornerRadius x:Key="OptionFocusRadius">14</CornerRadius>
+            <CornerRadius x:Key="OptionFocusInsetRadius">12</CornerRadius>
+        </Style.Resources>
     </Style>
 
     <Style x:Key="AfSettingsCardFocusVisualStyle" TargetType="Control">
@@ -741,7 +765,7 @@
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="LineHeight" Value="19" />
-        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
         <Setter Property="Margin" Value="0,4,0,0" />
@@ -767,7 +791,7 @@
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="LineHeight" Value="17.5" />
-        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
     </Style>
@@ -1096,7 +1120,8 @@
                     <Grid Background="Transparent">
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" IsTabStop="False">
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" IsTabStop="False"
+                                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="{x:Type RepeatButton}">
                                             <Border Background="Transparent" />
@@ -1108,7 +1133,8 @@
                                 <Thumb Style="{StaticResource AfPopupScrollBarThumbStyle}" />
                             </Track.Thumb>
                             <Track.IncreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" IsTabStop="False">
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" IsTabStop="False"
+                                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="{x:Type RepeatButton}">
                                             <Border Background="Transparent" />
@@ -1657,6 +1683,10 @@
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                 <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+                <Setter Property="Cursor" Value="Arrow" />
             </Trigger>
         </Style.Triggers>
     </Style>

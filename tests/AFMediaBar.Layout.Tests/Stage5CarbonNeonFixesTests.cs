@@ -469,15 +469,15 @@ public sealed class Stage5CarbonNeonFixesTests
         // Anti-grease flat matte invariant: uniform RGB & alpha across top/mid/bottom (zero plastic dome gradient).
         Assert.AreEqual(darkDefault.TopFill, darkDefault.MidFill, "Dark matte frost must be flat and uniform from top to middle.");
         Assert.AreEqual(darkDefault.TopFill, darkDefault.BottomFill, "Dark matte frost must be flat and uniform from top to bottom.");
-        Assert.AreEqual(0x19, darkDefault.TopFill.R);
+        Assert.AreEqual(0x1C, darkDefault.TopFill.R);
         Assert.AreEqual(0x1C, darkDefault.TopFill.G);
-        Assert.AreEqual(0x22, darkDefault.TopFill.B);
+        Assert.AreEqual(0x1C, darkDefault.TopFill.B);
 
         Assert.AreEqual(lightDefault.TopFill, lightDefault.MidFill, "Light matte frost must be flat and uniform from top to middle.");
         Assert.AreEqual(lightDefault.TopFill, lightDefault.BottomFill, "Light matte frost must be flat and uniform from top to bottom.");
-        Assert.AreEqual(0xF6, lightDefault.TopFill.R);
+        Assert.AreEqual(0xF8, lightDefault.TopFill.R);
         Assert.AreEqual(0xF8, lightDefault.TopFill.G);
-        Assert.AreEqual(0xFB, lightDefault.TopFill.B);
+        Assert.AreEqual(0xF8, lightDefault.TopFill.B);
 
         // Alpha scales smoothly from sheer (15%) -> airy matte (48%) -> deep matte (90%) with subtle hover lift.
         Assert.IsTrue(darkDefault.MidFill.A > darkLow.MidFill.A && darkHigh.MidFill.A > darkDefault.MidFill.A,

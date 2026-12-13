@@ -1,3 +1,5 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Resources;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models.Layout;
@@ -9,6 +11,26 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace AFMediaBar.ViewModels.Pages;
+
+/// <summary>用同一句原文和译文对照卡片与胶囊。 / Compare both surfaces using the same lyric and translation.</summary>
+public readonly record struct LyricSettingsExample(string Sung, string Unsung, string Translation, string Capsule, string Next)
+{
+    public string Primary => Sung + Unsung;
+    public string InlinePreview => string.IsNullOrEmpty(Next) ? string.Empty : "\u2002–\u2002" + Next;
+
+    internal static LyricSettingsExample Create(LyricsLanguageMode mode, bool lyrics, bool next)
+    {
+        var start = Translations.Get("Settings.Preview.Sung");
+        var end = Translations.Get("Settings.Preview.Unsung");
+        var current = new LyricLine(0, 4, start + end) { Translation = Translations.Get("Settings.Preview.BilingualLine") };
+        var following = new LyricLine(4, 7, Translations.Get("Settings.Preview.NextOriginal")) { Translation = Translations.Get("Settings.Preview.Next") };
+        var display = LyricLanguagePresentationPolicy.ResolveLine(current, mode);
+        return new(display.UsedTranslationAsPrimary ? display.PrimaryText : start,
+            display.UsedTranslationAsPrimary ? string.Empty : end,
+            display.SecondaryText, lyrics ? display.PrimaryText : Translations.Get("Settings.Preview.Track") + " · Melos",
+            LyricLanguagePresentationPolicy.ResolveCapsuleNextPreview(following, mode, next && lyrics));
+    }
+}
 
 /// <summary>歌词呈现、取词来源与对齐设置。 / Lyric presentation, retrieval sources, and alignment settings.</summary>
 public partial class LyricsViewModel : ObservableObject
@@ -29,6 +51,7 @@ public partial class LyricsViewModel : ObservableObject
     /// then would replace the very row the user just clicked (focus lost, the row flickers).
     /// </summary>
     private bool _isSavingSources;
+    private bool _isSavingSecondaryLine;
 
     /// <summary>
     /// 创建歌词页视图模型。
@@ -44,6 +67,14 @@ public partial class LyricsViewModel : ObservableObject
         RefreshSecondaryLineEntries();
         RefreshSeparatorEntries();
     }
+
+    public LyricSettingsExample Example => LyricSettingsExample.Create(LanguageMode, LyricsEnabled, CapsuleNextLinePreviewEnabled);
+
+    // The expanded card stays left-aligned. The horizontal capsule falls back to
+    // the independent title/artist alignment when it isn't showing a lyric.
+    public string LyricPreviewAlignment => TextAlignment.ToString();
+    public string CapsulePreviewAlignment => LyricsEnabled
+        ? LyricPreviewAlignment : SettingsManager.Current.TaskbarExperience.MediaTextAlignment.ToString();
 
     public bool LyricsEnabled { get => SettingsManager.Current.LyricsEnabled; set { SettingsManager.SetLyricsEnabled(value); RaiseAll(); } }
     public bool TwoLineLyricsEnabled { get => SettingsManager.Current.TwoLineLyricsEnabled; set { SettingsManager.SetTwoLineLyricsEnabled(value); RaiseAll(); } }
@@ -82,7 +113,7 @@ public partial class LyricsViewModel : ObservableObject
     /// buttons, exactly like the source list.
     /// </summary>
     public ObservableCollection<LyricsSecondaryLineSettingItem> SecondaryLineEntries { get; } = [];
-    public LyricsTextAlignment TextAlignment { get => SettingsManager.Current.LyricsTextAlignment; set { SettingsManager.SetLyricsTextAlignment(value); OnPropertyChanged(); } }
+    public LyricsTextAlignment TextAlignment { get => SettingsManager.Current.LyricsTextAlignment; set => SettingsManager.SetLyricsTextAlignment(value); }
 
     /// <summary>是否启用逐字擦亮。/ Whether syllable highlighting is enabled.</summary>
     public bool SyllableHighlightEnabled
@@ -150,7 +181,8 @@ public partial class LyricsViewModel : ObservableObject
             return;
         }
 
-        if (e.ResetScope is SettingsResetScope.Lyrics or SettingsResetScope.All)
+        if (e.ResetScope is SettingsResetScope.Lyrics or SettingsResetScope.All ||
+            e.ResetScope is null && e.PropertyName is null)
         {
             RefreshSourceEntries();
             RefreshSecondaryLineEntries();
@@ -164,7 +196,7 @@ public partial class LyricsViewModel : ObservableObject
             RefreshSourceEntries();
         }
 
-        if (e.PropertyName == nameof(AppSettings.LyricsSecondaryLine))
+        if (e.PropertyName == nameof(AppSettings.LyricsSecondaryLine) && !_isSavingSecondaryLine)
         {
             RefreshSecondaryLineEntries();
         }
@@ -173,6 +205,21 @@ public partial class LyricsViewModel : ObservableObject
         {
             RefreshSeparatorEntries();
         }
+
+        if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.CapsuleNextLinePreviewEnabled)
+            or nameof(AppSettings.LyricsEnabled))
+            OnPropertyChanged(nameof(Example));
+
+        if (e.PropertyName == nameof(AppSettings.LyricsEnabled))
+            OnPropertyChanged(nameof(LyricsEnabled));
+        if (e.PropertyName == nameof(AppSettings.LyricsTextAlignment))
+        {
+            OnPropertyChanged(nameof(TextAlignment));
+            OnPropertyChanged(nameof(LyricPreviewAlignment));
+        }
+        if (e.PropertyName is null or nameof(AppSettings.LyricsEnabled) or nameof(AppSettings.LyricsTextAlignment)
+            or nameof(AppSettings.TaskbarExperience))
+            OnPropertyChanged(nameof(CapsulePreviewAlignment));
 
         if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.CapsuleNextLinePreviewEnabled)
             or nameof(AppSettings.FullPanelPresentation))
@@ -185,16 +232,20 @@ public partial class LyricsViewModel : ObservableObject
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
+        OnPropertyChanged(nameof(Example));
         RefreshSourceEntries();
         RefreshSecondaryLineEntries();
     }
 
     private void RaiseAll()
     {
+        OnPropertyChanged(nameof(Example));
         OnPropertyChanged(nameof(LyricsEnabled)); OnPropertyChanged(nameof(TwoLineLyricsEnabled));
         OnPropertyChanged(nameof(CapsuleNextLinePreviewEnabled)); OnPropertyChanged(nameof(LanguageMode));
         OnPropertyChanged(nameof(LyricDrumEnabled));
         OnPropertyChanged(nameof(TextAlignment));
+        OnPropertyChanged(nameof(LyricPreviewAlignment));
+        OnPropertyChanged(nameof(CapsulePreviewAlignment));
         OnPropertyChanged(nameof(SyllableHighlightEnabled)); OnPropertyChanged(nameof(UnsungOpacityPercent));
         OnPropertyChanged(nameof(UnsungOpacityText)); OnPropertyChanged(nameof(PreviewUnsungOpacity));
         OnPropertyChanged(nameof(InfoLineFilterEnabled));
@@ -263,6 +314,7 @@ public partial class LyricsViewModel : ObservableObject
 
             OnPropertyChanged(nameof(SourceEntries));
             OnPropertyChanged(nameof(IsEverySourceDisabled));
+            NotifySourceOrderChanged();
         }
         finally { _isRefreshing = false; }
     }
@@ -302,27 +354,34 @@ public partial class LyricsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEverySourceDisabled));
     }
 
-    [RelayCommand]
+    private static bool CanMove<T>(IList<T> entries, T? item, int offset, out int index) where T : class
+    {
+        index = item is null ? -1 : entries.IndexOf(item);
+        return index >= 0 && index + offset >= 0 && index + offset < entries.Count;
+    }
+
+    private void NotifySourceOrderChanged()
+    {
+        MoveSourceUpCommand.NotifyCanExecuteChanged();
+        MoveSourceDownCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanMoveSourceUp(LyricsSourceSettingItem? item) => CanMove(SourceEntries, item, -1, out _);
+    private bool CanMoveSourceDown(LyricsSourceSettingItem? item) => CanMove(SourceEntries, item, 1, out _);
+
+    [RelayCommand(CanExecute = nameof(CanMoveSourceUp))]
     private void MoveSourceUp(LyricsSourceSettingItem? item) => MoveSource(item, -1);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveSourceDown))]
     private void MoveSourceDown(LyricsSourceSettingItem? item) => MoveSource(item, 1);
 
     private void MoveSource(LyricsSourceSettingItem? item, int offset)
     {
-        if (item is null)
-        {
+        if (!CanMove(SourceEntries, item, offset, out var index))
             return;
-        }
 
-        var index = SourceEntries.IndexOf(item);
-        var target = index + offset;
-        if (index < 0 || target < 0 || target >= SourceEntries.Count)
-        {
-            return;
-        }
-
-        SourceEntries.Move(index, target);
+        SourceEntries.Move(index, index + offset);
+        NotifySourceOrderChanged();
         SaveSourceEntries();
     }
 
@@ -344,7 +403,7 @@ public partial class LyricsViewModel : ObservableObject
     /// <summary>艺术家分隔符列表，顺序不参与优先级（切分按列表逐个轮番进行）。/ The artist-separator list; order carries no priority (splits run one separator after another).</summary>
     public ObservableCollection<ArtistSeparatorSettingItem> SeparatorEntries { get; } = [];
 
-    /// <summary>输入框为空时禁用「添加」（由 RelayCommand 生成器按命名约定挂到 AddSeparatorCommand）。/ Disables "add" while the box is empty (hooked to AddSeparatorCommand by the RelayCommand generator's naming convention).</summary>
+    /// <summary>输入框为空时禁用「添加」。 / Disable Add for a blank separator.</summary>
     private bool CanAddSeparator() => !string.IsNullOrWhiteSpace(NewSeparatorText);
 
     /// <summary>
@@ -352,7 +411,7 @@ public partial class LyricsViewModel : ObservableObject
     /// Appends one separator: deduplicated (Ordinal) and written back to settings. Duplicates are ignored silently — it is
     /// already in the list, and the unchanged interface is the feedback.
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanAddSeparator))]
     private void AddSeparator()
     {
         var value = NewSeparatorText.Trim();
@@ -433,6 +492,7 @@ public partial class LyricsViewModel : ObservableObject
             _isRefreshing = false;
         }
 
+        NotifySourceOrderChanged();
         SaveSourceEntries();
     }
 
@@ -467,7 +527,14 @@ public partial class LyricsViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(SecondaryLineEntries));
+        NotifySecondaryLineOrderChanged();
+    }
+
+    private void NotifySecondaryLineOrderChanged()
+    {
         OnPropertyChanged(nameof(SecondaryLineOrderText));
+        MoveSecondaryLineUpCommand.NotifyCanExecuteChanged();
+        MoveSecondaryLineDownCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>把列表顺序写回设置：恰好等于默认顺序时写回"未配置"，与来源列表同一处理。/ Writes the list order back into the settings, storing an exact default order as "never configured", the same handling as the source list.</summary>
@@ -476,33 +543,34 @@ public partial class LyricsViewModel : ObservableObject
         var ordered = SecondaryLineEntries.Select(entry => entry.Mode).ToArray();
         var isDefaultOrder = ordered.Length == LyricsSecondaryLinePolicy.DefaultOrder.Count &&
                              ordered.SequenceEqual(LyricsSecondaryLinePolicy.DefaultOrder);
-        SettingsManager.SetLyricsSecondaryLineSettings(new LyricsSecondaryLineSettings(isDefaultOrder ? null : ordered));
+        // 本页排序写回时保留正在操作的行。 / Keep the active row when persisting a local reorder.
+        _isSavingSecondaryLine = true;
+        try
+        {
+            SettingsManager.SetLyricsSecondaryLineSettings(new LyricsSecondaryLineSettings(isDefaultOrder ? null : ordered));
+        }
+        finally
+        {
+            _isSavingSecondaryLine = false;
+        }
+        NotifySecondaryLineOrderChanged();
     }
 
-    private static string SecondaryLineLabelKey(LyricsSecondaryLineMode mode) =>
-        LyricsSecondaryLineSettingItem.ResolveLabelKey(mode);
+    private bool CanMoveSecondaryLineUp(LyricsSecondaryLineSettingItem? item) => CanMove(SecondaryLineEntries, item, -1, out _);
+    private bool CanMoveSecondaryLineDown(LyricsSecondaryLineSettingItem? item) => CanMove(SecondaryLineEntries, item, 1, out _);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveSecondaryLineUp))]
     private void MoveSecondaryLineUp(LyricsSecondaryLineSettingItem? item) => MoveSecondaryLine(item, -1);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveSecondaryLineDown))]
     private void MoveSecondaryLineDown(LyricsSecondaryLineSettingItem? item) => MoveSecondaryLine(item, 1);
 
     private void MoveSecondaryLine(LyricsSecondaryLineSettingItem? item, int offset)
     {
-        if (item is null)
-        {
+        if (!CanMove(SecondaryLineEntries, item, offset, out var index))
             return;
-        }
 
-        var index = SecondaryLineEntries.IndexOf(item);
-        var target = index + offset;
-        if (index < 0 || target < 0 || target >= SecondaryLineEntries.Count)
-        {
-            return;
-        }
-
-        SecondaryLineEntries.Move(index, target);
+        SecondaryLineEntries.Move(index, index + offset);
         SaveSecondaryLineEntries();
     }
 

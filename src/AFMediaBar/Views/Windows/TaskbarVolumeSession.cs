@@ -9,9 +9,18 @@ internal sealed class TaskbarVolumeSession
     private Write? _latestWrite;
     internal int SourceVersion { get; private set; }
     internal int EditVersion { get; private set; }
+    internal int OutputVersion { get; private set; }
     internal ApplicationVolumeSnapshot? Current { get; private set; }
     internal int? DisplayedPercent => _latestWrite?.Percent ?? Current?.VolumePercent;
     internal Write? Pending { get; private set; }
+
+    internal bool ResetForOutput(int version)
+    {
+        if (OutputVersion == version) return false;
+        OutputVersion = version;
+        Reset();
+        return true;
+    }
 
     internal void Reset()
     {

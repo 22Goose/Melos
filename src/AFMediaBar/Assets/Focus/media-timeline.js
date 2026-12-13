@@ -37,7 +37,8 @@
       offset += glyph.length;
       return cue;
     });
-    return { parts, wordCues };
+    // DOM rows light whole tokens. The kinetic canvas still needs per-grapheme cues.
+    return { parts, wordCues, partStarts: spans.map(span => span.start) };
   }
 
   function prepareLyrics(lines) {
@@ -72,11 +73,44 @@
     };
   }
 
+  // Judge the entire gap, not its remaining length. Short breaths stay clear of artwork.
+  function isListeningBreak(lines, position, duration) {
+    if (!lines.length) return true;
+    const index = precedingLine(lines, position);
+    const start = lines[index]?.end ?? 0;
+    const end = lines[index + 1]?.start ?? duration;
+    return position >= start && position < end && end - start >= 9;
+  }
+
   function positionAt(state, stamp) {
     const elapsed = state.isPlaying ? Math.max(0, stamp - state.receivedAt) / 1000 : 0;
     const position = state.position + elapsed * state.playbackRate;
     return Math.max(0, Math.min(position, state.duration || Infinity, state.positionLimit ?? Infinity));
   }
 
-  window.focusMediaTimeline = { prepareLyrics, precedingLine, adjacentLines, positionAt };
+  // An extra cue beyond each visible edge lets the next line slide in from its real position.
+  function verseRange(count, center, radius) {
+    return { first: Math.max(0, center - radius - 1), last: Math.min(count - 1, center + radius + 1) };
+  }
+
+  // Reserve a hold after the move, even in a rapid duet or at double speed.
+  function verseMotionMs(lines, center, position, rate, backwards) {
+    const cue = lines[center];
+    const boundary = Math.min(cue.end, lines[center + 1]?.start ?? Infinity);
+    const remaining = (boundary - position) * 1000 / (rate > 0 ? rate : 1);
+    return Math.round(Math.min(backwards ? 310 : 460, Math.max(0, remaining * .62)));
+  }
+
+  // Signed displacement, in pixels. The same song time gives the same pose after a seek.
+  function translationOffset({ age, duration, paused, reduced }) {
+    if (reduced || (paused && age === 0)) return 0;
+    const lead = Math.min(.085, duration * .045);
+    const enter = Math.min(.36, duration * .21);
+    const leave = Math.min(.29, duration * .16);
+    if (age < lead + enter) return 6 * (1 - Math.max(0, age - lead) / enter) ** 3;
+    if (age > duration - leave) return -3 * ((age - duration + leave) / leave) ** 2;
+    return 0;
+  }
+
+  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, isListeningBreak };
 })();

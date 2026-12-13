@@ -15,18 +15,27 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
     private string _artist = "";
     private string _album = "";
     private long _trackNumber;
+    internal int RecordingVersion { get; private set; }
+    internal string Album => _album;
+    internal long TrackNumber => _trackNumber;
+    internal string RecordingCacheKey(string sessionId) => _album.Length == 0 && _trackNumber == 0
+        ? sessionId : $"{sessionId}\u001f{_album}\u001f{_trackNumber}";
+    private readonly record struct Recording(string? Title, string Artist, string Album, long Number);
+    private Recording Selected => new(_title, _artist, _album, _trackNumber);
     private sealed record Skip(bool Next, DateTimeOffset At, QQMusicTrackPreview.Track Track,
-        string Album, long Number, Reading Clock);
+        string Album, long Number, int RecordingVersion, Reading Clock);
     private Skip? _lastSkip;
     private Skip? _returning;
     private DateTimeOffset _returnUntil;
     private Reading? _previous;
+    private (Reading Outgoing, DateTimeOffset At)? _earlyStart;
     private Reading? _replacedByCorrection;
     private Reading? _replacedBeforeTitleChange;
     private Reading? _current;
     // A long-lived wrapper can replay its startup clock across several songs, even
     // with a new timestamp on the same frozen position. Keep the recent owners.
-    private readonly List<(string? Title, string Artist, Reading Clock)> _recentTracks = [];
+    private readonly List<(Recording Owner, Reading Clock)> _recentTracks = [];
+    private readonly HashSet<Reading> _parkedDuringHandover = [];
     private Reading? _pendingDuration;
     private DateTimeOffset _pendingSince;
     private DateTimeOffset _pendingLastSeen;
@@ -38,55 +47,70 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
         _session = null;
         _title = null;
         _artist = _album = "";
+        _trackNumber = 0;
         _lastSkip = _returning = null;
         _current = _previous = _replacedByCorrection = _replacedBeforeTitleChange = _pendingDuration = null;
+        _earlyStart = null;
         _recentTracks.Clear();
+        _parkedDuringHandover.Clear();
     }
     public bool CanSeek(double duration) => _pendingDuration is null &&
         _current is { } current && Math.Abs(current.Duration - duration) < 0.1;
+
+    // A missing field is common on a second read. Only conflicting, known values
+    // distinguish two recordings that have identical titles and performers.
+    internal bool IsDifferentEdition(string? album, long trackNumber) =>
+        (_album.Length != 0 && !string.IsNullOrWhiteSpace(album) &&
+         !string.Equals(_album, album.Trim(), StringComparison.OrdinalIgnoreCase)) ||
+        (_trackNumber > 0 && trackNumber > 0 && _trackNumber != trackNumber);
 
     public void Select(object? session, string title, string artist, string? album = null, long trackNumber = 0)
     {
         if (!ReferenceEquals(_session, session))
         {
             _lastSkip = _returning = null;
+            _earlyStart = null;
+            _pendingDuration = null;
             _session = session;
-            _album = "";
-            _trackNumber = 0;
         }
         // QQ can temporarily lose selection to a browser or recreate its SMTC wrapper.
         // Keep its last track and clock, without retaining the old session object.
         if (session is null)
-        {
-            _pendingDuration = null;
             return;
-        }
-        if (title != _title || artist != _artist)
+        if (title != _title || artist != _artist || IsDifferentEdition(album, trackNumber))
         {
-            _album = "";
-            _trackNumber = 0;
-            if (_current is { } outgoing)
+            RecordingVersion++;
+            _parkedDuringHandover.Clear();
+            _trackChangedAt = _clock.GetUtcNow();
+            // A near-end restart can be a single-track loop until the title changes.
+            // Keep the outgoing clock for stale-reader filtering. Still require
+            // another observation under the new title before enabling seek.
+            var prior = _earlyStart is { } start && _trackChangedAt - start.At <= HandoverWindow
+                ? start.Outgoing : _current;
+            _earlyStart = null;
+            if ((_replacedByCorrection ?? prior) is { } outgoing)
             {
-                _recentTracks.RemoveAll(track => track.Title == _title && track.Artist == _artist);
-                _recentTracks.Add((_title, _artist, _replacedByCorrection ?? outgoing));
+                var owner = Selected;
+                _recentTracks.RemoveAll(track => track.Owner == owner);
+                _recentTracks.Add((owner, outgoing));
                 if (_recentTracks.Count > 16)
                     _recentTracks.RemoveAt(0);
             }
-            _previous = _replacedByCorrection ?? _current ?? _previous;
+            _album = "";
+            _trackNumber = 0;
+            _previous = _replacedByCorrection ?? prior ?? _previous;
             _replacedBeforeTitleChange = _replacedByCorrection;
             _replacedByCorrection = null;
-            _trackChangedAt = _clock.GetUtcNow();
             _current = _trackChangedAt - _pendingLastSeen <= HandoverWindow ? _pendingDuration : null;
             _pendingDuration = null;
         }
 
         _title = title;
         _artist = artist;
-        if (album is not null)
-        {
-            _album = album;
+        if (_album.Length == 0 && !string.IsNullOrWhiteSpace(album))
+            _album = album.Trim();
+        if (trackNumber > 0)
             _trackNumber = trackNumber;
-        }
         if (ReturningToRecording() && _current is { } accepted && !SameDuration(accepted, _returning!.Clock))
         {
             _current = null;
@@ -97,6 +121,7 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
     public void OnSkip(bool next, QQMusicTrackPreview.Track? nativeBefore)
     {
         var now = _clock.GetUtcNow();
+        _earlyStart = null;
         var prior = _lastSkip;
         _returning = null;
         _lastSkip = null;
@@ -104,11 +129,14 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
         var selected = QQMusicTrackPreview.Track.From(_title ?? "", _artist);
         if (selected == before && _album.Length != 0 && _current is { } current &&
             _pendingDuration is null && _replacedByCorrection is null)
-            _lastSkip = new(next, now, selected, _album, _trackNumber, current);
+            _lastSkip = new(next, now, selected, _album, _trackNumber, RecordingVersion, current);
 
         // A confirmed native move A -> B followed immediately by the opposite skip
         // can return to A before SMTC ever associates B's duration with B's title.
-        if (prior is null || prior.Next == next || prior.Track == before || now - prior.At > HandoverWindow)
+        if (prior is null || prior.Next == next || now - prior.At > HandoverWindow)
+            return;
+        // Identical window captions need independent evidence that B was selected.
+        if (prior.Track == before && (selected != before || !IsDifferentEdition(prior.Album, prior.Number)))
             return;
         _returning = prior;
         _returnUntil = now + QQMusicTrackPreview.Window;
@@ -123,22 +151,42 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
         _returning is { } known && _clock.GetUtcNow() < _returnUntil && _album == known.Album &&
         _trackNumber == known.Number && QQMusicTrackPreview.Track.From(_title ?? "", _artist) == known.Track;
 
+    // Passive heartbeats can belong to either of two equal-length tracks. A seek
+    // read back on the selected recording has stronger evidence than position alone.
+    internal Reading? AcceptConfirmedSeek(object? session, string title, string artist, Reading reading)
+    {
+        if (session is null || !ReferenceEquals(_session, session) || _title != title || _artist != artist ||
+            _pendingDuration is not null || _current is not { } current || !SameDuration(current, reading) ||
+            !double.IsFinite(reading.Position) || reading.Position < 0 || reading.Position > reading.Duration ||
+            reading.UpdatedAt == default)
+            return null;
+
+        // A concurrent newer observation wins. The caller verifies the exact stamp
+        // and position, including when a poll already accepted this same seek.
+        if (reading.UpdatedAt < current.UpdatedAt ||
+            (reading.UpdatedAt == current.UpdatedAt && reading.Position != current.Position))
+            return current;
+        _earlyStart = null;
+        if (_lastSkip?.RecordingVersion == RecordingVersion)
+            _lastSkip = null;
+        return _current = reading with { Duration = current.Duration };
+    }
+
     public Reading? Observe(Reading reading)
     {
-        if (reading.Duration <= 0)
+        if (reading.Duration <= 0 || (reading.UpdatedAt == default && (_current.HasValue || _previous.HasValue)))
             return _current;
 
         var now = _clock.GetUtcNow();
-        if (ReturningToRecording() && _returning is { } known)
-        {
-            if (!SameDuration(known.Clock, reading) || reading.UpdatedAt <= known.Clock.UpdatedAt)
-                return _current;
-            if (_current is null)
-                return _current = reading;
-        }
+        // A rapid A -> B -> A return constrains the duration and timestamp, but
+        // even a newer sample can still be B when the recordings are equally long.
+        // Keep the usual handover checks for both exact and re-stamped B clocks.
+        if (ReturningToRecording() && _returning is { } known &&
+            (!SameDuration(known.Clock, reading) || reading.UpdatedAt <= known.Clock.UpdatedAt))
+            return _current;
         // A paused recording keeps its old stamp, even after visiting another
         // track. Only the same recording may reclaim that exact clock.
-        if (_current is null && _recentTracks.Contains((_title, _artist, reading)))
+        if (_current is null && _recentTracks.Contains((Selected, reading)))
             return _current = reading;
 
         if (IsEarlierRecording(reading, now))
@@ -173,13 +221,18 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
 
         if (SameDuration(current, reading))
         {
-            if (now - _pendingLastSeen > HandoverWindow)
-                _pendingDuration = null;
             if (_previous is { } previous && SameDuration(previous, reading) &&
                 now - _trackChangedAt < HandoverWindow && ContinuesClock(previous, reading) &&
                 !ContinuesClock(current, reading))
                 return _current;
-            if (reading.UpdatedAt >= current.UpdatedAt)
+            // A newer observation of the selected recording supersedes an
+            // unconfirmed clock from the other reader, even inside the window.
+            if (_pendingDuration is { } candidate &&
+                (now - _pendingLastSeen > HandoverWindow || reading.UpdatedAt > candidate.UpdatedAt))
+                _pendingDuration = null;
+            if (reading.UpdatedAt > current.UpdatedAt && reading.Position != current.Position)
+                RememberEarlyStart(current, reading, now);
+            if (reading.UpdatedAt > current.UpdatedAt)
                 _current = reading with { Duration = current.Duration };
             return _current;
         }
@@ -190,16 +243,22 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
             (reading.UpdatedAt <= current.UpdatedAt || ContinuesClock(old, reading)))
             return _current;
 
+        // Two readers can return in reverse order. A different, older candidate
+        // must neither replace the latest one nor extend its lifetime.
+        if (reading.UpdatedAt <= current.UpdatedAt ||
+            (_pendingDuration is { } newer && reading != newer && reading.UpdatedAt <= newer.UpdatedAt))
+            return _current;
         if (_pendingDuration is not { } pending || !SameDuration(pending, reading))
         {
             _pendingDuration = reading;
             _pendingSince = now;
         }
-        else if (reading.UpdatedAt >= pending.UpdatedAt)
+        else
         {
             _pendingDuration = reading;
-            if (now - _pendingSince >= HandoverWindow && reading.UpdatedAt >= current.UpdatedAt)
+            if (now - _pendingSince >= HandoverWindow)
             {
+                _earlyStart = null;
                 _replacedByCorrection = _previous = current;
                 _current = reading;
                 _pendingDuration = null;
@@ -209,29 +268,62 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
         return _current;
     }
 
+    private void RememberEarlyStart(Reading current, Reading reading, DateTimeOffset now)
+    {
+        bool jumped = !ContinuesClock(current, reading);
+        if (jumped) _earlyStart = null;
+        if ((now - reading.UpdatedAt).Duration() > HandoverWindow) return;
+
+        double edge = HandoverWindow.TotalSeconds;
+        if (jumped && current.Duration - current.Position <= edge && reading.Position <= edge)
+        {
+            _earlyStart = (current, now);
+            return;
+        }
+
+        // Two starts can be only a few tenths apart. Anchor the outgoing song
+        // to the actual skip, so the normal three-second wait still applies.
+        if (_lastSkip is { } skip && skip.RecordingVersion == RecordingVersion &&
+            reading.UpdatedAt > skip.At && now - skip.At <= HandoverWindow &&
+            (jumped || (skip.Clock.Position <= edge && reading.Position <= edge)) &&
+            reading.Position != skip.Clock.Position && SameDuration(skip.Clock, reading))
+            _earlyStart = (skip.Clock, now);
+    }
+
     private bool IsEarlierRecording(Reading reading, DateTimeOffset now)
     {
         // Even an unfamiliar duration cannot belong to a later recording if its
         // timestamp predates the last confirmed clock. Cold start has no such bound.
         var latest = _current ?? _previous;
-        if (latest is { } known && reading.UpdatedAt != default && reading.UpdatedAt < known.UpdatedAt)
+        if (latest is { } known && reading.UpdatedAt < known.UpdatedAt)
             return true;
 
+        var selected = Selected;
+        var current = _current.GetValueOrDefault();
+        bool sameLength = _current.HasValue && SameDuration(current, reading);
+        bool switching = now - _trackChangedAt < HandoverWindow;
         foreach (var track in _recentTracks)
         {
-            if ((track.Title == _title && track.Artist == _artist) || !SameDuration(track.Clock, reading))
+            if (track.Owner == selected || !SameDuration(track.Clock, reading))
                 continue;
             if (reading == track.Clock)
                 return true;
 
-            // The immediately preceding clock has its own equal-duration handover
-            // below. Older clocks parked mid-song remain recognizable even when
-            // re-stamped. Allow a genuine new start at zero after the ambiguity clears.
-            if (_previous is { } previous && SameDuration(previous, reading))
+            if (Math.Abs(reading.Position - track.Clock.Position) >= 1 ||
+                (sameLength && ContinuesClock(current, reading)))
                 continue;
-            if ((_current is null || !SameDuration(_current.Value, reading)) &&
-                Math.Abs(reading.Position - track.Clock.Position) < 1 &&
-                (track.Clock.Position > 1 || now - _trackChangedAt < HandoverWindow))
+
+            // A clock already seen re-stamped at a parked mid-song position
+            // cannot become trustworthy by repeating it after the timeout.
+            if (switching && track.Clock.Position > HandoverWindow.TotalSeconds &&
+                reading.UpdatedAt > track.Clock.UpdatedAt)
+                _parkedDuringHandover.Add(track.Clock);
+            if (_parkedDuringHandover.Contains(track.Clock))
+                return true;
+
+            // In equal-length A -> B -> C only B has its own handover checks.
+            // Also filter a parked A, while allowing a new start after the wait.
+            if (track.Clock != _previous && (switching || (!sameLength && track.Clock.Position > 1)))
                 return true;
         }
         return false;

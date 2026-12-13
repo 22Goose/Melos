@@ -6,20 +6,23 @@ using Wpf.Ui.Controls;
 namespace AFMediaBar.Components;
 
 /// <summary>
-/// 设置页的一行：左侧图标，中间标题与说明，右侧恰好一个控件。
-///
-/// 这条“一行一个控件”的规则是设置页可读性的来源：控件永远落在同一条竖线上，
-/// 眼睛只需要沿一列往下扫，不需要在每一张卡片里重新找控件在哪。
-/// 需要多个控件才能表达的设置不应该塞进一行，而应拆成多行，或用 <c>ui:CardExpander</c> 折叠。
-/// One settings row: icon on the left, title and description in the middle, exactly one control on the right.
-///
-/// That "one control per row" rule is what makes a settings page scannable: controls always land on the same
-/// vertical line, so the eye travels down a single column instead of hunting for the control inside every
-/// card. A setting that needs several controls does not belong crammed into one row; it belongs in several
-/// rows, or behind a <c>ui:CardExpander</c>.
+/// 设置行的标题与说明居左，控件靠右。显式指定堆叠或文字空间不足时，控件排到下方。
+/// Pairs a label with a right-aligned control. Wide options and cramped rows place the control below the label.
 /// </summary>
 public class SettingsRow : HeaderedContentControl
 {
+    /// <summary>始终把控件放到说明下方。 / Keep the control below its label even when both fit side by side.</summary>
+    public static readonly DependencyProperty StackedProperty = DependencyProperty.Register(
+        nameof(Stacked), typeof(bool), typeof(SettingsRow), new PropertyMetadata(false));
+
+    public bool Stacked
+    {
+        get => (bool)GetValue(StackedProperty);
+        set => SetValue(StackedProperty, value);
+    }
+
+    internal double TitleFontSize => (GetTemplateChild("RowTitle") as System.Windows.Controls.TextBlock)?.FontSize ?? FontSize;
+
     /// <summary>行标题左侧的图标。/ Icon to the left of the row title.</summary>
     public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
         nameof(Icon),

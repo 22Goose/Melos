@@ -10,6 +10,8 @@ public sealed class TrackChangeNotificationPolicy
 {
     private string? _currentTrackKey;
     private string? _currentArtist;
+    private string? _currentAlbum;
+    private long _currentTrackNumber;
     private bool _pending;
 
     /// <summary>应用一个快照，并在新曲目首次进入播放状态时返回 true。 / Applies a snapshot and returns true when a new track first enters playing state.</summary>
@@ -23,25 +25,32 @@ public sealed class TrackChangeNotificationPolicy
             return false;
 
         var artist = string.IsNullOrWhiteSpace(snapshot.Artist) ? null : snapshot.Artist.Trim();
-        if (_currentTrackKey is null)
+        // A caption preview, artist correction or restarted QQ process can change the local
+        // version without starting another recording. Require conflicting known details.
+        var qq = string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase);
+        var album = qq && !string.IsNullOrWhiteSpace(snapshot.QQAlbumTitle) ? snapshot.QQAlbumTitle.Trim() : null;
+        var number = qq && snapshot.QQTrackNumber > 0 ? snapshot.QQTrackNumber : 0;
+        changedTrack = _currentTrackKey is not null &&
+            (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) ||
+             (artist is not null && _currentArtist is not null &&
+              !string.Equals(_currentArtist, artist, StringComparison.OrdinalIgnoreCase)) ||
+             (album is not null && _currentAlbum is not null &&
+              !string.Equals(_currentAlbum, album, StringComparison.OrdinalIgnoreCase)) ||
+             (number > 0 && _currentTrackNumber > 0 && number != _currentTrackNumber));
+        if (_currentTrackKey is null || changedTrack)
         {
             _currentTrackKey = trackKey;
             _currentArtist = artist;
-            return false;
+            _currentAlbum = album;
+            _currentTrackNumber = number;
+            _pending = changedTrack;
         }
-
-        // A missing artist can arrive after the title. Two known artists distinguish same-title recordings.
-        changedTrack = !string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) ||
-            (artist is not null && _currentArtist is not null &&
-             !string.Equals(_currentArtist, artist, StringComparison.OrdinalIgnoreCase));
-        if (changedTrack)
+        else
         {
-            _currentTrackKey = trackKey;
-            _currentArtist = artist;
-            _pending = true;
+            _currentArtist ??= artist;
+            _currentAlbum ??= album;
+            if (number > 0) _currentTrackNumber = number;
         }
-        else if (artist is not null)
-            _currentArtist = artist;
 
         if (!snapshot.IsPlaying || !_pending)
             return false;

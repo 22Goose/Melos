@@ -175,12 +175,17 @@ internal static class KuwoSharedMemory
         return true;
     }
 
-    private static bool IsKuwoProcess(int processId)
+    /// <summary>
+    /// 判断指定进程 ID 是否为酷我主进程（仅读取无需管理员权限的进程名，避免目标进程以管理员运行时调用 <c>HasExited</c> 触发 UIPI <c>AccessDenied</c>）。
+    /// Checks whether the process ID belongs to KuWo using only non-elevated process-name lookup so an elevated KuWo client
+    /// does not fail with <see cref="Win32Exception"/> Access Denied on <c>Process.HasExited</c>.
+    /// </summary>
+    internal static bool IsKuwoProcess(int processId)
     {
         try
         {
             using var process = Process.GetProcessById(processId);
-            return !process.HasExited && process.ProcessName.Equals(ProcessName, StringComparison.OrdinalIgnoreCase);
+            return process.ProcessName.Equals(ProcessName, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is ArgumentException or Win32Exception or InvalidOperationException)
         {

@@ -48,22 +48,22 @@ public enum MemoryTrimTrigger
 }
 
 /// <summary>
-/// 回收强度。两档的差别只在"要不要动工作集"，不动的是托管垃圾的回收。
-/// How deep a reclaim goes. The two strengths differ only in whether the working set is touched; collecting managed garbage happens either way.
+/// 回收强度决定托管堆的收集方式和是否交还工作集。
+/// Trim strength controls how the managed heap is collected and whether to return the working set.
 /// </summary>
 public enum MemoryTrimStrength
 {
     /// <summary>
-    /// 温和：后台 GC + 等待终结器，**不碰工作集**。用在"刚关掉一个窗口，但用户随时可能再打开"的场合，
+    /// 温和：请求后台 GC，保留工作集。用在"刚关掉一个窗口，但用户随时可能再打开"的场合，
     /// 因为剥离工作集换来的是下一次交互时的硬缺页。
-    /// Gentle: a background GC plus a finalizer drain, leaving the working set alone. Used where a window has just closed but the user may reopen it at
+    /// Gentle: request a background GC and keep the working set. Used where a window has just closed but the user may reopen it at
     /// any moment, because returning the working set costs a hard page fault on the next interaction.
     /// </summary>
     Gentle = 0,
 
     /// <summary>
-    /// 深度：压缩 GC ×2 + 交还工作集。用在"短时间不会再回来"的场合（设置窗口关闭、用户手动点击）。
-    /// Deep: a compacting GC twice over plus returning the working set. Used where the process is unlikely to be needed again right away, such as after
+    /// 深度：压缩一次托管堆，再交还工作集。用在"短时间不会再回来"的场合（设置窗口关闭、用户手动点击）。
+    /// Deep: compact the heap once and return the working set. Used where the process is unlikely to be needed again right away, such as after
     /// the settings window closes or when the user asks for it.
     /// </summary>
     Deep = 1

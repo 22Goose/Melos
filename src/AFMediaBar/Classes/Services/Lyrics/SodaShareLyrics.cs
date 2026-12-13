@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.IO;
-using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -13,38 +11,37 @@ internal static class SodaShareLyrics
 {
     private const int MaxPageBytes = 1024 * 1024;
     private const string Marker = "\"audioWithLyricsOption\"";
-    private static readonly HttpClient Client = new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        AutomaticDecompression = DecompressionMethods.All
-    });
 
     internal sealed record Match(string Title, string Artist, double Duration, LyricsResult Lyrics);
 
-    internal static async Task<Match?> FetchAsync(string input, CancellationToken cancellationToken = default)
+    internal static Task<Match?> FetchAsync(string input, CancellationToken cancellationToken = default) =>
+        FetchAsync(LyricsHttpClients.SharePage, input, cancellationToken);
+
+    internal static async Task<Match?> FetchAsync(
+        HttpClient client, string input, CancellationToken cancellationToken = default)
     {
         if (!TryUrl(input, out var url, out var id)) return null;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(6));
         for (int hop = 0; hop < 4; hop++)
         {
-            using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, budget.Token)
+                .ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
                 var next = response.Headers.Location;
                 if (next is null || !Uri.TryCreate(url, next, out var resolved) ||
-                    !TryUrl(resolved.AbsoluteUri, out url, out id)) return null;
+                    !TrySingleUrl(resolved.AbsoluteUri, out url, out id)) return null;
                 continue;
             }
 
-            if (!response.IsSuccessStatusCode || id is null ||
+            if (!LyricsHttpClients.IsSuccessfulShareResponse(response) || id is null ||
                 response.Content.Headers.ContentLength > MaxPageBytes) return null;
-            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
+            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
             using var output = new MemoryStream();
             var buffer = new byte[8192];
             int read;
-            while ((read = await stream.ReadAsync(buffer, budget.Token)) > 0)
+            while ((read = await stream.ReadAsync(buffer, budget.Token).ConfigureAwait(false)) > 0)
             {
                 if (output.Length + read > MaxPageBytes) return null;
                 output.Write(buffer, 0, read);
@@ -54,11 +51,23 @@ internal static class SodaShareLyrics
         return null;
     }
 
-    internal static bool TryUrl(string input, out Uri url, out string? trackId)
+    internal static bool TryUrl(string? input, out Uri url, out string? trackId)
     {
         url = null!;
         trackId = null;
-        if (input.Length > 2048 || !Uri.TryCreate(input.Trim(), UriKind.Absolute, out var source) ||
+        foreach (var candidate in ShareLinkExtractor.ExtractHttpsCandidates(input))
+        {
+            if (TrySingleUrl(candidate, out url, out trackId))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TrySingleUrl(string input, out Uri url, out string? trackId)
+    {
+        url = null!;
+        trackId = null;
+        if (input.Length > ShareLinkExtractor.MaxUrlLength || !Uri.TryCreate(input.Trim(), UriKind.Absolute, out var source) ||
             source.Scheme != Uri.UriSchemeHttps || !source.IsDefaultPort || source.UserInfo.Length != 0) return false;
         if (source.Host == "qishui.douyin.com" && source.AbsolutePath.StartsWith("/s/", StringComparison.Ordinal))
         {
@@ -132,19 +141,31 @@ internal static class SodaShareLyrics
 
     internal static bool SameSong(MediaSnapshot snapshot, Match match) =>
         snapshot.IsConnected && MediaSourceKindPolicy.MatchesSourceId(snapshot.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments) &&
-        Key(snapshot.Title) == Key(match.Title) && ArtistKey(snapshot.Artist) == ArtistKey(match.Artist) &&
+        Key(snapshot.Title) == Key(match.Title) && SameArtists(snapshot, match.Artist) &&
         snapshot.Duration > 0 && Math.Abs(snapshot.Duration - match.Duration) <= 2;
 
-    internal static bool SamePlayback(MediaSnapshot a, MediaSnapshot b) =>
-        a.IsConnected && b.IsConnected && string.Equals(a.SourceId,b.SourceId,StringComparison.OrdinalIgnoreCase) &&
-        Key(a.Title) == Key(b.Title) && ArtistKey(a.Artist) == ArtistKey(b.Artist) &&
-        a.Duration > 0 && b.Duration > 0 && Math.Abs(a.Duration - b.Duration) <= 2;
+    private static bool SameArtists(MediaSnapshot snapshot, string shared)
+    {
+        if (string.IsNullOrWhiteSpace(snapshot.Artist) || string.IsNullOrWhiteSpace(shared)) return false;
+        if (Key(snapshot.Artist) == Key(shared)) return true;
+
+        // An individual performer can be called AC/DC, R&B, or even "Smith, John".
+        // Trust the client's links. With only display text, prefer explicit separators.
+        var expected = snapshot.ArtistCredits ?? SplitArtists(snapshot.Artist);
+        if (expected.Count < 2) return false;
+
+        var names = SplitArtists(shared);
+        if (names.Length != expected.Count)
+            names = shared.Normalize(NormalizationForm.FormKC).Split(['/', '&', ',', '、', ';']);
+        return names.Length == expected.Count && names.All(name => !string.IsNullOrWhiteSpace(name)) &&
+            expected.Select(Key).Order(StringComparer.Ordinal).SequenceEqual(names.Select(Key).Order(StringComparer.Ordinal));
+    }
+
+    private static string[] SplitArtists(string value) => value.Normalize(NormalizationForm.FormKC)
+        .Replace(" / ", "、").Replace(" & ", "、").Split([',', '、', ';']);
 
     private static string Key(string s) => new string(s.Normalize(NormalizationForm.FormKC)
         .Where(c => !char.IsWhiteSpace(c)).ToArray()).ToUpperInvariant();
-
-    private static string ArtistKey(string s) => string.Join("/", s.Split(['/', '／', '、', ';', '；'],
-        StringSplitOptions.RemoveEmptyEntries).Select(Key).OrderBy(x => x, StringComparer.Ordinal));
 
     private static string Str(JsonElement e, string key) =>
         e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String

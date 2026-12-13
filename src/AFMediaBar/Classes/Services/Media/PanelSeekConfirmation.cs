@@ -25,15 +25,20 @@ public sealed class PanelSeekConfirmation
 
     public bool IsPending => _pending is not null;
 
-    public long Begin(MediaSnapshot snapshot, double target, DateTimeOffset now)
+    public long Begin(MediaSnapshot snapshot, double target, DateTimeOffset now) => Begin(snapshot, target, now, null);
+
+    internal long Begin(MediaSnapshot snapshot, double target, DateTimeOffset now, MediaSeekCoordinator.Request? request)
     {
         Cancel();
         if (!snapshot.IsConnected || !snapshot.CanSeek || !double.IsFinite(snapshot.Duration) || snapshot.Duration <= 0)
             return 0;
 
         var position = Math.Clamp(double.IsFinite(target) ? target : 0, 0, snapshot.Duration);
+        // AppleMusicClock is a display estimate. Compare the same raw transport clock on both sides.
+        var transport = snapshot.AppleMusicClock.HasValue ? snapshot with { AppleMusicClock = null } : snapshot;
+        var origin = TaskbarExperiencePolicy.GetPosition(transport, now);
         _pending = new PendingSeek(_version, snapshot, position, now, position, now,
-            snapshot.IsPlaying, ResolveRate(snapshot.PlaybackRate));
+            snapshot.IsPlaying, ResolveRate(snapshot.PlaybackRate), origin, origin, request);
         return _version;
     }
 
@@ -63,7 +68,7 @@ public sealed class PanelSeekConfirmation
         if (_pending is not { } pending)
             return new(actual, false, PanelSeekOutcome.None);
 
-        if (!snapshot.CanSeek || !SameTrack(pending.Snapshot, snapshot))
+        if (pending.Request?.IsCurrent == false || !snapshot.CanSeek || !SameTrack(pending.Snapshot, snapshot))
             return mutate ? Finish(actual, PanelSeekOutcome.ContextChanged) : new(actual, false, PanelSeekOutcome.ContextChanged);
 
         if (now - pending.RequestedAt >= ConfirmationTimeout)
@@ -72,13 +77,16 @@ public sealed class PanelSeekConfirmation
         // Advance only while playing. Re-anchor on each read so pausing while confirmation is in flight does
         // not jump the held position back to the original target.
         var elapsed = Math.Max(0, (now - pending.ProjectedAt).TotalSeconds);
-        var held = Math.Clamp(pending.ProjectedPosition + (pending.WasPlaying ? elapsed * pending.Rate : 0),
-            0, snapshot.Duration);
+        var advance = pending.WasPlaying ? elapsed * pending.Rate : 0;
+        var held = Math.Clamp(pending.ProjectedPosition + advance, 0, snapshot.Duration);
+        // Keep the "no seek" clock under exactly the same play/pause and rate changes as the held clock.
+        var natural = Math.Clamp(pending.NaturalPosition + advance, 0, snapshot.Duration);
         if (mutate)
         {
             _pending = pending with
             {
                 ProjectedPosition = held,
+                NaturalPosition = natural,
                 ProjectedAt = now,
                 WasPlaying = snapshot.IsPlaying,
                 Rate = ResolveRate(snapshot.PlaybackRate)
@@ -93,14 +101,14 @@ public sealed class PanelSeekConfirmation
             var reported = snapshot.AppleMusicClock.HasValue
                 ? TaskbarExperiencePolicy.GetPosition(snapshot with { AppleMusicClock = null }, now)
                 : actual;
-            if (IsReportedPositionConfirmed(pending, held, reported, now))
+            if (IsReportedPositionConfirmed(pending, held, reported, natural))
                 return mutate ? Finish(actual, PanelSeekOutcome.Confirmed) : new(actual, false, PanelSeekOutcome.Confirmed);
         }
 
         return new(held, true, PanelSeekOutcome.Waiting);
     }
 
-    private static bool IsReportedPositionConfirmed(PendingSeek pending, double held, double reported, DateTimeOffset now)
+    private static bool IsReportedPositionConfirmed(PendingSeek pending, double held, double reported, double natural)
     {
         if (!double.IsFinite(reported))
             return false;
@@ -110,20 +118,7 @@ public sealed class PanelSeekConfirmation
         if (reported < bandMin - ConfirmationToleranceSeconds || reported > bandMax + ConfirmationToleranceSeconds)
             return false;
 
-        var unseekedProjected = TaskbarExperiencePolicy.GetPosition(pending.Snapshot, now);
-        var targetOffset = Math.Abs(pending.Target - unseekedProjected);
-        if (targetOffset > ConfirmationToleranceSeconds)
-            return Math.Abs(reported - unseekedProjected) >= Math.Min(1.0, targetOffset * 0.4);
-
-        // When natural playback has caught up near pending.Target (e.g. a small forward seek while playing),
-        // avoid confirming an unseeked heartbeat that stayed on the original trajectory.
-        var requestedJump = Math.Abs(held - unseekedProjected);
-        if (requestedJump <= ConfirmationToleranceSeconds || Math.Abs(reported - held) <= ConfirmationToleranceSeconds)
-            return true;
-
-        var distToBand = reported < bandMin ? bandMin - reported : (reported > bandMax ? reported - bandMax : 0);
-        var distToUnseeked = Math.Abs(reported - unseekedProjected);
-        return distToBand < distToUnseeked && distToUnseeked >= 0.25;
+        return SeekMovement.IsProven(pending.Origin, pending.Target, natural, reported);
     }
 
     public static bool SameTrack(MediaSnapshot left, MediaSnapshot right) =>
@@ -131,6 +126,9 @@ public sealed class PanelSeekConfirmation
         string.Equals(left.SourceId, right.SourceId, StringComparison.Ordinal) &&
         string.Equals(left.Title.Trim(), right.Title.Trim(), StringComparison.Ordinal) &&
         string.Equals(left.Artist.Trim(), right.Artist.Trim(), StringComparison.Ordinal) &&
+        left.NetEaseRecordingId == right.NetEaseRecordingId &&
+        (left.QQRecordingVersion == right.QQRecordingVersion ||
+         !string.Equals(left.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)) &&
         double.IsFinite(left.Duration) && double.IsFinite(right.Duration) &&
         Math.Abs(left.Duration - right.Duration) <= 1;
 
@@ -143,5 +141,6 @@ public sealed class PanelSeekConfirmation
     private static double ResolveRate(double value) => double.IsFinite(value) && value > 0 ? value : 1;
 
     private sealed record PendingSeek(long Version, MediaSnapshot Snapshot, double Target, DateTimeOffset RequestedAt,
-        double ProjectedPosition, DateTimeOffset ProjectedAt, bool WasPlaying, double Rate);
+        double ProjectedPosition, DateTimeOffset ProjectedAt, bool WasPlaying, double Rate,
+        double Origin, double NaturalPosition, MediaSeekCoordinator.Request? Request);
 }

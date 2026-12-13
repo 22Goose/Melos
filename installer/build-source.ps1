@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputFile)
 
 $ErrorActionPreference = 'Stop'
@@ -9,21 +9,55 @@ $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 
 # Include the working copies of the application, its tests and its build inputs.
 # Release candidates can contain source and assets that have not been committed yet.
+$testInputs = @(
+    '.github/workflows/build.yml', '.github/workflows/release.yml',
+    'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs'
+)
 $inputs = @(
     'src', 'tests', 'installer', 'global.json', 'COPYING', 'LICENSE',
     'README.md', 'README.en-US.md', 'RELEASE_NOTES.md', 'CHANGELOG.md', 'CHANGELOG.en-US.md',
     'CONTRIBUTING.md', 'SECURITY.md', '.gitignore', '.gitattributes', 'docs/latest.json', 'docs/contributors.json', 'docs/assets',
-    'tools/verify-architecture.ps1', 'tools/relaunch-app.ps1'
-)
+    'tools/verify-architecture.ps1', 'tools/relaunch-app.ps1', 'tools/LegacyMelosHost.cs'
+) + $testInputs
 $paths = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- $inputs)
 if ($LASTEXITCODE -ne 0 -or $paths -notcontains 'src/AFMediaBar/AFMediaBar.csproj') {
     throw 'Could not enumerate the Melos source checkout.'
+}
+foreach ($inputPath in $testInputs) {
+    if ($paths -cnotcontains $inputPath -or ![IO.File]::Exists((Join-Path $root $inputPath))) {
+        throw "Missing source archive test input: $inputPath"
+    }
+}
+
+# BUG-377. Include only reviewed public references. The full ledger contains private reports.
+$historyPath = 'docs/BUG_HISTORY.md'
+$history = [IO.File]::ReadAllLines((Join-Path $root $historyPath))
+$rules = @($history -cmatch '^\d+\. \*\*\x60RULE-(?:0[1-9]|10)\x60 .+')
+$titles = @($history -cmatch '^### BUG-0(?:6[4-9]|7[0-7])\uFF5C.+' | Sort-Object -Unique)
+if ($paths -contains $historyPath -or $rules.Count -ne 10 -or $titles.Count -ne 14) {
+    throw 'Review the public regression excerpt before packaging the source.'
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
     $zip = [IO.Compression.ZipFile]::Open($temporary, 'Create')
     try {
+        $writer = [IO.StreamWriter]::new($zip.CreateEntry($historyPath).Open())
+        try {
+            $writer.WriteLine('# Melos 回归检查索引（源码包节选）')
+            $writer.WriteLine()
+            $writer.WriteLine('供开发者核对架构约束与播放器兼容性回归。以下摘录原台账的十条规则正文和第 064 至 077 项问题标题。重复标题仅列一次，省略反馈原文与内部记录。')
+            $writer.WriteLine()
+            foreach ($rule in $rules) { $writer.WriteLine($rule) }
+            $writer.WriteLine()
+            $writer.WriteLine('## 播放器兼容性问题')
+            foreach ($title in $titles) {
+                $writer.WriteLine()
+                $writer.WriteLine($title)
+            }
+        } finally {
+            $writer.Dispose()
+        }
         foreach ($path in $paths) {
             $file = Join-Path $root $path
             if ([IO.File]::Exists($file)) {

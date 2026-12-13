@@ -97,6 +97,17 @@
     <Style x:Key="HiFiFocusVisual" TargetType="Control">
         <Setter Property="Template"><Setter.Value><ControlTemplate><Border Margin="-2" BorderBrush="{DynamicResource HiFiAccentSoft}" BorderThickness="1" CornerRadius="7" /></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="HiFiCoverFocusVisual" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="1" BorderBrush="#B3000000" BorderThickness="1" CornerRadius="11">
+                        <Border BorderBrush="White" BorderThickness="1" CornerRadius="10" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="HiFiRoundFocusVisual" TargetType="Control">
         <Setter Property="Template"><Setter.Value><ControlTemplate><Border Margin="-2" BorderBrush="{DynamicResource HiFiAccentSoft}" BorderThickness="1" CornerRadius="99" /></ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -174,7 +185,6 @@
             <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid>
-                    <Border x:Name="HoverSheen" CornerRadius="8" Background="{DynamicResource AfSettingsPopupHoverBrush}" Opacity="0" IsHitTestVisible="False" />
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
             </Border>
@@ -488,8 +498,6 @@
             <Border x:Name="Surface" CornerRadius="14" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Border x:Name="CheckedPill" Margin="1.5" CornerRadius="12" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
-                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="13" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
                     <Viewbox x:Name="LyricsIconHost" Width="13.5" Height="13.5" Margin="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                         <Canvas Width="24" Height="24">
                             <!-- Unchecked quiet outline state -->
@@ -513,7 +521,6 @@
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsChecked" Value="True">
-                    <Setter TargetName="CheckedPill" Property="Opacity" Value="0.46" />
                     <Setter TargetName="LyricsBubble" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="LyricsLines" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="LyricsFilledGlyph" Property="Visibility" Value="Visible" />
@@ -582,7 +589,7 @@
     <!-- Adaptive frameless micro-button on album color field (works on both dark chromatic & light alabaster) -->
     <Style x:Key="HiFiColorFieldButton" TargetType="{x:Type ui:Button}">
         <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="420" />
-        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.10" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.90" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.055" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.909" />
         <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
         <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
@@ -592,12 +599,12 @@
             <Border x:Name="Surface" CornerRadius="14" Background="{TemplateBinding Background}" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="13" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
-                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <ContentPresenter x:Name="IconInk" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.88" />
                 </Grid>
             </Border>
             <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="IconInk" Property="Opacity" Value="1" /><Setter Property="Foreground" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="IconInk" Property="Opacity" Value="1" /><Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
                 <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
             </ControlTemplate.Triggers>
@@ -607,7 +614,7 @@
     <!-- Always reachable; the album field shows through the resting button. -->
     <Style x:Key="HiFiPanelMoreButton" TargetType="Button">
         <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
-        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.12" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.90" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.12" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.909" />
         <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
@@ -616,7 +623,6 @@
             <Border x:Name="Surface" CornerRadius="14" Background="{TemplateBinding Background}" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Border x:Name="HoverSheen" Margin="0" CornerRadius="14" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
             </Border>

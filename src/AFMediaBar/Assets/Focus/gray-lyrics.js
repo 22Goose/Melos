@@ -214,6 +214,15 @@
 
     const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
     const typo = resolveTypography(stageObj, styleKey);
+    const type = frame.lyricType;
+    if (type && !type.auto) {
+      typo.family = type.family;
+      typo.weight = type.tone === 'kai' ? 400 : 550;
+      typo.tracking = type.tone === 'sans' ? .038 : .065;
+    }
+    if (type && type.tone !== 'sans' && window.focusCatalog.classifyBilingualScript(text) === 'latin') {
+      typo.weight = 400;
+    }
     const chars = splitGraphemes(text);
     const faces = chars.map(ch => {
       if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;
@@ -259,7 +268,7 @@
 
     const safeWidth = Math.min(w * 0.82, h * 1.70);
     const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.07 : 1;
-    const preferredSize = Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145);
+    const preferredSize = Math.min(140, Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145) * (type?.scale || 1));
     const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
     const font = textFont(size);
     ctx.textAlign = 'center';

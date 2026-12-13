@@ -94,11 +94,11 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     }
 
     /// <summary>
-    /// 按手动选择、宽限期和系统焦点优先级解析当前会话，并且只返回仍可读取的会话；全部会话已关闭时返回空值。
+    /// 按手动选择、宽限期和系统焦点优先级解析当前会话，并且只返回仍可读取的会话；全部会话已关闭或均不满足自动选择条件时返回空值。
     /// Resolves the current session using manual selection, grace-period, and system-focus precedence, returning only a
-    /// still-readable session and null when every session has been closed.
+    /// still-readable session and null when every session is closed or excluded from automatic selection.
     /// </summary>
-    public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions, bool allowBrowserAutoFollow = false)
+    public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions, bool allowOtherMediaSources = false)
     {
         var selected = sessions.FirstOrDefault(session =>
             MediaSessionGuard.IsUsable(session) &&
@@ -132,15 +132,10 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
         ClearPendingAutoSwitch();
         ClearMissingSession();
-        // 重新选择只在"音乐来源"里挑（媒体条只管音乐，浏览器页面音频永不接管——
-        // 用户 2026-09-25 定策）：优先"宣称可信"的播放中会话（时间轴仍在佐证），聚焦会话兜底；
-        // 真正的背景音乐不该输给一个停播后仍谎报 Playing、时间轴死在 0:00 的浏览器页面。
-        // 全部会话都是浏览器时返回 null，媒体条显示未连接而不是被页面音频占据。
-        // Re-selection picks among music sources only (the bar manages music; browser page audio never takes
-        // over — the user's 2026-09-25 ruling): sessions with a trusted playing claim first, the focused
-        // session as the fallback; real background music must not lose to a browser page claiming Playing
-        // with a timeline dead at 0:00. When every session is a browser, return null so the bar shows its
-        // disconnected state instead of being occupied by page audio.
+
+        // 自动重新选择只在允许自动跟随的音乐来源里挑（普通浏览器、夸克、抖音与视频流永不自动接管）。
+        // Automatic re-selection picks only among auto-eligible music sources (generic browsers, Quark, Douyin,
+        // and video streams never auto-takeover).
         var now = DateTimeOffset.UtcNow;
         var focused = _catalog.GetFocusedSession();
         HashSet<string>? activeAudioProcesses = null;
@@ -148,7 +143,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         {
             var usable = MediaSessionGuard.IsUsable(session);
             var sourceId = usable ? MediaSessionGuard.GetSourceId(session) : string.Empty;
-            usable = usable && !IsExcludedFromAutomaticSelection(session, sourceId);
+            usable = usable && !IsExcludedFromAutomaticSelection(session, sourceId, allowOtherMediaSources);
             return new AutomaticSelectionCandidate(
                 usable,
                 usable && MediaSourceKindPolicy.IsBrowser(sourceId),
@@ -157,7 +152,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 usable && focused is not null && string.Equals(session.Id, focused.Id, StringComparison.Ordinal));
         }).ToArray();
 
-        var selectedIndex = ResolveAutomaticIndex(candidates, allowBrowserAutoFollow);
+        var selectedIndex = ResolveAutomaticIndex(candidates);
         selected = selectedIndex >= 0 ? sessions[selectedIndex] : null;
         if (selected is null)
         {
@@ -189,94 +184,62 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
     /// <summary>
     /// 自动选择顺序：
-    /// 1. 桌面音乐播放器（含 YouTube Music / Apple Music / 网易云 / QQ 音乐等专用音乐 PWA）正在播放时永远优先：时间轴新鲜的播放中（焦点优先）→ 宣称播放中；
-    /// 2. 开启 <paramref name="allowBrowserAutoFollow"/> 且桌面播放器均处于暂停/空闲时，允许时间轴新鲜且正在播放的浏览器会话自动接管；
-    /// 3. 关闭 <paramref name="allowBrowserAutoFollow"/> 时（默认），任意桌面音乐播放器（含暂停态）都优先于普通浏览器；仅当系统中没有任何桌面音乐播放器会话时，才自动连接时间轴新鲜且正在播放的浏览器会话；
-    /// 4. 已暂停或时间轴冻结在 0:00 的浏览器标签页永不自动连接。
+    /// 1. 仅从允许自动选择的音乐来源（内置支持的桌面音乐播放器、专用音乐 PWA，以及用户在设置中放行且非视频类的音频播放器）中挑选：
+    ///    时间轴新鲜且为系统焦点的播放中 → 其余时间轴新鲜的播放中 → 宣称播放中 → 系统焦点 → 首个可用；
+    /// 2. 普通浏览器标签页永不参与自动选择（即使开启了其他来源放行，浏览器也仅支持用户手动切换），防止网页视频自动抢占音乐栏。
     /// Automatic selection order:
-    /// 1. Playing desktop music players (and dedicated music PWAs) always win first.
-    /// 2. When <paramref name="allowBrowserAutoFollow"/> is enabled and all desktop players are paused/idle, a fresh actively playing browser session wins.
-    /// 3. By default (<paramref name="allowBrowserAutoFollow"/> = false), desktop music players always beat generic browsers; a fresh playing browser auto-connects only when no desktop music player exists.
-    /// 4. Paused or stale 0:00 browser tabs are never auto-selected.
+    /// 1. Selects only among auto-eligible music sources (integrated desktop players, dedicated music PWAs, and opted-in non-video audio players):
+    ///    focused fresh playing → first fresh playing → claimed playing → focused → first usable;
+    /// 2. Generic browser tabs are never auto-selected (manual selection only even when other media sources are opted in).
     /// </summary>
-    internal static int ResolveAutomaticIndex(
-        IReadOnlyList<AutomaticSelectionCandidate> candidates,
-        bool allowBrowserAutoFollow = false)
+    internal static int ResolveAutomaticIndex(IReadOnlyList<AutomaticSelectionCandidate> candidates)
     {
-        var hasMusicPlayer = false;
         var firstFreshPlayingMusic = -1;
         var focusedMusic = -1;
         var firstClaimedPlayingMusic = -1;
         var firstUsableMusic = -1;
 
-        var focusedFreshPlayingBrowser = -1;
-        var firstFreshPlayingBrowser = -1;
-
         for (var i = 0; i < candidates.Count; i++)
         {
             var candidate = candidates[i];
-            if (!candidate.IsUsable)
+            if (!candidate.IsUsable || candidate.IsBrowser)
             {
                 continue;
             }
 
-            if (!candidate.IsBrowser)
+            if (candidate.IsPlayingTrusted)
             {
-                hasMusicPlayer = true;
-                if (candidate.IsPlayingTrusted)
+                if (candidate.IsFocused)
                 {
-                    if (candidate.IsFocused)
-                    {
-                        return i;
-                    }
-
-                    if (firstFreshPlayingMusic < 0)
-                    {
-                        firstFreshPlayingMusic = i;
-                    }
+                    return i;
                 }
 
-                if (candidate.IsFocused && focusedMusic < 0)
+                if (firstFreshPlayingMusic < 0)
                 {
-                    focusedMusic = i;
-                }
-
-                if (candidate.IsPlayingClaimed && firstClaimedPlayingMusic < 0)
-                {
-                    firstClaimedPlayingMusic = i;
-                }
-
-                if (firstUsableMusic < 0)
-                {
-                    firstUsableMusic = i;
+                    firstFreshPlayingMusic = i;
                 }
             }
-            else if (candidate.IsPlayingTrusted)
-            {
-                if (candidate.IsFocused && focusedFreshPlayingBrowser < 0)
-                {
-                    focusedFreshPlayingBrowser = i;
-                }
 
-                if (firstFreshPlayingBrowser < 0)
-                {
-                    firstFreshPlayingBrowser = i;
-                }
+            if (candidate.IsFocused && focusedMusic < 0)
+            {
+                focusedMusic = i;
+            }
+
+            if (candidate.IsPlayingClaimed && firstClaimedPlayingMusic < 0)
+            {
+                firstClaimedPlayingMusic = i;
+            }
+
+            if (firstUsableMusic < 0)
+            {
+                firstUsableMusic = i;
             }
         }
 
-        var freshPlayingBrowser = focusedFreshPlayingBrowser >= 0 ? focusedFreshPlayingBrowser : firstFreshPlayingBrowser;
-
-        if (hasMusicPlayer)
-        {
-            if (firstFreshPlayingMusic >= 0) return firstFreshPlayingMusic;
-            if (firstClaimedPlayingMusic >= 0) return firstClaimedPlayingMusic;
-            if (allowBrowserAutoFollow && freshPlayingBrowser >= 0) return freshPlayingBrowser;
-            if (focusedMusic >= 0) return focusedMusic;
-            return firstUsableMusic;
-        }
-
-        return freshPlayingBrowser;
+        if (firstFreshPlayingMusic >= 0) return firstFreshPlayingMusic;
+        if (firstClaimedPlayingMusic >= 0) return firstClaimedPlayingMusic;
+        if (focusedMusic >= 0) return focusedMusic;
+        return firstUsableMusic;
     }
 
     /// <summary>
@@ -291,7 +254,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     public bool TryAutoSwitchToPlaying(
         IReadOnlyList<MediaSession> sessions,
         bool? observedCurrentPlaying = null,
-        bool allowBrowserAutoFollow = false)
+        bool allowOtherMediaSources = false)
     {
         var now = DateTimeOffset.UtcNow;
         var current = sessions.FirstOrDefault(session =>
@@ -299,59 +262,37 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             string.Equals(session.Id, SelectedKey, StringComparison.Ordinal));
 
         // 当前会话的"播放中"宣称要过时效核验：仍在播 = 时间轴佐证下宣称可信；
-        // 宣称 Playing 但时间轴死了 = 浏览器停播谎报，当作"没在播"参与后续判定。
+        // 宣称 Playing 但时间轴死了 = 停播谎报，当作"没在播"参与后续判定。
         // The current session's playing claim is verified for freshness: still playing = claim trusted behind a
-        // fresh timeline; claiming Playing with a dead timeline = the browser's stopped-page lie, treated as
+        // fresh timeline; claiming Playing with a dead timeline = a stopped-source lie, treated as
         // "not playing" for everything below.
         HashSet<string>? activeAudioProcesses = null;
         var currentClaimed = observedCurrentPlaying ?? (current is not null && IsPlayingClaimed(current));
         var currentTrusted = observedCurrentPlaying ?? (current is not null && IsPlayingClaimTrusted(current, now, ref activeAudioProcesses));
 
-        // 候选只认"宣称可信"的播放中会话（桌面音乐播放器永远优先于浏览器；同类别中取时间轴最新的）；
-        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格（除非所有可用会话均仅为浏览器），防止网页视频抢走音乐栏。
-        // Candidates must have a trusted playing claim (desktop music players always outrank browsers; newest timeline wins within each tier).
-        // By default browsers carry no takeover rights unless AutoFollowBrowserMedia is enabled or every usable session is a browser.
-        MediaSession? musicReplacement = null;
+        // 候选只认"宣称可信"且允许自动选择的播放中音乐会话（普通浏览器、夸克、抖音与视频类来源永不自动接管）。
+        // Candidates must have a trusted playing claim and pass automatic-selection rules (generic browsers, Quark, Douyin, and video sources never auto-takeover).
+        MediaSession? replacement = null;
         var newestMusicTimeline = DateTimeOffset.MinValue;
-        MediaSession? browserReplacement = null;
-        var newestBrowserTimeline = DateTimeOffset.MinValue;
-        var browsersOnly = current is not null && IsBrowserSource(MediaSessionGuard.GetSourceId(current)) &&
-            sessions.All(s => !MediaSessionGuard.IsUsable(s) ||
-                IsBrowserSource(MediaSessionGuard.GetSourceId(s)) ||
-                IsExcludedFromAutomaticSelection(s, MediaSessionGuard.GetSourceId(s)));
         foreach (var candidate in sessions)
         {
+            var candidateSourceId = MediaSessionGuard.GetSourceId(candidate);
             if (!MediaSessionGuard.IsUsable(candidate) ||
                 (current is not null && ReferenceEquals(candidate, current)) ||
-                IsExcludedFromAutomaticSelection(candidate, MediaSessionGuard.GetSourceId(candidate)) ||
+                IsBrowserSource(candidateSourceId) ||
+                IsExcludedFromAutomaticSelection(candidate, candidateSourceId, allowOtherMediaSources) ||
                 !IsPlayingClaimTrusted(candidate, now, ref activeAudioProcesses))
             {
                 continue;
             }
 
-            var isBrowser = IsBrowserSource(MediaSessionGuard.GetSourceId(candidate));
-            if (isBrowser && !allowBrowserAutoFollow && !browsersOnly)
-            {
-                continue;
-            }
-
             var updated = TryGetTimelineLastUpdated(candidate);
-            if (isBrowser)
-            {
-                if (updated >= newestBrowserTimeline)
-                {
-                    newestBrowserTimeline = updated;
-                    browserReplacement = candidate;
-                }
-            }
-            else if (updated >= newestMusicTimeline)
+            if (updated >= newestMusicTimeline)
             {
                 newestMusicTimeline = updated;
-                musicReplacement = candidate;
+                replacement = candidate;
             }
         }
-
-        var replacement = musicReplacement ?? browserReplacement;
 
         var decision = MediaAutoSwitchPolicy.Resolve(new MediaAutoSwitchSignals(
             CurrentExists: current is not null,
@@ -363,8 +304,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             ReplacementMatchesPending: replacement is not null &&
                                        string.Equals(_pendingAutoSwitchKey, replacement.Id, StringComparison.Ordinal),
             SincePending: DateTime.UtcNow - _pendingAutoSwitchSinceUtc,
-            GracePeriod: AutoSwitchGracePeriod,
-            BrowserOnlyReplacement: browsersOnly && replacement is not null));
+            GracePeriod: AutoSwitchGracePeriod));
 
         switch (decision)
         {
@@ -389,9 +329,9 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 return true;
 
             default:
-                // 当前会话不存在时，仍要维持"会话临时缺失"的宽限：浏览器会话重建期间媒体栏不该跳到别的来源。
+                // 当前会话不存在时，仍要维持"会话临时缺失"的宽限：手动选中的浏览器会话重建期间媒体栏不该跳到别的来源。
                 // While the current session is missing the missing-session grace still has to be maintained: the bar must not jump to another source while a
-                // browser session is being recreated.
+                // manually selected browser session is being recreated.
                 if (current is null && IsMissingSessionGraceActive)
                 {
                     _timer.Start();
@@ -411,8 +351,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         IsBrowserSource(SelectedSourceId ?? string.Empty);
 
     /// <summary>
-    /// 在浏览器会话暂时消失时启动或维持恢复缓冲。
-    /// Starts or maintains the recovery grace period while a browser session is temporarily missing.
+    /// 在手动选中的浏览器会话暂时消失时启动或维持恢复缓冲。
+    /// Starts or maintains the recovery grace period while a manually selected browser session is temporarily missing.
     /// </summary>
     public bool TryHoldMissingSession()
     {
@@ -641,19 +581,20 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         }
     }
 
-    // 浏览器识别与家族判定收敛在 MediaSourceKindPolicy（识别表含 Chromium 派生浏览器的自有 AUMId）。
-    // Browser identification and family matching live in MediaSourceKindPolicy (its table covers the
-    // Chromium-derived browsers' own AUMIds).
-    private static bool IsExcludedFromAutomaticSelection(MediaSession session, string sourceId)
+    // 浏览器识别与自动选择拦截收敛在 MediaSourceKindPolicy。
+    // Browser identification and automatic-selection exclusions live in MediaSourceKindPolicy.
+    private static bool IsExcludedFromAutomaticSelection(
+        MediaSession session,
+        string sourceId,
+        bool allowOtherMediaSources)
     {
-        if (MediaSourceKindPolicy.IsBrowser(sourceId) ||
-            MediaSourceKindPolicy.IsDedicatedMusicWebApp(sourceId) ||
-            MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId) is not null)
+        if (MediaSourceKindPolicy.IsSupportedMusicSource(sourceId))
         {
             return false;
         }
 
-        if (MediaSourceKindPolicy.IsBlockedSource(sourceId))
+        if (MediaSourceKindPolicy.IsBlockedSource(sourceId, allowOtherMediaSources) ||
+            MediaSourceKindPolicy.IsBrowser(sourceId))
         {
             return true;
         }
@@ -668,12 +609,11 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             // The session can disappear mid-read; do not infer video from an unknown source.
         }
 
-        return MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(sourceId, playbackType);
+        return MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(sourceId, playbackType, allowOtherMediaSources);
     }
 
     private static bool IsBrowserSource(string sourceId) => MediaSourceKindPolicy.IsBrowser(sourceId);
 
     private static bool IsSameBrowserSource(string leftSourceId, string rightSourceId) =>
         MediaSourceKindPolicy.IsSameBrowserSource(leftSourceId, rightSourceId);
-
 }

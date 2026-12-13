@@ -12,7 +12,7 @@ namespace AFMediaBar.Layout.Tests;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class UpdatePackageRecoveryTests
+public sealed partial class UpdatePackageRecoveryTests
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "MelosUpdateTests", Guid.NewGuid().ToString("N"));
     private static readonly byte[] Package = [1, 2, 3, 4, 5];
@@ -28,13 +28,7 @@ public sealed class UpdatePackageRecoveryTests
     [STATestMethod]
     public void RetryAfterAllSourcesFailedDownloadsAgainAndCanRecoverACorruptReadyFile()
     {
-        Directory.CreateDirectory(_directory);
-        var manifestPath = Path.Combine(_directory, "latest.json");
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
-        {
-            product = "melos", version = "91.0", accelerators = Array.Empty<string>(),
-            packages = new[] { new { url = "https://example.com/Melos-Setup-V91.exe", sha256 = Digest } }
-        }));
+        var manifestPath = WriteManifest();
         var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
@@ -98,6 +92,338 @@ public sealed class UpdatePackageRecoveryTests
             SettingsManager.Current.Update = previousSettings;
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
+    }
+
+    [STATestMethod]
+    public void LockedPendingRecordIsNotAnInstructionToPurgeTheInstaller_Bug123()
+    {
+        var store = new UpdatePackageStore(_directory);
+        var pending = CreatePending(store);
+        using var mutex = new InstallCoordinatorMutex();
+        using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+            store, new TestInstallation(_directory), mutex);
+        using (File.Open(store.PendingRecordPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.IsFalse(service.TryLaunchPendingInstallOnStartupAsync().GetAwaiter().GetResult());
+            service.Start();
+        }
+        Assert.AreEqual(pending, store.ReadPendingRecord());
+        CollectionAssert.AreEqual(Package, File.ReadAllBytes(pending.Path));
+    }
+
+    [TestMethod]
+    [DataRow("91.0")]
+    [DataRow("v91.0.0")]
+    public async Task RecheckingACancelledInstallerCannotRearmAutomaticSetup_Bug123(string equivalentVersion)
+    {
+        var store = new UpdatePackageStore(_directory);
+        var pending = CreatePending(store);
+        var asset = new UpdatePackageAsset("https://example.com/Melos-Setup-V91.exe", Package.Length, Digest);
+        var verified = await new UpdatePackageDownloader(store).VerifyAsync(
+            pending.Path, asset, equivalentVersion, null, CancellationToken.None);
+        Assert.IsTrue(verified.Succeeded);
+        Assert.IsTrue(store.ReadPendingRecord()!.InstallAttempted);
+    }
+
+    [TestMethod]
+    public async Task LockedInstallerDuringRecheckKeepsManualRetry_Bug123()
+    {
+        var store = new UpdatePackageStore(_directory);
+        var pending = CreatePending(store);
+        var asset = new UpdatePackageAsset("https://example.com/Melos-Setup-V91.exe", Package.Length, Digest);
+        using (File.Open(pending.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var verified = await new UpdatePackageDownloader(store).VerifyAsync(
+                pending.Path, asset, pending.Version, null, CancellationToken.None);
+            Assert.IsFalse(verified.Succeeded);
+        }
+        Assert.AreEqual(pending, store.ReadPendingRecord());
+        CollectionAssert.AreEqual(Package, File.ReadAllBytes(pending.Path));
+    }
+
+    [TestMethod]
+    public async Task FailedRecordCommitKeepsPreviousPackageEvenWithAnIdenticalFileName_Bug123()
+    {
+        var store = new UpdatePackageStore(_directory);
+        var pending = CreatePending(store);
+        byte[] replacement = [8, 6, 4, 2];
+        using var client = new HttpClient(new Handler(_ => Task.FromResult(
+            new HttpResponseMessage { Content = new ByteArrayContent(replacement) })));
+        var asset = new UpdatePackageAsset("https://example.com/Melos-Setup-V91.exe", replacement.Length,
+            Convert.ToHexString(SHA256.HashData(replacement)));
+        var source = new UpdateDownloadSource(asset.Url, "example.com", false);
+        var downloader = new UpdatePackageDownloader(store, client, TimeSpan.FromSeconds(2));
+        using (File.Open(store.PendingRecordPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var result = await downloader.DownloadAsync(source, asset, "92.0", null, CancellationToken.None);
+            Assert.IsFalse(result.Succeeded);
+        }
+        Assert.AreEqual(pending, store.ReadPendingRecord());
+        CollectionAssert.AreEqual(Package, File.ReadAllBytes(pending.Path));
+        Assert.AreEqual(2, Directory.GetFiles(_directory).Length);
+        var retry = await downloader.DownloadAsync(source, asset, "92.0", null, CancellationToken.None);
+        Assert.IsTrue(retry.Succeeded);
+        Assert.AreEqual("92.0", store.ReadPendingRecord()!.Version);
+        Assert.IsFalse(store.ReadPendingRecord()!.InstallAttempted, "An unrelated package must have its own attempt state.");
+        CollectionAssert.AreEqual(replacement, File.ReadAllBytes(retry.FilePath!));
+    }
+
+    private string WriteManifest()
+    {
+        Directory.CreateDirectory(_directory);
+        var manifestPath = Path.Combine(_directory, "latest.json");
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
+        {
+            product = "melos", version = "91.0", accelerators = Array.Empty<string>(),
+            packages = new[] { new { url = "https://example.com/Melos-Setup-V91.exe", sha256 = Digest } }
+        }));
+        return manifestPath;
+    }
+
+    [STATestMethod]
+    [DataRow("recheck")]
+    [DataRow("corrupt-before-install")]
+    [DataRow("missing-before-install")]
+    public void RepairingTheSamePackageCannotRearmCancelledSetup_Bug123(string failure)
+    {
+        var store = new UpdatePackageStore(_directory);
+        var pending = CreatePending(store);
+        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var previousSettings = SettingsManager.Current.Update;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            SettingsManager.Current.Update = UpdateSettings.Default with { AutoCheckEnabled = false };
+            var requests = 0;
+            using var client = new HttpClient(new Handler(_ =>
+            {
+                Interlocked.Increment(ref requests);
+                return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) });
+            }));
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+                TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
+
+            if (failure == "recheck")
+                File.WriteAllBytes(pending.Path, [9]);
+            var check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            if (failure != "recheck")
+            {
+                Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+                if (failure == "missing-before-install")
+                    File.Delete(pending.Path);
+                else
+                    File.WriteAllBytes(pending.Path, [9]);
+                service.RequestInstallAndExit();
+                PumpUntil(() => !service.CurrentState.IsBusy);
+                Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+                Assert.IsFalse(File.Exists(pending.Path));
+
+                // A retained attempt is not a usable file. Starting again before the
+                // redownload must neither offer it as Ready nor try to run it.
+                var reopened = new UpdatePackageStore(_directory);
+                using var restart = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(reopened),
+                    reopened, new TestInstallation(_directory), mutex);
+                Assert.IsFalse(restart.TryLaunchPendingInstallOnStartupAsync().GetAwaiter().GetResult());
+                restart.Start();
+                Assert.AreEqual(UpdatePhase.Idle, restart.CurrentState.Phase);
+            }
+            else
+                Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+            Assert.AreEqual(1, requests);
+            var repaired = new UpdatePackageStore(_directory).ReadPendingRecord()!;
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(repaired.Path));
+            Assert.IsTrue(repaired.InstallAttempted);
+        }
+        finally
+        {
+            SettingsManager.Current.Update = previousSettings;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
+        }
+    }
+
+    [STATestMethod]
+    public void DelayedStartCannotDeleteAManualDownloadAtCommit_Bug123()
+    {
+        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var previousSettings = SettingsManager.Current.Update;
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            SettingsManager.Current.Update = UpdateSettings.Default with { AutoCheckEnabled = false };
+            using var client = new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage
+            {
+                Content = new StreamContent(new PauseAtCloseStream(closed, resume.Task))
+            })));
+            var store = new UpdatePackageStore(_directory);
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+                TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
+            var check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            service.StartDownload();
+            PumpUntil(() => closed.Task.IsCompleted);
+            // The real destination is closed and the .part is about to be published. Simulate
+            // the settings retry which starts scheduling while this download is still in flight.
+            var staged = Directory.GetFiles(_directory, "*.part").Single();
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(staged));
+            var leftover = Path.Combine(_directory, "Melos-Setup-orphan.exe");
+            File.WriteAllBytes(leftover, [0]);
+            service.Start();
+            resume.TrySetResult();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+            var installer = store.ReadPendingRecord()!.Path;
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(installer));
+            Assert.IsTrue(File.Exists(leftover));
+
+            service.Dispose();
+            using var next = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+                store, new TestInstallation(_directory), mutex);
+            next.Start();
+            Assert.IsFalse(File.Exists(leftover));
+            Assert.IsTrue(File.Exists(installer));
+            Assert.AreEqual(UpdatePhase.Ready, next.CurrentState.Phase);
+        }
+        finally
+        {
+            resume.TrySetResult();
+            SettingsManager.Current.Update = previousSettings;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
+        }
+    }
+
+    private sealed class PauseAtCloseStream(TaskCompletionSource closed, Task resume) : MemoryStream(Package)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && closed.TrySetResult())
+                resume.Wait(TimeSpan.FromSeconds(10));
+            base.Dispose(disposing);
+        }
+    }
+
+    private UpdatePendingFileRecord CreatePending(UpdatePackageStore store)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "Melos-Setup-V91.exe");
+        File.WriteAllBytes(path, Package);
+        var pending = new UpdatePendingFileRecord(path, "91.0", Digest, Package.Length, File.GetLastWriteTimeUtc(path))
+            { InstallAttempted = true };
+        store.WritePendingRecord(pending);
+        return pending;
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug248_ManualCheckDuringLockedStartupWaitsAndNeverInstallsWhenTheProfileUnlocks(bool skipped)
+    {
+        var previous = SettingsManager.Current.Clone();
+        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            var store = new UpdatePackageStore(_directory);
+            store.WritePendingRecord(CreatePending(store) with { InstallAttempted = false });
+            using var prefs = new AFMediaBar.Classes.Services.SettingsPersistenceService(Path.Combine(_directory, "profile"));
+            Directory.CreateDirectory(Path.GetDirectoryName(prefs.SettingsPath)!);
+            File.WriteAllText(prefs.SettingsPath, JsonSerializer.Serialize(new
+            {
+                schemaVersion = AFMediaBar.Classes.Services.SettingsPersistenceService.CurrentSchemaVersion,
+                settings = new { update = new { autoCheckEnabled = false, skippedVersion = skipped ? "v91" : null } }
+            }));
+
+            using var mutex = new InstallCoordinatorMutex();
+            using var updates = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+                store, new TestInstallation(_directory), mutex, prefs);
+            using (File.Open(prefs.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                prefs.Initialize();
+                Assert.IsTrue(prefs.IsStartupReadPending);
+                Assert.IsFalse(updates.IsPortable, "A delayed Start must still recognize an installed copy.");
+                var check = updates.CheckAsync(manual: true);
+                PumpUntil(() => check.IsCompleted);
+                check.GetAwaiter().GetResult();
+                var waiting = updates.CurrentState;
+                Assert.IsTrue(waiting.IsWaitingForSettings);
+                Assert.IsFalse(waiting.IsInstallBlocked);
+                Assert.AreEqual(UpdatePrimaryAction.None, UpdatePresentationPolicy.ResolvePrimaryAction(waiting));
+                Assert.AreEqual(UpdateTrayAction.OpenUpdatePage, UpdatePresentationPolicy.ResolveTrayAction(waiting));
+                updates.RequestInstallAndExit();
+                Assert.AreSame(waiting, updates.CurrentState);
+            }
+            prefs.Flush();
+            updates.Start();
+            var ready = updates.CurrentState;
+            Assert.IsTrue(ready.IsReady);
+            Assert.IsFalse(ready.IsWaitingForSettings);
+            Assert.AreEqual(skipped, ready.IsSkipped);
+            Assert.AreEqual(!skipped, ready.CanInstallOnStartup);
+            Assert.AreEqual(UpdatePrimaryAction.InstallAndRestart, UpdatePresentationPolicy.ResolvePrimaryAction(ready));
+            Assert.IsNull(ready.FailureReason);
+            Assert.IsFalse(store.ReadPendingRecord()!.InstallAttempted);
+        }
+        finally
+        {
+            SettingsManager.Replace(previous, SettingsResetScope.All);
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug148_AnUnsavedPreferenceBlocksAutomaticAndManualSetupUntilRetry()
+    {
+        var before = SettingsManager.Current.Clone();
+        try
+        {
+            var store = new UpdatePackageStore(_directory);
+            var ready = CreatePending(store) with { InstallAttempted = false };
+            store.WritePendingRecord(ready);
+            using var settings = new AFMediaBar.Classes.Services.SettingsPersistenceService(
+                Path.Combine(_directory, "profile"), TimeSpan.FromMinutes(1));
+            settings.Initialize();
+            SettingsManager.Current.Update = UpdateSettings.Default with { AutoCheckEnabled = false };
+            SettingsManager.Current.TaskbarBarEnabled = false;
+            settings.Flush();
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+                store, new TestInstallation(_directory), mutex, settings);
+            using (File.Open(settings.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                SettingsManager.Current.TaskbarBarEnabled = true;
+                settings.Flush();
+                Assert.IsTrue(settings.SaveFailed);
+
+                var launch = service.TryLaunchPendingInstallOnStartupAsync();
+                PumpUntil(() => launch.IsCompleted);
+                Assert.IsFalse(launch.GetAwaiter().GetResult());
+                Assert.IsFalse(store.ReadPendingRecord()!.InstallAttempted, "Unwritten settings must stop the handoff.");
+                Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+                Assert.IsNotNull(service.CurrentState.FailureReason);
+                service.RequestInstallAndExit();
+                PumpUntil(() => !service.CurrentState.IsBusy);
+                Assert.IsFalse(store.ReadPendingRecord()!.InstallAttempted);
+                Assert.IsTrue(settings.SaveFailed);
+            }
+
+            service.RequestInstallAndExit();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.IsFalse(settings.SaveFailed);
+            // The five-byte fixture cannot run. Attempted proves the handoff was reached only after the retry.
+            Assert.IsTrue(store.ReadPendingRecord()!.InstallAttempted);
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(ready.Path));
+        }
+        finally { SettingsManager.Replace(before, SettingsResetScope.All); }
     }
 
     [STATestMethod]

@@ -148,8 +148,10 @@ public partial class TaskbarFullPanelWindow
 
             var field = PanelPreferences.VisualTheme != PlayerVisualTheme.Default
                 ? ResolveMelodyColorField(default)
-                : PanelColorFieldPolicy.Resolve(_snapshot.Artwork, _coverAccent, _coverSecondary, followArtwork,
-                    useAlbumLights: true);
+                : PanelColorFieldPolicy.ResolveCardStage(_snapshot.Artwork, _coverAccent, _coverSecondary,
+                    PanelPreferences.VisualTheme, SystemParameters.HighContrast);
+            if (_snapshot.Artwork is not null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
+                field = PanelColorFieldPolicy.FinishAlbumSurface(field);
             if (focus)
                 field = PanelColorFieldPolicy.Soften(field);
             polarityFlip = hadPalette && field.IsLightSurface != previousLightSurface;
@@ -214,9 +216,9 @@ public partial class TaskbarFullPanelWindow
                 : rail;
 
             // Shared player controls and volume slider resources.
-            Color Detail(Color color, double maxLightness) => focus
+            Color Detail(Color color, double maxLightness) => field.OverlayInk(focus
                 ? PanelColorFieldPolicy.SoftenColor(color, 0.62, 0.065, maxLightness: maxLightness)
-                : color;
+                : color);
             var accent = Detail(_coverAccent, 0.69);
             var highlight = Detail(_coverHighlight, 0.86);
             TintSolid("HiFiAccent", Detail(_coverInk, 0.82), animate, detailDuration);
@@ -261,8 +263,8 @@ public partial class TaskbarFullPanelWindow
             TintSolid("HiFiDockHoverBrush", field.DockHover, animate, detailDuration);
             TintSolid("HiFiDockDividerBrush", field.DockBorder, animate, detailDuration);
             TintSolid("HiFiContextLyricBrush", field.LyricContext, animate, detailDuration);
-            TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x11, 0xF0, 0xF5, 0xFF), animate, detailDuration);
-            TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x1A, 0xE6, 0xEE, 0xFA), animate, detailDuration);
+            TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : field.OverlayInk(Color.FromArgb(0x11, 0xF0, 0xF5, 0xFF)), animate, detailDuration);
+            TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : field.OverlayInk(Color.FromArgb(0x1A, 0xE6, 0xEE, 0xFA)), animate, detailDuration);
 
             // Album-tinted velvet ambient occlusion cast rightward from the physical sleeve seam.
             // Lightens gracefully on luminous daylight stages (e.g. bright cerulean/coral) so the cover flows cleanly across the join.
@@ -328,11 +330,11 @@ public partial class TaskbarFullPanelWindow
                 animate, detailDuration);
 
             bool paperCaptions = field.IsLightSurface && PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
-            var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : Color.FromRgb(7, 6, 9);
+            var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : field.OverlayInk(Color.FromRgb(7, 6, 9));
             for (int i = 0; i < CaptionShadeAlphas.Length; i++)
                 AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, CaptionShadeAlphas[i]), animate, fieldDuration);
-            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : Color.FromRgb(0xFC, 0xFD, 0xFF), animate, detailDuration);
-            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : Color.FromRgb(0xE2, 0xE9, 0xF4), animate, detailDuration);
+            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : field.OverlayInk(Color.FromRgb(0xFC, 0xFD, 0xFF)), animate, detailDuration);
+            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : field.OverlayInk(Color.FromRgb(0xE2, 0xE9, 0xF4)), animate, detailDuration);
 
             bool tonal = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !field.IsLightSurface;
             var targetStartPt = tonal ? new Point(0.55, 0) : new Point(0.30, 0);
@@ -429,10 +431,10 @@ public partial class TaskbarFullPanelWindow
             else
                 AnimateColor(CardTopSheenStop, GradientStop.ColorProperty, Alpha(reflectedLight, sheenAlpha), animate, fieldDuration);
 
-            // Sync kinetic lyric stage, 3D optical lyric drum accents, & melody stage palettes along the same perceptual OKLCH curve.
+            // Sync kinetic lyric stage, 3D optical lyric drum geometry, & melody stage palettes along the same perceptual OKLCH curve.
             KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
                 focus, animate, detailDuration);
-            SyncLyricDrumAccentsTheme(field, animate, detailDuration);
+            ApplyRestingDrumGeometry();
             bool animateMelodyPalette = animate && ResolvePanelMotion().UseContinuousMotion &&
                 !SystemParameters.HighContrast && ShowsMelody && (playing || !EmphasizesNextLyric);
             MelodyStage?.ConfigurePalette(field, animateMelodyPalette);
@@ -475,13 +477,13 @@ public partial class TaskbarFullPanelWindow
     private TimeSpan PaletteMorphDuration(bool polarityFlip)
     {
         double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
-        return TimeSpan.FromMilliseconds((polarityFlip ? 620.0 : 840.0) * scale);
+        return TimeSpan.FromMilliseconds((polarityFlip ? 520.0 : 460.0) * scale);
     }
 
     private TimeSpan DetailMorphDuration(bool polarityFlip)
     {
         double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
-        return TimeSpan.FromMilliseconds((polarityFlip ? 480.0 : 620.0) * scale);
+        return TimeSpan.FromMilliseconds((polarityFlip ? 385.0 : 420.0) * scale);
     }
 
     private void EnsureSmoothCosineOrbBrushes()

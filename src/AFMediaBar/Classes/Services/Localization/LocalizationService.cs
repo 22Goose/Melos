@@ -2,6 +2,7 @@ using AFMediaBar.Classes.Settings;
 using AFMediaBar.Resources;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace AFMediaBar.Classes.Services.Localization;
 
@@ -34,8 +35,12 @@ public sealed class LocalizationService : IDisposable
     /// <summary>XAML 资源键的前缀：一条键为 <c>About.Title</c> 的文案在资源里的键是 <c>Loc.About.Title</c>。/ Prefix of the XAML resource key: the entry keyed <c>About.Title</c> lives in the resources as <c>Loc.About.Title</c>.</summary>
     public const string ResourceKeyPrefix = "Loc.";
 
+    // Capture the Windows session language before ApplyCulture overrides the process and UI thread.
+    // A new Windows display language takes effect after signing out and back in.
+    private readonly CultureInfo _systemUiCulture = CultureInfo.CurrentUICulture;
     private InterfaceLanguage _setting = InterfaceLanguage.System;
     private LocalizationLanguage _language = LocalizationLanguage.SimplifiedChinese;
+    private int _requestVersion;
     private bool _applied;
     private bool _started;
     private bool _disposed;
@@ -78,15 +83,33 @@ public sealed class LocalizationService : IDisposable
     /// name.
     /// </summary>
     /// <param name="setting">要应用的选项。/ The option to apply.</param>
-    public void Apply(InterfaceLanguage setting)
+    public void Apply(InterfaceLanguage setting) => Apply(setting, Application.Current?.Dispatcher);
+
+    internal void Apply(InterfaceLanguage setting, Dispatcher? dispatcher)
     {
         if (_disposed)
+            return;
+
+        // A queued change must not replace a newer selection already applied by the UI.
+        int version = Interlocked.Increment(ref _requestVersion);
+        if (dispatcher is not null && !dispatcher.CheckAccess())
         {
+            if (!dispatcher.HasShutdownStarted)
+                dispatcher.BeginInvoke(() =>
+                {
+                    if (!_disposed && version == Volatile.Read(ref _requestVersion))
+                        ApplyOnUiThread(setting);
+                });
             return;
         }
 
+        ApplyOnUiThread(setting);
+    }
+
+    private void ApplyOnUiThread(InterfaceLanguage setting)
+    {
         _setting = Enum.IsDefined(setting) ? setting : InterfaceLanguage.System;
-        var resolved = InterfaceLanguagePolicy.Resolve(_setting, CultureInfo.CurrentUICulture);
+        var resolved = InterfaceLanguagePolicy.Resolve(_setting, _systemUiCulture);
         var changed = _applied && resolved != _language;
         _language = resolved;
         _applied = true;
@@ -97,8 +120,9 @@ public sealed class LocalizationService : IDisposable
         // subscriber such as the group strip reads the already changed dynamic-resource values, and notifying first would make
         // it snapshot the old language once more.
         Translations.SetActiveLanguage(resolved);
-        ApplyCulture(resolved);
-        PublishResources();
+        ApplyCulture();
+        if (Application.Current is { } application)
+            PublishResources(application.Resources, resolved);
 
         if (changed)
         {
@@ -107,66 +131,47 @@ public sealed class LocalizationService : IDisposable
         }
     }
 
-    /// <summary>
-    /// 把生效语言的每一条文案写入应用级资源。XAML 引用的是资源键，因此这一步就是"界面换语言"本身；
-    /// 直接改应用级字典而不是替换合并字典，是因为 WPF 在字典条目变化时会重新解析所有动态资源引用。
-    /// Writes every string of the language in effect into the application resources. XAML references resource keys, so this
-    /// step *is* the language switch; it writes into the application-level dictionary rather than replacing a merged one
-    /// because WPF re-resolves every dynamic resource reference when a dictionary entry changes.
-    /// </summary>
-    private static void PublishResources()
+    // Build off-tree. Updating individual keys on the live application dictionary walks
+    // every open view for each string. Replace just our dictionary, keeping theme order.
+    internal static void PublishResources(ResourceDictionary resources, LocalizationLanguage language)
     {
-        // 设计期与单元测试里没有 Application，此时只更新 Translations（代码口径），不触碰 WPF。
-        // There is no Application during design time or in unit tests, so only Translations is updated then and WPF is
-        // left alone.
-        if (Application.Current is not { } application)
-        {
+        var dictionaries = resources.MergedDictionaries;
+        var previous = dictionaries.OfType<LanguageResources>().FirstOrDefault();
+        if (previous?.Language == language)
             return;
-        }
 
-        // 资源字典只能在 UI 线程改动。当前所有写入方都在 UI 线程（组合根启动、设置页选择、重置入口），
-        // 但设置变更事件的对端不是一个受控枚举，因此这里显式跳到 Dispatcher，而不是假定调用线程。
-        // The resource dictionary may only be changed on the UI thread. Every writer today runs on it (composition-root
-        // startup, the settings-page choice, the reset entries), but the far side of the settings-changed event is not an
-        // enumerable set of callers, so this hops to the dispatcher explicitly instead of assuming the calling thread.
-        var dispatcher = application.Dispatcher;
-        if (!dispatcher.CheckAccess())
-        {
-            if (!dispatcher.HasShutdownStarted)
-            {
-                dispatcher.BeginInvoke(PublishResources);
-            }
-
-            return;
-        }
-
+        var next = new LanguageResources(language);
         foreach (var key in Translations.Keys)
-        {
-            application.Resources[ResourceKeyPrefix + key] = Translations.Get(key);
-        }
+            next[ResourceKeyPrefix + key] = Translations.Get(key, language);
+
+        if (previous is null)
+            dictionaries.Add(next);
+        else
+            dictionaries[dictionaries.IndexOf(previous)] = next;
+    }
+
+    private sealed class LanguageResources(LocalizationLanguage language) : ResourceDictionary
+    {
+        internal LocalizationLanguage Language { get; } = language;
     }
 
     /// <summary>
-    /// 让进程的 UI 区域性跟随界面语言。文字度量与框架自带文案都读它，因此不设置时会出现"界面是繁体、文字按
-    /// 简体度量"的错位（媒体文字的跑马灯宽度正是这么算出来的）。
-    /// Aligns the process UI culture with the interface language. Text measurement and the framework's own wording read
-    /// it, so skipping this step leaves the interface in one language while text is measured in another — which is exactly
-    /// how the media bar's marquee width is calculated.
+    /// 为框架自带文案设置界面语言。应用自身的文字度量直接读当前语言，避免异步操作恢复旧的线程区域性。
+    /// Align framework resources with the interface. Our own text measurements use the active culture directly
+    /// because a caller can resume with its previous thread culture after an asynchronous operation.
     /// </summary>
-    private static void ApplyCulture(LocalizationLanguage language)
+    private static void ApplyCulture()
     {
-        var culture = CultureInfo.GetCultureInfo(InterfaceLanguagePolicy.ToCultureName(language));
+        var culture = Translations.ActiveCulture;
         CultureInfo.DefaultThreadCurrentUICulture = culture;
         CultureInfo.CurrentUICulture = culture;
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
-        // 语言之外的设置变化同样落进这里：重新解析的代价只是一次字符串比较，而漏掉重置路径的代价是语言永远不跟着
-        // "恢复默认设置"回来。
-        // Settings changes other than the language land here too: re-resolving costs one string comparison, while missing
-        // the reset path would mean the language never follows "restore defaults" back.
-        Apply(SettingsManager.Current.InterfaceLanguage);
+        // A reset has no property name and can also restore the interface language.
+        if (e.PropertyName is null or nameof(AppSettings.InterfaceLanguage))
+            Apply(SettingsManager.Current.InterfaceLanguage);
     }
 
     /// <summary>取消订阅设置变更。宿主释放时调用；释放之后不再发布任何资源或事件。/ Unsubscribes from settings changes. The host calls it on disposal, after which no resource or event is published any more.</summary>

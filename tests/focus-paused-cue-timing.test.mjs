@@ -60,3 +60,91 @@ test('reduced motion continues to draw the original settled line and keep time c
   assert.deepEqual(read({ reduced: true, paused: true }), read({ reduced: true, age: 5 }));
   assert.deepEqual(read({ reduced: true }).enters, [1, 1, 1]);
 });
+
+test('Focus keeps the sleeve through long instrumental gaps and clears it on the exact lyric boundary', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { isListeningBreak } = window.focusMediaTimeline;
+  const lines = [{ start: 10, end: 14 }, { start: 16, end: 19 }, { start: 30, end: 37 }];
+  assert.equal(isListeningBreak([], 0, 0), true);
+  assert.equal(isListeningBreak(lines, 0, 60), true);
+  assert.equal(isListeningBreak(lines, 10, 60), false);
+  assert.equal(isListeningBreak(lines, 15, 60), false);
+  assert.equal(isListeningBreak(lines, 19, 60), true);
+  assert.equal(isListeningBreak(lines, 29.99, 60), true);
+  assert.equal(isListeningBreak(lines, 30, 60), false);
+  assert.equal(isListeningBreak(lines, 42, 60), true);
+  assert.equal(isListeningBreak(lines, 42, 0), false);
+});
+
+test('multi-line lyrics keep one incoming row per edge and clamp after jumps', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { verseRange } = window.focusMediaTimeline;
+  assert.deepEqual(verseRange(20, 0, 2), { first: 0, last: 3 });
+  assert.deepEqual(verseRange(20, 10, 2), { first: 7, last: 13 });
+  assert.deepEqual(verseRange(20, 19, 2), { first: 16, last: 19 });
+  assert.deepEqual(verseRange(20, 9, 1), { first: 7, last: 11 });
+  assert.deepEqual(verseRange(2, 1, 1), { first: 0, last: 1 });
+});
+
+test('multi-line word timing keeps punctuation, spaces and repeated words after a backward seek', () => {
+  const window = { focusEmojiCatalog: { splitGraphemes: text => [...text] } };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { prepareLyrics, positionAt } = window.focusMediaTimeline;
+  const [line] = prepareLyrics([{ text: '回声， 回声。', start: 70, end: 77, words: [
+    { text: '回声', start: 70, end: 71 }, { text: '回声', start: 73, end: 76 },
+  ] }]);
+  assert.equal(line.parts.join(''), line.text);
+  assert.deepEqual(line.partStarts, [0, 3]);
+  const lit = position => line.partStarts.filter(t => t <= positionAt({ position, isPlaying: false, playbackRate: 1 }, 5000) - line.start).length;
+  assert.equal(lit(73), 2);
+  assert.equal(lit(72.99), 1);
+  assert.equal(lit(70), 1);
+});
+
+test('Focus typography resolves each scene and distinguishes mixed-script lyrics', () => {
+  const window = {};
+  const catalog = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/stage-catalog.js', import.meta.url), 'utf8');
+  new Function('window', catalog)(window);
+  const { classifyBilingualScript, STAGES, FONT_STACKS } = window.focusCatalog;
+  for (const stage of STAGES) assert.ok(FONT_STACKS[stage.type[0]], stage.id);
+  for (const line of ['你好 Moon', '風の歌', '별빛']) assert.equal(classifyBilingualScript(line), 'cjk');
+  for (const line of ['Slowly, 月光', 'Morning light']) assert.equal(classifyBilingualScript(line), 'latin');
+  assert.match(FONT_STACKS.kai, /KaiTi/);
+});
+
+test('verse travel leaves a hold at fast cues, overlapping lines and high playback rates', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { verseMotionMs } = window.focusMediaTimeline;
+  const lines = [{ start: 1, end: 3 }, { start: 1.5, end: 5 }];
+  assert.equal(verseMotionMs(lines, 0, 1, 1, false), 310);
+  assert.equal(verseMotionMs(lines, 0, 1, 2, false), 155);
+  assert.equal(verseMotionMs(lines, 1, 2, 1, false), 460);
+  assert.equal(verseMotionMs(lines, 1, 2, 1, true), 310);
+  assert.equal(verseMotionMs(lines, 1, 4.75, 1, false), 155);
+  assert.equal(verseMotionMs(lines, 1, 5.2, 1, false), 0);
+});
+
+test('translation follows the media clock, including pause, quick cues and reduced motion', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { translationOffset } = window.focusMediaTimeline;
+  for (const duration of [.24, 1, 5]) {
+    const offset = (age, options) => translationOffset({ age, duration, ...options });
+    assert.equal(offset(0), 6);
+    assert.equal(offset(0, { paused: true }), 0);
+    assert.equal(offset(duration / 2), 0);
+    assert.equal(offset(duration * .99, { reduced: true }), 0);
+    assert.equal(offset(duration * .99), offset(duration * .99, { paused: true }));
+    const values = Array.from({ length: 101 }, (_, i) => offset(duration * i / 100));
+    assert.ok(values.every((v, i) => !i || v <= values[i - 1]));
+    assert.ok(Math.abs(values.at(-1) + 3) < 1e-6);
+  }
+});

@@ -1,6 +1,8 @@
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Resources;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using AFMediaBar.Classes.Services.Localization;
@@ -12,7 +14,7 @@ namespace AFMediaBar.Layout.Tests;
 /// <summary>设置持久化服务的纯文件和恢复测试。 / Pure file and recovery tests for settings persistence.</summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class SettingsPersistenceServiceTests
+public sealed partial class SettingsPersistenceServiceTests
 {
     private string _directory = string.Empty;
 
@@ -22,9 +24,38 @@ public sealed class SettingsPersistenceServiceTests
     [TestCleanup]
     public void TearDown()
     {
-        SettingsManager.ResetAll();
+        SettingsManager.SetUserDefaults(null);
+        SettingsManager.Replace(new AppSettings());
         if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
         if (File.Exists(_directory)) File.Delete(_directory);
+    }
+
+    [TestMethod]
+    public void Bug135_ManualGapSurvivesRestartAndResetsWithItsSurface()
+    {
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            SettingsManager.Current.Position = TaskbarBarPosition.Center;
+            SettingsManager.Current.TaskbarBarSlotCenter = 925d / 1920;
+            SettingsManager.Current.TaskbarBarManualPadding = 5;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        Assert.IsNull(SettingsManager.Current.TaskbarBarSlotCenter);
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.AreEqual(TaskbarBarPosition.Center, SettingsManager.Current.Position);
+        Assert.AreEqual(925d / 1920, SettingsManager.Current.TaskbarBarSlotCenter);
+        Assert.AreEqual(5, SettingsManager.Current.TaskbarBarManualPadding);
+        var invalid = SettingsManager.Current.Clone();
+        invalid.Position = TaskbarBarPosition.Auto;
+        Assert.IsNull(invalid.Normalize().TaskbarBarSlotCenter);
+        foreach (var value in new[] { -1, 0, 1, double.NaN, double.PositiveInfinity })
+        {
+            invalid.TaskbarBarSlotCenter = value;
+            Assert.IsNull(invalid.TaskbarBarSlotCenter);
+        }
     }
 
     [TestMethod]
@@ -365,7 +396,10 @@ public sealed class SettingsPersistenceServiceTests
         Assert.IsTrue(SettingsManager.Current.LyricsEnabled, "旧编号文件里的取值不得参与读取。");
         Assert.AreEqual(InterfaceLanguage.System, SettingsManager.Current.InterfaceLanguage);
         Assert.AreEqual(WindowMode.Taskbar, SettingsManager.Current.WindowMode);
-        Assert.IsTrue(SettingsManager.Current.LaunchAtStartup);
+        // BUG-235: a quarantined payload is not a fresh install or consent to register.
+        Assert.IsFalse(SettingsManager.Current.LaunchAtStartup);
+        Assert.IsTrue(service.RecoveredStartupUnknown);
+        Assert.IsFalse(service.ShouldApplyStartupRegistration);
 
         var quarantined = Directory.GetFiles(_directory, "settings.json.unsupported-*");
         Assert.AreEqual(1, quarantined.Length, "旧文件必须改名留档，而不是被删除。");
@@ -519,36 +553,25 @@ public sealed class SettingsPersistenceServiceTests
             "未定义的样式值回落到柱状图。");
     }
 
-    /// <summary>
-    /// 「我的默认设置」快照保存、读回与清除；编号不同的快照与设置文件一样不被读取，且改名留档而不是删除。
-    /// The user-defaults snapshot saves, reads back, and clears; a snapshot with a different number is not read, exactly like the
-    /// settings file, and it is renamed rather than deleted.
-    /// </summary>
     [TestMethod]
-    public void ResetExtraFeaturesRestoresQuickLaunchFromUserDefaultsSnapshot()
+    public void ResetExtraFeaturesKeepsCurrentQuickLaunchEvenWithAnOlderDefaultsSnapshot()
     {
-        // 上游同款回归：重置「额外功能」时快速启动列表曾被写回内置空默认，而不是用户保存的
-        // 默认快照——其他字段都读 defaults，唯独它漏了，用户的启动项被静默清空。
-        // The upstream regression: resetting Extra Features slammed the quick-launch list back to the built-in empty default
-        // instead of the user's saved snapshot — every other field read defaults, this one alone missed it, silently wiping
-        // the user's curated entries.
-        var entries = new[] { new QuickLaunchEntry("player", "Player", QuickLaunchTargetKind.Executable, @"C:\Apps\Player.exe") };
-        SettingsManager.SetUserDefaults(new AppSettings { QuickLaunch = new QuickLaunchSettings(entries) });
-        try
-        {
-            SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([]));
-            SettingsManager.ResetExtraFeatures();
+        var previous = new QuickLaunchEntry("old", "Old", QuickLaunchTargetKind.Executable, @"C:\Apps\Old.exe");
+        var current = new QuickLaunchEntry("player", "Player", QuickLaunchTargetKind.Executable, @"C:\Apps\Player.exe");
+        SettingsManager.SetUserDefaults(new AppSettings { QuickLaunch = new QuickLaunchSettings([previous]) });
+        SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([current]));
+        SettingsManager.ResetExtraFeatures();
+        Assert.AreEqual(current, SettingsManager.Current.QuickLaunch.Entries!.Single());
 
-            Assert.IsNotNull(SettingsManager.Current.QuickLaunch.Entries);
-            Assert.AreEqual(1, SettingsManager.Current.QuickLaunch.Entries.Count);
-            Assert.AreEqual("Player", SettingsManager.Current.QuickLaunch.Entries[0].DisplayName);
-        }
-        finally
-        {
-            SettingsManager.SetUserDefaults(null);
-        }
+        // Removing a quick-launch entry is also a choice. An old snapshot must not revive it.
+        SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([]));
+        SettingsManager.ResetExtraFeatures();
+        Assert.AreEqual(0, SettingsManager.Current.QuickLaunch.Entries!.Count);
     }
 
+    /// <summary>
+    /// 「我的默认设置」快照保存、读回与清除。 / User defaults round trip and reject incompatible schema versions.
+    /// </summary>
     [TestMethod]
     public void UserDefaultsSnapshotRoundTripsAndAnOlderSchemaIsIgnored()
     {
@@ -565,7 +588,8 @@ public sealed class SettingsPersistenceServiceTests
 
         // 重置现在回到用户快照而不是内置默认值。
         // A reset now lands on the user snapshot rather than the built-in defaults.
-        SettingsManager.ResetDisplayModes();
+        SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { SpectrumVisible = true };
+        SettingsManager.ResetExtraFeatures();
         Assert.IsFalse(
             SettingsManager.Current.TaskbarExperience.SpectrumVisible,
             "重置必须回到用户保存的默认设置。");
@@ -578,7 +602,7 @@ public sealed class SettingsPersistenceServiceTests
 
         Assert.IsNull(service.ClearUserDefaults());
         Assert.IsNull(SettingsManager.UserDefaults);
-        SettingsManager.ResetDisplayModes();
+        SettingsManager.ResetExtraFeatures();
         Assert.IsTrue(
             SettingsManager.Current.TaskbarExperience.SpectrumVisible,
             "清除快照之后重置必须回到程序内置默认值。");
@@ -629,6 +653,67 @@ public sealed class SettingsPersistenceServiceTests
         Assert.AreEqual("紧凑", viewModel.FullPanelLayoutStatus);
         viewModel.ApplyFullFullPanelPresetCommand.Execute(null);
         Assert.AreEqual("完整", viewModel.FullPanelLayoutStatus);
+    }
+
+    [TestMethod]
+    public void Bug144_SecondaryCornerCanBePreparedWhileOffAndFollowsTheRuntimeDisplay()
+    {
+        SettingsManager.Replace(new AppSettings());
+        var monitors = new FakeDisplayMonitorService();
+        var vm = new DisplayModesViewModel(monitors, new TaskbarLengthConstraintsService(), new LocalizationService());
+        vm.SwitchToDesktopCardModeCommand.Execute(null);
+        var initial = SettingsManager.Current.DesktopCard;
+        string inactive = vm.SecondaryCornerHint;
+        var topLeft = SecondaryMonitorCorner.TopLeft;
+        vm.DesktopCardAutoShowSecondaryCorner = topLeft;
+        Assert.AreEqual(initial with { AutoShowSecondaryCorner = topLeft }, SettingsManager.Current.DesktopCard);
+        StringAssert.Contains(vm.SecondaryTargetSummary, "1920 × 1080");
+        StringAssert.Contains(vm.SecondaryTargetSummary, Translations.Get("DisplayModes.SecondaryCorner.TopLeft"));
+        vm.Edits.Undo(SettingsResetScope.DesktopCard);
+        Assert.AreEqual(initial, SettingsManager.Current.DesktopCard);
+
+        vm.DesktopCardAutoShowOnSecondaryFullscreen = true;
+        string enabled = vm.SecondaryCornerHint;
+        Assert.AreNotEqual(inactive, enabled);
+        SettingsManager.SetDesktopCardSettings(SettingsManager.Current.DesktopCard with { IsOpen = true });
+        Assert.AreEqual(Translations.Get("DisplayModes.SecondaryCorner.Manual"), vm.SecondaryCornerHint);
+        var snapshot = SettingsManager.Current.DesktopCard;
+        var primary = Monitor("DISPLAY1", true);
+        monitors.Replace(primary);
+        Assert.AreEqual(Translations.Get("DisplayModes.SecondaryCorner.Waiting"), vm.SecondaryCornerHint);
+        Assert.IsFalse(vm.SecondaryTargetSummary.Contains("1920", StringComparison.Ordinal));
+        var secondary = Monitor("DISPLAY3", false) with { MonitorArea = new Rect(-1080, 363, 1080, 1920) };
+        monitors.Replace(primary, secondary, Monitor("DISPLAY4", false));
+        StringAssert.Contains(vm.SecondaryTargetSummary, "1080 × 1920");
+        Assert.AreEqual(snapshot, SettingsManager.Current.DesktopCard);
+    }
+
+    [TestMethod]
+    public void Bug133_SingleScreenSelectionPreservesTheReconnectChoiceUntilExplicitlyChanged()
+    {
+        SettingsManager.Replace(new AppSettings { TaskbarTargetMonitorDeviceIds = ["DISPLAY7"] });
+        var monitors = new FakeDisplayMonitorService();
+        var vm = new DisplayModesViewModel(monitors, new TaskbarLengthConstraintsService(), new LocalizationService());
+        var first = vm.TaskbarMonitorOptions.Single(item => item.DeviceId == "DISPLAY1");
+        var offline = vm.TaskbarMonitorOptions.Single(item => item.DeviceId == "DISPLAY7");
+        Assert.IsTrue(vm.UsesPrimaryFallback);
+        Assert.IsFalse(offline.CanToggle);
+        vm.ShowOnlyOnMonitor(offline);
+        Assert.AreEqual("DISPLAY7", SettingsManager.Current.TaskbarTargetMonitorDeviceIds!.Single());
+        monitors.Refresh();
+        first.IsSelected = true;
+        vm.ShowOnlyOnMonitor(first);
+        Assert.IsTrue(vm.UsesPrimaryFallback, "An element from before hot-plug cannot overwrite the selection.");
+        var second = vm.TaskbarMonitorOptions.Single(item => item.DeviceId == "DISPLAY2");
+        vm.ShowOnlyOnMonitor(second);
+        Assert.IsFalse(vm.UsesPrimaryFallback);
+        Assert.AreEqual("DISPLAY2", SettingsManager.Current.TaskbarTargetMonitorDeviceIds!.Single());
+        Assert.IsFalse(second.CanToggle);
+        vm.ShowOnlyOnMonitor(second);
+        Assert.IsTrue(vm.Edits.CanUndo(SettingsResetScope.DisplayModes));
+        vm.Edits.Undo(SettingsResetScope.DisplayModes);
+        Assert.IsTrue(vm.UsesPrimaryFallback);
+        Assert.AreEqual("DISPLAY7", SettingsManager.Current.TaskbarTargetMonitorDeviceIds!.Single());
     }
 
     [TestMethod]
@@ -724,6 +809,8 @@ public sealed class SettingsPersistenceServiceTests
         SettingsManager.Current.TrackChangeNotification = TrackChangeNotificationSettings.Default with { Enabled = true };
         SettingsManager.Current.TaskbarTargetMonitorDeviceIds = ["DISPLAY2"];
         SettingsManager.ResetDisplayModes();
+        Assert.AreEqual(TaskbarFullPanelSettings.Compact, SettingsManager.Current.TaskbarExperience.FullPanel);
+        SettingsManager.ResetFullPanel();
         Assert.AreEqual(TaskbarFullPanelSettings.Full, SettingsManager.Current.TaskbarExperience.FullPanel);
         Assert.IsTrue(SettingsManager.Current.TrackChangeNotification.Enabled);
         Assert.AreEqual(0, SettingsManager.Current.TaskbarTargetMonitorDeviceIds?.Count ?? 0);
@@ -732,15 +819,15 @@ public sealed class SettingsPersistenceServiceTests
             new QuickLaunchEntry("player", "Player", QuickLaunchTargetKind.AppUserModelId, "Player.App!App")]);
         SettingsManager.Current.SpectrumComponent = new SpectrumComponentSettings(3, 8, 250);
         SettingsManager.Current.PerformanceComponent = new PerformanceComponentSettings([MetricKind.SystemGpu], 900, true);
+        var performance = SettingsManager.Current.PerformanceComponent;
         SettingsManager.ResetExtraFeatures();
         Assert.AreEqual(TrackChangeNotificationSettings.Default, SettingsManager.Current.TrackChangeNotification);
         Assert.AreEqual(SmtcSourceFilterSettings.Default, SettingsManager.Current.SmtcSourceFilter);
-        Assert.AreEqual(0, SettingsManager.Current.QuickLaunch.Entries!.Count);
+        Assert.AreEqual("Player", SettingsManager.Current.QuickLaunch.Entries!.Single().DisplayName);
         Assert.AreEqual(SpectrumComponentSettings.Default, SettingsManager.Current.SpectrumComponent);
-        CollectionAssert.AreEqual(
-            PerformanceComponentSettings.Default.Metrics!.ToArray(),
-            SettingsManager.Current.PerformanceComponent.Metrics!.ToArray());
-        Assert.AreEqual(2500, SettingsManager.Current.PerformanceComponent.RefreshIntervalMilliseconds);
+        // The retired performance component has no controls on Media & Notifications.
+        Assert.AreEqual(MetricKind.SystemGpu, SettingsManager.Current.PerformanceComponent.Metrics!.Single());
+        Assert.AreEqual(performance.RefreshIntervalMilliseconds, SettingsManager.Current.PerformanceComponent.RefreshIntervalMilliseconds);
         Assert.IsTrue(SettingsManager.Current.PerformanceComponent.OpenTaskManagerOnClick);
     }
 
@@ -821,6 +908,35 @@ public sealed class SettingsPersistenceServiceTests
         SettingsManager.Current.LyricsEnabled = false;
         service.Flush();
         Assert.IsFalse(SettingsManager.Current.LyricsEnabled);
+        Assert.IsTrue(service.SaveFailed);
+    }
+
+    [TestMethod]
+    public async Task FailedWritesStayVisibleUntilRetryPersistsNewestChange_Bug115()
+    {
+        using var service = new SettingsPersistenceService(_directory, TimeSpan.FromMinutes(5));
+        service.Initialize();
+        var changes = new List<bool>();
+        service.SaveStatusChanged += (_, _) => changes.Add(service.SaveFailed);
+        using (File.Open(service.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            SettingsManager.Current.LyricsEnabled = false;
+            await service.FlushAsync();
+            Assert.IsTrue(service.SaveFailed);
+            SettingsManager.Current.LyricsEnabled = true;
+            SettingsManager.Current.TaskbarBarAvoidIcons = !SettingsManager.Current.TaskbarBarAvoidIcons;
+            await service.FlushAsync();
+            Assert.IsTrue(service.SaveFailed);
+        }
+        bool expected = SettingsManager.Current.TaskbarBarAvoidIcons;
+        await service.FlushAsync();
+        Assert.IsFalse(service.SaveFailed);
+        CollectionAssert.AreEqual(new[] { true, false }, changes);
+        service.Dispose();
+        using var reopened = new SettingsPersistenceService(_directory);
+        reopened.Initialize();
+        Assert.IsTrue(SettingsManager.Current.LyricsEnabled);
+        Assert.AreEqual(expected, SettingsManager.Current.TaskbarBarAvoidIcons);
     }
 
     [TestMethod]
@@ -918,7 +1034,7 @@ public sealed class SettingsPersistenceServiceTests
             Assert.AreEqual(18, current.SpectrumComponent.ContentHeightDip);
 
             Assert.AreEqual(AccentColorMode.FollowArtwork, current.Appearance.AccentColorMode);
-            Assert.AreEqual(ApplicationBackdropMode.Acrylic, current.Appearance.BackdropMode);
+            Assert.AreEqual(ApplicationBackdropMode.FluentSolid, current.Appearance.BackdropMode);
             Assert.AreEqual(200, current.Appearance.FontWeight);
             Assert.AreEqual("#00D2FF", current.Appearance.AccentColor);
             Assert.AreEqual(55, current.Appearance.ResolveBackdropTintOpacityPercent());
@@ -1055,12 +1171,18 @@ public sealed class SettingsPersistenceServiceTests
 
     private sealed class FakeDisplayMonitorService : IDisplayMonitorService
     {
-        private readonly IReadOnlyList<DisplayMonitorInfo> _monitors =
+        private IReadOnlyList<DisplayMonitorInfo> _monitors =
             [Monitor("DISPLAY1", true), Monitor("DISPLAY2", false)];
 
         public event EventHandler? MonitorsChanged;
 
         public IReadOnlyList<DisplayMonitorInfo> GetMonitors() => _monitors;
+
+        public void Replace(params DisplayMonitorInfo[] monitors)
+        {
+            _monitors = monitors;
+            Refresh();
+        }
 
         public void Refresh() => MonitorsChanged?.Invoke(this, EventArgs.Empty);
 

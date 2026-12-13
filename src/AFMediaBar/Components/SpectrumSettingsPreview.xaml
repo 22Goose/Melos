@@ -1,0 +1,55 @@
+<UserControl x:Class="AFMediaBar.Components.SpectrumSettingsPreview"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="clr-namespace:AFMediaBar.Components"
+    Focusable="False" UseLayoutRounding="True"
+    Loaded="OnLoaded" Unloaded="OnUnloaded" IsVisibleChanged="OnVisibilityChanged"
+    DataContextChanged="OnContextChanged">
+    <UserControl.Resources>
+        <Style x:Key="Legend" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        </Style>
+        <Style x:Key="Dimensions" TargetType="TextBlock" BasedOn="{StaticResource Legend}">
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="FontSize" Value="11.5" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <DockPanel>
+            <Button x:Name="Demo" DockPanel.Dock="Right" MinWidth="86" Padding="10,4" FontSize="12"
+                    Click="ToggleDemo" IsEnabledChanged="OnAvailabilityChanged"
+                    IsEnabled="{Binding IsLive, RelativeSource={RelativeSource AncestorType=components:SettingsDiagram}}"
+                    Content="{DynamicResource Loc.Diagram.Spectrum.Play}" />
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock x:Name="StyleName" Style="{StaticResource Legend}" FontWeight="SemiBold" Margin="0,0,14,0" />
+                <TextBlock Style="{StaticResource Dimensions}" Text="{Binding SpectrumRefreshRateHz, StringFormat={}{0} Hz}"
+                           ToolTip="{DynamicResource Loc.Media.Spectrum.RefreshRate.Title}" Margin="0,0,12,0" />
+                <TextBlock Style="{StaticResource Dimensions}" Text="{Binding SpectrumSensitivityPercent, StringFormat={}{0}%}"
+                           ToolTip="{DynamicResource Loc.Media.Spectrum.Sensitivity.Title}" />
+            </WrapPanel>
+        </DockPanel>
+        <Grid x:Name="Plots" Margin="0,5,0,8" TextElement.Foreground="{DynamicResource AfSettingsPopupAccentBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="64" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="1" Style="{StaticResource Legend}" Text="{DynamicResource Loc.Diagram.Spectrum.Full}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Legend}" Text="{DynamicResource Loc.Diagram.Spectrum.Capsule}" />
+            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Legend}" Text="{DynamicResource Loc.Diagram.Spectrum.Kinetic}" />
+            <TextBlock x:Name="FullSize" Grid.Row="2" Style="{StaticResource Dimensions}" />
+            <TextBlock x:Name="CapsuleSize" Grid.Row="2" Grid.Column="1" Style="{StaticResource Dimensions}" />
+            <TextBlock x:Name="KineticSize" Grid.Row="2" Grid.Column="2" Style="{StaticResource Dimensions}" />
+        </Grid>
+        <TextBlock x:Name="Caption" Style="{DynamicResource AfDiagramCaptionStyle}" TextWrapping="Wrap"
+                   Text="{DynamicResource Loc.Diagram.Spectrum.Caption}" />
+    </StackPanel>
+</UserControl>

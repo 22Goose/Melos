@@ -128,19 +128,18 @@ public enum LyricsTextAlignment
     Right = 2
 }
 
-/// <summary>SMTC 应用来源允许列表与浏览器自动跟随设置。 / Allow-list for SMTC application sources and browser auto-follow option.</summary>
+/// <summary>SMTC 应用来源允许列表及其他播放器放行设置。 / Allow-list for SMTC application sources and opt-in for web browsers and other players.</summary>
 public readonly record struct SmtcSourceFilterSettings(
     bool Enabled,
     IReadOnlyList<string>? AllowedSourceIds,
-    bool AutoFollowBrowserMedia = false)
+    bool AllowOtherMediaSources = false)
 {
     public static SmtcSourceFilterSettings Default { get; } = new(false, [], false);
 
     public SmtcSourceFilterSettings Normalize() => this with
     {
-        AutoFollowBrowserMedia = false,
         AllowedSourceIds = (AllowedSourceIds ?? [])
-            .Where(value => !string.IsNullOrWhiteSpace(value) && !MediaSourceKindPolicy.IsBlockedSource(value))
+            .Where(value => !string.IsNullOrWhiteSpace(value) && !MediaSourceKindPolicy.IsAlwaysBlockedSource(value))
             .Select(value => value.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
@@ -157,21 +156,26 @@ public readonly record struct QuickLaunchSettings(IReadOnlyList<QuickLaunchEntry
     {
         var entries = new List<QuickLaunchEntry>();
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in Entries ?? [])
         {
-            if (string.IsNullOrWhiteSpace(entry.Target) || !Enum.IsDefined(entry.Kind))
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Target) || !Enum.IsDefined(entry.Kind))
                 continue;
             var target = entry.Target.Trim();
             if (!targets.Add($"{entry.Kind}:{target}"))
                 continue;
-            var id = string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N") : entry.Id.Trim();
+            // 滚轮预览按 ID 找回当前项。保留首个有效目标的 ID，为后续冲突项生成独立 ID。
+            // Wheel preview resumes by ID. Keep the first valid target's ID and repair later collisions.
+            var id = entry.Id?.Trim();
+            while (string.IsNullOrEmpty(id) || !ids.Add(id))
+                id = Guid.NewGuid().ToString("N");
             var displayName = string.IsNullOrWhiteSpace(entry.DisplayName)
                 ? Path.GetFileNameWithoutExtension(target)
                 : entry.DisplayName.Trim();
             entries.Add(entry with
             {
                 Id = id,
-                DisplayName = displayName,
+                DisplayName = string.IsNullOrWhiteSpace(displayName) ? target : displayName,
                 Target = target,
                 SourceId = string.IsNullOrWhiteSpace(entry.SourceId) ? null : entry.SourceId.Trim()
             });
@@ -568,7 +572,7 @@ public readonly record struct TaskbarExperienceSettings(
     public const int DefaultCapsuleAlbumOpacityPercent = 88;
 
     /// <summary>任务栏胶囊自定义纯色背景默认值。 / Default hex color for the custom solid capsule background.</summary>
-    public const string DefaultCapsuleSolidColorHex = "#1C2029";
+    public const string DefaultCapsuleSolidColorHex = "#202020";
 
     /// <summary>任务栏胶囊纯色不透明度下限百分比。 / Minimum solid capsule background opacity percentage.</summary>
     public const int MinimumCapsuleSolidOpacityPercent = 20;

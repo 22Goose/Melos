@@ -18,7 +18,7 @@ public enum ApplicationThemeMode
     Dark = 2
 }
 
-/// <summary>应用窗口和菜单使用的背景材质。 / Background material used by application windows and menus.</summary>
+/// <summary>设置窗口使用的背景材质。 / Background material of the settings window.</summary>
 public enum ApplicationBackdropMode
 {
     FluentSolid = 0,
@@ -183,7 +183,7 @@ public readonly record struct AppearanceSettings(
         PlayerForegroundMode.Automatic,
         false,
         ApplicationThemeMode.Automatic,
-        ApplicationBackdropMode.Acrylic,
+        ApplicationBackdropMode.FluentSolid,
         AccentColorMode.FollowArtwork,
         DefaultAccentColorHex,
         55);

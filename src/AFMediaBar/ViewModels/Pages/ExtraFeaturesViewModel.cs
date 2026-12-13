@@ -30,26 +30,25 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private readonly Dispatcher _dispatcher = DispatcherHelper.Current;
 
     private bool _isRefreshing;
+    private bool _updatingMonitors;
+    private bool _lastSpectrumVisible;
+    private TrackChangeNotificationSettings _lastNotification;
     private string? _statusKey;
-
-    /// <summary>
-    /// QQ 音乐 Cookie 输入框的内容。它是编辑态字段而不是设置的读口：设置里存的是密文，明文只在
-    /// 本字段与验证请求里存在；刷新全部绑定（每次任意设置写入都会发生）不得把它打回设置值，
-    /// 否则用户编辑到一半的内容会被静默清掉。
-    /// The cookie input box's content. It is an editing field, not a window onto settings: settings hold the cipher and the
-    /// plaintext exists only here and inside the verification request. Refreshing every binding — which any settings write
-    /// triggers — must not slam this back to the stored value, or half-typed edits would vanish silently.
-    /// </summary>
-    private string _qqMusicCookieInput = string.Empty;
+    private int _quickLaunchPosition;
+    private string? _sourceStatusKey;
+    private string? _diagnosticStatusKey;
 
     /// <summary>QQ 音乐凭据的状态行文案键。/ Text key of the QQ Music credential status line.</summary>
     private string? _qqMusicFavoriteStatusKey;
+    private string _qqMusicFavoriteUin = string.Empty;
+    private bool _keptQQMusicLogin;
 
     /// <summary>网易云音乐凭据的状态行文案键。/ Text key of the NetEase Cloud Music credential status line.</summary>
     private string? _netEaseFavoriteStatusKey;
     private string _netEaseFavoriteIdentity = string.Empty;
 
     public ObservableCollection<MediaSourceSettingItem> Sources { get; } = [];
+    internal event Action<MediaSourceSettingItem>? SourceRemoving;
     public ObservableCollection<RunningPlayerDiagnosticItem> UnconnectedPlayers { get; } = [];
     public ObservableCollection<QuickLaunchEntry> QuickLaunchEntries { get; } = [];
     public IReadOnlyList<DisplayMonitorOption> MonitorOptions { get; private set; } = [];
@@ -61,23 +60,116 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     public bool IsAllowListEmptyWarningVisible =>
         SmtcFilterEnabled && (SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds?.Count ?? 0) == 0;
 
-    /// <summary>快速启动条目数，显示在「已添加的启动项」行里；单位词属于文案，因此读数由代码拼。/ Number of quick launch entries, shown in the "added entries" row; the unit word is text, so the reading is composed in code.</summary>
-    public string QuickLaunchEntryCountText => Translations.Format("Media.QuickLaunch.EntryCount", QuickLaunchEntries.Count);
+    public bool HasSuspendedSourceEntries => !AllowOtherMediaSources &&
+        SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds?.Any(id => !MediaSourceKindPolicy.IsSupportedMusicSource(id)) == true;
 
-    /// <summary>
-    /// 快速启动列表下方的状态行。存的是文案键而不是已经拼好的句子：语言变化后这一行必须跟着换语言，
-    /// 而拼好的句子只会在旧语言上停留，直到用户再点一次按钮。
-    /// The status line under the quick launch list. It holds a text key rather than a finished sentence: the line has to
-    /// follow a language change, while a finished sentence would stay in the old language until the next click.
-    /// </summary>
-    public string StatusText => _statusKey is null ? string.Empty : Translations.Get(_statusKey);
+    private bool AllSelectedSourcesSuspended => SmtcFilterEnabled && !AllowOtherMediaSources &&
+        SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds is { Count: > 0 } selected &&
+        !selected.Any(MediaSourceKindPolicy.IsSupportedMusicSource);
+
+    // The allow-list row already gives both recovery paths when all choices are paused.
+    public bool ShowSuspendedSourceHint => HasSuspendedSourceEntries && !AllSelectedSourcesSuspended;
+
+    public bool HasDetectedSources => Sources.Count > 0;
+
+    /// <summary>在允许列表开关旁说明当前可行的操作。/ Shows the available recovery steps beside the allow-list switch.</summary>
+    public string SourceFilterDescription
+    {
+        get
+        {
+            bool empty = IsAllowListEmptyWarningVisible;
+            if (!empty && !AllSelectedSourcesSuspended)
+                return Translations.Get("Media.SourceFilter.Description");
+
+            // Discovery can lag behind a change to the browser switch.
+            bool canSelect = Sources.Any(item => item.IsDetected &&
+                !MediaSourceKindPolicy.IsBlockedSource(item.Descriptor.SourceId, AllowOtherMediaSources));
+            if (empty)
+                return Translations.Get(canSelect ? "Media.SourceFilter.EmptyWarning" : "Media.SourceFilter.NoSources");
+
+            return Translations.Get(canSelect
+                ? "Media.SourceFilter.AllSuspended"
+                : "Media.SourceFilter.AllSuspendedNoPlayer");
+        }
+    }
+
+    // 已选择不等于可接管，浏览器等仍受「其他播放器」约束。/ Selected sources are still subject to the other-player policy.
+    public string SourceListSummary
+    {
+        get
+        {
+            if (Sources.Count == 0) return Translations.Get("Media.SourceList.Description");
+            int saved = Sources.Count(item => !item.IsDetected);
+            int detected = Sources.Count - saved;
+            if (saved == 1 && detected == 0 && Sources[0].Descriptor.DisplayName is { Length: > 0 and <= 24 } name &&
+                !name.Any(char.IsControl))
+            {
+                if (HasSuspendedSourceEntries)
+                    return Translations.Format("Media.SourceList.PausedName", name);
+                if (AllowOtherMediaSources && MediaSourceKindPolicy.IsBrowser(Sources[0].Descriptor.SourceId))
+                    return Translations.Format("Media.SourceList.ManualName", name);
+            }
+            if (AllSelectedSourcesSuspended)
+                return Translations.Format("Media.SourceList.PausedCount", Sources.Count(item => item.IsAllowed), detected);
+            if (detected == 0)
+                return Translations.Format("Media.SourceList.SavedOnly", saved);
+            if (saved != 0)
+                return SmtcFilterEnabled
+                    ? Translations.Format("Media.SourceList.MixedSelected", detected, saved, Sources.Count(item => item.IsAllowed))
+                    : Translations.Format("Media.SourceList.Mixed", detected, saved);
+            return SmtcFilterEnabled
+                ? Translations.Format("Media.SourceList.Selected", Sources.Count(item => item.IsAllowed), detected)
+                : Translations.Format("Media.SourceList.Available", detected);
+        }
+    }
+
+    public string AccountsSummary => Translations.Get(!QQMusicFavoriteEnabled
+        ? "Media.Accounts.Off"
+        : (HasQQMusicCredential, HasNetEaseCredential) switch
+        {
+            (true, true) => "Media.Accounts.Both",
+            (true, false) => "Media.Accounts.QQ",
+            (false, true) => "Media.Accounts.NetEase",
+            _ => "Media.Accounts.SignIn",
+        });
+
+    public string QuickLaunchSummary => QuickLaunchEntries.Count == 0
+        ? Translations.Get("Media.QuickLaunch.Empty")
+        : Translations.Format("Media.QuickLaunch.Summary", QuickLaunchEntryCountText);
+
+    public string SpectrumSummary => SpectrumVisible
+        ? Translations.Format("Media.Spectrum.Summary", Translations.Get($"Media.Spectrum.Style.{SpectrumStyle}"), SpectrumRefreshRateHz)
+        : Translations.Get("Media.RestComponents.Description");
+
+    public string QuickLaunchEntryCountText => Translations.Format(
+        QuickLaunchEntries.Count == 1 ? "Media.QuickLaunch.EntryCount.One" : "Media.QuickLaunch.EntryCount", QuickLaunchEntries.Count);
+
+    /// <summary>托盘和右键菜单的显示上限。/ Number of launchers shown in tray and context menus.</summary>
+    public string QuickLaunchEntriesDescription =>
+        Translations.Format("Media.QuickLaunch.Entries.Description", QuickOpenMenuPolicy.MaximumItems);
+
+    /// <summary>快速启动列表内的操作反馈。/ Feedback for edits in the quick launch list.</summary>
+    public string StatusText => _statusKey is null ? string.Empty :
+        Translations.Format(_statusKey, _quickLaunchPosition, QuickLaunchEntries.Count);
+
+    /// <summary>在媒体来源中添加启动项的反馈。/ Feedback when adding a launcher from media sources.</summary>
+    public string SourceStatusText => _sourceStatusKey is null ? string.Empty : Translations.Get(_sourceStatusKey);
+
+    /// <summary>重新检测与放行播放器的反馈。/ Feedback for reconnecting or allowing a player.</summary>
+    public string DiagnosticStatusText => _diagnosticStatusKey is null ? string.Empty : Translations.Get(_diagnosticStatusKey);
 
     /// <summary>QQ 音乐凭据的状态行；键为空时无字。/ The QQ Music credential status line; empty when no key is set.</summary>
-    public string QQMusicFavoriteStatusText => _qqMusicFavoriteStatusKey is null
-        ? string.Empty
-        : _qqMusicFavoriteStatusKey.StartsWith("Media.QQMusicFavorite.Status.Valid", StringComparison.Ordinal)
-            ? Translations.Format(_qqMusicFavoriteStatusKey, _qqMusicFavoriteUin)
-            : Translations.Get(_qqMusicFavoriteStatusKey);
+    public string QQMusicFavoriteStatusText
+    {
+        get
+        {
+            if (_qqMusicFavoriteStatusKey is null) return string.Empty;
+            var status = _qqMusicFavoriteStatusKey.StartsWith("Media.QQMusicFavorite.Status.Valid", StringComparison.Ordinal)
+                ? Translations.Format(_qqMusicFavoriteStatusKey, _qqMusicFavoriteUin)
+                : Translations.Get(_qqMusicFavoriteStatusKey);
+            return _keptQQMusicLogin ? Translations.Format("Media.QQMusicFavorite.Status.Kept", status) : status;
+        }
+    }
 
     /// <summary>当前是否已保存 QQ 音乐凭据（控制退出按钮显隐）。/ Whether a QQ Music credential is stored (controls sign-out button visibility).</summary>
     public bool HasQQMusicCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.QQMusicFavorite.CookieCipher);
@@ -91,8 +183,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     /// <summary>当前是否已保存网易云云端凭据（控制退出按钮显隐）。/ Whether a NetEase cloud credential is stored (controls sign-out button visibility).</summary>
     public bool HasNetEaseCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.NetEaseFavorite.CookieCipher);
-
-    private string _qqMusicFavoriteUin = string.Empty;
 
     public ExtraFeaturesViewModel(
         MediaSessionService mediaSessions,
@@ -117,7 +207,11 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         // 条目数显示在行内，增删后读数必须重算；绑定落在这个属性上而不是 Count 上，因为单位词属于文案。
         // The entry count is shown in a row and has to be recomputed when entries are added or removed; the binding targets
         // this property rather than Count because the unit word is text.
-        QuickLaunchEntries.CollectionChanged += (_, _) => OnPropertyChanged(nameof(QuickLaunchEntryCountText));
+        QuickLaunchEntries.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(QuickLaunchEntryCountText));
+            OnPropertyChanged(nameof(QuickLaunchSummary));
+        };
 
         RefreshAll();
     }
@@ -136,7 +230,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         RefreshMonitors();
-        RefreshDiagnostics();
+        RefreshSourceSettings();
+        foreach (var source in Sources) source.RefreshLabels();
         OnPropertyChanged(string.Empty);
     }
 
@@ -147,31 +242,27 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         {
             if (_isRefreshing || value == SmtcFilterEnabled) return;
             SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { Enabled = value });
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
-            RefreshDiagnostics();
         }
     }
 
     /// <summary>
-    /// 桌面音乐播放器暂停/空闲时，是否允许自动跟随正在播放的浏览器媒体会话（默认关闭，防止普通网页视频抢占音乐栏）。
-    /// Whether to automatically follow actively playing browser media when desktop music players are paused or idle (off by default).
+    /// 是否允许手动选择或放行浏览器网页及未列举的其他播放器（默认关闭，仅接收支持的音乐软件、专用音乐应用与已核验的 YouTube Music 网页）。
+    /// Whether to allow selecting or allow-listing generic browser tabs and other unlisted players (off by default to prevent web videos from cluttering or hijacking the bar).
     /// </summary>
-    public bool AutoFollowBrowserMedia
+    public bool AllowOtherMediaSources
     {
-        get => SettingsManager.Current.SmtcSourceFilter.AutoFollowBrowserMedia;
+        get => SettingsManager.Current.SmtcSourceFilter.AllowOtherMediaSources;
         set
         {
-            if (_isRefreshing || value == AutoFollowBrowserMedia) return;
-            SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AutoFollowBrowserMedia = value });
-            OnPropertyChanged();
+            if (_isRefreshing || value == AllowOtherMediaSources) return;
+            SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AllowOtherMediaSources = value });
         }
     }
 
     public int SpectrumBandCount
     {
         get => SettingsManager.Current.SpectrumComponent.BandCount;
-        set { SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { BandCount = value }); OnPropertyChanged(); OnPropertyChanged(nameof(SpectrumBandCountText)); }
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { BandCount = value });
     }
 
     /// <summary>柱数滑杆旁的读数。/ The reading next to the bar-count slider.</summary>
@@ -180,13 +271,13 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     public int SpectrumRefreshRateHz
     {
         get => SettingsManager.Current.SpectrumComponent.RefreshRateHz;
-        set { SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { RefreshRateHz = value }); OnPropertyChanged(); }
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { RefreshRateHz = value });
     }
 
     public int SpectrumSensitivityPercent
     {
         get => SettingsManager.Current.SpectrumComponent.SensitivityPercent;
-        set { SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { SensitivityPercent = value }); OnPropertyChanged(); }
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { SensitivityPercent = value });
     }
 
     /// <summary>
@@ -197,7 +288,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     public SpectrumStyle SpectrumStyle
     {
         get => SettingsManager.Current.SpectrumComponent.Style;
-        set { SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { Style = value }); OnPropertyChanged(); }
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { Style = value });
     }
 
     /// <summary>
@@ -212,8 +303,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         {
             var dip = SpectrumComponentSettings.SnapContentHeightDip(value);
             SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { ContentHeightDip = dip });
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(SpectrumContentHeightText));
         }
     }
 
@@ -257,7 +346,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         {
             SettingsManager.SetTaskbarExperienceSettings(
                 SettingsManager.Current.TaskbarExperience with { SpectrumVisible = value });
-            OnPropertyChanged();
         }
     }
 
@@ -270,8 +358,29 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     public TrackChangeNotificationPosition TrackChangeNotificationPosition { get => Notification.Position; set => UpdateNotification(Notification with { Position = value }); }
     public NotificationTargetMode TrackChangeNotificationTargetMode { get => Notification.TargetMode; set => UpdateNotification(Notification with { TargetMode = value }); }
-    public string? TrackChangeNotificationFixedMonitorDeviceId { get => Notification.FixedMonitorDeviceId ?? _displayMonitorService.ResolveFixedMonitor(null)?.DeviceId; set => UpdateNotification(Notification with { FixedMonitorDeviceId = value }); }
-    public bool CanSelectTrackChangeNotificationMonitor => TrackChangeNotificationEnabled && TrackChangeNotificationTargetMode == NotificationTargetMode.Fixed;
+    /// <summary>保留暂离的显示器，拒绝列表重绑时的空选择。 / Retain the preferred screen across list changes and disconnections.</summary>
+    public DisplayMonitorOption? SelectedNotificationMonitor
+    {
+        get
+        {
+            if (_updatingMonitors) return null;
+            if (Notification.FixedMonitorDeviceId is { } id)
+                return MonitorOptions.FirstOrDefault(option => string.Equals(option.DeviceId, id, StringComparison.OrdinalIgnoreCase));
+            return MonitorOptions.FirstOrDefault(option => option.IsPrimary) ?? MonitorOptions.FirstOrDefault();
+        }
+        set
+        {
+            if (_updatingMonitors || value is not { IsAvailable: true } || !MonitorOptions.Contains(value))
+                return;
+            UpdateNotification(Notification with { FixedMonitorDeviceId = value.DeviceId });
+        }
+    }
+
+    public bool CanSelectTrackChangeNotificationMonitor => TrackChangeNotificationTargetMode == NotificationTargetMode.Fixed;
+
+    /// <summary>暂时回退到主屏时保留用户选择。 / Explain temporary primary-screen fallback while keeping the saved choice.</summary>
+    public string NotificationMonitorHint => CanSelectTrackChangeNotificationMonitor && MonitorOptions.Any(option => !option.IsAvailable)
+        ? Translations.Get("DisplayModes.Monitor.Fallback") : string.Empty;
 
     private TrackChangeNotificationSettings Notification => SettingsManager.Current.TrackChangeNotification;
 
@@ -288,87 +397,80 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             if (_isRefreshing || value == QQMusicFavoriteEnabled) return;
             SettingsManager.SetQQMusicFavoriteSettings(
                 SettingsManager.Current.QQMusicFavorite with { Enabled = value });
-            OnPropertyChanged();
         }
     }
 
-    /// <summary>Cookie 输入框的内容；纯编辑态，只在点「保存并验证」时落盘（落盘前加密）。/ The cookie box's content; purely an editing state, persisted (encrypted) only on "save and verify".</summary>
-    public string QQMusicCookieInput
-    {
-        get => _qqMusicCookieInput;
-        set { _qqMusicCookieInput = value; OnPropertyChanged(); }
-    }
-
-    /// <summary>
-    /// 「保存并验证」：把输入框里的明文 Cookie 加密落盘，随即真实请求一次「我喜欢」映射确认登录态。
-    /// 三种失败各有独立文案：没粘贴、格式不像（没有音乐票据）、服务器说未登录——混成一句"失败"
-    /// 会让用户把三种修法挨个试一遍。
-    /// "Save and verify": encrypt the box's plaintext cookie into settings, then really request the liked map once to confirm
-    /// the login state. The three failures each get their own text — nothing pasted, no music ticket in the format, and the
-    /// server saying "not logged in" — because one generic "failed" makes the user try all three fixes in a row.
-    /// </summary>
+    // 输入只交给本次校验。空白时复验已存账号，不需要把它解密后填回输入框。
+    // Hand a draft directly to verification. An empty submission rechecks the saved account without displaying it.
     [RelayCommand]
-    private async Task SaveQQMusicFavoriteAsync(CancellationToken cancellationToken)
+    private Task SaveQQMusicFavoriteAsync(string? input, CancellationToken cancellationToken)
     {
-        var plaintext = QQMusicCookieInput.Trim();
-        if (plaintext.Length == 0)
+        var draft = input?.Trim() ?? string.Empty;
+        bool recheck = draft.Length == 0;
+        bool replacing = !recheck && HasQQMusicCredential;
+        if (recheck && !HasQQMusicCredential)
         {
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
-            return;
+            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Empty");
+            return Task.CompletedTask;
         }
 
-        if (!QQMusicCookiePolicy.Parse(plaintext).HasMusicTicket)
+        string? successKey = null;
+        if (!recheck)
         {
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
-            return;
+            var candidate = QQMusicCookiePolicy.Parse(draft);
+            if (!candidate.HasMusicTicket)
+            {
+                SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", kept: replacing);
+                return Task.CompletedTask;
+            }
+            successKey = candidate.IsWeChatLogin ? "Media.QQMusicFavorite.Status.ValidWeChat" : "Media.QQMusicFavorite.Status.Valid";
         }
 
-        var cipher = QQMusicCookieVault.Save(plaintext);
-        if (cipher is null)
-        {
-            // 加密失败绝不落明文：这条分支的实际触发概率极低（DPAPI 系统级故障），但文案要指向可行动的修法。
-            // A failed encryption never persists plaintext: this branch should be near-impossible (a system-level DPAPI fault),
-            // but the text still has to point at an actionable fix.
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
-            return;
-        }
+        SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Checking");
+        var verification = recheck
+            ? _qqMusicFavorite.VerifyCredentialsAsync(cancellationToken)
+            : _qqMusicFavorite.VerifyAndSaveAsync(draft, cancellationToken);
+        return FinishQQMusicVerificationAsync(verification, successKey, replacing, cancellationToken);
+    }
 
-        SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Checking", string.Empty);
-        SettingsManager.SetQQMusicFavoriteSettings(
-            SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
-
-        QQMusicFavoriteVerification verification;
+    private async Task FinishQQMusicVerificationAsync(Task<QQMusicFavoriteVerification> verification,
+        string? successKey, bool replacing, CancellationToken cancellationToken)
+    {
+        QQMusicFavoriteVerification result;
         try
         {
-            verification = await _qqMusicFavorite.VerifyCredentialsAsync(cancellationToken);
+            result = await verification;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
         }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("QQMusicLike", $"登录验证未完成 / login check incomplete: {ex.GetType().Name}");
+            result = new QQMusicFavoriteVerification(QQMusicFavoriteOutcome.Failed, string.Empty);
+        }
         if (cancellationToken.IsCancellationRequested) return;
-        var parsedSaved = QQMusicCookiePolicy.Parse(plaintext);
-        SetQQMusicFavoriteStatus(
-            verification.Outcome switch
-            {
-                // 三种结局三种文案：登录有效 / 服务器明确说未登录 / 网络或服务失败——最后一种
-                // 不能写成"登录过期"，否则用户会去重贴一张其实还有效的 Cookie。
-                // Three outcomes, three texts: signed in / the server explicitly says not signed in / network or service
-                // failure — the last one must not read as "expired", or the user re-pastes a cookie that was still valid.
-                QQMusicFavoriteOutcome.Success => parsedSaved.IsWeChatLogin
-                    ? "Media.QQMusicFavorite.Status.ValidWeChat"
-                    : "Media.QQMusicFavorite.Status.Valid",
-                QQMusicFavoriteOutcome.NotLoggedIn => "Media.QQMusicFavorite.Status.Expired",
-                _ => "Media.QQMusicFavorite.Status.NetworkError"
-            },
-            verification.Uin);
+
+        var status = result.Outcome switch
+        {
+            QQMusicFavoriteOutcome.Success when successKey is null || string.IsNullOrWhiteSpace(result.Uin)
+                => "Media.QQMusicFavorite.Status.Verified",
+            QQMusicFavoriteOutcome.Success => successKey,
+            QQMusicFavoriteOutcome.NotLoggedIn when replacing => "Media.QQMusicFavorite.Status.ExpiredDraft",
+            QQMusicFavoriteOutcome.NotLoggedIn => "Media.QQMusicFavorite.Status.Expired",
+            _ when successKey is null => "Media.QQMusicFavorite.Status.RecheckFailed",
+            _ => "Media.QQMusicFavorite.Status.NetworkError"
+        };
+        SetQQMusicFavoriteStatus(status, result.Uin, replacing && result.Outcome != QQMusicFavoriteOutcome.Success);
         OnPropertyChanged(nameof(HasQQMusicCredential));
     }
 
-    private void SetQQMusicFavoriteStatus(string key, string uin)
+    private void SetQQMusicFavoriteStatus(string key, string uin = "", bool kept = false)
     {
         _qqMusicFavoriteStatusKey = key;
         _qqMusicFavoriteUin = uin;
+        _keptQQMusicLogin = kept;
         OnPropertyChanged(nameof(QQMusicFavoriteStatusText));
     }
 
@@ -383,16 +485,14 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         SaveQQMusicFavoriteCommand.Cancel();
         if (_qqMusicFavoriteStatusKey == "Media.QQMusicFavorite.Status.Checking")
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Saved", string.Empty);
+            ShowSavedQQMusicCredential();
     }
 
     private void ShowSavedQQMusicCredential()
     {
-        var saved = QQMusicCookieVault.Load(SettingsManager.Current.QQMusicFavorite.CookieCipher);
-        QQMusicCookieInput = saved?.RawCookie ?? string.Empty;
         OnPropertyChanged(nameof(HasQQMusicCredential));
-        SetQQMusicFavoriteStatus(saved is null ? "Media.QQMusicFavorite.Status.NotConfigured" :
-            "Media.QQMusicFavorite.Status.Saved", saved?.Uin ?? string.Empty);
+        SetQQMusicFavoriteStatus(HasQQMusicCredential ? "Media.QQMusicFavorite.Status.Saved" :
+            "Media.QQMusicFavorite.Status.NotConfigured");
     }
 
     private void ShowSavedNetEaseCredential()
@@ -413,7 +513,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         var cipher = QQMusicCookieVault.Save(result.RawCookie);
         if (cipher is null)
         {
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
+            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NetworkError", kept: HasQQMusicCredential);
             return;
         }
 
@@ -421,8 +521,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         CancelQQMusicVerification();
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
-        _qqMusicCookieInput = result.RawCookie;
-        OnPropertyChanged(nameof(QQMusicCookieInput));
         OnPropertyChanged(nameof(HasQQMusicCredential));
         var displayId = !string.IsNullOrWhiteSpace(result.NickName) ? result.NickName : result.Uin;
         SetQQMusicFavoriteStatus(
@@ -437,8 +535,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         CancelQQMusicVerification();
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = null });
-        _qqMusicCookieInput = string.Empty;
-        OnPropertyChanged(nameof(QQMusicCookieInput));
         OnPropertyChanged(nameof(HasQQMusicCredential));
         SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
     }
@@ -476,25 +572,66 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     [RelayCommand]
     private void AddDetectedSource(MediaSourceSettingItem? item)
     {
+        foreach (var source in Sources)
+            source.IsQuickLaunchFeedbackTarget = ReferenceEquals(source, item);
         if (item?.Descriptor is not { CanQuickLaunch: true } descriptor || descriptor.LaunchKind is not { } kind || descriptor.LaunchTarget is null)
         {
-            SetStatus("Media.Status.SourceLaunchUnresolved");
+            SetSourceStatus("Media.Status.SourceLaunchUnresolved");
             return;
         }
-        AddQuickLaunch(new QuickLaunchEntry(Guid.NewGuid().ToString("N"), descriptor.DisplayName, kind, descriptor.LaunchTarget, descriptor.SourceId));
+        var entry = new QuickLaunchEntry(Guid.NewGuid().ToString("N"), descriptor.DisplayName, kind, descriptor.LaunchTarget, descriptor.SourceId);
+        SetSourceStatus(AddQuickLaunch(entry));
     }
 
-    [RelayCommand]
+    // 首次载入兼容规范化前的值对象。重建后只接受当前绑定行，避免同值旧行复活。
+    // Accept pre-normalization values until a row is retired. Thereafter use bound row identity.
+    private bool _requireBoundQuickLaunchRow;
+    private int _queuedQuickLaunchChange;
+
+    private bool HasPendingExternalQuickLaunchChange() =>
+        Volatile.Read(ref _queuedQuickLaunchChange) != 0 ||
+        !QuickLaunchEntries.SequenceEqual(SettingsManager.Current.QuickLaunch.Entries ?? []);
+
+    private int QuickLaunchRowIndex(QuickLaunchEntry? entry, bool refresh = false)
+    {
+        if (entry is null) return -1;
+        if (HasPendingExternalQuickLaunchChange())
+        {
+            if (refresh) RefreshQuickLaunch();
+            return -1;
+        }
+
+        int index = QuickLaunchEntries.IndexOf(entry);
+        if (index >= 0 && _requireBoundQuickLaunchRow && !ReferenceEquals(QuickLaunchEntries[index], entry))
+            return -1;
+        return index;
+    }
+
+    private bool CanRemoveQuickLaunch(QuickLaunchEntry? entry) => QuickLaunchRowIndex(entry) >= 0;
+
+    private bool CanMoveQuickLaunchUp(QuickLaunchEntry? entry) => QuickLaunchRowIndex(entry) > 0;
+
+    private bool CanMoveQuickLaunchDown(QuickLaunchEntry? entry)
+    {
+        int index = QuickLaunchRowIndex(entry);
+        return index >= 0 && index + 1 < QuickLaunchEntries.Count;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRemoveQuickLaunch))]
     private void RemoveQuickLaunch(QuickLaunchEntry? entry)
     {
-        if (entry is null) return;
-        SaveQuickLaunch(QuickLaunchEntries.Where(candidate => candidate.Id != entry.Id));
+        int index = QuickLaunchRowIndex(entry, refresh: true);
+        if (index < 0) return;
+        _requireBoundQuickLaunchRow = true;
+        QuickLaunchEntries.RemoveAt(index);
+        SaveQuickLaunch();
+        SetStatus("Media.Status.RemovedFromQuickLaunch");
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveQuickLaunchUp))]
     private void MoveQuickLaunchUp(QuickLaunchEntry? entry) => Move(entry, -1);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveQuickLaunchDown))]
     private void MoveQuickLaunchDown(QuickLaunchEntry? entry) => Move(entry, 1);
 
     public void AddQuickLaunchFile(string path)
@@ -510,7 +647,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             SetStatus("Media.Status.OnlyExistingFiles");
             return;
         }
-        AddQuickLaunch(new QuickLaunchEntry(Guid.NewGuid().ToString("N"), Path.GetFileNameWithoutExtension(path), kind.Value, Path.GetFullPath(path)));
+        var entry = new QuickLaunchEntry(Guid.NewGuid().ToString("N"), Path.GetFileNameWithoutExtension(path), kind.Value, Path.GetFullPath(path));
+        SetStatus(AddQuickLaunch(entry));
     }
 
     /// <summary>一键放行被来源允许列表拦截的单个播放器并立即刷新会话。/ Allows a single allow-list-filtered player source and refreshes media sessions immediately.</summary>
@@ -523,9 +661,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         }
 
         await _mediaSessions.AllowSourceAndRefreshAsync(item.SourceId);
-        RefreshSources();
-        RefreshDiagnostics();
-        SetStatus("Media.Diagnostic.Status.Refreshed");
+        RefreshSourceSettings();
+        SetDiagnosticStatus("Media.Diagnostic.Status.Refreshed");
     }
 
     /// <summary>重新连接播放器会话并重新扫描正在运行的本地音乐播放器。/ Reconnects media sessions and re-scans running local music players.</summary>
@@ -533,9 +670,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private async Task RefreshMediaDiagnosticsAsync()
     {
         await _mediaSessions.ReconnectAsync();
-        RefreshSources();
-        RefreshDiagnostics();
-        SetStatus("Media.Diagnostic.Status.Refreshed");
+        RefreshSourceSettings();
+        SetDiagnosticStatus("Media.Diagnostic.Status.Refreshed");
     }
 
     /// <summary>刷新未接入运行中播放器的诊断条目列表。/ Refreshes diagnostic entries for running players without an active session.</summary>
@@ -560,153 +696,358 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     /// change on its own.
     /// </summary>
     /// <param name="key">状态文案的键。/ Key of the status text.</param>
-    private void SetStatus(string key)
+    /// <param name="position">移动后的序号，从 1 开始。/ One-based position after a move.</param>
+    private void SetStatus(string? key, int position = 0)
     {
         _statusKey = key;
+        _quickLaunchPosition = position;
         OnPropertyChanged(nameof(StatusText));
     }
 
-    private void AddQuickLaunch(QuickLaunchEntry entry)
+    private void SetSourceStatus(string? key)
     {
-        var before = SettingsManager.Current.QuickLaunch.Entries?.Count ?? 0;
-        SaveQuickLaunch(QuickLaunchEntries.Append(entry));
-        SetStatus((SettingsManager.Current.QuickLaunch.Entries?.Count ?? 0) == before
-            ? "Media.Status.AlreadyInQuickLaunch"
-            : "Media.Status.AddedToQuickLaunch");
+        _sourceStatusKey = key;
+        OnPropertyChanged(nameof(SourceStatusText));
+    }
+
+    private void SetDiagnosticStatus(string? key)
+    {
+        _diagnosticStatusKey = key;
+        OnPropertyChanged(nameof(DiagnosticStatusText));
+    }
+
+    private string AddQuickLaunch(QuickLaunchEntry entry)
+    {
+        if (HasPendingExternalQuickLaunchChange())
+            RefreshQuickLaunch();
+
+        var normalized = new QuickLaunchSettings([entry]).Normalize().Entries;
+        if (normalized is not [var item]) return "Media.Status.SourceLaunchUnresolved";
+        if (QuickLaunchEntries.Any(existing => existing.Kind == item.Kind &&
+            string.Equals(existing.Target, item.Target, StringComparison.OrdinalIgnoreCase)))
+            return "Media.Status.AlreadyInQuickLaunch";
+
+        QuickLaunchEntries.Add(item);
+        SaveQuickLaunch();
+        return "Media.Status.AddedToQuickLaunch";
     }
 
     private void Move(QuickLaunchEntry? entry, int offset)
     {
-        if (entry is null) return;
-        var items = QuickLaunchEntries.ToList();
-        var index = items.FindIndex(candidate => candidate.Id == entry.Id);
+        int index = QuickLaunchRowIndex(entry, refresh: true);
         if (index < 0) return;
         var target = index + offset;
-        if (target < 0 || target >= items.Count)
+        if (target < 0 || target >= QuickLaunchEntries.Count)
         {
-            // 以前这里直接返回，按钮看起来像坏了。现在把原因说出来，用户才知道是到底了而不是没生效。
-            // This used to return silently and the button read as broken. Saying why tells the user the list
-            // end was reached rather than that the click did nothing.
             SetStatus(offset < 0 ? "Media.Status.AlreadyFirst" : "Media.Status.AlreadyLast");
             return;
         }
 
-        (items[index], items[target]) = (items[target], items[index]);
-        SaveQuickLaunch(items);
+        QuickLaunchEntries.Move(index, target);
+        SaveQuickLaunch();
+        SetStatus("Media.Status.QuickLaunchMoved", target + 1);
     }
 
-    private void SaveQuickLaunch(IEnumerable<QuickLaunchEntry> entries) =>
-        SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings(entries.ToArray()));
-
-    private void UpdateNotification(TrackChangeNotificationSettings settings)
+    private void SaveQuickLaunch()
     {
+        // 原地修改可保留未编辑行的焦点和容器。/ In-place changes preserve unaffected rows and their focus.
+        SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings(QuickLaunchEntries.ToArray()));
+        RefreshQuickLaunchActions();
+    }
+
+    private void RefreshQuickLaunchActions()
+    {
+        SetStatus(null);
+        SetSourceStatus(null);
+        MoveQuickLaunchUpCommand.NotifyCanExecuteChanged();
+        MoveQuickLaunchDownCommand.NotifyCanExecuteChanged();
+        RemoveQuickLaunchCommand.NotifyCanExecuteChanged();
+    }
+
+    private static void UpdateNotification(TrackChangeNotificationSettings settings) =>
         SettingsManager.SetTrackChangeNotificationSettings(settings);
-        OnPropertyChanged(nameof(TrackChangeNotificationEnabled));
-        OnPropertyChanged(nameof(ShowTrackChangeNotificationWhenFullscreen));
-        OnPropertyChanged(nameof(TrackChangeNotificationDurationSeconds));
-        OnPropertyChanged(nameof(TrackChangeNotificationDurationText));
-        OnPropertyChanged(nameof(TrackChangeNotificationPosition));
-        OnPropertyChanged(nameof(TrackChangeNotificationTargetMode));
-        OnPropertyChanged(nameof(TrackChangeNotificationFixedMonitorDeviceId));
-        OnPropertyChanged(nameof(CanSelectTrackChangeNotificationMonitor));
+
+    private void RefreshNotification(bool initialize = false)
+    {
+        var previous = _lastNotification;
+        var current = _lastNotification = Notification;
+        // The expander follows the master switch. Re-publishing it while editing a detail
+        // can collapse the open editor when the user is preparing a disabled notification.
+        if (initialize || previous.Enabled != current.Enabled)
+            OnPropertyChanged(nameof(TrackChangeNotificationEnabled));
+        if (initialize || previous.ShowWhenFullscreen != current.ShowWhenFullscreen)
+            OnPropertyChanged(nameof(ShowTrackChangeNotificationWhenFullscreen));
+        if (initialize || previous.DurationMilliseconds != current.DurationMilliseconds)
+        {
+            OnPropertyChanged(nameof(TrackChangeNotificationDurationSeconds));
+            OnPropertyChanged(nameof(TrackChangeNotificationDurationText));
+        }
+        if (initialize || previous.Position != current.Position)
+            OnPropertyChanged(nameof(TrackChangeNotificationPosition));
+        if (initialize || previous.TargetMode != current.TargetMode)
+        {
+            OnPropertyChanged(nameof(TrackChangeNotificationTargetMode));
+            OnPropertyChanged(nameof(CanSelectTrackChangeNotificationMonitor));
+            OnPropertyChanged(nameof(NotificationMonitorHint));
+        }
+        if (initialize || previous.FixedMonitorDeviceId != current.FixedMonitorDeviceId)
+            RefreshMonitors();
     }
 
-    private void OnDiscoveredSourcesChanged(IReadOnlyList<MediaSourceDescriptor> sources)
-    {
-        RefreshSources();
-        RefreshDiagnostics();
-    }
+    private void OnDiscoveredSourcesChanged(IReadOnlyList<MediaSourceDescriptor> sources) =>
+        DispatcherHelper.Run(_dispatcher, RefreshSourceSettings);
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName is not (null or "" or nameof(AppSettings.SmtcSourceFilter) or nameof(AppSettings.QuickLaunch)
+            or nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.TaskbarExperience)
+            or nameof(AppSettings.TrackChangeNotification) or nameof(AppSettings.QQMusicFavorite) or nameof(AppSettings.NetEaseFavorite)))
+            return;
+
+        // 派发前可能已先删后恢复，同值比较无法发现这次替换。
+        // A background remove and restore can have equal final values before dispatch.
+        if (!_dispatcher.CheckAccess() && (e.PropertyName == nameof(AppSettings.QuickLaunch) ||
+            (e.PropertyName is null or "" && e.ResetScope is null or SettingsResetScope.ExtraFeatures or SettingsResetScope.All)))
+            Interlocked.Exchange(ref _queuedQuickLaunchChange, 1);
+
         DispatcherHelper.Run(_dispatcher, () =>
         {
-            RefreshAll();
-            if (e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+            switch (e.PropertyName)
             {
-                CancelQQMusicVerification();
-                ShowSavedQQMusicCredential();
-                ShowSavedNetEaseCredential();
+                case nameof(AppSettings.SmtcSourceFilter):
+                    RefreshSourceSettings();
+                    break;
+                case nameof(AppSettings.QuickLaunch):
+                    RefreshQuickLaunch();
+                    break;
+                case nameof(AppSettings.SpectrumComponent):
+                    RefreshSpectrum();
+                    break;
+                case nameof(AppSettings.TaskbarExperience):
+                    if (_lastSpectrumVisible != SpectrumVisible)
+                    {
+                        _lastSpectrumVisible = SpectrumVisible;
+                        OnPropertyChanged(nameof(SpectrumVisible));
+                        OnPropertyChanged(nameof(SpectrumSummary));
+                    }
+                    break;
+                case nameof(AppSettings.TrackChangeNotification):
+                    RefreshNotification();
+                    break;
+                case nameof(AppSettings.QQMusicFavorite):
+                    OnPropertyChanged(nameof(QQMusicFavoriteEnabled));
+                    if (!QQMusicFavoriteEnabled) CancelQQMusicVerification();
+                    OnPropertyChanged(nameof(AccountsSummary));
+                    break;
+                case nameof(AppSettings.NetEaseFavorite):
+                    OnPropertyChanged(nameof(AccountsSummary));
+                    break;
+                default:
+                    if (e.ResetScope is null or SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+                        RefreshAll();
+                    if (e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+                    {
+                        SetStatus(null);
+                        SetSourceStatus(null);
+                        SetDiagnosticStatus(null);
+                        CancelQQMusicVerification();
+                        ShowSavedQQMusicCredential();
+                        ShowSavedNetEaseCredential();
+                    }
+                    break;
             }
         });
     }
-    private void OnMonitorsChanged(object? sender, EventArgs e) => RefreshMonitors();
+
+    private void OnMonitorsChanged(object? sender, EventArgs e) =>
+        DispatcherHelper.Run(_dispatcher, RefreshMonitors);
 
     private void RefreshAll()
+    {
+        RefreshSourceSettings();
+        RefreshQuickLaunch();
+        RefreshSpectrum();
+        _lastSpectrumVisible = SpectrumVisible;
+        OnPropertyChanged(nameof(SpectrumVisible));
+        OnPropertyChanged(nameof(QQMusicFavoriteEnabled));
+        OnPropertyChanged(nameof(AccountsSummary));
+        RefreshNotification(initialize: true);
+    }
+
+    private void RefreshSourceSettings()
     {
         _isRefreshing = true;
         try
         {
             RefreshSources();
+            OnPropertyChanged(nameof(HasDetectedSources));
+            OnPropertyChanged(nameof(SourceListSummary));
             RefreshDiagnostics();
-            QuickLaunchEntries.Clear();
-            foreach (var entry in SettingsManager.Current.QuickLaunch.Entries ?? []) QuickLaunchEntries.Add(entry);
-            RefreshMonitors();
             OnPropertyChanged(nameof(SmtcFilterEnabled));
-            OnPropertyChanged(nameof(AutoFollowBrowserMedia));
+            OnPropertyChanged(nameof(AllowOtherMediaSources));
             OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
-            OnPropertyChanged(nameof(SpectrumBandCount));
-            OnPropertyChanged(nameof(SpectrumBandCountText));
-            OnPropertyChanged(nameof(SpectrumRefreshRateHz));
-            OnPropertyChanged(nameof(SpectrumSensitivityPercent));
-            OnPropertyChanged(nameof(SpectrumStyle));
-            OnPropertyChanged(nameof(SpectrumVisible));
-            OnPropertyChanged(nameof(QQMusicFavoriteEnabled));
-            UpdateNotification(Notification);
+            OnPropertyChanged(nameof(SourceFilterDescription));
+            OnPropertyChanged(nameof(HasSuspendedSourceEntries));
+            OnPropertyChanged(nameof(ShowSuspendedSourceHint));
         }
         finally { _isRefreshing = false; }
+    }
+
+    private void RefreshQuickLaunch()
+    {
+        bool queued = Interlocked.Exchange(ref _queuedQuickLaunchChange, 0) != 0;
+        var entries = SettingsManager.Current.QuickLaunch.Entries ?? [];
+        if (!queued && QuickLaunchEntries.SequenceEqual(entries)) return;
+        _requireBoundQuickLaunchRow |= QuickLaunchEntries.Count != 0;
+        QuickLaunchEntries.Clear();
+        foreach (var entry in entries) QuickLaunchEntries.Add(entry);
+        RefreshQuickLaunchActions();
+    }
+
+    private void RefreshSpectrum()
+    {
+        OnPropertyChanged(nameof(SpectrumBandCount));
+        OnPropertyChanged(nameof(SpectrumBandCountText));
+        OnPropertyChanged(nameof(SpectrumContentHeightDip));
+        OnPropertyChanged(nameof(SpectrumContentHeightText));
+        OnPropertyChanged(nameof(SpectrumRefreshRateHz));
+        OnPropertyChanged(nameof(SpectrumSensitivityPercent));
+        OnPropertyChanged(nameof(SpectrumStyle));
+        OnPropertyChanged(nameof(SpectrumSummary));
     }
 
     private void RefreshSources()
     {
         var allowed = SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds ?? [];
         var descriptors = _mediaSessions.CurrentDiscoveredSources.ToDictionary(source => source.SourceId, StringComparer.OrdinalIgnoreCase);
+        // Keep all live launch targets, but don't add saved aliases of the same player.
+        var saved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var sourceId in allowed)
-            descriptors.TryAdd(sourceId, new MediaSourceDescriptor(sourceId, MediaSourceNameFormatter.GetDisplayName(sourceId, sourceId), null, null));
-
-        Sources.Clear();
-        foreach (var descriptor in descriptors.Values.OrderBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase))
         {
-            var item = new MediaSourceSettingItem(descriptor, allowed.Contains(descriptor.SourceId, StringComparer.OrdinalIgnoreCase));
-            item.AllowedChanged += OnSourceAllowedChanged;
-            Sources.Add(item);
+            if (MediaSourceFilterPolicy.IsListed(sourceId, descriptors.Keys)) continue;
+            saved.Add(sourceId);
+            descriptors.Add(sourceId, new MediaSourceDescriptor(sourceId,
+                MediaSourceNameFormatter.GetDisplayName(sourceId, sourceId), null, null));
+        }
+
+        // A discovery can arrive while a user is on a switch. Match exact IDs first, then
+        // reuse a saved row when a player's executable and Windows app ID differ.
+        var existing = Sources.ToDictionary(item => item.Descriptor.SourceId, StringComparer.OrdinalIgnoreCase);
+        var retired = Sources.Where(item => !descriptors.ContainsKey(item.Descriptor.SourceId)).ToList();
+        var rows = new List<MediaSourceSettingItem>(descriptors.Count);
+        foreach (var descriptor in descriptors.Values.OrderBy(source => source.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var id = descriptor.SourceId;
+            bool detected = !saved.Contains(id);
+            bool permitted = MediaSourceFilterPolicy.IsListed(id, allowed);
+            if (!existing.TryGetValue(id, out var item))
+            {
+                item = retired.FirstOrDefault(old => old.IsDetected != detected &&
+                    MediaSourceFilterPolicy.IsListed(id, [old.Descriptor.SourceId]));
+                if (item is null)
+                {
+                    item = new MediaSourceSettingItem(descriptor, permitted, detected);
+                    item.AllowedChanged += OnSourceAllowedChanged;
+                }
+                else retired.Remove(item);
+            }
+            item.Refresh(descriptor, permitted, detected);
+            rows.Add(item);
+        }
+
+        foreach (var old in retired)
+        {
+            old.AllowedChanged -= OnSourceAllowedChanged;
+            SourceRemoving?.Invoke(old);
+            Sources.Remove(old);
+        }
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (i < Sources.Count && Sources[i] == rows[i]) continue;
+            int previous = Sources.IndexOf(rows[i]);
+            if (previous < 0) Sources.Insert(i, rows[i]);
+            else Sources.Move(previous, i);
         }
     }
 
     private void OnSourceAllowedChanged(MediaSourceSettingItem item)
     {
-        var allowed = Sources.Where(source => source.IsAllowed).Select(source => source.Descriptor.SourceId).ToArray();
-        SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AllowedSourceIds = allowed });
-        OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
-        RefreshDiagnostics();
+        if (_isRefreshing) return;
+        var filter = SettingsManager.Current.SmtcSourceFilter;
+        var allowed = filter.AllowedSourceIds ?? [];
+        string[] edited = [item.Descriptor.SourceId];
+        var updated = item.IsAllowed ? allowed.Concat(edited) : allowed.Where(id => !MediaSourceFilterPolicy.IsListed(id, edited));
+        SettingsManager.SetSmtcSourceFilterSettings(filter with { AllowedSourceIds = updated.ToArray() });
     }
 
     private void RefreshMonitors()
     {
-        // 显示器名称带「主显示器」后缀，后缀是一句要看给人看的文案，因此按当前语言取一次；它由显示模式页与本页共用
-        // （键在 CommonStrings 里），语言变化后由 OnLanguageChanged 再调用本方法重建。
-        // The monitor name carries a "primary" suffix, which is text shown to a person, so it is read in the active
-        // language; the suffix is shared with the display-mode page (its key lives in CommonStrings) and a language change
-        // calls this method again through OnLanguageChanged.
-        MonitorOptions = _displayMonitorService.GetMonitors().Select((monitor, index) => new DisplayMonitorOption(
-            monitor.DeviceId,
-            $"{index + 1}. {monitor.DeviceName}{(monitor.IsPrimary ? Translations.Get("Common.Monitor.PrimarySuffix") : string.Empty)}",
-            monitor.IsPrimary)).ToArray();
-        OnPropertyChanged(nameof(MonitorOptions));
+        if (_updatingMonitors) return;
+        _updatingMonitors = true;
+        try
+        {
+            var options = _displayMonitorService.GetMonitors().Select((monitor, index) => new DisplayMonitorOption(
+                monitor.DeviceId,
+                $"{index + 1}. {monitor.DeviceName}{(monitor.IsPrimary ? Translations.Get("Common.Monitor.PrimarySuffix") : string.Empty)}",
+                monitor.IsPrimary)).ToList();
+
+            if (Notification.FixedMonitorDeviceId is { } id &&
+                !options.Any(option => string.Equals(option.DeviceId, id, StringComparison.OrdinalIgnoreCase)))
+                options.Add(new DisplayMonitorOption(id, Translations.Get("DisplayModes.Monitor.Offline"), false, false));
+
+            if (!MonitorOptions.SequenceEqual(options))
+            {
+                // ComboBox can keep a stale selection box when ItemsSource changes under the
+                // same device id. Release the old row before binding its translated replacement.
+                OnPropertyChanged(nameof(SelectedNotificationMonitor));
+                MonitorOptions = options;
+                OnPropertyChanged(nameof(MonitorOptions));
+            }
+        }
+        finally { _updatingMonitors = false; }
+        OnPropertyChanged(nameof(SelectedNotificationMonitor));
+        OnPropertyChanged(nameof(NotificationMonitorHint));
     }
 }
 
 /// <summary>设置页中的可选媒体来源。 / Selectable media source shown on the settings page.</summary>
 public partial class MediaSourceSettingItem : ObservableObject
 {
-    public MediaSourceDescriptor Descriptor { get; }
+    public MediaSourceDescriptor Descriptor { get; private set; }
+    public bool IsDetected { get; private set; }
+    public string StatusText => IsDetected ? string.Empty : Translations.Get("Media.SourceList.Saved");
+    public string AllowHelp => Translations.Get(IsDetected ? "Media.SourceList.Allow" : "Media.SourceList.RemoveSaved");
     [ObservableProperty] private bool _isAllowed;
+    [ObservableProperty] private bool _isQuickLaunchFeedbackTarget;
     public event Action<MediaSourceSettingItem>? AllowedChanged;
 
-    public MediaSourceSettingItem(MediaSourceDescriptor descriptor, bool isAllowed)
+    public MediaSourceSettingItem(MediaSourceDescriptor descriptor, bool isAllowed, bool isDetected = true)
     {
         Descriptor = descriptor;
+        IsDetected = isDetected;
         _isAllowed = isAllowed;
+    }
+
+    internal void Refresh(MediaSourceDescriptor descriptor, bool allowed, bool detected)
+    {
+        if (Descriptor != descriptor)
+        {
+            Descriptor = descriptor;
+            OnPropertyChanged(nameof(Descriptor));
+        }
+        if (IsDetected != detected)
+        {
+            IsDetected = detected;
+            OnPropertyChanged(nameof(IsDetected));
+            RefreshLabels();
+        }
+        IsAllowed = allowed;
+    }
+
+    internal void RefreshLabels()
+    {
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(AllowHelp));
     }
 
     partial void OnIsAllowedChanged(bool value) => AllowedChanged?.Invoke(this);
@@ -738,9 +1079,6 @@ public sealed class RunningPlayerDiagnosticItem
 
     /// <summary>针对该播放器的排查指南。/ Actionable troubleshooting guide for this player.</summary>
     public string GuideText { get; }
-
-    /// <summary>合并状态与指南的描述文本，供设置行直接绑定。/ Combined status and guide description bound by the settings row.</summary>
-    public string FullDescription => $"{StatusText} · {GuideText}";
 
     /// <summary>由底层诊断记录构建界面展示项。/ Builds the presentation item from an underlying diagnostic record.</summary>
     public RunningPlayerDiagnosticItem(UnconnectedPlayerDiagnostic diagnostic)

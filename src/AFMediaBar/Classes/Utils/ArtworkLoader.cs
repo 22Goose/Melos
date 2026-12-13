@@ -33,6 +33,42 @@ internal static class ArtworkLoader
     private readonly record struct CachedThumbnail(BitmapImage? Image, int DecodeCap);
     private sealed record BoxedHash(int HashCode);
 
+    /// <summary>
+    /// <see cref="BitmapImage"/> 即使在 <see cref="BitmapCacheOption.OnLoad"/> 后仍会保留 <see cref="BitmapImage.StreamSource"/> 引用，
+    /// 而 <see cref="MemoryStream.Dispose"/> 不会清空底层字节数组。此借用包装仅在 <c>EndInit</c> 期间将可寻址流借给 WIC，
+    /// 解码完成后立即置空底层引用，避免 LRU 缓存长期锚定数兆原始封面字节且不改变任何解码像素（来自 Draft PR #12）。
+    /// BitmapImage keeps its StreamSource reference even after OnLoad, and MemoryStream.Dispose does not clear its backing array.
+    /// Borrowing the seekable stream only during EndInit and detaching on Dispose lets original multi-MB buffers be GC'd without changing pixels (from Draft PR #12).
+    /// </summary>
+    private sealed class ThumbnailDecodeStream(Stream source) : Stream
+    {
+        private Stream? _source = source;
+        private Stream Source => _source ?? throw new ObjectDisposedException(nameof(ThumbnailDecodeStream));
+
+        // WIC's stream bridge inspects CanSeek and CanWrite to choose its buffering path.
+        public override bool CanRead => _source?.CanRead == true;
+        public override bool CanSeek => _source?.CanSeek == true;
+        public override bool CanWrite => _source?.CanWrite == true;
+        public override long Length => Source.Length;
+        public override long Position { get => Source.Position; set => Source.Position = value; }
+        public override long Seek(long offset, SeekOrigin origin) => Source.Seek(offset, origin);
+        public override int Read(byte[] buffer, int offset, int count) => Source.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => Source.Read(buffer);
+        public override int ReadByte() => Source.ReadByte();
+        public override void Flush() => Source.Flush();
+        public override void SetLength(long value) => Source.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => Source.Write(buffer, offset, count);
+        public override void Write(ReadOnlySpan<byte> buffer) => Source.Write(buffer);
+        public override void WriteByte(byte value) => Source.WriteByte(value);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _source = null;
+            base.Dispose(disposing);
+        }
+    }
+
     /// <summary>当前内存中缓存的缩略图条目数（仅供诊断与测试校验）。/ Number of currently cached thumbnail entries (for diagnostics and tests).</summary>
     internal static int CachedThumbnailCount
     {
@@ -150,7 +186,8 @@ internal static class ArtworkLoader
             int naturalHeight = 0;
             try
             {
-                var probe = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                using var probeSource = new ThumbnailDecodeStream(stream);
+                var probe = BitmapDecoder.Create(probeSource, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                 if (probe.Frames.Count > 0)
                 {
                     naturalWidth = probe.Frames[0].PixelWidth;
@@ -162,33 +199,52 @@ internal static class ArtworkLoader
                 // Fall back to bounded decode width if header probing fails on an exotic container.
             }
 
-            stream.Position = 0;
-            BitmapImage image = new();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            // 仅对超出像素上限的大封面在 WIC 解码期直接下采样（同时约束长宽两边，保持原始宽高比），
-            // 绝不放大原本低分辨率的小缩略图，使 OnlineArtworkService.NeedsResolutionUpgrade 仍能准确识别低清封面。
-            // Downscale oversized covers during WIC decode (bounding both axes while preserving aspect ratio)
-            // without ever upscaling genuinely small thumbnails.
-            if (naturalWidth <= 0 || naturalHeight <= 0)
+            static BitmapImage DecodeBitmap(Stream source, int width, int height, int cap, bool ignoreColorProfile)
             {
-                image.DecodePixelWidth = effectiveCap;
-            }
-            else if (Math.Max(naturalWidth, naturalHeight) > effectiveCap)
-            {
-                if (naturalWidth >= naturalHeight)
+                source.Position = 0;
+                BitmapImage img = new();
+                img.BeginInit();
+                img.CacheOption = BitmapCacheOption.OnLoad;
+                if (ignoreColorProfile)
+                    img.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                // 仅对超出像素上限的大封面在 WIC 解码期直接下采样（同时约束长宽两边，保持原始宽高比），
+                // 绝不放大原本低分辨率的小缩略图，使 OnlineArtworkService.NeedsResolutionUpgrade 仍能准确识别低清封面。
+                // Downscale oversized covers during WIC decode (bounding both axes while preserving aspect ratio)
+                // without ever upscaling genuinely small thumbnails.
+                if (width <= 0 || height <= 0)
                 {
-                    image.DecodePixelWidth = effectiveCap;
+                    img.DecodePixelWidth = cap;
                 }
-                else
+                else if (Math.Max(width, height) > cap)
                 {
-                    image.DecodePixelHeight = effectiveCap;
+                    if (width >= height)
+                        img.DecodePixelWidth = cap;
+                    else
+                        img.DecodePixelHeight = cap;
                 }
+
+                using (var decodeSource = new ThumbnailDecodeStream(source))
+                {
+                    img.StreamSource = decodeSource;
+                    img.EndInit();
+                    img.Freeze();
+                }
+
+                return img;
             }
 
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
+            BitmapImage image;
+            try
+            {
+                image = DecodeBitmap(stream, naturalWidth, naturalHeight, effectiveCap, ignoreColorProfile: false);
+            }
+            catch (Exception ex) when (ex is IOException or System.Runtime.InteropServices.COMException or NotSupportedException or FormatException)
+            {
+                // BUG-102: Grayscale (Gray8) JPEGs carrying an Apple RGB/P3 ICC profile (e.g. Taylor Swift "folklore")
+                // fault inside WPF BitmapFrameDecode.get_ColorContexts() with WINCODEC_ERR_STREAMREAD (0x88982F72).
+                // Retrying once with IgnoreColorProfile decodes the exact pixels locally in ~1 ms.
+                image = DecodeBitmap(stream, naturalWidth, naturalHeight, effectiveCap, ignoreColorProfile: true);
+            }
 
             if (token.IsCancellationRequested) return null;
             RememberImageHash(image, hashCode);

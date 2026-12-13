@@ -1,0 +1,492 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>来源筛选、暂停后自动跟随和滚轮切换。 / Source filters, automatic following while paused, and wheel selection.</summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class MediaSourceSelectionTests
+{
+    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static T Shell<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+    private static void Set(object owner, string name, object value) => owner.GetType().GetField(name, Members)!.SetValue(owner, value);
+    private static void Invoke(object owner, string name, params object?[] args) => owner.GetType().GetMethod(name, Members)!.Invoke(owner, args);
+
+    private static MediaSessionService Create(MediaSessionSelectionService selection)
+    {
+        var service = Shell<MediaSessionService>();
+        Set(selection, "_timer", new DispatcherTimer());
+        Set(service, "_selection", selection);
+        Set(service, "_standaloneSelection", new StandaloneMediaSelection());
+        Set(service, "_dispatcher", Dispatcher.CurrentDispatcher);
+        Set(service, "_pendingRefresh", 2); // Leave the catalog refresh queued. No system catalog runs in this test.
+        return service;
+    }
+
+    private static MediaSessionService Timeline(MediaSessionSelectionService selection, MediaSnapshot track)
+    {
+        var media = Create(selection);
+        var source = track.SourceId;
+        Set(media, "_nativeModeSource", source);
+        Set(media, "_lastResolvedSnapshot", track);
+        Set(media, "<CurrentSnapshot>k__BackingField", track);
+        Set(media, "_foobarTimelineTrackKey", $"{source}\u001f{track.Title}\u001f{track.Artist}");
+        Set(media, "_sharedLyrics", new SharedLyricsPlayback());
+        Set(media, "_seekRequests", new MediaSeekCoordinator());
+        Set(media, "_pruneLevel", MemoryPruneLevel.DisplayOff);
+        foreach (var timer in new[] { "_appleSnapshotTimer", "_kugouTimelineTimer", "_foobarTimelineTimer" })
+            Set(media, timer, new DispatcherTimer());
+
+        return media;
+    }
+
+    private static void PublishWithoutPlayerRefresh(MediaSessionService media, MediaSnapshot snapshot)
+    {
+        // Cancel posted refreshes before the dispatcher can run any player I/O.
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        void CancelRefresh(object? sender, DispatcherHookEventArgs e)
+        {
+            if (dispatcher.CheckAccess() && e.Operation.Priority == DispatcherPriority.Normal)
+                e.Operation.Abort();
+        }
+        dispatcher.Hooks.OperationPosted += CancelRefresh;
+        try
+        {
+            Invoke(media, "PreparePublishDisplayLocked", snapshot);
+        }
+        finally { dispatcher.Hooks.OperationPosted -= CancelRefresh; }
+    }
+
+    [STATestMethod]
+    [DataRow("kugou.exe")]
+    [DataRow("foobar2000.exe")]
+    public void Bug018_PauseSettlesTheClockAndResumeExcludesThePausedInterval(string source)
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var track = MediaSnapshot.Disconnected with { SourceId = source, Title = "A", IsConnected = true, IsPlaying = true };
+        var media = Timeline(selection, track);
+        void Seed(double position, DateTimeOffset instant)
+        {
+            if (source == "kugou.exe")
+                Set(media, "_kugouState", new KugouClientState(position, 300, instant, MediaRepeatMode.Unavailable));
+            else
+                Set(media, "_foobarTimelineState", new FoobarTimelineState(position, 300, instant));
+        }
+
+        var origin = DateTimeOffset.UtcNow.AddSeconds(-12);
+        Seed(30, origin);
+        PublishWithoutPlayerRefresh(media, track with { IsPlaying = false });
+        var paused = media.CurrentSnapshot!;
+        Assert.IsFalse(paused.IsPlaying);
+        Assert.IsTrue(paused.TimelineUpdatedAt > origin);
+        Assert.AreEqual(30 + (paused.TimelineUpdatedAt - origin).TotalSeconds, paused.Position, 0.001);
+
+        Seed(paused.Position, DateTimeOffset.UtcNow.AddMinutes(-3));
+        var resumedAt = DateTimeOffset.UtcNow;
+        PublishWithoutPlayerRefresh(media, track);
+        var resumed = media.CurrentSnapshot!;
+        Assert.IsTrue(resumed.IsPlaying);
+        Assert.AreEqual(paused.Position, resumed.Position, 0.001);
+        Assert.IsTrue(resumed.TimelineUpdatedAt >= resumedAt);
+    }
+
+    [STATestMethod]
+    public async Task Bug019_TwoUnreadableKugouSamplesKeepTheClockAndTheThirdClearsIt()
+    {
+        // No catalog connection and no title. No native player read can start.
+        using var catalog = new MediaSessionCatalog();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var context = new CancellationTokenSource();
+        var track = MediaSnapshot.Disconnected with { SourceId = "kugou.exe", IsConnected = true, Title = "" };
+        var media = Timeline(selection, track);
+        Set(media, "_catalog", catalog);
+        Set(media, "_publishGate", new object());
+        Set(media, "_sourceProviders", Array.Empty<IMediaSourceProvider>());
+        Set(media, "_kugouContext", context);
+        Set(media, "_kugouState", new KugouClientState(42, 300, DateTimeOffset.UtcNow, MediaRepeatMode.Unavailable));
+        Invoke(media, "PreparePublishDisplayLocked", track);
+        var read = typeof(MediaSessionService).GetMethod("ReadKugouStateAsync", Members)!
+            .CreateDelegate<Func<MediaSnapshot, Task>>(media);
+
+        var misses = typeof(MediaSessionService).GetField("_kugouNullReads", Members)!;
+        for (int i = 1; i <= 2; i++)
+        {
+            await read(track);
+            Assert.AreEqual(i, misses.GetValue(media));
+            Assert.AreEqual(42d, media.CurrentSnapshot!.Position);
+            Assert.AreEqual(300d, media.CurrentSnapshot.Duration);
+        }
+        await read(track);
+        Assert.AreEqual(0d, media.CurrentSnapshot!.Duration);
+        Assert.AreEqual(0, misses.GetValue(media));
+    }
+
+    [STATestMethod]
+    [DataRow("kugou.exe", "_kugouNullReads", "_kugouContext")]
+    [DataRow("foobar2000.exe", "_foobarNullReads", "_foobarTimelineContext")]
+    public void Bug019_NewTrackDoesNotInheritThePreviousNullReadCount(string source, string counter, string token)
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var track = MediaSnapshot.Disconnected with { SourceId = source, Title = "A", IsConnected = true };
+        var media = Timeline(selection, track);
+        Set(media, counter, 2);
+        PublishWithoutPlayerRefresh(media, track with { Title = "B" });
+        using var context = (CancellationTokenSource?)typeof(MediaSessionService).GetField(token, Members)!.GetValue(media);
+        Assert.AreEqual("B", media.CurrentSnapshot!.Title);
+        Assert.AreEqual(0, typeof(MediaSessionService).GetField(counter, Members)!.GetValue(media));
+    }
+
+    [STATestMethod]
+    public void Bug030_DisconnectedManualWebTabReleasesTheNextAutomaticSource()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        var web = Shell<YouTubeMusicWebProvider>();
+        Set(web, "_timer", new DispatcherTimer());
+        var local = new Source(AimpMediaProvider.AimpSourceId);
+        var playing = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = local.PrimarySourceId, IsPlaying = true };
+        Set(media, "_selectedProviderKey", web.ProviderKey);
+        Set(media, "_sourceProviders", new IMediaSourceProvider[] { web, local });
+        Set(media, "_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?>
+        {
+            [web] = MediaSnapshot.Disconnected, [local] = playing
+        });
+        var resolve = typeof(MediaSessionService).GetMethod("ResolveSnapshot", Members)!;
+        var original = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            Assert.IsTrue(media.HasManualSelection);
+            Assert.AreSame(playing, resolve.Invoke(media, [MediaSnapshot.Disconnected]));
+            Assert.IsFalse(media.HasManualSelection);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    [STATestMethod]
+    public void Bug330_OneCatalogPassAndOneSignalPerLiveWrapperCanRunAboveDeferredInput()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        var catalog = Shell<MediaSessionCatalog>();
+        Set(media, "_catalog", catalog);
+        Set(media, "_pendingRefresh", 0);
+        Set(media, "_sessionMetadata", Activator.CreateInstance(
+            typeof(MediaSessionService).GetField("_sessionMetadata", Members)!.FieldType)!);
+        var a = Shell<WindowsMediaController.MediaManager.MediaSession>();
+        var b = Shell<WindowsMediaController.MediaManager.MediaSession>();
+        var posted = new List<DispatcherOperation>();
+        void Capture(object? sender, DispatcherHookEventArgs e) => posted.Add(e.Operation);
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        dispatcher.Hooks.OperationPosted += Capture;
+        try
+        {
+            Invoke(media, "QueueRefresh", false);
+            Invoke(media, "QueueRefresh", true);
+            Invoke(media, "QueueRefresh", false);
+            Assert.AreEqual(2, typeof(MediaSessionService).GetField("_pendingRefresh", Members)!.GetValue(media));
+            Assert.AreEqual(1, posted.Count);
+            for (int i = 0; i < 50; i++)
+            {
+                Invoke(media, "OnAnyMediaPropertyChanged", a, null);
+                Invoke(media, "OnAnyMediaPropertyChanged", b, null);
+            }
+            Assert.AreEqual(3, posted.Count);
+            Set(catalog, "_connectionVersion", 1);
+            Invoke(media, "OnAnyMediaPropertyChanged", a, null);
+            Assert.AreEqual(4, posted.Count);
+            Assert.IsTrue(posted.All(op => op.Priority == DispatcherPriority.Loaded));
+        }
+        finally
+        {
+            dispatcher.Hooks.OperationPosted -= Capture;
+            foreach (var op in posted) op.Abort();
+        }
+    }
+
+    [STATestMethod]
+    [DataRow(LxMusicMediaProvider.LxMusicSourceId, "lx-music", true)]
+    [DataRow("cloudmusic.exe", "cloudmusic", false)]
+    [DataRow("Chrome", "Chrome", false)]
+    [DataRow("MSEdge._crx_mlagnjgnlogjknoojlbndlaohlggdfip", "Spotify.exe", false)]
+    public void Bug283_AnAllowedManualChoiceStaysPinnedUntilItsPermissionIsRemoved(string source, string alias, bool standalone)
+    {
+        var original = SettingsManager.Current;
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            bool browser = MediaSourceKindPolicy.IsBrowser(source);
+            if (standalone)
+            {
+                Set(media, "_selectedProviderKey", LxMusicMediaProvider.LxMusicProviderKey);
+                Set(media, "<CurrentSnapshot>k__BackingField", MediaSnapshot.Disconnected with { SourceId = source, IsConnected = true });
+            }
+            else
+            {
+                Set(selection, "<SelectedKey>k__BackingField", source);
+                Set(selection, "<SelectedSourceId>k__BackingField", source);
+                Set(selection, "<IsManualSelection>k__BackingField", true);
+                if (browser) Assert.IsTrue(selection.TryHoldMissingSession());
+            }
+
+            void Apply(SmtcSourceFilterSettings filter)
+            {
+                SettingsManager.SetSmtcSourceFilterSettings(filter);
+                Invoke(media, "OnSettingsChanged", null, new SettingsChangedEventArgs(propertyName: nameof(AppSettings.SmtcSourceFilter)));
+            }
+
+            Apply(new(false, ["AIMP.exe"], browser));
+            Assert.IsTrue(media.HasManualSelection);
+            Apply(new(true, [alias, "AIMP.exe"], browser));
+            Assert.IsTrue(media.HasManualSelection);
+            Apply(new(true, [alias, "AIMP.exe", "foobar2000"], browser));
+            Assert.IsTrue(media.HasManualSelection);
+            Invoke(media, "OnSettingsChanged", null, new SettingsChangedEventArgs(SettingsResetScope.DisplayModes));
+            Assert.IsTrue(media.HasManualSelection);
+            Apply(new(true, browser ? [alias] : ["AIMP.exe"], false));
+            Assert.IsFalse(media.HasManualSelection);
+            Assert.IsFalse(selection.IsMissingSessionGraceActive);
+            Apply(new(true, [alias], true));
+            Assert.IsFalse(media.HasManualSelection);
+            if (browser) Assert.IsTrue(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(source, null, true));
+
+            // Resetting media settings is an explicit return to the defaults, even if the player is allowed.
+            Set(media, "_selectedProviderKey", LxMusicMediaProvider.LxMusicProviderKey);
+            Set(media, "<CurrentSnapshot>k__BackingField", MediaSnapshot.Disconnected with { SourceId = LxMusicMediaProvider.LxMusicSourceId, IsConnected = true });
+            SettingsManager.ResetExtraFeatures();
+            Invoke(media, "OnSettingsChanged", null, new SettingsChangedEventArgs(SettingsResetScope.ExtraFeatures));
+            Assert.IsFalse(media.HasManualSelection);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    private static (MediaSessionService Media, Source A, Source B, MediaSnapshot First, MediaSnapshot Second) CreatePair(
+        MediaSessionCatalog catalog, MediaSessionSelectionService selection, QQMusicPlaybackMonitor monitor)
+    {
+        var media = Create(selection);
+        var a = new Source(AimpMediaProvider.AimpSourceId);
+        var b = new Source(LxMusicMediaProvider.LxMusicSourceId);
+        var first = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = a.PrimarySourceId, Title = "A" };
+        var second = first with { SourceId = b.PrimarySourceId, Title = "B", IsPlaying = true };
+        // Seed the two discoveries, avoiding all process lookup, real players, and audio.
+        Set(media, "_catalog", catalog);
+        Set(media, "_publishGate", new object());
+        Set(media, "_sourceProviders", new IMediaSourceProvider[] { a, b });
+        Set(media, "_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?> { [a] = first });
+        Set(media, "_uniqueSystemProviders", new HashSet<IMediaSourceProvider>());
+        Set(media, "_lastDiscoveredSourceIds", new[] { first.SourceId, second.SourceId });
+        Set(media, "_lastSessionOptions", Array.Empty<MediaSessionOption>());
+        Set(media, "_sessionSnapshot", MediaSnapshot.Disconnected);
+        Set(media, "_lastResolvedSnapshot", MediaSnapshot.Disconnected);
+        Set(media, "_lastSnapshot", MediaSnapshot.Disconnected);
+        Set(media, "_sharedLyrics", new SharedLyricsPlayback());
+        Set(media, "_seekRequests", new MediaSeekCoordinator());
+        Set(media, "_playbackExpectation", new MediaPlaybackExpectation());
+        Set(media, "_qqOwner", new QQMusicProcessRecovery());
+        Set(media, "_qqTrackPreview", new QQMusicTrackPreview());
+        Set(media, "_qqPlayback", monitor);
+        foreach (var timer in new[] { "_appleSnapshotTimer", "_kugouTimelineTimer", "_foobarTimelineTimer" })
+            Set(media, timer, new DispatcherTimer());
+        return (media, a, b, first, second);
+    }
+
+    [STATestMethod]
+    [DataRow(120)]
+    [DataRow(-120)]
+    public async Task Bug295_WheelingBackToTheCurrentSourceDoesNotPinItOrClaimASwitch(int delta)
+    {
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        catalog.Dispose();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, a, b, first, second) = CreatePair(catalog, selection, monitor);
+        try
+        {
+            SettingsManager.Replace(new AppSettings
+                { Interaction = GlobalInteractionSettings.Default with { PrimaryWheelAction = WheelAction.SwitchMediaSource } });
+            var router = new GlobalInteractionRouter(media, null!);
+            Task<WheelTooltipResult?> Roll(int steps) => router.ExecuteWheelAsync(delta * steps, false, false, false);
+
+            Invoke(media, "OnSourceSnapshotChanged", b, second);
+            Assert.AreEqual(second.SourceId, media.CurrentSnapshot!.SourceId);
+            Assert.IsNull(await Roll(2));
+            Assert.IsFalse(media.HasManualSelection);
+            Assert.IsNotNull(await Roll(1));
+            Assert.AreEqual(first.SourceId, media.CurrentSnapshot.SourceId);
+            Assert.IsTrue(media.HasManualSelection);
+            Assert.IsNull(await Roll(4));
+            Assert.IsTrue(media.HasManualSelection);
+            Assert.AreEqual(first.SourceId, media.CurrentSnapshot.SourceId);
+
+            media.ClearManualSelection();
+            Set(media, "_lastDiscoveredSourceIds", new[] { first.SourceId });
+            Invoke(media, "OnSourceSnapshotChanged", b, null);
+            Assert.AreEqual(1, media.CurrentSessionOptions.Count);
+            Assert.IsNull(await Roll(1));
+            Assert.IsFalse(media.HasManualSelection);
+
+            // Explicit selection, including a lone unselected option, still pins the requested source.
+            media.SelectSession(a.ProviderKey);
+            Assert.IsTrue(media.HasManualSelection);
+            media.ClearManualSelection();
+            Set(media, "_lastSessionOptions", new[] { media.CurrentSessionOptions.Single() with { IsSelected = false } });
+            Assert.IsNotNull(await Roll(1));
+            Assert.IsTrue(media.HasManualSelection);
+            media.ClearManualSelection();
+            Assert.IsNull(await Roll(1));
+            Set(media, "_lastDiscoveredSourceIds", new[] { first.SourceId, second.SourceId });
+            Invoke(media, "OnSourceSnapshotChanged", b, second);
+            Assert.AreEqual(second.SourceId, media.CurrentSnapshot.SourceId);
+            Assert.IsFalse(media.HasManualSelection);
+            Assert.AreEqual(0, catalog.ConnectionVersion);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    [STATestMethod]
+    public async Task Bug284_TheFirstWheelStepAfterAPausedTrackChangeUsesTheDisplayedPlayer()
+    {
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        catalog.Dispose();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, a, b, first, second) = CreatePair(catalog, selection, monitor);
+        try
+        {
+            SettingsManager.Replace(new AppSettings
+                { Interaction = GlobalInteractionSettings.Default with { PrimaryWheelAction = WheelAction.SwitchMediaSource } });
+            void Push(MediaSnapshot value) => Invoke(media, "OnSourceSnapshotChanged", b, value);
+            string Selected() => media.CurrentSessionOptions.Single(s => s.IsSelected).SourceId;
+            Push(second);
+            Push(second with { IsPlaying = false });
+            Assert.AreEqual(second.SourceId, Selected());
+            int changes = 0;
+            media.SessionsChanged += _ => changes++;
+            var pausedNext = second with { IsPlaying = false, Title = "C" };
+            Push(pausedNext);
+            Assert.AreEqual(first.SourceId, media.CurrentSnapshot!.SourceId);
+            Assert.AreEqual(first.SourceId, Selected());
+            Assert.AreEqual(first.SourceId, media.GetSelectableSessionsSnapshot().Single(s => s.IsSelected).SourceId);
+            int otherSourceReads = a.KeyReads;
+            for (int tick = 0; tick < 32; tick++)
+                Push(pausedNext with { Position = tick });
+            Assert.AreEqual(1, changes);
+            Assert.AreEqual(otherSourceReads, a.KeyReads, "Progress alone must not rebuild the menu.");
+
+            var result = await new GlobalInteractionRouter(media, null!).ExecuteWheelAsync(-120, false, false, false);
+            Assert.AreEqual(second.SourceId, media.CurrentSnapshot.SourceId);
+            Assert.AreEqual(second.SourceId, Selected());
+            Assert.AreEqual(media.CurrentSessionOptions.Single(s => s.IsSelected).DisplayName, result!.Value.Detail);
+            Assert.IsTrue(media.HasManualSelection);
+
+            // The two providers are still available when Windows cannot supply a catalog.
+            media.ClearManualSelection();
+            Assert.AreEqual(first.SourceId, media.CurrentSnapshot.SourceId);
+            Assert.AreEqual(first.SourceId, Selected());
+            media.SelectSession(b.ProviderKey);
+            SettingsManager.SetSmtcSourceFilterSettings(new(true, [a.PrimarySourceId]));
+            Invoke(media, "OnSettingsChanged", null, new SettingsChangedEventArgs(propertyName: nameof(AppSettings.SmtcSourceFilter)));
+            Invoke(media, "RefreshSessionList", false);
+            Assert.IsFalse(media.HasManualSelection);
+            Assert.AreEqual(first.SourceId, media.CurrentSnapshot.SourceId);
+            Assert.AreEqual(first.SourceId, media.CurrentSessionOptions.Single().SourceId);
+            // An absent system session still owns the recovery grace period.
+            Set(selection, "<SelectedKey>k__BackingField", "Chrome");
+            Set(selection, "<SelectedSourceId>k__BackingField", "Chrome");
+            Set(selection, "<IsManualSelection>k__BackingField", true);
+            SettingsManager.SetSmtcSourceFilterSettings(new(false, [], true));
+            Assert.IsTrue(selection.TryHoldMissingSession());
+            Invoke(media, "RefreshSessionList", false);
+            Assert.IsTrue(media.HasManualSelection);
+            Assert.IsTrue(selection.IsMissingSessionGraceActive);
+            Assert.AreEqual(0, catalog.ConnectionVersion);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    [STATestMethod]
+    public void Bug299_AnUnselectedPlayerCanChangeTitlesWithoutRebuildingEveryMenu()
+    {
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        catalog.Dispose();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, a, b, first, second) = CreatePair(catalog, selection, monitor);
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            void Push(Source source, MediaSnapshot value) => Invoke(media, "OnSourceSnapshotChanged", source, value);
+            Push(b, second);
+            var published = media.CurrentSessionOptions;
+            int menus = 0;
+            var changed = new List<string>();
+            media.StandaloneTitleChanged += changed.Add;
+            media.SessionsChanged += _ => menus++;
+            var next = first with { Title = "Next" };
+            Push(a, next);
+
+            var updated = media.CurrentSessionOptions;
+            Assert.AreEqual("Next", updated.Single(option => !option.IsSelected).TrackTitle);
+            Assert.AreEqual("A", published.Single(option => !option.IsSelected).TrackTitle);
+            Assert.AreEqual(second.SourceId, media.CurrentSnapshot!.SourceId);
+            Assert.IsFalse(media.HasManualSelection);
+            int reads = b.KeyReads;
+            for (int tick = 0; tick < 32; tick++)
+                Push(a, next with { Position = tick });
+            Assert.AreSame(updated, media.CurrentSessionOptions);
+            Assert.AreEqual(reads, b.KeyReads);
+
+            Push(a, next with { Title = "  Next  " });
+            Assert.AreSame(updated, media.CurrentSessionOptions);
+            CollectionAssert.AreEqual(new[] { first.SourceId }, changed);
+
+            Push(a, next with { Title = string.Empty });
+            Assert.AreEqual(string.Empty, media.CurrentSessionOptions.Single(option => !option.IsSelected).TrackTitle);
+            Push(b, second with { Title = "Active" });
+            Assert.AreEqual("Active", media.CurrentSessionOptions.Single(option => option.IsSelected).TrackTitle);
+            CollectionAssert.AreEqual(new[] { first.SourceId, first.SourceId }, changed);
+            Assert.AreEqual(0, menus);
+            media.SelectSession(a.ProviderKey);
+            Assert.IsTrue(media.HasManualSelection);
+            menus = 0;
+            Push(b, second with { Title = "Third" });
+            Assert.AreEqual(a.PrimarySourceId, media.CurrentSnapshot.SourceId);
+            Assert.IsTrue(media.HasManualSelection);
+            CollectionAssert.AreEqual(new[] { first.SourceId, first.SourceId, second.SourceId }, changed);
+            Assert.AreEqual(0, menus);
+            Assert.AreEqual(0, catalog.ConnectionVersion);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    private sealed class Source(string id) : IControllableMediaSourceProvider
+    {
+        public string PrimarySourceId => id;
+        public int KeyReads { get; private set; }
+        public string ProviderKey { get { KeyReads++; return "test:" + id; } }
+        public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged { add { } remove { } }
+        public bool CanHandle(string sourceId) => sourceId == id;
+        public void Start() => throw new AssertFailedException("Unexpected player start");
+        public void Dispose() { }
+        public void UpdateSessionSnapshot(MediaSnapshot current) { }
+        public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default) =>
+            throw new AssertFailedException("Unexpected transport operation");
+        public Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null,
+            CancellationToken cancellationToken = default) => throw new AssertFailedException("Unexpected seek");
+        public Task<bool> TryCycleRepeatModeAsync(CancellationToken cancellationToken = default) =>
+            throw new AssertFailedException("Unexpected repeat mode change");
+    }
+}

@@ -5,6 +5,7 @@ using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Components;
 
@@ -46,7 +47,7 @@ public partial class TaskBarMediaControl
         var state = GetMarqueeState(SongLyrics)!;
         bool preview = IsFittingPreview(state);
         string text = preview ? state.Base : line.Text;
-        var culture = CultureInfo.CurrentUICulture;
+        var culture = Translations.ActiveCulture;
         var key = new MarqueeMeasureKey(text, SongLyrics.FontFamily, SongLyrics.FontStyle,
             SongLyrics.FontWeight, SongLyrics.FontStretch, SongLyrics.FontSize,
             VisualTreeHelper.GetDpi(SongLyrics).PixelsPerDip, culture.Name);

@@ -80,6 +80,15 @@ jobs:
       - name: Build
         run: dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
 
+      - name: Check architecture and browser-side regressions
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File .\tools\verify-architecture.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Architecture check failed.' }
+          .\tests\verify-focus-assets.tests.ps1
+          .\tests\relaunch-app.tests.ps1
+          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs
+
       - name: Test layout, policies and settings
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
 
@@ -172,3 +181,22 @@ jobs:
             -ExpectedVersion $env:VERSION `
             -ExpectedInstallerSha256 $env:INSTALLER_HASH `
             -ExpectedInstallerSize ([long]$env:INSTALLER_SIZE) -Publish
+
+  retry-manifest:
+    name: Recheck an existing release and finish its manifest
+    needs: check-release
+    if: github.repository == 'Yourkaikai/Melos' && needs.check-release.outputs.published == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
+      - name: Verify published installer and resume manifest publication
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          .\installer\publish-update-manifest.ps1 -Tag $env:GITHUB_REF_NAME -Publish

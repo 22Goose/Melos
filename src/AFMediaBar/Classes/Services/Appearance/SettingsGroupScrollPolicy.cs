@@ -95,6 +95,19 @@ public static class SettingsGroupScrollPolicy
         return Math.Clamp(target, 0d, maximum);
     }
 
+    // A long row can put its editor below the viewport even when its title is at the top.
+    // Keep the surrounding context if the editor already fits. Otherwise expose its lower edge.
+    internal static double ResolveSearchOffset(double anchorTop, double focusTop, double focusHeight,
+        double inset, double viewportHeight, double extentHeight)
+    {
+        var offset = ResolveJumpOffset(anchorTop, inset, viewportHeight, extentHeight);
+        if (focusTop + focusHeight <= offset + viewportHeight)
+            return offset;
+
+        var roomAbove = Math.Max(0d, viewportHeight - focusHeight - inset);
+        return ResolveJumpOffset(focusTop, roomAbove, viewportHeight, extentHeight);
+    }
+
     /// <summary>
     /// 解析滚动进度比例（0–1），供页头进度线使用。没有可滚动距离时返回 0，而不是 1，
     /// 因为“没有内容可滚”应该读作静止而不是读完。

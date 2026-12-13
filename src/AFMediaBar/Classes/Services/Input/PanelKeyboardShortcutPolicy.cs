@@ -1,4 +1,5 @@
 using System.Windows.Input;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -8,6 +9,13 @@ public enum PanelKeyboardAction { None, TogglePlayback, PreviousTrack, NextTrack
 /// <summary>Native editors, sliders, lists, and device menus retain their own keys; discrete commands ignore repeat.</summary>
 public static class PanelKeyboardShortcutPolicy
 {
+    internal static bool IsAvailable(PanelKeyboardAction action, TaskbarFullPanelSettings sections) => action switch
+    {
+        PanelKeyboardAction.VolumeDown or PanelKeyboardAction.VolumeUp or PanelKeyboardAction.ToggleMute => sections.AudioControlsVisible,
+        PanelKeyboardAction.None => false,
+        _ => sections.MediaControlsVisible
+    };
+
     public static PanelKeyboardAction Resolve(Key key, ModifierKeys modifiers, bool nativeInput, bool buttonOwnsSpace, bool isRepeat)
     {
         if (nativeInput)

@@ -79,9 +79,14 @@ public sealed class Stage4TaskbarOverhaulTests
 
         var fallbackSolid = TaskBarMediaControl.ResolveSolidCapsuleStyle("bad", 0, isPlaying: false, isHovered: false);
         Assert.IsFalse(fallbackSolid.IsLightSurface);
-        Assert.AreEqual(0x1C, fallbackSolid.FillColor.R);
+        Assert.AreEqual(0x20, fallbackSolid.FillColor.R);
         Assert.AreEqual(0x20, fallbackSolid.FillColor.G);
-        Assert.AreEqual(0x29, fallbackSolid.FillColor.B);
+        Assert.AreEqual(0x20, fallbackSolid.FillColor.B);
+
+        var saved = TaskBarMediaControl.ResolveSolidCapsuleStyle("#1C2029", 90, isPlaying: true, isHovered: false);
+        Assert.AreEqual(0x1C, saved.FillColor.R);
+        Assert.AreEqual(0x20, saved.FillColor.G);
+        Assert.AreEqual(0x29, saved.FillColor.B);
     }
 
     [TestMethod]
@@ -238,6 +243,8 @@ public sealed class Stage4TaskbarOverhaulTests
         Assert.AreEqual(CapsuleBackgroundMode.Transparent, viewModel.CapsuleBackgroundMode);
         Assert.IsTrue(viewModel.CapsuleRimLightEnabled);
         Assert.IsTrue(viewModel.CapsuleProgressSeekEnabled);
+        Assert.IsTrue(viewModel.DesktopCardAutoShowOnSecondaryFullscreen);
+        SettingsManager.ResetDesktopCard();
         Assert.IsFalse(viewModel.DesktopCardAutoShowOnSecondaryFullscreen);
     }
 

@@ -52,6 +52,54 @@ public sealed class LrclibExactLookupTests
     }
 
     [TestMethod]
+    public async Task DirtyAlbumWithSoundtrackSuffixStillQueriesCleanAlbumFreeTrack()
+    {
+        var dirtyRequest = new LyricsRequest(
+            "这里是神奇的赛尔号-《赛尔号》动画插曲",
+            "张杰",
+            "赛尔号 原声带 [FLAC] Disc 1",
+            202.4,
+            null);
+
+        using var handler = new Reply((uri, _) =>
+        {
+            if (uri.AbsolutePath == "/api/get")
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+
+            if (uri.Query.Contains("album_name=", StringComparison.Ordinal))
+                return Json(Array.Empty<object>());
+
+            if (uri.Query.Contains(Uri.EscapeDataString("这里是神奇的赛尔号"), StringComparison.Ordinal) &&
+                !uri.Query.Contains(Uri.EscapeDataString("动画插曲"), StringComparison.Ordinal))
+            {
+                return Json(new[]
+                {
+                    new
+                    {
+                        id = 777,
+                        trackName = "这里是神奇的赛尔号",
+                        artistName = "张杰",
+                        albumName = "赛尔号之寻找凤凰神兽 动画电影原声带",
+                        duration = 202.0,
+                        instrumental = false,
+                        syncedLyrics = "[00:01.00]我们在宇宙中旅行",
+                        plainLyrics = "我们在宇宙中旅行"
+                    }
+                });
+            }
+
+            return Json(Array.Empty<object>());
+        });
+        using var client = new HttpClient(handler);
+        var result = await new LrclibLyricsProvider(client).GetLyricsAsync(dirtyRequest, CancellationToken.None);
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual("LRCLIB:777", result.TimingKey);
+        Assert.AreEqual("我们在宇宙中旅行", result.Document.Lines[0].Text);
+        Assert.IsTrue(handler.Calls.Any(u => u.AbsolutePath == "/api/search" && !u.Query.Contains("album_name=", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     public async Task NoTimingSkipsExactAndConfirmedInstrumentalStopsFallback()
     {
         using var handler = new Reply((uri, _) => uri.AbsolutePath == "/api/search" ? Json(new[] { Item() }) : Json(Item(instrumental: true)));

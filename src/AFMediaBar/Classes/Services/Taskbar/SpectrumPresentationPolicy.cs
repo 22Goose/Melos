@@ -43,6 +43,14 @@ public static class SpectrumPresentationPolicy
     public static double ResolveContentHeightDip(SpectrumComponentSettings settings) =>
         SpectrumComponentSettings.SnapContentHeightDip(settings.ContentHeightDip);
 
+    // The taskbar reserves space for the lyrics and playback button. These compact sizes must
+    // not be normalized back to the full spectrum's minimum of nine bands.
+    internal static int ResolveTaskbarBandCount(int bandCount, bool kineticStage) =>
+        Math.Min(kineticStage ? 5 : 4, bandCount);
+
+    internal static double ResolveTaskbarHeightDip(SpectrumComponentSettings settings, bool kineticStage) =>
+        Math.Min(kineticStage ? 16 : 14, ResolveContentHeightDip(settings));
+
     /// <summary>波形在垂直中线上下各自允许的最大振幅（DIP）。 / Maximum amplitude of the waveform above and below its vertical centre, in DIP.</summary>
     /// <param name="contentHeightDip">内容区高度（DIP）。/ Content height in DIP.</param>
     public static double ResolveWaveformHalfHeightDip(double contentHeightDip) =>

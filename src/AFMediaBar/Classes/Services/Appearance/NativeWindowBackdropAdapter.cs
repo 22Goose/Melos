@@ -91,14 +91,12 @@ public sealed class NativeWindowBackdropAdapter
 
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
-            SetFrame(handle, extended: true);
-            SetDwmAttribute(handle, DwmSystemBackdropType, mode switch
+            return TrySetFrame(handle, extended: true) && SetDwmAttribute(handle, DwmSystemBackdropType, mode switch
             {
                 ApplicationBackdropMode.Mica => DwmBackdropMica,
                 ApplicationBackdropMode.MicaAlt => DwmBackdropMicaAlt,
                 _ => DwmBackdropAcrylic
             });
-            return true;
         }
 
         // 22000–22620 上只有旧式云母属性，没有云母 Alt；此处按云母处理，回退链已在上层策略里走过一遍。
@@ -106,9 +104,7 @@ public sealed class NativeWindowBackdropAdapter
         // chain having already run in the policy above.
         if (mode is ApplicationBackdropMode.Mica or ApplicationBackdropMode.MicaAlt)
         {
-            SetFrame(handle, extended: true);
-            SetDwmAttribute(handle, DwmMicaEffect, 1);
-            return true;
+            return TrySetFrame(handle, extended: true) && SetDwmAttribute(handle, DwmMicaEffect, 1);
         }
 
         SetFrame(handle, extended: false);
@@ -164,17 +160,19 @@ public sealed class NativeWindowBackdropAdapter
     /// 设置 DWM 客户区扩展边距。
     /// Sets the DWM client-area frame extension margins.
     /// </summary>
-    public void SetFrame(nint handle, bool extended)
+    public void SetFrame(nint handle, bool extended) => TrySetFrame(handle, extended);
+
+    private static bool TrySetFrame(nint handle, bool extended)
     {
         if (handle == nint.Zero)
         {
-            return;
+            return false;
         }
 
         var margins = extended
             ? new DwmMargins(-1, -1, -1, -1)
             : new DwmMargins(0, 0, 0, 0);
-        _ = DwmExtendFrameIntoClientArea(handle, ref margins);
+        return DwmExtendFrameIntoClientArea(handle, ref margins) == 0;
     }
 
     /// <summary>

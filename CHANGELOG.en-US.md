@@ -2,6 +2,27 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0
+
+- Capsule & cards brings common controls together. Switch between playing and idle previews to check width, material and text as you adjust them.
+- The landscape turntable and idle vinyl have a new design. Focus lyrics are easier to read against light and dark backgrounds.
+- Improved taskbar placement across monitors and display scales. Fixed cases where hovering left overlapping controls or clicks stopped working.
+- Improved detection and playback controls for NetEase Cloud Music, QQ Music, Soda Music and YouTube Music. Reduced stale playback indicators after track changes.
+- Enable Allow web browsers & other players under Media & alerts to select a browser manually. Ordinary video tabs never take over automatically.
+- Improved lyric matching for local tracks and alternate recordings. Paste a share message in Lyrics settings to look up lyrics for just the current song.
+
+Available controls vary by player. If Bodian shows the track but cannot pause after installation, quit it from the tray and reopen it from Start. For a regular SoundCloud tab, select the browser manually.
+
+## V1.4.3
+
+A focused reliability release tightening music source routing against video hijacking, improving exact lyric version matching and manual share-link lookup, and fixing multi-monitor card settings and taskbar details.
+
+- **Focused music-source routing**: Restricted the capsule and source picker to explicitly supported music players and music apps so ordinary browser videos do not hijack playback controls.
+- **Exact lyric matching & manual share-link lookup**: Improved QQ Music same-title edition matching, NetEase playback detection and title-only fallback, and exact LRCLIB lookups (preserving standard search fallback when exact lookup misses); added manual song-link lyric lookup for Soda Music, KuWo, and KuGou (verified per current recording only, cleared on track change).
+- **Monitor-local card settings, taskbar & Focus fixes**: Fixed clicking Settings from a dual-monitor card activating an existing Settings window on the other display; fixed auto-hide taskbar misalignment, the wheel-hint toggle still showing tooltips on hover owners, multi-monitor Desktop Music Card placement, and Stardust Focus lyric timing after pause/seek.
+- **Settings search synonym & multi-term matching**: Improved settings search to match split keywords, full-width separators, and synonyms while keeping exact-match ordering intact.
+- **Release metadata verification & manifest sync**: Added pre-publish release metadata verification and synced the update manifest and website download links to V1.4.3.
+
 ## V1.4.2
 
 A major reliability and live-verified player compatibility release across QQ Music, NetEase Cloud Music 3.1.44, KuGou Music 20.1, and KuWo Music 9.6, paired with the return of album-sampled Pure Solid cards and custom RGB tuning.

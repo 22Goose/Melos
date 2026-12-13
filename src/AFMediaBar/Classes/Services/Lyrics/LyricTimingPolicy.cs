@@ -118,8 +118,7 @@ public static class LyricTimingPolicy
     /// Computes the per-track delta required to achieve the desired effective offset on top of the active player default.
     /// </summary>
     public static int ComputeTrackDeltaTenths(int desiredEffectiveTenths, int playerDefaultTenths) =>
-        LyricTimingAdjustment.Normalize(
-            LyricTimingAdjustment.Normalize(desiredEffectiveTenths) - LyricTimingAdjustment.Normalize(playerDefaultTenths));
+        LyricTimingAdjustment.Normalize(desiredEffectiveTenths) - LyricTimingAdjustment.Normalize(playerDefaultTenths);
 
     /// <summary>
     /// 为当前曲目应用目标生效偏移：保持播放器默认不变，只调整单曲相对增量；返回实际生效偏移。

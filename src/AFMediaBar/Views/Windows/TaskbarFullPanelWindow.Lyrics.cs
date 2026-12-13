@@ -52,7 +52,7 @@ public partial class TaskbarFullPanelWindow
     private void UpdatePanelLyricLine()
     {
         if (_isClosing || _panelLyricMotionDisposed || PanelCurrentLyric is null) return;
-        if (!PanelPreferences.LyricsVisible || MediaControlsSection.Visibility != Visibility.Visible)
+        if (!PanelPreferences.LyricsVisible || !_sections.MediaControlsVisible)
         {
             _lyricPresenter.Update(null, 0);
             _lastPanelLyric = string.Empty;
@@ -390,19 +390,19 @@ public partial class TaskbarFullPanelWindow
 
     private async void PanelPrevLyricButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_prevLyricSeekSeconds is { } target)
+        if (_buttonPress.LyricsForClick.Previous is { } target)
             await CommitSeekAsync(target);
     }
 
     private async void PanelNextLyricButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_nextLyricSeekSeconds is { } target)
+        if (_buttonPress.LyricsForClick.Next is { } target)
             await CommitSeekAsync(target);
     }
 
     private async void PanelNext2LyricButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_next2LyricSeekSeconds is { } target)
+        if (_buttonPress.LyricsForClick.Next2 is { } target)
             await CommitSeekAsync(target);
     }
 
@@ -433,9 +433,12 @@ public partial class TaskbarFullPanelWindow
     private double ResolvePanelLyricPosition(DateTimeOffset now)
     {
         if (!_toggleLatched) _panelLyricLatchedPosition = null;
-        if (_isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending)
+        // A pointer drag or debounced key press can still be cancelled. Keep the pause anchor until dispatch.
+        if (_isSeeking || _isKeyboardSeeking)
+            return ProgressSlider.Value;
+        if (_seekConfirmation.IsPending)
         {
-            double seekPosition = _isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : _seekConfirmation.Peek(_snapshot, now).Position;
+            double seekPosition = _seekConfirmation.Peek(_snapshot, now).Position;
             if (_panelLyricLatchedPosition is not null)
             {
                 _panelLyricLatchedPosition = seekPosition;

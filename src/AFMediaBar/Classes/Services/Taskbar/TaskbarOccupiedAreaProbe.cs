@@ -495,15 +495,12 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied);
 
         var shellOccupied = new List<TaskbarPrimaryRange>();
-        // Native Start proxy, TrayButton items, and TrayNotifyWnd remain useful when XAML/classic taskbars omit individual buttons.
+        // Native Shell controls remain useful when XAML or classic taskbars omit individual buttons.
         // Do NOT add whole-band task containers (MSTaskSwWClass / MSTaskListWClass): on Win10, ExplorerPatcher, and StartAllBack
         // they span the entire empty region between Start and the system tray and would collapse free space to zero.
         // On Win11 XAML taskbars where UIA already enumerated real controls, skip the legacy far-left Start Win32 proxy so centered taskbars
         // with Widgets disabled do not lose 60–100 px of phantom dead space on the left edge.
-        if (ShouldIncludeLegacyStartFallback(HasXamlTaskbarHost(taskbarHandle), automationOccupied.Count))
-            AddShellFallbackRanges(taskbarHandle, "Start", taskbarRect, orientation, shellOccupied, requireVisible: true);
-        AddShellFallbackRanges(taskbarHandle, "TrayButton", taskbarRect, orientation, shellOccupied, requireVisible: true);
-        AddShellFallbackRanges(taskbarHandle, "TrayNotifyWnd", taskbarRect, orientation, shellOccupied, requireVisible: true);
+        AddShellFallbackRanges(taskbarHandle, taskbarRect, orientation, shellOccupied, automationOccupied.Count);
 
         // 别的进程叠在任务栏上的窗口（Windows 10 的搜索框与任务视图）既枚举不到也躲不开，只能按"盖在任务栏上"识别。
         // Windows over the taskbar from other processes (the Windows 10 search box and Task View) are neither descendants nor
@@ -601,11 +598,13 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 return;
 
             // 几何只能说明“有一个窄窗口盖在任务栏带上”，无法区分 Windows 10 搜索框与截图工具的浮动工具条。
-            // 只有 Windows Shell 自己的体验进程可以进入占用区；普通应用覆盖任务栏时不应让媒体栏折叠或跳位。
+            // 仅 Windows Shell 体验进程及完整落在任务栏内的受支持第三方工具条（如 BtcTaskbar，见社区 PR #15）可计入占用区；
+            // 普通应用覆盖或第三方工具弹出的设置/提示浮层不得让媒体栏折叠或跳位。
             // Geometry only says that a narrow window overlaps the taskbar band; it cannot distinguish the Windows 10 search box
-            // from a capture tool's floating toolbar. Only Windows Shell experience processes may become occupancy, because an
-            // ordinary application covering the taskbar must not collapse or move the media bar.
-            if (!TaskbarOverlayOwnerPolicy.IsShellOwned(TryGetProcessName(processId)))
+            // from a capture tool's floating toolbar. Only Windows Shell experience processes and supported third-party widgets
+            // fully contained within the taskbar (such as BtcTaskbar, PR #15) may reserve occupancy; ordinary overlays and popups must not.
+            var processName = TryGetProcessName(processId);
+            if (!TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner(processName, windowRect, taskbarRect))
             {
                 if (ShouldLogRejectedOverlay(TaskbarOverlayRejection.NotShellOwned))
                 {
@@ -745,6 +744,23 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             }
         }
 
+        var resolved = ReadProcessName(processId);
+
+        lock (ProcessNameCacheGate)
+        {
+            if (ProcessNameCache.Count >= MaxProcessNameCacheEntries)
+            {
+                ProcessNameCache.Clear();
+            }
+
+            ProcessNameCache[processId] = (resolved, nowTick + ProcessNameCacheTtlMilliseconds);
+        }
+
+        return resolved;
+    }
+
+    internal static string? ReadProcessName(int processId)
+    {
         string? resolved = null;
         try
         {
@@ -759,16 +775,6 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
         catch (System.ComponentModel.Win32Exception)
         {
-        }
-
-        lock (ProcessNameCacheGate)
-        {
-            if (ProcessNameCache.Count >= MaxProcessNameCacheEntries)
-            {
-                ProcessNameCache.Clear();
-            }
-
-            ProcessNameCache[processId] = (resolved, nowTick + ProcessNameCacheTtlMilliseconds);
         }
 
         return resolved;
@@ -803,44 +809,47 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
-            // The capsule is an accessible child of Explorer. Reserving its own buttons would
-            // make every subsequent placement probe follow the capsule to its new position.
-            var otherProcessControls = new AndCondition(interactiveControlCondition,
-                new NotCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, Environment.ProcessId)));
+            // Skip our direct child before entering its subtree. A predicate on Descendants
+            // alone still marshals every WPF provider request back to the capsule dispatcher.
+            // Keep the process check inside other branches as well (nested hosts).
+            var otherProcess = new NotCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty, Environment.ProcessId));
+            var branches = root.FindAll(TreeScope.Children, otherProcess);
+            var otherProcessControls = new AndCondition(interactiveControlCondition, otherProcess);
             var cacheRequest = new CacheRequest
             {
                 TreeScope = TreeScope.Element,
-                TreeFilter = Automation.ControlViewCondition
+                TreeFilter = Automation.ControlViewCondition,
+                AutomationElementMode = AutomationElementMode.None
             };
             cacheRequest.Add(AutomationElement.IsOffscreenProperty);
             cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
 
-            AutomationElementCollection elements;
-            using (cacheRequest.Activate())
+            using var scope = cacheRequest.Activate();
+            foreach (AutomationElement branch in branches)
             {
-                elements = root.FindAll(TreeScope.Descendants, otherProcessControls);
-            }
-
-            foreach (AutomationElement element in elements)
-            {
+                AutomationElementCollection elements;
                 try
                 {
-                    if (element.Cached.IsOffscreen)
-                        continue;
-
-                    AddAutomationRange(
-                        element.Cached.BoundingRectangle,
-                        taskbarRect,
-                        orientation,
-                        primaryLength,
-                        dpiScale,
-                        occupied);
+                    // Subtree includes the branch itself. A native taskbar button can be
+                    // a direct child, while XAML hosts may contain many nested controls.
+                    elements = branch.FindAll(TreeScope.Subtree, otherProcessControls);
                 }
                 catch (ElementNotAvailableException)
                 {
+                    continue; // A disappearing button must not hide adjacent icons.
                 }
-                catch (InvalidOperationException)
+
+                foreach (AutomationElement element in elements)
                 {
+                    try
+                    {
+                        if (!element.Cached.IsOffscreen)
+                            AddAutomationRange(element.Cached.BoundingRectangle, taskbarRect,
+                                orientation, primaryLength, dpiScale, occupied);
+                    }
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
                 }
             }
         }
@@ -1007,39 +1016,41 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
     }
 
-    private static void AddShellFallbackRanges(
+    internal static void AddShellFallbackRanges(
         IntPtr taskbarHandle,
-        string className,
         RECT taskbarRect,
         LayoutOrientation orientation,
         List<TaskbarPrimaryRange> occupied,
-        bool requireVisible)
+        int automationHitCount)
     {
-        var matches = new List<IntPtr>();
-        CollectDescendantsByClass(taskbarHandle, className, matches);
-        foreach (var child in matches)
+        // A null parent would enumerate the desktop. Collect the native controls in a single
+        // pass, without allocating a class name string for every descendant.
+        if (taskbarHandle == IntPtr.Zero) return;
+        bool? includeStart = null;
+        EnumChildWindows(taskbarHandle, (child, _) =>
         {
-            if (!GetWindowRect(child, out var rect))
-                continue;
+            Span<char> buffer = stackalloc char[64];
+            var length = ReadWindowClassName(child, buffer, buffer.Length);
+            if (length <= 0) return true;
+            var name = buffer[..length];
+            if (name is "Start")
+            {
+                includeStart ??= ShouldIncludeLegacyStartFallback(HasXamlTaskbarHost(taskbarHandle), automationHitCount);
+                if (!includeStart.Value) return true;
+            }
+            else if (TaskbarHostMessagePolicy.IsClassicSearchOrWeather(name))
+            {
+                // Win10 exposes weather as a pane and the search box can exceed the UIA width cap.
+                // Only the taskbar's own direct controls reserve space, never the surrounding task band.
+                if (GetParent(child) != taskbarHandle) return true;
+            }
+            else if (name is not ("TrayButton" or "TrayNotifyWnd"))
+                return true;
 
-            var isVisible = !requireVisible || IsWindowVisible(child);
-            if (TryCreateShellFallbackRange(rect, taskbarRect, orientation, isVisible, out var range))
+            if (IsWindowVisible(child) && GetWindowRect(child, out var rect) &&
+                TryCreateShellFallbackRange(rect, taskbarRect, orientation, true, out var range))
                 occupied.Add(range);
-        }
-    }
-
-    private static void CollectDescendantsByClass(IntPtr parent, string className, List<IntPtr> matches)
-    {
-        for (var child = FindWindowEx(parent, IntPtr.Zero, null, null);
-             child != IntPtr.Zero;
-             child = FindWindowEx(parent, child, null, null))
-        {
-            var buffer = new System.Text.StringBuilder(256);
-            GetClassName(child, buffer, buffer.Capacity);
-            if (string.Equals(buffer.ToString(), className, StringComparison.Ordinal))
-                matches.Add(child);
-
-            CollectDescendantsByClass(child, className, matches);
-        }
+            return true;
+        }, IntPtr.Zero);
     }
 }

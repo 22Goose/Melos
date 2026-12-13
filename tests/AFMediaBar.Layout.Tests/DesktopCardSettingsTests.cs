@@ -6,12 +6,34 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace AFMediaBar.Layout.Tests;
 
 /// <summary>
-/// 独立桌面音乐卡片设置归一化、四套样式几何策略与向后兼容反序列化单测。
-/// Unit tests for <see cref="DesktopCardSettings"/> defaults, normalization, and <see cref="DesktopCardLayoutPolicy"/> geometry across all 4 styles and 3 sizes.
+/// 独立桌面音乐卡片设置归一化、各套样式几何策略与向后兼容反序列化单测。
+/// Unit tests for <see cref="DesktopCardSettings"/> defaults, normalization, and <see cref="DesktopCardLayoutPolicy"/> geometry across all card styles and 3 sizes.
 /// </summary>
 [TestClass]
 public sealed class DesktopCardSettingsTests
 {
+    [TestMethod]
+    public void LandscapeVinylPreservesOldStyleIdsAndKeepsItsSleeveSquareAtEveryScale()
+    {
+        Assert.AreEqual(0, (int)DesktopCardStyle.FlagshipWidescreen);
+        Assert.AreEqual(1, (int)DesktopCardStyle.PortraitVinyl);
+        Assert.AreEqual(2, (int)DesktopCardStyle.MinimalLyricBar);
+        Assert.AreEqual(3, (int)DesktopCardStyle.SquareSleeve);
+        var saved = DesktopCardSettings.Default with { Style = DesktopCardStyle.LandscapeVinyl };
+        var decoded = JsonSerializer.Deserialize<DesktopCardSettings>(JsonSerializer.Serialize(saved))!;
+        Assert.AreEqual(DesktopCardStyle.LandscapeVinyl, decoded.Normalize().Style);
+
+        foreach (double scale in new[] { DesktopCardSettings.MinimumScale, 1, DesktopCardSettings.MaximumScale })
+        {
+            var card = DesktopCardLayoutPolicy.Resolve(saved.Style, scale, lyricsVisible: true);
+            Assert.AreEqual(card, DesktopCardLayoutPolicy.Resolve(saved.Style, scale, lyricsVisible: false));
+            Assert.AreEqual(536d, card.BaseWidth);
+            Assert.AreEqual(142d, card.BaseHeight - 2 * 14);
+            Assert.AreEqual(536 * scale, card.ScaledVesselWidth, .051);
+            Assert.AreEqual(170 * scale, card.ScaledVesselHeight, .051);
+        }
+    }
+
     [TestMethod]
     public void Default_HasExpectedClosedTopmostLyricsStyleAndSizeValues()
     {

@@ -189,13 +189,12 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// Requests one on-demand reclaim: a window has just closed, or the user clicked "compress physical memory now".
     ///
     /// 与档位评估的分工是：档位回答"系统状态允许省多少"，本方法回答"这件事刚做完，现在值得收一遍吗"。因此它带来三件东西——
-    /// 5 秒节流（界面连续开关时不该每次都回收）、重入保护（同一时刻只跑一次）、以及**在后台线程执行**（回收要等终结器，
-    /// 不能占着 UI 线程）。手动请求绕过节流：用户点了按钮就必须有反应。
+    /// 5 秒节流（界面连续开关时不该每次都回收）、重入保护（同一时刻只跑一次）、以及在后台线程执行压缩和交还工作集。
+    /// 手动请求绕过节流，仍遵守重入保护。
     /// It divides the work with the level evaluation like this: the level answers "how much may be saved given the system state", while this method
     /// answers "something just finished, is a reclaim worth it now". That brings three things with it: a five-second throttle, so that opening and
-    /// closing panels in a row does not reclaim every time; a re-entrancy guard, so only one reclaim runs at a time; and execution **on a background
-    /// thread**, because a reclaim waits for finalizers and must not tie up the UI thread. A manual request bypasses the throttle, because clicking the
-    /// button has to do something.
+    /// closing panels in a row does not reclaim every time, a re-entrancy guard that allows only one reclaim at a time, and a background worker
+    /// for compaction and working-set trimming. Manual requests bypass the throttle and still respect the re-entrancy guard.
     /// </summary>
     /// <param name="trigger">触发原因，决定强度与是否受节流限制。/ The trigger, which decides the strength and whether the throttle applies.</param>
     /// <returns>本次请求是否被接受（被节流或已在回收中时为 false）。/ Whether the request was accepted; false while throttled or already reclaiming.</returns>
@@ -392,10 +391,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _level = level;
         if (level >= MemoryPruneLevel.DisplayOff)
         {
-            // 在 UI 线程上仅执行无阻塞节流；压缩 GC、WaitForPendingFinalizers 与工作集交还统一交给串行后台线程，
-            // 避免 WM_POWERBROADCAST / 会话锁屏回调在 STA 线程上与 COM 终结器互等死锁。
-            // Apply fast non-blocking throttling synchronously, and offload compacting GC / WaitForPendingFinalizers /
-            // working-set trim to the serialized background worker so WM_POWERBROADCAST never deadlocks the WPF UI thread.
+            // 电源及锁屏回调只同步执行节流，压缩 GC 与工作集交还统一交给串行后台线程。
+            // Power and lock callbacks apply throttling here and queue compaction and working-set trimming on the serial worker.
             _trimmer.ApplyIdleThrottling();
             _sinceLastDeepAction.Restart();
             EnqueueDeepReclaim(level, reason, generation);

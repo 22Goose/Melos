@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Windows.Input;
 
@@ -7,6 +8,20 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class PanelKeyboardShortcutPolicyTests
 {
+    [TestMethod]
+    public void Bug145_HiddenPanelSectionsCannotReceiveKeyboardCommands()
+    {
+        var audioOnly = new TaskbarFullPanelSettings(false, false, true, false);
+        var playbackOnly = new TaskbarFullPanelSettings(false, true, false, false);
+        foreach (var action in Enum.GetValues<PanelKeyboardAction>())
+        {
+            bool volume = action is PanelKeyboardAction.VolumeUp or PanelKeyboardAction.VolumeDown or PanelKeyboardAction.ToggleMute;
+            Assert.AreEqual(volume, PanelKeyboardShortcutPolicy.IsAvailable(action, audioOnly));
+            Assert.AreEqual(!volume && action != PanelKeyboardAction.None, PanelKeyboardShortcutPolicy.IsAvailable(action, playbackOnly));
+            Assert.IsFalse(PanelKeyboardShortcutPolicy.IsAvailable(action, new(true, false, false, false)));
+        }
+    }
+
     [TestMethod]
     public void TextDeviceListAndSliderInputRetainEveryNativeShortcut()
     {

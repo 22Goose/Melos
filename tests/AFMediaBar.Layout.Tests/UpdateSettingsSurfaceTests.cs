@@ -27,8 +27,14 @@ public sealed class UpdateSettingsSurfaceTests
         {
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifest);
             about.Activate();
+            // An isolated preview suppresses automatic checks without overwriting the saved preference.
+            var isolated = SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
+            SettingsManager.SetUpdateSettings(previousSettings with { AutoCheckEnabled = true });
+            Assert.AreEqual(!isolated, about.CanAutoCheck);
+            Assert.AreEqual(!isolated, about.AutoCheckEnabled);
             about.AutoCheckEnabled = false;
-            Assert.IsFalse(SettingsManager.Current.Update.AutoCheckEnabled);
+            Assert.IsFalse(about.AutoCheckEnabled);
+            Assert.AreEqual(isolated, SettingsManager.Current.Update.AutoCheckEnabled);
             RunOnDispatcher(about.RunUpdateActionCommand.ExecuteAsync(null));
             Assert.AreEqual(UpdatePhase.Failed, updates.CurrentState.Phase);
             Assert.AreEqual(Translations.Get("Update.Action.RetryCheck"), about.UpdateActionText);
@@ -72,7 +78,8 @@ public sealed class UpdateSettingsSurfaceTests
 
         var hit = SettingsSearchPolicy.Search("检查更新", SettingsSearchIndex.Entries).First();
         Assert.AreEqual(SettingsPageKey.About, hit.Page);
-        Assert.AreEqual(Translations.Get("Update.Group"), hit.Title);
+        Assert.AreEqual("Update.Group", hit.GroupKey);
+        Assert.AreEqual("Update.Status.Title", hit.TargetKey);
     }
 
     private static void RunOnDispatcher(Task operation)

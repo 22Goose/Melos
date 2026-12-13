@@ -3,18 +3,16 @@ using System;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 媒体来源的种类判定：媒体条只管音乐——浏览器（Chromium 系/Gecko 系，含 Comet/Arc/Brave
-/// 等 Chromium 派生浏览器的自有 AUMId）的页面音频会话不参与自动选择，永远不会把正在
-/// 管理的音乐来源抢走；只有用户在来源菜单里手动选中时才会被管理。
-/// Media-source kind rules: the bar manages music only — browser page-audio sessions (Chromium and
-/// Gecko families, including Chromium-derived browsers' own AUMIds like Comet/Arc/Brave) never take
-/// part in automatic selection and can never steal the bar from a music source; they are managed only
-/// when the user picks one by hand from the source menu.
+/// 媒体来源的种类判定：默认仅接收内置支持的音乐播放器、专用音乐 PWA 与已核验的 YouTube Music 网页来源；
+/// 浏览器普通网页与其他播放器仅在用户于设置中显式开启放行后才列入可选来源，且普通浏览器、夸克、抖音与视频流永不参与自动接管。
+/// Media-source kind rules: by default Melos routes only integrated supported music players, dedicated music PWAs, and
+/// verified YouTube Music web tabs; generic browser tabs and other players enter selectable sources only when explicitly
+/// opted in from settings, and generic browsers, Quark, Douyin, and video/image streams never participate in automatic takeover.
 /// </summary>
 public static class MediaSourceKindPolicy
 {
-    internal static readonly string[] NetEaseIdFragments = ["cloudmusic", "netease", "163music", "music.163"];
-    internal static readonly string[] QQMusicIdFragments = ["qqmusic", "y.qq.com", "music.qq.com"];
+    internal static readonly string[] NetEaseIdFragments = ["cloudmusic", "netease", "163music", "music.163", "lhcgghjljfebdbicadjanajjcddjjoef"];
+    internal static readonly string[] QQMusicIdFragments = ["qqmusic", "y.qq.com", "music.qq.com", "difmhklfbejcgiocghhcofgeaoljlecj"];
     internal static readonly string[] KugouIdFragments = ["kugou", "kgmusic"];
     internal static readonly string[] KuwoIdFragments = ["kwmusic", "kuwo"];
     internal static readonly string[] BodianIdFragments = ["bodian_pc", "bodian"];
@@ -26,18 +24,35 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
     internal static readonly string[] MusicPlayer2IdFragments = ["musicplayer2"];
     internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
-    internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic", "music.apple"];
+    internal static readonly string[] AppleMusicIdFragments =
+    [
+        "applemusic",
+        "appleinc.applemusic",
+        "music.apple",
+        "nngbgaajkppeekbfcbcoelgkjbhchpac",
+        "ecamjejcnilmceaconfagfdflbgcpdhe"
+    ];
     internal static readonly string[] YesPlayMusicIdFragments = ["yesplaymusic"];
     internal static readonly string[] CiderIdFragments = ["cider"];
-    internal static readonly string[] TidalIdFragments = ["tidal"];
-    internal static readonly string[] QobuzIdFragments = ["qobuz"];
-    internal static readonly string[] DeezerIdFragments = ["deezer"];
-    internal static readonly string[] SoundCloudIdFragments = ["soundcloud"];
-    internal static readonly string[] SpotifyIdFragments = ["spotify", "open.spotify", "spotify-web"];
-    internal static readonly string[] SpotifyWebIdFragments = ["open.spotify", "spotify-web"];
+    internal static readonly string[] TidalIdFragments = ["tidal", "hkomlnnppghjdiehabdmefmjdnecddif", "_crx_ilbcbhpbmggihnbldpmmbppiclfnifck"];
+    internal static readonly string[] QobuzIdFragments = ["qobuz", "hamejghlmklokphdaggcgcbefiilaomh"];
+    internal static readonly string[] DeezerIdFragments = ["deezer", "phmlcjblkiohpdkodikdfbjjfljggbpn"];
+    internal static readonly string[] SoundCloudIdFragments = ["soundcloud", "pjdlkkbbcaamnhdihoaeaimmebhbnimo", "_crx_eikjhbkpemdappjfcmdeeeamdpkgabmk"];
+    // Keep the manifest-derived app IDs with their original aliases. The browser still owns the audio session.
+    internal static readonly string[] SpotifyWebIdFragments =
+    [
+        "open.spotify",
+        "spotify-web",
+        "mlagnjgnlogjknoojlbndlaohlggdfip",
+        "kecmbcoaefgjpljdlfjcgjkljeimegjj",
+        "_crx_pjibgclleladliembfgfagdaldikeohf"
+    ];
+    internal static readonly string[] SpotifyIdFragments = ["spotify", .. SpotifyWebIdFragments];
     internal static readonly string[] YouTubeMusicIdFragments =
     [
         "cinhimbnkkaeohfgghhklpknlkffjgod",
+        "hdlinipmgijhmcflchogagdngjpcmmhp",
+        "inhdpcdmembkijpcekdcaaaodakbiban",
         "youtube-music",
         "youtubemusic",
         "music.youtube",
@@ -48,22 +63,53 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] DedicatedMusicWebAppIdFragments =
     [
         "music.apple",
-        "open.spotify",
-        "spotify-web",
+        "nngbgaajkppeekbfcbcoelgkjbhchpac",
+        "ecamjejcnilmceaconfagfdflbgcpdhe",
+        .. SpotifyWebIdFragments,
         "music.163",
+        "lhcgghjljfebdbicadjanajjcddjjoef",
         "y.qq.com",
         "music.qq.com",
+        "difmhklfbejcgiocghhcofgeaoljlecj",
         "cider",
-        "tidal",
+        .. TidalIdFragments,
         "qobuz",
+        "hamejghlmklokphdaggcgcbefiilaomh",
         "deezer",
-        "soundcloud"
+        "phmlcjblkiohpdkodikdfbjjfljggbpn",
+        .. SoundCloudIdFragments
     ];
 
     internal static readonly string[] QuarkCloudDriveQualifierFragments = ["clouddrive", "drive", "pan", "disk", "cloud"];
+    internal static readonly string[] AutoFollowBlockedAppFragments = ["douyin", "tiktok"];
 
-    internal static bool MatchesSourceId(string? sourceId, string[] fragments) =>
-        sourceId is not null && fragments.Any(fragment => sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+    internal static bool MatchesSourceId(string? sourceId, string[] fragments)
+    {
+        if (sourceId is null) return false;
+
+        // 汽水桌面版以中文全名注册系统会话。只在匹配时映射，播控仍使用原标识。
+        // Match the exact localized desktop ID without changing the native session key used for transport.
+        var matchId = sourceId == "汽水音乐" ? "SodaMusic.exe" : sourceId;
+        foreach (var fragment in fragments)
+        {
+            if (matchId.Contains(fragment, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 判断来源是否属于内置支持的音乐播放器、专用音乐 PWA 或已核验的 YouTube Music 网页来源。
+    /// Determines whether a source belongs to an integrated supported music player, dedicated music PWA, or verified YouTube Music web source.
+    /// </summary>
+    public static bool IsSupportedMusicSource(string? sourceId) =>
+        TryResolveCanonicalFamily(sourceId) is not null;
+
+    /// <summary>
+    /// 判断来源是否为始终拦截的非音乐噪声源（例如会伪报音乐类型的夸克网盘视频播放）。
+    /// Determines whether a source is always blocked as non-music noise (such as Quark Cloud Drive video playback that misreports as Music).
+    /// </summary>
+    internal static bool IsAlwaysBlockedSource(string? sourceId) =>
+        IsQuarkCloudDrive(sourceId);
 
     /// <summary>
     /// 判断来源是否为夸克网盘等非浏览器夸克客户端（如 <c>QuarkCloudDrive</c>），避免其因包含 <c>quark</c> 片段而被误判为夸克浏览器。
@@ -138,26 +184,50 @@ public static class MediaSourceKindPolicy
     /// <summary>来源是否为浏览器（专用音乐 PWA/客户端与夸克网盘等非浏览器应用除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps and non-browser clients such as Quark Cloud Drive).</summary>
     public static bool IsBrowser(string sourceId) => GetBrowserFamily(sourceId) is not null;
 
-    // Windows playback type describes the stream, not whether the source is an integrated music player.
-    internal static bool IsBlockedSource(string? sourceId) =>
-        sourceId?.Contains("quark", StringComparison.OrdinalIgnoreCase) == true ||
-        TryResolveCanonicalFamily(sourceId) is null;
+    /// <summary>
+    /// 判断来源在当前放行设置下是否被拦截：始终拦截夸克网盘等非音乐噪声源；
+    /// 默认未开启「允许浏览器网页与其他播放器」时仅接受内置支持的音乐来源。
+    /// Determines whether a source is blocked under the given opt-in mode: always blocks non-music noise such as
+    /// Quark Cloud Drive, and requires an integrated supported music source unless <paramref name="allowOtherMediaSources"/> is enabled.
+    /// </summary>
+    internal static bool IsBlockedSource(string? sourceId, bool allowOtherMediaSources = false) =>
+        string.IsNullOrWhiteSpace(sourceId) ||
+        IsAlwaysBlockedSource(sourceId) ||
+        (!allowOtherMediaSources && !IsSupportedMusicSource(sourceId));
 
-    // Keep established music apps (including their music-video modes) and the existing browser policy.
-    // Native video/image sessions must not obtain the desktop music priority just by not being a browser.
+    /// <summary>
+    /// 判断来源是否应被排除在自动选源与自动接管之外：
+    /// 1. 始终排除被拦截来源；
+    /// 2. 内置支持的音乐播放器、专用音乐 PWA 与已核验的 YouTube Music 网页可参与自动选源；
+    /// 3. 普通浏览器标签页、夸克、抖音以及声明为视频/图片的未列举播放器永不参与自动接管（即使已开启其他来源放行，浏览器也仅支持手动切换）。
+    /// Determines whether a source is excluded from automatic selection and auto-follow:
+    /// integrated supported music players and dedicated music PWAs remain eligible, while generic browser tabs,
+    /// Quark, Douyin/TikTok, and video/image playback from unlisted players are always excluded from automatic takeover.
+    /// </summary>
     internal static bool IsExcludedFromAutomaticSelection(
-        string sourceId, Windows.Media.MediaPlaybackType? playbackType)
+        string sourceId,
+        Windows.Media.MediaPlaybackType? playbackType,
+        bool allowOtherMediaSources = false)
     {
-        if (IsBlockedSource(sourceId)) return true;
+        if (IsBlockedSource(sourceId, allowOtherMediaSources))
+        {
+            return true;
+        }
 
-        if (IsDedicatedMusicWebApp(sourceId) || TryResolveCanonicalFamily(sourceId) is not null || IsBrowser(sourceId))
+        if (IsSupportedMusicSource(sourceId))
         {
             return false;
         }
 
+        if (IsBrowser(sourceId) ||
+            sourceId.Contains("quark", StringComparison.OrdinalIgnoreCase) ||
+            MatchesSourceId(sourceId, AutoFollowBlockedAppFragments))
+        {
+            return true;
+        }
+
         return playbackType is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image;
     }
-
 
     /// <summary>浏览器的家族名（用于会话重建宽限期里的"同一浏览器"判定）；非浏览器返回 null。
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>

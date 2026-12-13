@@ -14,6 +14,7 @@ public partial class DynamicIslandWindow
     private TaskbarCompactFlyoutWindow? _trayAudioMenu;
     private IReadOnlyList<AudioDeviceOption> _menuDevices = [];
     private int _menuDeviceIndex;
+    private int _menuOutputVersion;
     private ApplicationVolumeItemViewModel? _menuVolume;
 
     internal event EventHandler? TrayAudioMenuVisibilityChanged;
@@ -46,10 +47,14 @@ public partial class DynamicIslandWindow
         {
             if (mode == TaskbarCompactFlyoutMode.OutputDevice)
             {
+                var requested = _trayAudio.CurrentOutput.Version;
                 var devices = await _trayAudio.ReadMenuDevicesAsync();
                 if (!StillOpen()) return;
+                var output = _trayAudio.CurrentOutput;
+                if (requested != output.Version) devices = AudioApplyPolicy.RebaseOutput(devices, output.Id);
                 _menuDevices = devices;
-                _menuDeviceIndex = Math.Max(0, devices.ToList().FindIndex(device => device.IsDefault));
+                _menuOutputVersion = output.Version;
+                _menuDeviceIndex = AudioApplyPolicy.OutputIndex(devices, output.Version, null);
                 flyout.ShowOutputDevices(devices, devices.ElementAtOrDefault(_menuDeviceIndex), anchor);
             }
             else
@@ -76,6 +81,7 @@ public partial class DynamicIslandWindow
         flyout.OutputDeviceSelected += device => _ = _trayAudio.SelectOutputDeviceAsync(device, defer: false);
         flyout.OutputDeviceWheelRequested += async delta =>
         {
+            SyncTrayOutput();
             var index = DeferredCircularSelection.Move(_menuDeviceIndex, delta, _menuDevices.Count);
             if (index < 0) return;
             _menuDeviceIndex = index;
@@ -97,6 +103,24 @@ public partial class DynamicIslandWindow
             if (_menuVolume is { } volume) volume.VolumePercent = value;
         };
         return flyout;
+    }
+
+    private void SyncTrayOutput()
+    {
+        if (_isClosing || _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) != true ||
+            _menuDevices.Count == 0) return;
+        var output = _trayAudio.CurrentOutput;
+        if (_menuOutputVersion == output.Version) return;
+        _menuOutputVersion = output.Version;
+        _menuDeviceIndex = _menuDevices.ToList().FindIndex(d =>
+            string.Equals(d.Id, output.Id, StringComparison.OrdinalIgnoreCase));
+        if (_menuDeviceIndex < 0)
+        {
+            _menuDevices = [];
+            _trayAudioMenu.Dismiss();
+            return;
+        }
+        _trayAudioMenu.SetOutputDevicePreview(_menuDevices[_menuDeviceIndex]);
     }
 
     private void TrayAudioMenu_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>

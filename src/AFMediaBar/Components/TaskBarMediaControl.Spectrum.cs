@@ -36,10 +36,6 @@ public partial class TaskBarMediaControl
 
     private const double SpectrumDimmedOpacity = 0.38;
 
-    /// <summary>任务栏胶囊频谱的视觉高度上限（DIP）：与右侧 13.5 DIP 播放键对齐视觉高度，不抢歌词与播控主次。 / Taskbar capsule spectrum peak height cap in DIP, aligned with the 13.5 DIP playback glyph.</summary>
-    private const double TaskbarMaxSpectrumHeightDip = 14.0;
-    private const double TaskbarKineticMaxSpectrumHeightDip = 16.0;
-
     private static readonly TimeSpan SpectrumDimDuration = TimeSpan.FromMilliseconds(240);
     private static readonly TimeSpan SpectrumWakeDuration = TimeSpan.FromMilliseconds(160);
 
@@ -78,12 +74,43 @@ public partial class TaskBarMediaControl
     private static readonly TimeSpan SpectrumFrameInterval = TimeSpan.FromMilliseconds(16);
 
     /// <summary>
+    /// 按硬件性能档位解析频谱逐帧跟随间隔：省电/极简档降至 33 ms（~30 Hz），高配/均衡保持 16 ms（~60 Hz）。
+    /// Resolves the spectrum follower frame interval for the active hardware tier.
+    /// </summary>
+    internal static TimeSpan ResolveSpectrumFrameInterval(HardwarePerformanceTier tier) =>
+        tier is HardwarePerformanceTier.Efficiency or HardwarePerformanceTier.Minimal
+            ? TimeSpan.FromMilliseconds(33)
+            : SpectrumFrameInterval;
+
+    /// <summary>档位切换时立即同步频谱跟随计时器，避免降级到极简档后仍残留 60 Hz 计时器。 / Syncs the spectrum follower timer immediately after a performance tier change.</summary>
+    internal void ApplySpectrumPerformanceTier()
+    {
+        if (!CurrentMotion.UseContinuousMotion)
+        {
+            if (_spectrumFrameTimer?.IsEnabled == true)
+            {
+                SnapSpectrumTargets();
+                DrawSmoothedSpectrum(SettingsManager.Current.SpectrumComponent);
+                StopSpectrumFrameTimer();
+            }
+            return;
+        }
+
+        if (_spectrumFrameTimer is not null)
+        {
+            var desired = ResolveSpectrumFrameInterval(HardwarePerformanceTierPolicy.CurrentTier);
+            if (_spectrumFrameTimer.Interval != desired)
+                _spectrumFrameTimer.Interval = desired;
+        }
+    }
+
+    /// <summary>
     /// 任务栏胶囊采用 4 柱，律动舞台采用 5 柱，为歌词留出宽度。
     /// The capsule uses four bands, or five on the Kinetic Stage, to give lyrics room.
     /// </summary>
     private int EffectiveBandCount =>
         _currentMode == WindowMode.Taskbar
-            ? Math.Min(IsKineticStageActive ? 5 : 4, SettingsManager.Current.SpectrumComponent.BandCount)
+            ? SpectrumPresentationPolicy.ResolveTaskbarBandCount(SettingsManager.Current.SpectrumComponent.BandCount, IsKineticStageActive)
             : SettingsManager.Current.SpectrumComponent.BandCount;
 
     /// <summary>
@@ -125,14 +152,10 @@ public partial class TaskBarMediaControl
     private bool? _spectrumBrushSymmetric;
     private Brush? _lastSpectrumInputForeground;
 
-    private double ResolveEffectiveSpectrumHeightDip(SpectrumComponentSettings settings)
-    {
-        var contentHeight = SpectrumPresentationPolicy.ResolveContentHeightDip(settings);
-        if (_currentMode != WindowMode.Taskbar)
-            return contentHeight;
-        double cap = IsKineticStageActive ? TaskbarKineticMaxSpectrumHeightDip : TaskbarMaxSpectrumHeightDip;
-        return Math.Min(cap, contentHeight);
-    }
+    private double ResolveEffectiveSpectrumHeightDip(SpectrumComponentSettings settings) =>
+        _currentMode == WindowMode.Taskbar
+            ? SpectrumPresentationPolicy.ResolveTaskbarHeightDip(settings, IsKineticStageActive)
+            : SpectrumPresentationPolicy.ResolveContentHeightDip(settings);
 
     private static Color BlendColor(Color a, Color b, double bWeight) => Color.FromRgb(
         (byte)Math.Round(a.R + (b.R - a.R) * bWeight),
@@ -483,10 +506,15 @@ public partial class TaskBarMediaControl
 
     private void StartSpectrumFrameTimer()
     {
+        var desiredInterval = ResolveSpectrumFrameInterval(HardwarePerformanceTierPolicy.CurrentTier);
         if (_spectrumFrameTimer is null)
         {
-            _spectrumFrameTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = SpectrumFrameInterval };
+            _spectrumFrameTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = desiredInterval };
             _spectrumFrameTimer.Tick += (_, _) => AdvanceSpectrumFrame();
+        }
+        else if (_spectrumFrameTimer.Interval != desiredInterval)
+        {
+            _spectrumFrameTimer.Interval = desiredInterval;
         }
 
         if (_spectrumFrameTimer.IsEnabled)
@@ -621,12 +649,13 @@ public partial class TaskBarMediaControl
             var (_, scale) = _spectrumBars[index];
             var value = index < _appliedSpectrumBandCount ? _displayedSpectrum[index] : 0;
             var targetScale = SpectrumPresentationPolicy.ResolveBarScale(
-                value,
+                value * (float)(1 - .23 * _companionEase),
                 settings.SensitivityPercent,
                 effectiveHeight);
             if (scale.HasAnimatedProperties)
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            if (Math.Abs(scale.ScaleY - targetScale) >= 0.0005)
+            double minDelta = HardwarePerformanceTierPolicy.CurrentTier == HardwarePerformanceTier.Minimal ? 0.025 : 0.012;
+            if (Math.Abs(scale.ScaleY - targetScale) >= minDelta)
                 scale.ScaleY = targetScale;
         }
     }

@@ -13,6 +13,8 @@ internal sealed class SingleInstanceActivation : IDisposable
     private readonly EventWaitHandle _activation;
     private readonly MemoryMappedFile _owner;
     private RegisteredWaitHandle? _listener;
+    private EventWaitHandle? _updateExit;
+    private RegisteredWaitHandle? _updateListener;
 
     private SingleInstanceActivation(EventWaitHandle activation, string ownerName)
     {
@@ -65,11 +67,42 @@ internal sealed class SingleInstanceActivation : IDisposable
         return null;
     }
 
-    public void Listen(Action showSettings) =>
+    internal static string UpdateExitName(int processId)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return $@"Local\Melos.{identity.User!.Value}.ExitForUpdate.{processId}";
+    }
+
+    public void Listen(Action showSettings, Action? onLocalUpdate = null)
+    {
         _listener = ThreadPool.RegisterWaitForSingleObject(_activation, (_, _) => showSettings(), null, Timeout.Infinite, false);
+        if (onLocalUpdate is null) return;
+
+        // The hidden taskbar host has no Process.MainWindowHandle. The updater can also run
+        // on another desktop. Give this process a dedicated, same-session graceful exit signal.
+        try
+        {
+            _updateExit = new EventWaitHandle(false, EventResetMode.AutoReset,
+                UpdateExitName(Environment.ProcessId), out bool created);
+            if (!created)
+            {
+                _updateExit.Dispose();
+                _updateExit = null;
+                return;
+            }
+            _updateListener = ThreadPool.RegisterWaitForSingleObject(_updateExit, (_, _) => onLocalUpdate(),
+                null, Timeout.Infinite, false);
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Update] Local exit signal unavailable: {error.Message}");
+        }
+    }
 
     public void Dispose()
     {
+        _updateListener?.Unregister(null);
+        _updateExit?.Dispose();
         _listener?.Unregister(null);
         _owner.Dispose();
         _activation.Dispose();

@@ -13,13 +13,24 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 
 internal static class QQMusicDesktopCatalog
 {
-    private static readonly HttpClient Http = new();
     private static readonly Regex TranslatedLabel = new(@"^(.+?)\s*\(([^()]+)\)$", RegexOptions.CultureInvariant);
     private const string SearchEndpoint = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 
     internal sealed record NamedEntity(string? Name, string? Title);
     internal sealed record Song(long Id, string? Mid, string? Title, string? Name, int Interval,
-        NamedEntity[]? Singer, NamedEntity? Album);
+        NamedEntity[]? Singer, NamedEntity? Album)
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("index_album")]
+        public JsonElement IndexAlbum { get; init; }
+
+        internal long TrackNumber => IndexAlbum.ValueKind switch
+        {
+            JsonValueKind.Number when IndexAlbum.TryGetInt64(out var number) => number,
+            JsonValueKind.String when long.TryParse(IndexAlbum.GetString(), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var number) => number,
+            _ => 0
+        };
+    }
     private sealed record SongList(Song[]? List);
     private sealed record Body(SongList? Song);
     private sealed record Data(Body? Body);
@@ -31,26 +42,71 @@ internal static class QQMusicDesktopCatalog
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        var http = client ?? LyricsHttpClients.Catalog;
+        var primaryQuery = BuildQuery(request);
+        var fallbackQuery = BuildAlbumFreeQuery(request);
+
+        var (songs, reqCode) = await SearchSongsAsync(http, primaryQuery, budget.Token, cancellationToken).ConfigureAwait(false);
+        if (reqCode is not null and not 0)
+        {
+            AppLogService.Current?.Info("Lyrics",
+                $"QQ 桌面目录搜索返回异常码 code={reqCode}，跳过重复查询并交由后续源回退 / QQ desktop catalog returned code={reqCode}; falling back.");
+            return default;
+        }
+        if (songs is { Length: > 0 })
+        {
+            var matched = SelectRecording(request, songs);
+            if (matched.Candidate is not null || matched.Ambiguous)
+                return matched;
+        }
+
+        // QQ's desktop search occasionally returns zero rows when long foreign/bilingual album
+        // names are concatenated into the query string. Retry without album text while keeping
+        // SelectRecording's strict album/artist/duration verification intact.
+        if (fallbackQuery.Length > 0 && !string.Equals(fallbackQuery, primaryQuery, StringComparison.OrdinalIgnoreCase) &&
+            !budget.Token.IsCancellationRequested)
+        {
+            var (fallbackSongs, fallbackCode) = await SearchSongsAsync(http, fallbackQuery, budget.Token, cancellationToken).ConfigureAwait(false);
+            if (fallbackCode is not null and not 0)
+            {
+                AppLogService.Current?.Info("Lyrics",
+                    $"QQ 桌面目录回退搜索返回异常码 code={fallbackCode} / QQ desktop catalog fallback returned code={fallbackCode}.");
+                return default;
+            }
+            if (fallbackSongs is { Length: > 0 })
+                return SelectRecording(request, fallbackSongs);
+        }
+
+        return default;
+    }
+
+    private static async Task<(Song[]? Songs, int? ReqCode)> SearchSongsAsync(
+        HttpClient http, string query, CancellationToken budgetToken, CancellationToken callerToken)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return default;
+
         try
         {
-            using var response = await (client ?? Http).PostAsJsonAsync(SearchEndpoint, new
+            using var response = await http.PostAsJsonAsync(SearchEndpoint, new
             {
                 comm = new { ct = 19, cv = 1859 },
                 req = new
                 {
                     module = "music.search.SearchCgiService",
                     method = "DoSearchForQQMusicDesktop",
-                    param = new { search_type = 0, query = BuildQuery(request), page_num = 1, num_per_page = 20 }
+                    param = new { search_type = 0, query, page_num = 1, num_per_page = 20 }
                 }
-            }, budget.Token).ConfigureAwait(false);
+            }, budgetToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return default;
             var envelope = await response.Content.ReadFromJsonAsync<Envelope>(
-                cancellationToken: budget.Token).ConfigureAwait(false);
-            return envelope is { Code: 0, Req: { Code: 0, Data.Body.Song.List: { } songs } }
-                ? SelectRecording(request, songs) : default;
+                cancellationToken: budgetToken).ConfigureAwait(false);
+            if (envelope is { Code: 0, Req: { Code: 0, Data.Body.Song.List: { } songs } })
+                return (songs, 0);
+            return (null, envelope?.Req?.Code);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
         {
             return default;
         }
@@ -62,6 +118,10 @@ internal static class QQMusicDesktopCatalog
 
     internal static string BuildQuery(LyricsRequest request) => string.Join(" ",
         new[] { SearchLabel(request.Title), SearchLabel(request.Artist), SearchLabel(request.Album) }
+            .Where(text => text.Length != 0));
+
+    internal static string BuildAlbumFreeQuery(LyricsRequest request) => string.Join(" ",
+        new[] { SearchLabel(request.Title), SearchLabel(request.Artist) }
             .Where(text => text.Length != 0));
 
     internal static (QQMusicSearchResult? Candidate, bool Ambiguous) SelectRecording(
@@ -86,8 +146,16 @@ internal static class QQMusicDesktopCatalog
                  (expected, singer) => SameLabel(expected, singer.Title, allowAlias) ||
                                        SameLabel(expected, singer.Name, allowAlias)).All(static same => same)) &&
             (duration is null || song.Interval > 0 && Math.Abs(song.Interval * 1000d - duration.Value) <= 2000))
-            .DistinctBy(static song => (song.Id, song.Mid)).Take(2).ToArray();
+            .ToArray();
 
+        // The track number only has meaning within a verified album. Some releases omit it entirely.
+        if (request.QQTrackNumber > 0 && matches.Any(song => song.TrackNumber > 0))
+        {
+            matches = matches.Where(song => song.TrackNumber == request.QQTrackNumber).ToArray();
+            if (matches.Length == 0)
+                return (null, true);
+        }
+        matches = matches.DistinctBy(static song => (song.Id, song.Mid)).Take(2).ToArray();
         if (matches.Length != 1)
             return (null, matches.Length > 1);
 
@@ -107,7 +175,7 @@ internal static class QQMusicDesktopCatalog
 
     private static string Normalize(string? text) => (text ?? "").Trim().Normalize(NormalizationForm.FormKC);
 
-    private static bool SameLabel(string? expected, string? actual, bool allowAlias)
+    internal static bool SameLabel(string? expected, string? actual, bool allowAlias)
     {
         var left = Normalize(expected);
         var right = Normalize(actual);

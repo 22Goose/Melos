@@ -55,7 +55,7 @@ public sealed record UnconnectedPlayerDiagnostic(
 /// </summary>
 public static class RunningPlayerDiagnosticPolicy
 {
-    internal const string FilteredByAllowListGuideKey = "Media.Diagnostic.Guide.FilteredByAllowList";
+    internal const string FilteredByAllowListGuideKey = "Media.SourceFilter.AllowHere";
 
     private sealed record KnownPlayerSpec(
         string PlayerId,
@@ -127,13 +127,21 @@ public static class RunningPlayerDiagnosticPolicy
 
         foreach (var spec in KnownPlayers)
         {
+            if (!normalizedFilter.AllowOtherMediaSources &&
+                !MediaSourceKindPolicy.IsSupportedMusicSource(spec.DefaultSourceId))
+            {
+                continue;
+            }
+
             var matchedProcess = spec.ProcessNames.FirstOrDefault(runningSet.Contains);
             if (matchedProcess is null)
             {
                 continue;
             }
 
-            if (activeSessionSourceIds.Any(sourceId => MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens)))
+            // Independent providers can read a title even when the user has blocked that player.
+            if (activeSessionSourceIds.Any(sourceId => MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens) &&
+                    MediaSourceFilterPolicy.IsAllowed(sourceId, normalizedFilter)))
             {
                 continue;
             }
@@ -184,6 +192,17 @@ public static class RunningPlayerDiagnosticPolicy
             .ThenByDescending(item => item.State == PlayerDiagnosticState.ConnectedEmptyTitle)
             .ThenBy(item => item.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+    }
+
+    // Guide identity only. Visibility and permission are decided by the session service.
+    internal static bool MatchesGuidePlayer(string playerId, string sourceId)
+    {
+        if (MediaSourceKindPolicy.IsBrowser(sourceId)) return false;
+        if (MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId) is { } family)
+            return string.Equals(playerId, family, StringComparison.OrdinalIgnoreCase);
+
+        return KnownPlayers.Any(player => string.Equals(player.PlayerId, playerId, StringComparison.OrdinalIgnoreCase) &&
+            MediaSourceKindPolicy.MatchesSourceId(sourceId, player.SourceTokens));
     }
 
     private static string ResolveLocalizedName(string key, string fallback)

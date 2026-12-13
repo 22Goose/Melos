@@ -1,3 +1,5 @@
+using AFMediaBar.Classes.Settings;
+
 namespace AFMediaBar.Classes.Models.Updates;
 
 /// <summary>
@@ -44,6 +46,8 @@ public enum UpdatePhase
     Failed = 9
 }
 
+internal enum UpdateInstallMode { Automatic, Manual, WaitingForSettings, Launching, WaitingForInstallerExit }
+
 /// <summary>
 /// 更新下载器对外发布的不可变状态。
 ///
@@ -77,14 +81,31 @@ public sealed record UpdateState(
     /// <summary>清单声明的可用版本；没有清单时为 null。/ Version offered by the manifest, or null.</summary>
     public string? AvailableVersion => Manifest?.Version;
 
-    /// <summary>是否正在下载或校验（两类进度共用同一个进度条）。/ Whether a download or verification is in progress.</summary>
-    public bool IsBusy => Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Verifying;
+    /// <summary>正在检查、下载、校验或启动安装程序。 / Checking, downloading, verifying or launching Setup.</summary>
+    public bool IsBusy => Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Verifying ||
+        IsReady && InstallMode == UpdateInstallMode.Launching;
 
     /// <summary>是否已有通过校验、等待安装的安装包。/ Whether a verified installer is waiting to be applied.</summary>
     public bool IsReady => Phase == UpdatePhase.Ready;
 
     /// <summary>安装当前是否被阻止。/ Whether installing is currently blocked.</summary>
     public bool IsInstallBlocked => InstallBlockedReason is not null;
+
+    internal UpdateInstallMode InstallMode { get; init; }
+
+    internal string? InstallFailureKey { get; init; }
+
+    public bool IsWaitingForSettings => IsReady && InstallMode == UpdateInstallMode.WaitingForSettings;
+
+    internal bool IsInstallerActive => IsReady && InstallMode is UpdateInstallMode.Launching or UpdateInstallMode.WaitingForInstallerExit;
+
+    internal bool IsInstallPaused => IsWaitingForSettings || IsInstallerActive;
+
+    internal UpdateInstallDeferral? DeferredInstall { get; init; }
+
+    internal bool IsAutomaticInstall => IsReady && !IsInstallBlocked && !IsSkipped && InstallMode == UpdateInstallMode.Automatic;
+
+    public bool CanInstallOnStartup => IsAutomaticInstall && DeferredInstall is null;
 
     /// <summary>创建初始状态：尚未检查，当前版本已知。/ Creates the initial state: nothing checked yet, current version known.</summary>
     /// <param name="currentVersion">正在运行的版本。/ Running version.</param>

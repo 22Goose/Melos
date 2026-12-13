@@ -8,6 +8,16 @@ public static class TaskbarRecoveryPolicy
 {
     /// <summary>最大恢复尝试次数。/ Maximum recovery attempts.</summary>
     public const int MaximumAttempts = 8;
+
+    // 保留常规重试时序，超时后只允许一次由系统回执唤醒的复核。
+    // Keep normal timings and budget for one last check on a native reply.
+    internal const int ParkingCheckLimit = MaximumAttempts + 1;
+    internal const uint ExplorerResponsiveTimeoutMs = 120;
+    internal const uint ParkingTimeoutMs = ExplorerResponsiveTimeoutMs / ParkingCheckLimit;
+
+    internal static bool NeedsParkingReply(int checks, bool pendingHide, bool freshResponse) =>
+        checks == MaximumAttempts && (pendingHide || !freshResponse);
+
     /// <summary>初次恢复等待毫秒数。/ Initial recovery delay in milliseconds.</summary>
     public const int InitialDelayMilliseconds = 900;
     /// <summary>后续恢复等待毫秒数。/ Subsequent recovery delay in milliseconds.</summary>
@@ -18,4 +28,49 @@ public static class TaskbarRecoveryPolicy
     /// <summary>返回指定尝试的恢复延迟。/ Returns the recovery delay for the specified attempt.</summary>
     public static TimeSpan GetDelay(int attempt) =>
         TimeSpan.FromMilliseconds(attempt == 0 ? InitialDelayMilliseconds : RetryDelayMilliseconds);
+
+    internal readonly record struct Target(string DeviceId, IntPtr Handle);
+
+    // Several configured screens may fall back to a single primary taskbar. Creation
+    // and recovery must agree on exactly one child for each distinct available tray.
+    internal static Target[] ResolveTargets(IEnumerable<string> deviceIds, Func<string, IntPtr> resolve) =>
+        deviceIds.Select(id => new Target(id, resolve(id)))
+            .Where(target => target.Handle != IntPtr.Zero)
+            .DistinctBy(target => target.Handle)
+            .ToArray();
+
+    private static bool SameAttachment(Target target, Target host) =>
+        target.Handle != IntPtr.Zero && target.Handle == host.Handle &&
+        string.Equals(target.DeviceId, host.DeviceId, StringComparison.OrdinalIgnoreCase);
+
+    // Result is in the requested display order. Only -1 entries need a new native child.
+    internal static int[] MatchHosts(IReadOnlyList<Target> targets, IReadOnlyList<Target> hosts)
+    {
+        var indices = new int[targets.Count];
+        for (int i = 0; i < targets.Count; i++)
+        {
+            indices[i] = -1;
+            for (int j = 0; j < hosts.Count; j++)
+            {
+                if (!SameAttachment(targets[i], hosts[j])) continue;
+                indices[i] = j;
+                break;
+            }
+        }
+        return indices;
+    }
+
+    internal static bool NeedsRebuild(IReadOnlyList<Target> expected, IReadOnlyList<Target> hosted)
+    {
+        // If Explorer is absent, wait for a usable target instead of restarting the
+        // recovery loop on every tick. When it returns, validate the children too.
+        if (expected.Count == 0) return false;
+        if (expected.Count != hosted.Count) return true;
+        for (int i = 0; i < expected.Count; i++)
+        {
+            if (!SameAttachment(expected[i], hosted[i]))
+                return true;
+        }
+        return false;
+    }
 }

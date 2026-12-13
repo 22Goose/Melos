@@ -1,5 +1,5 @@
 using AFMediaBar.Classes.Services;
-using System.Globalization;
+using AFMediaBar.Resources;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -162,7 +162,7 @@ public static class HoverTitleMarquee
         {
             if (_viewport is null) return;
             var typeface = new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch);
-            var formatted = new FormattedText(text.Text ?? string.Empty, CultureInfo.CurrentUICulture,
+            var formatted = new FormattedText(text.Text ?? string.Empty, Translations.ActiveCulture,
                 text.FlowDirection, typeface, text.FontSize, text.Foreground ?? Brushes.White,
                 VisualTreeHelper.GetDpi(text).PixelsPerDip);
             double naturalWidth = Math.Ceiling(formatted.WidthIncludingTrailingWhitespace + Math.Max(0, formatted.OverhangTrailing) + 2);

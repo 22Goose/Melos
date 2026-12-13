@@ -202,15 +202,12 @@ public static class TaskbarExperiencePolicy
         bool transportVisible,
         bool progressVisible,
         TaskbarInformationDensity density,
-        double? componentSpacingDip = null)
-    {
-        var metrics = TaskbarDensityMetrics.From(density);
-        var sectionGap = ResolveSectionGap(metrics, componentSpacingDip);
-        var buttonCount = transportVisible ? 5 : 2;
-        var buttons = buttonCount * metrics.ButtonSize + Math.Max(0, buttonCount - 1) * sectionGap;
-        var progress = progressVisible ? sectionGap + metrics.ProgressWidth : 0;
-        return 11 + buttons + progress;
-    }
+        double? componentSpacingDip = null) =>
+        CalculateHoverLayerWidth(new TaskbarHoverControlsSettings(transportVisible, transportVisible, true, true, progressVisible),
+            progressVisible, density, componentSpacingDip);
+
+    internal const double HoverLeadingInset = 5;
+    internal const double HoverTrailingInset = 6;
 
     /// <summary>按独立控制显隐计算悬停层最小宽度。 / Calculates hover width from independently visible controls.</summary>
     public static double CalculateHoverLayerWidth(
@@ -227,7 +224,8 @@ public static class TaskbarExperiencePolicy
                           (controls.AudioControlVisible ? 1 : 0);
         var buttons = buttonCount == 0 ? 0 : buttonCount * metrics.ButtonSize + (buttonCount - 1) * sectionGap;
         var progress = controls.ProgressVisible && progressAvailable ? (buttonCount > 0 ? sectionGap : 0) + metrics.ProgressWidth : 0;
-        return 11 + buttons + progress;
+        // A stream without a duration has no progress rail. Don't cover the title for an empty strip.
+        return buttonCount == 0 && progress == 0 ? 0 : HoverLeadingInset + buttons + progress + HoverTrailingInset;
     }
 
     /// <summary>

@@ -20,11 +20,10 @@ internal static class QQMusicSeekConfirmation
 
         var expected = Project(target, dispatchedAt, updatedAt, playing, duration);
         var natural = Project(origin, dispatchedAt, updatedAt, playing, duration);
-        var distance = target - origin;
-        var moved = (actual - natural) * Math.Sign(distance);
         // QQ's native slider rounds a long recording to the nearest client pixel.
         var tolerance = sliderSteps > 0 ? Math.Max(1.75, duration / (2 * sliderSteps)) : 1.75;
-        return Math.Abs(actual - expected) <= tolerance && moved >= Math.Min(0.5, Math.Abs(distance) / 2);
+        return Math.Abs(actual - expected) <= tolerance &&
+            SeekMovement.IsProven(origin, target, natural, actual, .5, .5);
     }
 
     /// <summary>
@@ -42,14 +41,14 @@ internal static class QQMusicSeekConfirmation
         var displayed = Math.Clamp(displayedSeconds + 0.5, 0, duration);
         var expected = Project(target, dispatchedAt, observedAt, playing, duration);
         var natural = Project(origin, dispatchedAt, observedAt, playing, duration);
-        var distance = target - origin;
-        if (Math.Abs(distance) < 1.5)
-            return Math.Abs(displayed - expected) <= 1.75;
+        // A whole-second label represents an interval. Its midpoint alone cannot prove movement.
+        if (target != origin && (displayedSeconds == Math.Floor(natural) || displayedSeconds == Math.Floor(origin)))
+            return false;
 
-        var moved = (displayed - natural) * Math.Sign(distance);
         var pixelTolerance = sliderSteps > 0 ? duration / (2.0 * sliderSteps) : 0;
         var tolerance = Math.Max(2.5, pixelTolerance + 1.0);
-        return Math.Abs(displayed - expected) <= tolerance && moved >= Math.Min(1.0, Math.Abs(distance) / 2.0);
+        return Math.Abs(displayed - expected) <= tolerance &&
+            SeekMovement.IsProven(origin, target, natural, displayed, minimumFraction: .5);
     }
 
     /// <summary>

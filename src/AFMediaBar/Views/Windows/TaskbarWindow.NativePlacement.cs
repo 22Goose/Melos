@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Services;
 using static AFMediaBar.Classes.Interop.NativeMethods;
 
 namespace AFMediaBar.Views.Windows;
@@ -11,13 +12,14 @@ public partial class TaskbarWindow
     private const int PromptHostRechecks = 2;
     private static readonly long HostSettleSpacing = Math.Max(1, Stopwatch.Frequency * 120 / 1000);
     private TaskbarClientViewport? _confirmedTaskbarViewport;
-    private long _nextHostPositionRequest;
+    private readonly NativePlacement _nativePlacement = new();
     private int _promptHostRechecksRemaining = PromptHostRechecks;
 
     private void InvalidateNativeTaskbarPlacement()
     {
+        _coldProbeCheck.Cancel();
         _confirmedTaskbarViewport = null;
-        _nextHostPositionRequest = 0;
+        _nativePlacement.Invalidate();
         _promptHostRechecksRemaining = PromptHostRechecks;
     }
 
@@ -36,38 +38,64 @@ public partial class TaskbarWindow
 
     private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
-        // The child covers the parent's client area, not its screen-space outer frame (which may include
-        // non-client borders). Sample the actual HWND; an accepted SetWindowPos is not a placement receipt.
         _confirmedTaskbarViewport = null;
-        if (!TryReadTaskbarPlacement(parent, child, outerBefore, out var viewport, out var childBounds))
+        if (!_nativePlacement.TryMeasure(_taskBarService, parent, child, outerBefore, dpiScale, out var viewport) ||
+            HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
             return false;
 
-        if (!IsChildRectAlignedWithTaskbar(childBounds, viewport))
-        {
-            long now = Stopwatch.GetTimestamp();
-            if (now < _nextHostPositionRequest)
-                return false;
-
-            _nextHostPositionRequest = now + HostSettleSpacing;
-            _taskBarService.SetWindowPosition(child, parent, outerBefore,
-                viewport.Right - viewport.Left, viewport.Bottom - viewport.Top);
-
-            // SWP_ASYNCWINDOWPOS and re-entrant layout mean the coordinates might not have landed yet.
-            // Never expose the previous WPF capsule while waiting for a separately measured native result.
-            if (!TryReadTaskbarPlacement(parent, child, outerBefore, out viewport, out childBounds) ||
-                !IsChildRectAlignedWithTaskbar(childBounds, viewport))
-            {
-                return false;
-            }
-        }
-
         _confirmedTaskbarViewport = new TaskbarClientViewport(child, parent, viewport, dpiScale);
-        _nextHostPositionRequest = 0;
         _promptHostRechecksRemaining = PromptHostRechecks;
         return true;
     }
 
-    private bool TryReadTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, out RECT viewport, out RECT childBounds)
+    // SetWindowPos can synchronously re-enter the window procedure. A notification invalidating
+    // placement during that call wins, even if the two outer rectangles happen to be identical.
+    internal sealed class NativePlacement
+    {
+        private long _nextRequest;
+        internal int Revision { get; private set; }
+
+        internal void Invalidate()
+        {
+            Revision++;
+            _nextRequest = 0;
+        }
+
+        internal bool TryMeasure(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore,
+            double dpiScale, out RECT viewport)
+        {
+            viewport = default;
+            var revision = Revision;
+            if (!TryReadTaskbarPlacement(service, parent, child, outerBefore, out var area, out var childBounds) ||
+                revision != Revision)
+                return false;
+
+            if (!IsChildRectAlignedWithTaskbar(childBounds, area))
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (now < _nextRequest)
+                    return false;
+
+                _nextRequest = now + HostSettleSpacing;
+                service.SetWindowPosition(child, parent, outerBefore,
+                    area.Right - area.Left, area.Bottom - area.Top);
+
+                if (revision != Revision ||
+                    !TryReadTaskbarPlacement(service, parent, child, outerBefore, out area, out childBounds) ||
+                    !IsChildRectAlignedWithTaskbar(childBounds, area))
+                    return false;
+            }
+
+            if (service.GetTaskbarDpiScale(parent) != dpiScale || revision != Revision)
+                return false;
+
+            _nextRequest = 0;
+            viewport = area;
+            return true;
+        }
+    }
+
+    private static bool TryReadTaskbarPlacement(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore, out RECT viewport, out RECT childBounds)
     {
         viewport = default;
         childBounds = default;
@@ -82,7 +110,7 @@ public partial class TaskbarWindow
         int delta = MapDockedTaskbarClientRect(parent, IntPtr.Zero, ref area, 2);
         if ((delta == 0 && Marshal.GetLastPInvokeError() != 0) ||
             !GetWindowRect(child, out childBounds) ||
-            !_taskBarService.TryGetTaskbarRect(parent, out var outerAfter) ||
+            !service.TryGetTaskbarRect(parent, out var outerAfter) ||
             !outerBefore.Equals(outerAfter) || GetParent(child) != parent)
         {
             return false;
@@ -95,6 +123,8 @@ public partial class TaskbarWindow
     private void RetryUnconfirmedTaskbarPlacement()
     {
         _confirmedTaskbarViewport = null;
+        if (HostUnavailable)
+            return;
         SetSafePlacement(false);
         ApplyMediaBarVisibility();
         if (IsTaskbarPresentationSuspended || _taskbarPostRevealVerifyTimer.IsEnabled ||

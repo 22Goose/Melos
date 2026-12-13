@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -155,5 +156,22 @@ public sealed class Stage1LyricDrumAndWatchdogTests
         {
             SettingsManager.Replace(previous);
         }
+    }
+
+    [TestMethod]
+    public void LyricDrum_DoesNotRenderHardClippedWhiteRidgeBarBehindLyrics_Bug100()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "AFMediaBar.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir, "Could not locate Melos-Release repository root.");
+
+        var xaml = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.xaml"));
+        var motion = File.ReadAllText(Path.Combine(dir.FullName, "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.LyricMotion.cs"));
+
+        Assert.IsFalse(xaml.Contains("DrumFocusRidgeGlow", StringComparison.Ordinal),
+            "BUG-100: DrumFocusRidgeGlow overflows its 48 DIP Border and clips into a visible white bar under lyrics.");
+        Assert.IsFalse(motion.Contains("DrumFocusRidgeGlow", StringComparison.Ordinal),
+            "BUG-100: Lyric motion must not drive a clipped white ridge bar behind active lyrics.");
     }
 }

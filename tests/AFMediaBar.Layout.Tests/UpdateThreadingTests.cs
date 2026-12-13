@@ -25,6 +25,42 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class UpdateThreadingTests
 {
+    [STATestMethod]
+    public void Bug049_AbortingTheQueuedWriteDoesNotEscapeToTheUpdateWorker()
+    {
+        var store = new UpdatePackageStore(Path.GetTempPath());
+        using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+            store, new InstalledApplicationProbe(), new InstallCoordinatorMutex());
+        var write = typeof(UpdateService).GetMethod("WriteUpdateSettings",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .CreateDelegate<Action<Func<UpdateSettings, UpdateSettings>>>(service);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        int caller = -1;
+        bool aborted = false;
+        void Cancel(object? sender, DispatcherHookEventArgs e)
+        {
+            if (caller == Environment.CurrentManagedThreadId && e.Operation.Priority == DispatcherPriority.Normal)
+                aborted = e.Operation.Abort();
+        }
+
+        // Abort between the shutdown guard and the write without shutting down the test runner.
+        dispatcher.Hooks.OperationPosted += Cancel;
+        try
+        {
+            Task.Run(() =>
+            {
+                caller = Environment.CurrentManagedThreadId;
+                Assert.ThrowsException<TaskCanceledException>(() =>
+                    dispatcher.Invoke(() => { }, DispatcherPriority.Normal));
+                Assert.IsTrue(aborted);
+                aborted = false;
+                write(_ => throw new AssertFailedException("An aborted update must not edit settings."));
+            }).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Assert.IsTrue(aborted);
+        }
+        finally { dispatcher.Hooks.OperationPosted -= Cancel; }
+    }
+
     [TestMethod]
     public void UpdateCheckWritesSettingsOnTheDispatcherThread()
     {

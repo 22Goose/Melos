@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Text.Json;
@@ -9,6 +10,50 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class FullPanelPresentationSettingsTests
 {
+    [TestMethod]
+    public void Bug145_AudioAndTransportOccupyIndependentSectionsInEveryLayout()
+    {
+        foreach (var lyrics in new[] { true, false })
+        foreach (var square in new[] { true, false })
+        foreach (var hide in new[] { true, false })
+        foreach (var compact in new[] { true, false })
+        for (int mask = 1; mask < 8; mask++)
+        {
+            var sections = new TaskbarFullPanelSettings((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, false);
+            var preferences = FullPanelPresentationSettings.Default with
+            {
+                LyricsVisible = lyrics, SquareSleeve = square, HideArtwork = hide, Compact = compact
+            };
+            var card = FullPanelContentLayout.Resolve(sections, preferences);
+            Assert.AreEqual(sections.MediaInfoVisible && !hide, card.Cover);
+            Assert.AreEqual(sections.MediaControlsVisible, card.Transport);
+            Assert.AreEqual(sections.AudioControlsVisible, card.Audio);
+            Assert.AreEqual(sections.MediaControlsVisible || sections.AudioControlsVisible, card.Dock);
+            Assert.AreEqual(sections.MediaControlsVisible && lyrics, card.Lyrics);
+            Assert.IsTrue(card.Lyrics || card.Cover || card.Caption);
+            if (!card.Transport)
+            {
+                Assert.AreEqual(PanelLayoutChoice.Custom, card.Choice);
+                Assert.IsTrue(card.Caption);
+                Assert.IsTrue(card.Width <= 476 && card.Height <= 132);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Bug145_TrackNameFallsBackWhenBothArtworkAndLyricsAreUnavailable()
+    {
+        var sections = new TaskbarFullPanelSettings(false, true, false, false);
+        var card = FullPanelContentLayout.Resolve(sections, FullPanelPresentationSettings.Default);
+        Assert.IsTrue(card.ShowTrackHeader(false));
+        Assert.IsFalse(card.ShowTrackHeader(true));
+        var covered = FullPanelContentLayout.Resolve(TaskbarFullPanelSettings.Full, FullPanelPresentationSettings.Default);
+        Assert.IsFalse(covered.ShowTrackHeader(false));
+        var text = FullPanelContentLayout.Resolve(TaskbarFullPanelSettings.Full,
+            FullPanelPresentationSettings.Default with { HideArtwork = true });
+        Assert.IsTrue(text.ShowTrackHeader(true));
+    }
+
     [TestMethod]
     public void ExistingSettingsWithoutPresentationKeepTheCurrentAppearance()
     {
@@ -92,6 +137,8 @@ public sealed class FullPanelPresentationSettingsTests
             SettingsManager.SetUserDefaults(configured);
             SettingsManager.Replace(new AppSettings());
             SettingsManager.ResetDisplayModes();
+            Assert.AreEqual(FullPanelPresentationSettings.Default, SettingsManager.Current.FullPanelPresentation);
+            SettingsManager.ResetFullPanel();
             Assert.AreEqual(preference, SettingsManager.Current.FullPanelPresentation);
         }
         finally

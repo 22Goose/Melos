@@ -492,6 +492,77 @@ public sealed class FixedWidthLyricLayoutTests
         });
     }
 
+    [STATestMethod]
+    public void Bug251_EmptyOrNarrowHoverRetainsTheTitleAndDirectEntry()
+    {
+        var onlyProgress = new TaskbarHoverControlsSettings(false, false, false, false, true);
+        var bar = TaskbarExperienceSettings.Default with
+        {
+            HoverLayerEnabled = true, HoverControls = onlyProgress, SpectrumVisible = false,
+            MediaControlsVisible = false, FullLayerEnabled = true, FullPanelEntryVisible = true,
+            LengthMode = TaskbarLengthMode.Fixed, FixedLengthDip = 340
+        };
+        SettingsManager.Replace(new AppSettings { TaskbarExperience = bar });
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.CalculateHoverLayerWidth(onlyProgress, false, bar.Density));
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.CalculateHoverLayerWidth(default(TaskbarHoverControlsSettings), true, bar.Density));
+        WithHostedControl(340, (control, _) =>
+        {
+            var song = CreateSnapshot("May", "Rain", null, 12, 128, false, DateTimeOffset.UtcNow);
+            var entry = GetElement<Button>(control, "TaskbarDirectFullPanelHandle");
+            void Apply(int available, bool direct)
+            {
+                control.ApplyPrimaryLength(available);
+                Assert.AreEqual(direct, entry.Visibility == Visibility.Visible);
+                Assert.AreEqual(direct, entry.IsHitTestVisible);
+            }
+            control.UpdateSongInfo(song);
+            Apply(340, false);
+            Apply(120, true);
+            Apply(340, false);
+            control.UpdateSongInfo(song with { Duration = 0 });
+            Apply(340, true);
+            control.UpdateSongInfo(song);
+            Apply(340, false);
+            SettingsManager.SetTaskbarExperienceSettings(bar with { HoverControls = default });
+            control.ApplyTaskbarExperienceSettings();
+            Apply(340, true);
+            SettingsManager.SetTaskbarExperienceSettings(bar with { HoverControls = default, FullPanelEntryVisible = false });
+            control.ApplyTaskbarExperienceSettings();
+            Apply(340, false);
+        }, autoApplyDesiredSize: false);
+    }
+
+    [STATestMethod]
+    public void Bug252_AllHoverCombinationsRenderWithTheReservedWidthAndGaps()
+    {
+        var bar = TaskbarExperienceSettings.Default with { HoverLayerEnabled = true };
+        SettingsManager.Replace(new AppSettings { TaskbarExperience = bar });
+        WithHostedControl(540, (control, _) =>
+        {
+            control.UpdateSongInfo(CreateSnapshot("May", "Rain", null, 12, 128, false, DateTimeOffset.UtcNow));
+            var items = new[] { "TaskbarPreviousButton", "TaskbarPlayPauseButton", "TaskbarNextButton",
+                "TaskbarDeviceButton", "TaskbarVolumeButton", "TaskbarHoverProgress" }
+                .Select(name => GetElement<FrameworkElement>(control, name)).ToArray();
+            var content = GetElement<Grid>(control, "TaskbarHoverContent");
+            foreach (var gap in new[] { 4, 5, 18 })
+            for (int mask = 0; mask < 32; mask++)
+            {
+                var controls = new TaskbarHoverControlsSettings((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0,
+                    (mask & 8) != 0, (mask & 16) != 0);
+                SettingsManager.SetTaskbarExperienceSettings(bar with { HoverControls = controls, ComponentSpacingDip = gap });
+                control.ApplyTaskbarExperienceSettings();
+                var shown = items.Where(x => x.Visibility == Visibility.Visible).ToArray();
+                Assert.AreEqual(mask == 0, shown.Length == 0);
+                for (int i = 0; i < shown.Length; i++)
+                    Assert.AreEqual(i == 0 ? 0d : gap, shown[i].Margin.Left, $"mask={mask} item={i}");
+                double actual = shown.Length == 0 ? 0 : content.Margin.Left + content.Margin.Right +
+                    shown.Sum(el => el.Width + el.Margin.Left + el.Margin.Right);
+                Assert.AreEqual(TaskbarExperiencePolicy.CalculateHoverLayerWidth(controls, true, bar.Density, gap),
+                    actual, 0.01, $"mask={mask} gap={gap}");
+            }
+        });
+    }
+
     private static void ConfigureSettings(
         TaskbarLengthMode lengthMode,
         double fixedLengthDip,

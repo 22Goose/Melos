@@ -39,7 +39,8 @@ public sealed record UpdatePendingFileRecord(
     long Size,
     DateTimeOffset ModifiedUtc)
 {
-    // If Setup was cancelled after it started, offer a manual retry on next launch.
+    // Consumes automatic setup for this package. A cancelled attempt or loss of the
+    // user's skip history during recovery both require an explicit manual retry.
     public bool InstallAttempted { get; init; }
 }
 

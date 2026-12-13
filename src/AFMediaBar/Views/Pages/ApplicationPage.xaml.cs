@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
@@ -26,11 +27,17 @@ namespace AFMediaBar.Views.Pages
     {
         public ApplicationViewModel ViewModel { get; }
 
+        internal Func<TaskbarClickReport> CheckPointerAccess { get; init; } = Windows.TaskbarWindow.CheckPointerAccess;
+        internal Action<Windows.SettingsWindow> ShowPlayer { get; init; } = static settings =>
+            Application.Current.Windows.OfType<Windows.MainWindow>().FirstOrDefault()?.ShowPlayerFromSettings(settings);
+
         private readonly SettingsPersistenceService _persistence;
         private readonly AppLogService _log;
         private readonly MemoryPruneCoordinator _pruneCoordinator;
         private bool _syncingPerformanceMode;
         private bool _performanceSubscriptionsAttached;
+        private bool _openingSettingsFolder;
+        private Window? _settingsOwner;
 
         /// <summary>
         /// 创建应用页并注入它需要的三个入口服务：设置文件、日志与内存回收。
@@ -66,11 +73,20 @@ namespace AFMediaBar.Views.Pages
             if (!_performanceSubscriptionsAttached)
             {
                 _performanceSubscriptionsAttached = true;
-                Translations.LanguageChanged += OnPerformanceDisplayContextChanged;
+                Translations.LanguageChanged += OnLanguageChanged;
                 HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
                 SettingsManager.SettingsChanged += OnSettingsChanged;
+                _persistence.SaveStatusChanged += OnSaveStatusChanged;
+                _settingsOwner = Window.GetWindow(this);
+                if (_settingsOwner is not null)
+                {
+                    _settingsOwner.Activated += OnOwnerActivated;
+                    _settingsOwner.Deactivated += OnOwnerDeactivated;
+                    _settingsOwner.StateChanged += OnOwnerActivated;
+                }
             }
 
+            ViewModel.OnApplicationPageLoaded();
             RefreshPerformanceModeUi();
         }
 
@@ -80,19 +96,124 @@ namespace AFMediaBar.Views.Pages
                 return;
 
             _performanceSubscriptionsAttached = false;
-            Translations.LanguageChanged -= OnPerformanceDisplayContextChanged;
+            ClearPointerCheck();
+            Translations.LanguageChanged -= OnLanguageChanged;
             HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
             SettingsManager.SettingsChanged -= OnSettingsChanged;
+            _persistence.SaveStatusChanged -= OnSaveStatusChanged;
+            if (_settingsOwner is not null)
+            {
+                _settingsOwner.Activated -= OnOwnerActivated;
+                _settingsOwner.Deactivated -= OnOwnerDeactivated;
+                _settingsOwner.StateChanged -= OnOwnerActivated;
+            }
+            _settingsOwner = null;
         }
 
-        private void OnPerformanceDisplayContextChanged(object? sender, EventArgs e) =>
-            Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
+        private void OnOwnerActivated(object? sender, EventArgs e)
+        {
+            if (_settingsOwner is not { WindowState: not WindowState.Minimized }) return;
+            ViewModel.RefreshStartup();
+            RestorePointerFocus();
+        }
+
+        private void OnSaveStatusChanged(object? sender, EventArgs e) =>
+            Dispatcher.InvokeAsync(() =>
+            {
+                // Startup registration is queued at normal priority after the file becomes readable.
+                if (!IsLoaded) return;
+                ViewModel.RefreshStartup();
+                ViewModel.RefreshDefaults();
+            }, System.Windows.Threading.DispatcherPriority.Background);
+
+        private void StartupRetry_Click(object sender, RoutedEventArgs e)
+        {
+            bool focused = StartupRetry.IsKeyboardFocusWithin;
+            ViewModel.RetryStartup();
+            if (focused && !ViewModel.CanRetryStartup) StartupToggle.Focus();
+        }
+
+        private void WindowsStartup_Click(object sender, RoutedEventArgs e)
+        {
+            StartupLinkError.Visibility = Visibility.Collapsed;
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true });
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+            {
+                StartupLinkError.Visibility = Visibility.Visible;
+                _log?.Warn("Settings", $"Could not open Windows Startup Apps: {ex.Message}");
+            }
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e) =>
+            Dispatcher.BeginInvoke(() =>
+            {
+                ClearPointerCheck();
+                RestorePointerFocus();
+                RefreshPerformanceModeUi();
+            });
+
+        private void OnOwnerDeactivated(object? sender, EventArgs e) => ClearPointerCheck();
+
+        private void CheckPointer_Click(object sender, RoutedEventArgs e)
+        {
+            // Keep the one-time result only in the open view, never in the view model, settings or log.
+            var report = CheckPointerAccess();
+            PointerCheckStatus.Text = PointerCheckMessage(report);
+            PointerActions.Visibility = report.State == TaskbarClickState.Covered
+                ? Visibility.Visible : Visibility.Collapsed;
+            PointerCheckStatus.UpdateLayout();
+            FrameworkElement last = PointerActions.IsVisible ? PointerActions : PointerCheckStatus;
+            last.BringIntoView(new Rect(0, 0, last.ActualWidth, last.ActualHeight + last.Margin.Bottom));
+        }
+
+        private void ClearPointerCheck()
+        {
+            PointerCheckStatus.Text = string.Empty;
+            PointerActions.Visibility = Visibility.Collapsed;
+        }
+
+        private void RestorePointerFocus()
+        {
+            // A deactivated window remembers logical focus even after the one-time actions disappear.
+            if (_settingsOwner is { IsActive: true } owner && CheckPointerButton.IsVisible &&
+                !PointerActions.IsVisible && FocusManager.GetFocusedElement(owner) is { } focus &&
+                (focus == PointerPlacementButton || focus == PointerPlayerButton))
+                CheckPointerButton.Focus();
+        }
+
+        private void PointerPlacement_Click(object sender, RoutedEventArgs e)
+        {
+            if (PointerPlacementButton.IsVisible && _settingsOwner is Windows.SettingsWindow settings)
+                settings.NavigateToSetting("DisplayModes.Placement.Row.Position.Title", SettingsSearchMode.Taskbar);
+        }
+
+        private void PointerPlayer_Click(object sender, RoutedEventArgs e)
+        {
+            if (PointerPlayerButton.IsVisible && _settingsOwner is Windows.SettingsWindow { IsActive: true } settings)
+                ShowPlayer(settings);
+        }
+
+        internal static string PointerCheckMessage(TaskbarClickReport report) => report.State switch
+        {
+            TaskbarClickState.Clear => Translations.Get("About.Row.ClickCheck.Clear"),
+            TaskbarClickState.NotVisible => Translations.Get("About.Row.ClickCheck.NotVisible"),
+            TaskbarClickState.Covered when !string.IsNullOrWhiteSpace(report.ApplicationName) =>
+                Translations.Format("About.Row.ClickCheck.CoveredBy", report.ApplicationName.Trim()),
+            TaskbarClickState.Covered => Translations.Get("About.Row.ClickCheck.Covered"),
+            _ => Translations.Get("About.Row.ClickCheck.Inconclusive")
+        };
 
         private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) =>
             Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
 
         private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
         {
+            if (e.ResetScope == SettingsResetScope.All)
+                Dispatcher.BeginInvoke(ViewModel.RefreshSettings);
             if (e.PropertyName is null or nameof(AppSettings.PerformanceMode))
                 Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
         }
@@ -206,18 +327,24 @@ namespace AFMediaBar.Views.Pages
             };
         }
 
-        private void OpenSettingsFolder_Click(object sender, RoutedEventArgs e)
+        private async void OpenSettingsFolder_Click(object sender, RoutedEventArgs e)
         {
+            if (_openingSettingsFolder) return;
+            _openingSettingsFolder = true;
             try
             {
+                // Commit edits still in the debounce queue. Users also need folder access to fix a failed write.
+                if (!_persistence.IsStartupReadPending) await _persistence.FlushAsync();
+                if (!IsLoaded) return;
                 _persistence.OpenSettingsFolder();
             }
             catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 _log.Warn("Settings", $"Could not open settings folder: {ex.Message}");
                 MessageBox.Show(Window.GetWindow(this), Translations.Format("About.Status.OpenSettingsFolderFailed", ex.Message),
-                    Translations.Get("Common.Group.SettingsFile"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Translations.Get("About.Row.OpenFolder.Button"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+            finally { _openingSettingsFolder = false; }
         }
 
         /// <summary>打开日志目录：日志只有一个文件，出问题时用户把这一份发出来即可。/ Opens the log directory; the log is one file and that one file is what the user sends when something breaks.</summary>
@@ -236,12 +363,27 @@ namespace AFMediaBar.Views.Pages
         private void TrimMemory_Click(object sender, RoutedEventArgs e) =>
             _pruneCoordinator.RequestTrim(MemoryTrimTrigger.ManualRequest);
 
+        private async void SaveDefaults_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_persistence.IsStartupReadPending && (ViewModel.HasUserDefaults || _persistence.HasStoredUserDefaults) &&
+                !await SettingsResetDialog.ConfirmDefaultsChangeAsync(this, clear: false)) return;
+            if (IsLoaded) ViewModel.SaveUserDefaults();
+        }
+
+        private async void ClearDefaults_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ViewModel.CanClearUserDefaults) return;
+            bool damaged = ViewModel.HasDamagedDefaults;
+            if (!await SettingsResetDialog.ConfirmDefaultsChangeAsync(this, clear: true, damaged: damaged) || !IsLoaded)
+                return;
+            if (damaged) ViewModel.ArchiveDamagedDefaults();
+            else ViewModel.ClearUserDefaults();
+        }
+
         private async void ResetAllButton_Click(object sender, RoutedEventArgs e)
         {
-            // 本页没有属于自己的设置，因此只提供“重置全部”，不再提供一个语义含糊的“本页默认”。
-            // This page owns no settings of its own, so it offers only a full reset instead of an ambiguous
-            // "this page's defaults".
-            if (await SettingsResetDialog.ConfirmAsync(this, "About.ResetScope")) ViewModel.ResetAll();
+            if (await SettingsResetDialog.ConfirmAsync(this, "About.ResetScope") && IsLoaded)
+                ViewModel.ResetAll();
         }
     }
 }

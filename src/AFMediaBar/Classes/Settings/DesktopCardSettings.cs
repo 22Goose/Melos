@@ -18,7 +18,10 @@ public enum DesktopCardStyle
     MinimalLyricBar = 2,
 
     /// <summary>方形黑胶：1:1 画廊级满幅方形专辑封面桌面组件，悬停浮现居中播控与底部轻歌词。 / Square sleeve: gallery-grade 1:1 full-bleed album cover widget with hover transport and optional caption lyric.</summary>
-    SquareSleeve = 3
+    SquareSleeve = 3,
+
+    /// <summary>横版唱片，带唱臂、封面盘标和双语歌词。 / Landscape turntable with an album label and bilingual lyrics.</summary>
+    LandscapeVinyl = 4
 }
 
 /// <summary>
@@ -43,8 +46,8 @@ public enum DesktopCardSize
 /// </summary>
 /// <param name="IsOpen">独立桌面卡片是否处于打开状态。 / Whether the standalone desktop music card is currently open.</param>
 /// <param name="Topmost">独立桌面卡片是否始终置顶显示。 / Whether the standalone desktop music card stays topmost.</param>
-/// <param name="Left">卡片上次保存的屏幕左坐标（DIP）；为 null 时使用默认停放位置。 / Last saved screen left coordinate in DIP, or null for default placement.</param>
-/// <param name="Top">卡片上次保存的屏幕上坐标（DIP）；为 null 时使用默认停放位置。 / Last saved screen top coordinate in DIP, or null for default placement.</param>
+/// <param name="Left">卡片上次保存的屏幕左坐标（系统 DIP）；为 null 时使用默认停放位置。 / Last saved screen left coordinate in system DIPs, or null for default placement.</param>
+/// <param name="Top">卡片上次保存的屏幕上坐标（系统 DIP）；为 null 时使用默认停放位置。 / Last saved screen top coordinate in system DIPs, or null for default placement.</param>
 /// <param name="LyricsVisible">卡片内是否展示同步歌词区域。 / Whether the synced lyrics stage is visible on the card.</param>
 /// <param name="Style">独立桌面卡片的视觉样式。 / Visual style preset of the desktop music card.</param>
 /// <param name="Size">旧版尺寸档位枚举（仅保留用于向后兼容反序列化）。 / Legacy size preset enum retained solely for backward-compatible JSON deserialization.</param>

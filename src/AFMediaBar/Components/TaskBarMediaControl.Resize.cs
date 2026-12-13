@@ -27,7 +27,7 @@ public partial class TaskBarMediaControl
 
     internal bool IsTaskbarReadingTarget(Point point) =>
         GetTaskbarHitVisual(point) is { } hit &&
-        (IsWithinTaskbarSurface(hit, SongImageBorder) || IsWithinTaskbarSurface(hit, SongInfoStackPanel));
+        IsWithinTaskbarSurface(hit, SongInfoStackPanel);
 
     private Visual? GetTaskbarHitVisual(Point point)
     {

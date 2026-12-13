@@ -1,0 +1,67 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>
+/// 验证酷狗争锁与空读对播放时钟的不同影响。/ Distinguishes a busy KuGou reader from an unreadable clock.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class KugouClockContentionTests
+{
+    [TestMethod]
+    public async Task Bug068_BusyPollPreservesClockCountAndRetryTimeButMissingClockCountsOnce()
+    {
+        using var catalog = new MediaSessionCatalog();
+        using var context = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var type = typeof(MediaSessionService);
+        var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(type);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        FieldInfo Field(string name) => type.GetField(name, flags)!;
+        var poll = type.GetMethod("ReadKugouStateAsync", flags)!;
+        var displayed = type.GetProperty(nameof(MediaSessionService.CurrentSnapshot))!;
+        var track = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "KuGou.exe", Title = "Clock fixture", Duration = 180
+        };
+        var time = DateTimeOffset.UnixEpoch;
+        var state = new KugouClientState(42, 180, time, default);
+        Field("_publishGate").SetValue(service, new object());
+        Field("_catalog").SetValue(service, catalog);
+        Field("_kugouContext").SetValue(service, context);
+        Field("_kugouState").SetValue(service, state);
+        Field("_kugouReadAt").SetValue(service, time);
+        Field("_kugouNullReads").SetValue(service, 1);
+        displayed.SetValue(service, track);
+
+        // Hold the actual gate so the production reader returns before looking for a player.
+        var gate = (SemaphoreSlim)typeof(KugouClientControls)
+            .GetField("Access", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        Assert.IsTrue(gate.Wait(0));
+        try
+        {
+            Assert.IsTrue((await KugouClientControls.TryReadAsync(track, context.Token)).IsBusy);
+            await (Task)poll.Invoke(service, [track])!;
+            Assert.AreSame(state, Field("_kugouState").GetValue(service));
+            Assert.AreEqual(1, (int)Field("_kugouNullReads").GetValue(service)!);
+            Assert.AreEqual(time, (DateTimeOffset)Field("_kugouReadAt").GetValue(service)!);
+            Assert.AreEqual(0, gate.CurrentCount);
+
+            // No title and an unconnected catalog yield an actual missing read, even with the gate held.
+            var missing = track with { Title = "" };
+            displayed.SetValue(service, missing);
+            await (Task)poll.Invoke(service, [missing])!;
+            Assert.AreSame(state, Field("_kugouState").GetValue(service));
+            Assert.AreEqual(2, (int)Field("_kugouNullReads").GetValue(service)!);
+            Assert.AreNotEqual(time, (DateTimeOffset)Field("_kugouReadAt").GetValue(service)!);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+}

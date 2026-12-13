@@ -187,7 +187,7 @@ public sealed class NetEaseQrLoginService
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code) || code != 200)
+            if (MusicJsonNumber.ReadInt(root, "code") != 200)
             {
                 return string.Empty;
             }
@@ -212,7 +212,7 @@ public sealed class NetEaseQrLoginService
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code))
+            if (MusicJsonNumber.ReadInt(root, "code") is not int code)
             {
                 return null;
             }
@@ -277,7 +277,7 @@ public sealed class NetEaseQrLoginService
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code) || code != 200)
+            if (MusicJsonNumber.ReadInt(root, "code") != 200)
             {
                 return (string.Empty, string.Empty);
             }
@@ -285,13 +285,13 @@ public sealed class NetEaseQrLoginService
             var uid = string.Empty;
             var nick = string.Empty;
             if (root.TryGetProperty("account", out var account) && account.ValueKind == JsonValueKind.Object &&
-                account.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out var idVal) && idVal > 0)
+                MusicJsonNumber.ReadLong(account, "id") is > 0 and var idVal)
             {
                 uid = idVal.ToString(CultureInfo.InvariantCulture);
             }
             if (root.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.Object)
             {
-                if (string.IsNullOrEmpty(uid) && profile.TryGetProperty("userId", out var uidEl) && uidEl.TryGetInt64(out var pUid) && pUid > 0)
+                if (string.IsNullOrEmpty(uid) && MusicJsonNumber.ReadLong(profile, "userId") is > 0 and var pUid)
                 {
                     uid = pUid.ToString(CultureInfo.InvariantCulture);
                 }
@@ -320,7 +320,9 @@ public sealed class NetEaseQrLoginService
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("playlist", out var playlists) || playlists.ValueKind != JsonValueKind.Array)
+            if (root.ValueKind != JsonValueKind.Object ||
+                (root.TryGetProperty("code", out _) && MusicJsonNumber.ReadInt(root, "code") != 200) ||
+                !root.TryGetProperty("playlist", out var playlists) || playlists.ValueKind != JsonValueKind.Array)
             {
                 return string.Empty;
             }
@@ -328,16 +330,11 @@ public sealed class NetEaseQrLoginService
             foreach (var item in playlists.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
-                var specialType = item.TryGetProperty("specialType", out var st) && st.TryGetInt32(out var sv) ? sv : 0;
-                if (specialType != 5) continue;
+                if (MusicJsonNumber.ReadInt(item, "specialType") != 5) continue;
                 if (!string.IsNullOrEmpty(expectedUid) &&
-                    item.TryGetProperty("userId", out var creatorId) &&
-                    creatorId.TryGetInt64(out var cid) &&
-                    cid.ToString(CultureInfo.InvariantCulture) != expectedUid)
-                {
+                    MusicJsonNumber.ReadLong(item, "userId")?.ToString(CultureInfo.InvariantCulture) != expectedUid)
                     continue;
-                }
-                if (item.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out var pid) && pid > 0)
+                if (MusicJsonNumber.ReadLong(item, "id") is > 0 and var pid)
                 {
                     return pid.ToString(CultureInfo.InvariantCulture);
                 }

@@ -201,6 +201,32 @@ public sealed class MemoryTrimPolicyTests
         Assert.IsFalse(ProcessMemoryTrimmer.IsUnsupportedPowerThrottlingError(5));
     }
 
+    /// <summary>
+    /// BUG-320：回收通道不能等全进程终结器。这里守住调用点，避免阻塞共享测试进程的终结器线程。
+    /// BUG-320: guard the trim entry points without blocking the shared test host's finalizer thread.
+    /// </summary>
+    [TestMethod]
+    public void Bug320_TrimWorkerNeverDrainsFinalizersAndCompactsOncePerDeepPath()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var diagnostics = Path.Combine(root, "src", "AFMediaBar", "Classes", "Services", "Diagnostics");
+        var trimmer = File.ReadAllText(Path.Combine(diagnostics, "ProcessMemoryTrimmer.cs"));
+        var coordinator = File.ReadAllText(Path.Combine(diagnostics, "MemoryPruneCoordinator.cs"));
+        Assert.IsFalse(trimmer.Contains(nameof(GC.WaitForPendingFinalizers), StringComparison.Ordinal));
+        Assert.IsFalse(coordinator.Contains(nameof(GC.WaitForPendingFinalizers), StringComparison.Ordinal));
+
+        var onDemand = trimmer.IndexOf("public WorkingSetTrimResult TrimWorkingSet(", StringComparison.Ordinal);
+        var onPower = trimmer.IndexOf("public MemoryReclaimResult Reclaim(", StringComparison.Ordinal);
+        Assert.IsTrue(onDemand >= 0 && onPower > onDemand);
+        foreach (var path in new[] { trimmer[onDemand..onPower], trimmer[onPower..] })
+        {
+            const string compact = "ForceCompactingCollection();";
+            var first = path.IndexOf(compact, StringComparison.Ordinal);
+            Assert.IsTrue(first >= 0 && first < path.IndexOf("ReturnWorkingSet();", StringComparison.Ordinal));
+            Assert.AreEqual(first, path.LastIndexOf(compact, StringComparison.Ordinal));
+        }
+    }
+
     /// <summary>读取当前进程计数器会刷新快照并在释放后安全返回默认值。/ Capturing process counters refreshes the snapshot and safely returns default after disposal.</summary>
     [TestMethod]
     public void ProcessMemoryTrimmerCaptureRefreshesAndHandlesDisposal()

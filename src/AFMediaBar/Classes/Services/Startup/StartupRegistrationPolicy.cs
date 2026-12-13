@@ -1,5 +1,7 @@
 namespace AFMediaBar.Classes.Services;
 
+internal enum StartupRegistrationState { Unknown, Registered, Missing, Portable, OtherCopy }
+
 /// <summary>
 /// 开机自动启动的纯策略：命令行拼装与"这条记录是否属于当前程序"的判定。
 /// Pure policy for run-at-startup: command-line assembly and deciding whether an existing entry belongs to this application.
@@ -32,6 +34,25 @@ public static class StartupRegistrationPolicy
         return registered is not null &&
                string.Equals(registered, executablePath.Trim().Trim('"'), StringComparison.OrdinalIgnoreCase);
     }
+
+    internal static bool NeedsChange(string? registeredCommand, string executablePath, bool enabled) =>
+        enabled ? registeredCommand != BuildCommandLine(executablePath) : Matches(registeredCommand, executablePath);
+
+    internal static StartupRegistrationState Classify(string? command, string executable, bool installed) =>
+        Matches(command, executable) ? StartupRegistrationState.Registered :
+        !string.IsNullOrWhiteSpace(command) ? StartupRegistrationState.OtherCopy :
+        installed ? StartupRegistrationState.Missing : StartupRegistrationState.Portable;
+
+    // Another copy can still need the shared preference. Recovery must never confirm "off" on its behalf.
+    internal static bool? RecoveredPreference(StartupRegistrationState state) => state switch
+    {
+        StartupRegistrationState.Registered => true,
+        StartupRegistrationState.Missing or StartupRegistrationState.Portable => false,
+        _ => null
+    };
+
+    internal static bool CanRestore(StartupRegistrationState state) =>
+        state is StartupRegistrationState.Registered or StartupRegistrationState.Missing;
 
     private static string? ExtractExecutable(string command)
     {

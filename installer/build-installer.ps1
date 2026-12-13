@@ -269,19 +269,12 @@ $nonDllFiles = @($publishedFiles | Where-Object { $_.Extension -ine '.dll' } | F
 if ($nonDllFiles.Count -eq 0 -or (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $nonDllFiles)) {
     throw "Unexpected non-DLL files in '$publishPath'. Expected: $($expectedFiles -join ', '). Found: $($nonDllFiles -join ', ')."
 }
-$nativeDllFiles = @($publishedFiles | Where-Object { $_.Extension -ieq '.dll' } | ForEach-Object Name)
-if ($nativeDllFiles -icontains 'AFMediaBar.dll') {
-    throw "Managed assembly 'AFMediaBar.dll' leaked outside the single-file bundle in '$publishPath'."
-}
-foreach ($requiredNativeDll in @('wpfgfx_cor3.dll', 'WebView2Loader.dll')) {
-    if ($nativeDllFiles -inotcontains $requiredNativeDll) {
-        throw "Required sibling native runtime DLL '$requiredNativeDll' is missing from '$publishPath'. Found DLLs: $($nativeDllFiles -join ', ')."
-    }
-}
+& (Join-Path $PSScriptRoot 'verify-native-runtime.ps1') -PublishDir $publishPath
 $publishedFolders = @(Get-ChildItem -LiteralPath $publishPath -Directory | ForEach-Object Name)
 if (Compare-Object -ReferenceObject @('Assets', 'Licenses') -DifferenceObject $publishedFolders) {
     throw "Expected only the Assets and Licenses directories in '$publishPath'. Found: $($publishedFolders -join ', ')."
 }
+& (Join-Path $PSScriptRoot 'verify-focus-assets.ps1') -PublishDir $publishPath
 foreach ($requiredFile in @('Assets\Focus\focus.html', 'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $publishPath $requiredFile) -PathType Leaf)) {
         throw "Required payload file '$requiredFile' is missing from '$publishPath'."

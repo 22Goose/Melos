@@ -63,8 +63,78 @@ public sealed class QQMusicDesktopCatalogTests
         Assert.IsNull(SelectRecording(Bilingual with { MatchStrictness = LyricsMatchStrictness.Exact }, [track]).Candidate);
     }
 
+    [TestMethod]
+    public async Task EmptyAlbumQueryFallsBackToAlbumFreeQueryWhileStillEnforcingStrictAlbumMatch()
+    {
+        using var handler = new BilingualFallbackCatalogResponse();
+        using var client = new HttpClient(handler);
+        var selection = await FindAsync(Bilingual, CancellationToken.None, client);
+
+        CollectionAssert.AreEqual(
+            new[] { "티라미수 케익 We Are The Night 별, 불, 밤 이런 것들", "티라미수 케익 We Are The Night" },
+            handler.Queries);
+        Assert.IsFalse(selection.Ambiguous);
+        Assert.AreEqual("000yBmif4IT7BK", selection.Candidate?.Mid);
+    }
+
+    [TestMethod]
+    public async Task DesktopCatalogStopsImmediatelyOnRateLimitCode2001WithoutRedundantRetry()
+    {
+        using var handler = new Code2001CatalogResponse();
+        using var client = new HttpClient(handler);
+        var liveRequest = new LyricsRequest("午夜前的十分钟 (Live)", "苏运莹/孟子坤", "明日之子 第13期", 243.678, null);
+        var selection = await FindAsync(liveRequest, CancellationToken.None, client);
+
+        Assert.IsNull(selection.Candidate);
+        Assert.IsFalse(selection.Ambiguous);
+        Assert.AreEqual(1, handler.CallCount, "Non-zero req.code (e.g. 2001) must hand off immediately without firing a redundant album-free retry.");
+    }
+
+    private sealed class Code2001CatalogResponse : HttpMessageHandler
+    {
+        internal int CallCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"code":0,"req":{"code":2001,"data":{"body":{"song":{"list":[]}}}}}""",
+                    Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private static Song Row(long id, string mid, string title, string artist, string album, int interval) =>
         new(id, mid, title, title, interval, [new(artist, artist)], new(album, album));
+
+    private sealed class BilingualFallbackCatalogResponse : HttpMessageHandler
+    {
+        internal List<string> Queries { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var query = body.RootElement.GetProperty("req").GetProperty("param").GetProperty("query").GetString() ?? "";
+            Queries.Add(query);
+
+            var listJson = query.Contains("별, 불, 밤", StringComparison.Ordinal)
+                ? "[]"
+                : """
+                  [
+                    {"id":499349771,"mid":"sped-up","title":"티라미수 케익 (Sped Up)","name":"티라미수 케익 (Sped Up)","interval":145,"singer":[{"name":"We Are The Night"}],"album":{"name":"티라미수 케익","title":"티라미수 케익"}},
+                    {"id":104878011,"mid":"000yBmif4IT7BK","title":"티라미수 케익 (提拉米苏蛋糕)","name":"티라미수 케익","interval":190,"singer":[{"name":"We Are The Night"}],"album":{"name":"별, 불, 밤 이런 것들","title":"별, 불, 밤 이런 것들 (星,火,夜这些东西)"}}
+                  ]
+                  """;
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"code\":0,\"req\":{\"code\":0,\"data\":{\"body\":{\"song\":{\"list\":" + listJson + "}}}}}",
+                    Encoding.UTF8, "application/json")
+            };
+        }
+    }
 
     private sealed class CatalogResponse : HttpMessageHandler
     {

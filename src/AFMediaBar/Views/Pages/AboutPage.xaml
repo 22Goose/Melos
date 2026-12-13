@@ -98,21 +98,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <Border
-                                Width="46"
-                                Height="46"
-                                Margin="0,0,12,0"
-                                VerticalAlignment="Center"
-                                Background="{DynamicResource AfSettingsIconChipFillBrush}"
-                                BorderBrush="{DynamicResource AfSettingsIconChipStrokeBrush}"
-                                BorderThickness="1"
-                                CornerRadius="15">
-                                <Image
-                                    Width="34"
-                                    Height="34"
-                                    Source="{DynamicResource AfSettingsBrandIcon}"
-                                    Stretch="Uniform" />
-                            </Border>
+                            <Rectangle Width="40" Height="40" Margin="0,0,12,0"
+                                       VerticalAlignment="Center" Style="{StaticResource AfSettingsBrandMark}" />
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock
@@ -270,7 +257,7 @@
                                     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                     Text="{Binding ViewModel.UpdateHighlightsHeader}"
                                     TextWrapping="Wrap" />
-                                <ItemsControl
+                                <ItemsControl Focusable="False"
                                     Margin="0,6,0,0"
                                     ItemsSource="{Binding ViewModel.UpdateHighlights}">
                                     <ItemsControl.Style>
@@ -298,7 +285,7 @@
                                                     Grid.Column="1"
                                                     FontSize="12.5"
                                                     LineHeight="18"
-                                                    LineStackingStrategy="BlockLineHeight"
+                                                    LineStackingStrategy="MaxHeight"
                                                     Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                                     Text="{Binding}"
                                                     TextWrapping="Wrap" />
@@ -309,10 +296,12 @@
                             </StackPanel>
                         </Border>
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Update.AutoCheck.Description}"
+                            Description="{Binding ViewModel.AutoCheckDescription}"
                             Title="{DynamicResource Loc.Update.AutoCheck.Title}">
                             <ui:ToggleSwitch
                                 AutomationProperties.Name="{DynamicResource Loc.Update.AutoCheck.Title}"
+                                IsEnabled="{Binding ViewModel.CanAutoCheck}"
+                                AutomationProperties.HelpText="{Binding ViewModel.AutoCheckDescription}"
                                 IsChecked="{Binding ViewModel.AutoCheckEnabled, Mode=TwoWay}"
                                 Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
@@ -329,7 +318,7 @@
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Update.Portable.Description}"
                             Title="{DynamicResource Loc.Update.Portable.Title}"
-                            Visibility="{Binding ViewModel.IsPortable, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            Visibility="{Binding ViewModel.ShowPortableGuide, Converter={StaticResource AfBooleanToVisibilityConverter}}">
                             <ui:Button
                                 Command="{Binding ViewModel.OpenDownloadPageCommand}"
                                 Content="{DynamicResource Loc.Update.Action.OpenDownloadPage}"
@@ -365,16 +354,17 @@
                     Header="{DynamicResource Loc.Common.Group.Licenses}"
                     Icon="{ui:SymbolIcon DocumentText24}"
                     Style="{StaticResource AfSettingsFoldoutStyle}">
-                    <ItemsControl ItemsSource="{Binding ViewModel.Licenses}">
+                    <ItemsControl Focusable="False" ItemsSource="{Binding ViewModel.Licenses}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <components:SettingsRow
                                     Badge="{Binding Version}"
-                                    Description="{Binding Note}"
+                                    Description="{Binding Note, TargetNullValue=''}"
                                     IsNested="True"
                                     Title="{Binding Name}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock
+                                            Width="Auto"
                                             Margin="0,0,12,0"
                                             VerticalAlignment="Center"
                                             Style="{StaticResource AfSettingsRowValueStyle}"

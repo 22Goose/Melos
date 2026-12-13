@@ -38,6 +38,33 @@ public sealed class LyricsProviderCandidateTests
     }
 
     [TestMethod]
+    public void KugouHashLiveVarietyShowAllowsOmittedLiveSuffixWhileBlockingConflictsAndInstrumentals()
+    {
+        var varietyLive = new KugouSearchResult(
+            "午夜前的十分钟 (Live)", ["苏运莹", "孟子坤"], "明日之子 第十三期", null, 243000, "B857744F791004D55D6967505DC7A502");
+
+        var validKrc = Krc("89266636", "午夜前的十分钟", "苏运莹、孟子坤", 243000);
+        var wrongDuration = Krc("wrong-dur", "午夜前的十分钟", "苏运莹、孟子坤", 309000);
+        var singleArtist = Krc("wrong-singer", "午夜前的十分钟", "苏运莹", 243000);
+        var conflictingEdition = Krc("dj-mix", "午夜前的十分钟 (DJ版)", "苏运莹、孟子坤", 243000);
+        var conflictingTour = Krc("other-tour", "午夜前的十分钟 (Live in Beijing)", "苏运莹、孟子坤", 243000);
+        var instrumentalKrc = Krc("inst-krc", "午夜前的十分钟 (伴奏)", "苏运莹、孟子坤", 243000);
+
+        Assert.AreEqual("89266636", KugouLyricsProvider.SelectCandidate(varietyLive,
+            [wrongDuration, singleArtist, conflictingEdition, conflictingTour, instrumentalKrc, validKrc])?.Id);
+        Assert.IsNull(KugouLyricsProvider.SelectCandidate(varietyLive,
+            [wrongDuration, singleArtist, conflictingEdition, conflictingTour, instrumentalKrc]));
+
+        // Instrumental recording on a non-instrumental album must NEVER strip "(伴奏)" to accept vocal lyrics.
+        var instrumentalTrack = new KugouSearchResult("春雪（伴奏）", ["张杰"], "单曲专辑", null, 200000, "hash-inst");
+        Assert.IsNull(KugouLyricsProvider.SelectCandidate(instrumentalTrack, [Krc("vocal", "春雪", "张杰", 200000)]));
+
+        // Studio recording without "(Live)" must NEVER accept a "(Live)" KRC candidate.
+        var studioTrack = new KugouSearchResult("午夜前的十分钟", ["苏运莹", "孟子坤"], "专辑", null, 243000, "hash-studio");
+        Assert.IsNull(KugouLyricsProvider.SelectCandidate(studioTrack, [Krc("live-krc", "午夜前的十分钟 (Live)", "苏运莹、孟子坤", 243000)]));
+    }
+
+    [TestMethod]
     public void LrclibRechecksRecordingBeforeReadingSyncedText()
     {
         var request = new LyricsRequest("Song", "Artist", "Album", 216, null);

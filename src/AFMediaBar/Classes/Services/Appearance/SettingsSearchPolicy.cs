@@ -36,7 +36,6 @@ public enum SettingsPageKey
 
     /// <summary>请喝奶茶（赞赏）页：互动投喂口味、微信与支付宝赞赏码及爱发电入口。/ Sponsor (Tip Jar) page: playful treat picks, WeChat &amp; Alipay tip codes, and Afdian link.</summary>
     Sponsor,
-    PanelPreferences,
 }
 
 /// <summary>
@@ -53,8 +52,11 @@ public enum SettingsSearchMode
     /// <summary>灵动岛模式的设置区。/ The dynamic island mode's settings section.</summary>
     DynamicIsland,
 
-    /// <summary>桌面卡片模式的设置区，当前没有设置。/ The desktop card mode's section, which currently has no settings.</summary>
+    /// <summary>桌面卡片设置。/ Desktop card settings.</summary>
     DesktopCard,
+
+    /// <summary>展开卡片设置，无需打开播放器。/ Expanded-card settings without opening the player.</summary>
+    FullPanel,
 
     /// <summary>悬浮球模式的设置区，当前没有设置。/ The floating ball mode's section, which currently has no settings.</summary>
     FloatingBall,
@@ -67,7 +69,7 @@ public enum SettingsSearchMode
 /// <param name="Page">目标页面键。/ Target page key.</param>
 /// <param name="GroupIndex">分组序号，与分组容器的声明顺序一致；显示模式页上它指的是所属模式分区内的序号。/ Group index matching declaration order; on the display-mode page it counts within the entry's own mode section.</param>
 /// <param name="PageTitle">页面在导航栏里的名称；用它搜索会列出该页的全部分组。/ The page's navigation label; searching it lists every group on that page.</param>
-/// <param name="Title">分组名称，也是结果的主文案。/ Group name, and the primary text of a result.</param>
+/// <param name="Title">分组或选项名称。/ Group or control label.</param>
 /// <param name="Description">一句话说明该分组能改什么。/ One line describing what the group can change.</param>
 /// <param name="Keywords">同名选项、同义说法和英文标识，让用户用自己记得的词也能搜到。/ Option names, synonyms, and English identifiers so users can search with whatever word they remember.</param>
 public readonly record struct SettingsSearchEntry(
@@ -80,6 +82,22 @@ public readonly record struct SettingsSearchEntry(
 {
     /// <summary>该分组所属的显示模式分区；只有显示模式页使用，其它页保持默认值。/ The display-mode section this group belongs to; only the display-mode page uses it and other pages keep the default.</summary>
     public SettingsSearchMode Mode { get; init; } = SettingsSearchMode.Taskbar;
+
+    /// <summary>分组标题键。/ Stable resource key for the group header.</summary>
+    public string GroupKey { get; init; } = string.Empty;
+
+    /// <summary>行或动作的文案键，空值表示分组。/ Row or action resource key, empty for group entries.</summary>
+    public string TargetKey { get; init; } = string.Empty;
+
+    // Shared by rows of the same group. Used for multi-word queries only.
+    internal string[] ContextTitles { get; init; } = [];
+
+    internal SettingsSearchHit ToHit() => new(Page, GroupIndex, PageTitle, Title, Description)
+    {
+        Mode = Mode,
+        GroupKey = GroupKey,
+        TargetKey = TargetKey,
+    };
 }
 
 /// <summary>
@@ -88,8 +106,8 @@ public readonly record struct SettingsSearchEntry(
 /// <param name="Page">目标页面键。/ Target page key.</param>
 /// <param name="GroupIndex">目标分组序号，含义见 <see cref="SettingsSearchEntry.GroupIndex"/>。/ Target group index; see <see cref="SettingsSearchEntry.GroupIndex"/> for what it counts within.</param>
 /// <param name="PageTitle">页面名称。/ Page title.</param>
-/// <param name="Title">分组名称。/ Group name.</param>
-/// <param name="Description">分组说明。/ Group description.</param>
+/// <param name="Title">分组或选项名称。/ Group or control label.</param>
+/// <param name="Description">说明或所属分组。/ Description or parent group.</param>
 public readonly record struct SettingsSearchHit(
     SettingsPageKey Page,
     int GroupIndex,
@@ -99,94 +117,161 @@ public readonly record struct SettingsSearchHit(
 {
     /// <summary>该命中所属的显示模式分区。/ The display-mode section this hit belongs to.</summary>
     public SettingsSearchMode Mode { get; init; } = SettingsSearchMode.Taskbar;
+
+    /// <summary>分组标题键。/ Stable resource key for the group header.</summary>
+    public string GroupKey { get; init; } = string.Empty;
+
+    /// <summary>行或动作的文案键。/ Row or action resource key.</summary>
+    public string TargetKey { get; init; } = string.Empty;
 }
 
 /// <summary>
-/// 设置搜索策略：把用户输入解析成按相关度排序的分组命中。
-/// 纯逻辑，不引用 View、ViewModel 或设置文件，因此可以直接单元测试。
-/// Settings search policy: resolves user input into relevance-ordered group hits. Pure logic: it references
-/// no view, view model, or settings file, so it is unit-testable.
-///
-/// 排序理由：完全匹配和前缀匹配说明用户已经知道自己在找什么，应当排在最前；页面名命中排在分组名之后、
-/// 说明与关键词之前，因为页面名只是把范围缩小到一页，而说明与关键词是维护者写的同义词，证据更弱。
-/// Ranking rationale: an exact or prefix match means the user already knows what to look for and belongs at
-/// the top; a page-name hit ranks below a group-name hit but above description and keyword hits, because a page
-/// name only narrows the scope to one page while synonyms written by the maintainer are weaker evidence still.
+/// 设置检索策略，优先匹配选项原名，再匹配别称和同一条记录里的多个词。
+/// Settings search prefers literal labels, then aliases and words belonging to the same destination.
 /// </summary>
 public static class SettingsSearchPolicy
 {
-    /// <summary>最多返回的命中数量；超过这个数量列表本身就变成需要再读一遍的负担。/ Maximum number of hits; beyond this the result list becomes something to read rather than to choose from.</summary>
+    /// <summary>限制候选项数量。/ Limit the number of suggestions.</summary>
     public const int MaxResults = 8;
     private const int MaxFallbackTerms = 8;
 
-    /// <summary>
-    /// 按相关度搜索分组。空输入、只有空白的输入或空索引都返回空结果，不做“显示全部”的回退。
-    /// Searches groups by relevance. An empty query, a whitespace-only query, or an empty index returns no
-    /// results rather than falling back to "show everything".
-    /// </summary>
-    /// <param name="query">用户输入。/ User input.</param>
-    /// <param name="entries">搜索索引。/ Search index.</param>
-    public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries)
+    // Browsing is a local table of contents. Unlike text search, it must follow the visible
+    // order and never suggest a section that is hidden or belongs to a different card.
+    internal static IReadOnlyList<SettingsSearchHit> BrowseGroups(
+        IReadOnlyList<SettingsSearchEntry> entries, SettingsPageKey page, SettingsSearchMode mode,
+        IEnumerable<string> visibleHeaders)
     {
-        if (entries is null || entries.Count == 0)
+        var groups = entries.Where(x => x.Page == page && x.Mode == mode && x.TargetKey.Length == 0)
+            .ToLookup(x => x.Title, StringComparer.Ordinal);
+        var result = new List<SettingsSearchHit>();
+        foreach (var header in visibleHeaders)
         {
-            return Array.Empty<SettingsSearchHit>();
-        }
-
-        var term = query?.Trim();
-        if (string.IsNullOrEmpty(term))
-        {
-            return Array.Empty<SettingsSearchHit>();
-        }
-
-        var scored = new List<(int Rank, int Order, SettingsSearchHit Hit)>();
-        void Collect(Func<SettingsSearchEntry, int> rankEntry)
-        {
-            for (var index = 0; index < entries.Count; index++)
+            if (groups.Contains(header))
+                result.Add(groups[header].First().ToHit());
+            else if (page == SettingsPageKey.About)
             {
-                var entry = entries[index];
-                var rank = rankEntry(entry);
-                if (rank >= 0)
-                {
-                    scored.Add((rank, index, new SettingsSearchHit(
-                        entry.Page,
-                        entry.GroupIndex,
-                        entry.PageTitle,
-                        entry.Title,
-                        entry.Description)
-                    {
-                        Mode = entry.Mode,
-                    }));
-                }
+                // Diagnostics has one global search result (Application), but both pages contain it.
+                var shared = entries.FirstOrDefault(x => x.TargetKey == "" &&
+                    x.GroupKey == "Common.Group.Diagnostics" && x.Title == header);
+                if (shared.GroupKey is not null)
+                    result.Add(shared.ToHit() with { Page = page, PageTitle = SettingsSearchIndex.GetPageTitle(page), GroupIndex = result.Count });
             }
         }
+        return result;
+    }
 
-        Collect(entry => Rank(entry, term));
-        if (scored.Count == 0)
+    /// <summary>查找当前环境中可用的控制项与分组。/ Search settings and groups available in the current environment.</summary>
+    public static IReadOnlyList<SettingsSearchHit> Search(
+        string? query,
+        IReadOnlyList<SettingsSearchEntry> entries,
+        bool isPortable = true)
+    {
+        if (entries is null || entries.Count == 0 || string.IsNullOrWhiteSpace(query))
+            return [];
+
+        var term = QuestionText(Fold(query));
+        if (term.Length == 0)
+            return [];
+
+        var result = Find(term, entries, isPortable);
+        if (result.Count > 0)
+            return result;
+
+        foreach (var marker in QuestionMarkers)
         {
-            // Preserve existing hits and ordering. Only rescue misses, with every
-            // word required on the same indexed group rather than a fuzzy OR search.
-            var folded = Fold(term);
-            var terms = folded.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (terms.Length is > 0 and <= MaxFallbackTerms)
-                Collect(entry => RankFallback(entry, folded, terms));
+            int index = term.IndexOf(marker, StringComparison.Ordinal);
+            if (index < 0 || index + marker.Length == term.Length)
+                continue;
+            var subject = term[..index].TrimEnd();
+            var action = term[(index + marker.Length)..].TrimStart();
+            // 桌面卡片怎么打开 → 打开 桌面卡片. Also try the joined phrase in the usual verb-first order.
+            result = Find(subject.Length == 0 ? action : $"{action} {subject}", entries, isPortable);
+            break;
+        }
+        return result.Count > 0 ? result : SettingsSymptomSearch.Find(term, entries);
+    }
+
+    // Common questions should retain their subject. A tray action must not become a capsule action.
+    // Keep literal labels such as “滚轮怎么用” intact. Retry a split Chinese question only on a miss.
+    private static string QuestionText(string term)
+    {
+        term = term.TrimEnd('?').TrimEnd();
+        if (term.StartsWith("请问", StringComparison.Ordinal) || term.StartsWith("請問", StringComparison.Ordinal))
+            term = term[2..].TrimStart(',', ' ');
+
+        foreach (var prefix in QuestionPrefixes)
+        {
+            if (term.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
+            if (term.Length > prefix.Length && term[prefix.Length] == ' ' &&
+                term.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var words = term[(prefix.Length + 1)..].Split(' ');
+                return string.Join(' ', words.Where(word =>
+                    !word.Equals("the", StringComparison.OrdinalIgnoreCase) &&
+                    !word.Equals("a", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+        return QuestionMarkers.Contains(term) ? string.Empty : term;
+    }
+
+    private static readonly string[] QuestionPrefixes = ["how do i", "how can i", "how to"];
+    private static readonly string[] QuestionMarkers = ["怎么", "怎麼", "如何"];
+
+    private static IReadOnlyList<SettingsSearchHit> Find(
+        string term, IReadOnlyList<SettingsSearchEntry> entries, bool isPortable)
+    {
+        var words = term.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var joined = string.Concat(words);
+        var scored = new List<(int Rank, int Order, SettingsSearchHit Hit)>();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (!isPortable && entry.TargetKey == "Update.Portable.Title")
+                continue;
+
+            int score = Rank(entry, term, includePath: false);
+            // Both QQ音乐 and QQ 音乐 should find the same account even if the spaced term
+            // already matched another group. Avoid splitting titles for single-word input.
+            if (words.Length is > 1 and <= MaxFallbackTerms)
+            {
+                score = Math.Min(score, Rank(entry, joined, includePath: false) + 1);
+                int allWords = 12;
+                foreach (string word in words)
+                {
+                    int rank = entry.Title.Contains(word, StringComparison.OrdinalIgnoreCase)
+                        ? 0 : Rank(entry, word, includePath: true);
+                    if (rank == Missing)
+                    {
+                        allWords = Missing;
+                        break;
+                    }
+                    allWords += rank;
+                }
+                score = Math.Min(score, allWords);
+            }
+            if (score < Missing)
+                scored.Add((score, i, entry.ToHit()));
         }
 
-        return scored
-            .OrderBy(candidate => candidate.Rank)
+        // Prefer the most precise hit for each group. Identical labels on different surfaces
+        // remain separate, while generic searches such as "lyrics" keep their breadth.
+        return scored.OrderBy(candidate => candidate.Rank)
             .ThenBy(candidate => candidate.Order)
-            // 同名分组只留最靠前的一条。显示模式页的模式选择分组在四种模式下各有一条索引
-            // （分组序号只在各自模式内成立），但候选列表里重复四次只是噪音。
-            // Only the best-ranked entry per group title survives. The display-mode picker has one index entry per
-            // mode, because a group index only holds inside its own mode, but repeating it four times in the
-            // suggestion list is nothing but noise.
-            .DistinctBy(candidate => (candidate.Hit.Page, candidate.Hit.Title))
+            .DistinctBy(candidate => (candidate.Hit.Page, candidate.Hit.Mode, candidate.Hit.GroupIndex))
             .Take(MaxResults)
             .Select(candidate => candidate.Hit)
             .ToArray();
     }
 
-    private static string Fold(string value)
+    private const int Missing = 1000;
+
+    internal static bool AsksForTwoLineLyrics(string query) =>
+        QuestionText(Fold(query)).ToLowerInvariant() is
+            "双行" or "双行歌词" or "第二行" or "第二行内容" or "雙行" or "雙行歌詞" or "第二行內容" or
+            "two-line" or "two line" or "two lines" or "two-line lyrics" or "two line lyrics" or "two lines of lyrics";
+
+    internal static string Fold(string value)
     {
         string normalized;
         try { normalized = value.Normalize(NormalizationForm.FormKC); }
@@ -194,79 +279,45 @@ public static class SettingsSearchPolicy
         return string.Join(" ", normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static int RankFallback(SettingsSearchEntry entry, string folded, string[] terms)
+    private static int Rank(SettingsSearchEntry entry, string term, bool includePath)
     {
-        var normalized = entry with
-        {
-            Title = Fold(entry.Title),
-            PageTitle = Fold(entry.PageTitle),
-            Description = Fold(entry.Description),
-            Keywords = entry.Keywords.Select(keyword => Fold(keyword ?? string.Empty)).ToArray(),
-        };
-        var phraseRank = Rank(normalized, folded);
-        if (phraseRank >= 0 || terms.Length < 2)
-            return phraseRank;
-
-        var rank = 7;
-        foreach (var term in terms)
-        {
-            var termRank = Rank(normalized, term);
-            if (termRank < 0)
-                return -1;
-            rank += termRank;
-        }
-        return rank;
-    }
-
-    /// <summary>
-    /// 给一条索引对输入打分；不命中返回 -1。分数越小越靠前。
-    /// Scores one entry against the query, returning -1 when it does not match. Lower scores sort first.
-    /// </summary>
-    private static int Rank(SettingsSearchEntry entry, string term)
-    {
-        if (string.Equals(entry.Title, term, StringComparison.OrdinalIgnoreCase))
-        {
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        bool field = entry.TargetKey.Length > 0;
+        if (entry.Title.Equals(term, comparison))
             return 0;
-        }
 
-        if (entry.Title.StartsWith(term, StringComparison.OrdinalIgnoreCase))
-        {
-            return 1;
-        }
+        int score = entry.Title.StartsWith(term, comparison) ? 3
+                  : entry.Title.Contains(term, comparison) ? 4 : Missing;
 
-        if (entry.Title.Contains(term, StringComparison.OrdinalIgnoreCase))
+        // A path helps disambiguate "tray wheel", but should not return every row for "tray".
+        if (!field || includePath)
         {
-            return 2;
-        }
-
-        if (entry.PageTitle.Contains(term, StringComparison.OrdinalIgnoreCase))
-        {
-            return 3;
-        }
-
-        if (entry.Description.Contains(term, StringComparison.OrdinalIgnoreCase))
-        {
-            return 4;
-        }
-
-        foreach (var keyword in entry.Keywords)
-        {
-            if (string.IsNullOrEmpty(keyword))
+            if (entry.PageTitle.Contains(term, comparison))
+                score = Math.Min(score, 5);
+            if (entry.Description.Contains(term, comparison))
+                score = Math.Min(score, 6);
+            if (includePath && score == Missing)
             {
+                foreach (string title in entry.ContextTitles)
+                {
+                    if (!title.Contains(term, comparison)) continue;
+                    score = 6;
+                    break;
+                }
+            }
+        }
+
+        foreach (var key in entry.Keywords)
+        {
+            if (string.IsNullOrEmpty(key))
                 continue;
-            }
-
-            if (keyword.StartsWith(term, StringComparison.OrdinalIgnoreCase))
-            {
-                return 5;
-            }
-
-            if (keyword.Contains(term, StringComparison.OrdinalIgnoreCase))
-            {
-                return 6;
-            }
+            if (key.Equals(term, comparison))
+                return field ? 1 : 2;
+            if (key.StartsWith(term, comparison))
+                score = Math.Min(score, 7);
+            else if (key.Contains(term, comparison))
+                score = Math.Min(score, 8);
         }
-
-        return -1;
+        return score;
     }
 }

@@ -26,8 +26,8 @@
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
     <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe"><b>直下 V1.4.2 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe"><b>直下 V1.4.3 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -37,20 +37,23 @@
 
 </div>
 
-## 立即下载（不懂代码直接看这里）
+## 下载 Melos V1.4.3
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.4.2.exe`** | 无需代理，打开文件夹认准 `V1.4.2` 最新版 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe)（119.3 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **绿色免安装版** | [下载 `Melos-V1.4.2-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip)（143.0 MiB） | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
+| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 选择 `Melos-Setup-V1.4.3.exe`。若暂未同步，请用下方官方直连 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe)（119.3 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **免安装版** | [下载 `Melos-V1.4.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-win-x64.zip)（143.1 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
 > **请勿点击本页右上角绿色的 `Code → Download ZIP`，也不要在 Releases 里下载 `Source code`**——那是开发者源代码压缩包，里面没有可直接运行的 `.exe` 安装程序。
 
+> [!IMPORTANT]
+> **试用 V1.4.3 免安装版前**　两份程序共用设置。安装版运行时，打开免安装版会唤起原窗口。若安装版已退出且「开机自动启动」开启，V1.4.3 可能把启动路径切到解压目录。删除该目录前，请退出免安装版，重新打开安装版并核对启动项。开发版已改为保留原登记，需手动开启才能改用另一份。
+
 > [!TIP]
-> **已安装 V1.2 / V1.3 / V1.4 / V1.4.1 的用户**：无需重新下载，打开 Melos **「设置 → 关于与更新 → 检查更新」** 即可一键平滑升级至 **V1.4.2**（设置与登录态自动保留）。
+> **已安装 Melos？** 打开「设置 → 关于与更新 → 检查更新」。也可以在 [GitHub 发布页](https://github.com/Yourkaikai/Melos/releases/latest) 查看最新版本。
 
 ---
 
@@ -64,7 +67,7 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 - **任务栏常驻极简胶囊**：旋转黑胶封面、逐字擦亮歌词、实时镜像频谱与常驻播控键融为一体，自动适配 Win11 居中/靠左、Win10 及四边任务栏。
 - **展开 3D 光学圆柱歌词卡片**：左键点胶囊即展开随专辑变色的完整播放器（支持**原色光场、水纹、极光**三种蓝噪防色带材质）与 3D 圆柱景深歌词滚筒。
-- **独立桌面音乐卡片（V1.3 新增）**：不想挤占任务栏？一键切为自由悬浮桌面卡片，支持拖拽定位、锁位与多屏摆放。
+- **独立桌面音乐卡片（V1.3 新增）** 可拖到其他显示器，并记住上次的位置。图钉控制卡片是否始终置顶。
 - **悬停滚轮水波调音**：光标放在胶囊上滚轮即可伴随玻璃水光学涟漪调节当前播放器音量；按住 `Shift + 滚轮` 直接切歌。
 - **无边框动态光影专注模式**：内置 **28 款实时着色器舞台**（长虹玻璃、北境极光、泻湖水纹等），秒开画廊、无白边融合窗口，多屏支持留在主屏或一键滑向副屏。
 - **极致克制的资源占用**：空闲稳态任务管理器专用工作集约 **8.5 MB**、CPU 约 **0%**；**平时零 WebView2 进程**，仅打开专注模式时按需加载，最小化/息屏自动挂起，关闭立即回收。
@@ -76,32 +79,28 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 | **常驻媒体控制** | 上一首 / 播放暂停 / 下一首、进度跳转、播放模式同步、来源切换与「恢复自动跟随」 |
 | **实时逐字歌词** | 任务栏与完整面板均支持逐字擦亮，可自定义词源优先级、单曲时间偏移校准与双语译文/音译 |
 | **四边与智能定位** | 居中 Win11 停靠左侧，左对齐 Win11 / Win10 及竖向任务栏稳靠托盘侧；支持固定宽度滑杆、自动避让图标、自由拖动与 48px 纯封面竖栏 |
-| **多形态界面** | 任务栏胶囊、灵动岛、3D 光学圆柱展开面板与 **独立桌面音乐卡片** 随心切换，兼容透明任务栏 |
+| **多形态界面** | 任务栏胶囊、3D 光学圆柱展开面板和 **独立桌面音乐卡片**，兼容透明任务栏 |
 | **专注模式** | 无边框融合窗口 / 全屏同步歌词与播控、**28 款实时动态光影舞台**、多屏位置选择 |
 | **独立音频控制** | 胶囊悬停滚轮调当前应用音量、应用音量合成器、音频输出设备一键切换与空间音效直达 |
-| **多平台红心收藏** | 支持网易云音乐（桌面态 / 扫码登录）、QQ 音乐（扫码或 Cookie 登录）、Apple Music、酷狗、酷我、汽水与 Spotify |
+| **多平台红心收藏** | 支持网易云音乐、QQ 音乐、Apple Music、酷狗、酷我、汽水等播放器。Spotify 桌面端需授权并绑定本机，详见下表。 |
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V1.4.2.exe`**（默认按当前用户安装，**无需管理员权限**，已自包含 .NET 10 运行时）。
-2. **开始听歌**：打开任意音乐软件播放歌曲，任务栏胶囊会自动亮起；未播歌时自动收起为一枚安静的黑胶待机图标。
-3. **没识别到歌名？点一下待机图标**：点击任务栏小图标或右键托盘选 **「找不到歌名？」**，内置向导会自动检测正在运行的播放器并给出精确设置步骤，改完点 **「我开好了，重新连接」** 即刻生效。
+1. **安装运行**：双击 **`Melos-Setup-V1.4.3.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
+2. **播放一首歌**。在下方支持列表中的播放器里开始播放。普通网页不会自动接管胶囊。
+3. **没看到歌名？** 右键单击系统托盘里的 Melos 图标，打开「切换媒体源」。如果看到播放器旁的排查提示，点它查看对应步骤。否则选「找不到歌名？查看连接指引」。按提示调整播放器后，点「我开好了，重新连接」。
 
 <details>
-<summary><b>遇到 Edge / Windows 蓝框 / Win11 智能应用控制拦截怎么放行？（含 SHA-256 校验）</b></summary>
+<summary><b>下载后怎样核对安装包？</b></summary>
 
-Melos 为个人开源免费软件，代码公开可审计，正在推进开源代码签名审核。核对哈希一致后按对应弹窗放行即可：
-
-- **Edge 提示「很少有人下载」**：鼠标移到下载项右侧 → 点 **`...` →「保留」→「显示详细信息」→「仍然保留」**。
-- **Windows 蓝框「已保护你的电脑」（SmartScreen）**：点左下角 **「更多信息」→「仍要运行」**。
-- **Win11 灰黑框「智能应用控制已阻止」**：先右键安装包 → **属性** → 底部勾选 **「解除锁定」** 后再试；若系统处于强制模式仍拦截，可前往 **「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置」** 关闭后再装。
-
-可在 [V1.4.2 Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2) 或夸克网盘获取 `SHA256SUMS.txt` 并用 PowerShell 校验：
+GitHub 上的 **V1.4.3 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V1.4.3 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3) 中 `SHA256SUMS.txt` 对应文件的值一致。
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
-# GitHub Releases V1.4.2 预期值：5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1
+Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
+# 34b9219579265cf5ab43b7329217c55a3a8ed025e66bc357fa024129aa9d6152
 ```
+
+校验值只用于检查文件内容是否一致。如果结果不符或 Windows 阻止运行，请停止安装，保留系统防护，向项目反馈文件名和提示内容。
 
 </details>
 
@@ -109,16 +108,19 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 <summary><b>系统要求与高频常见问题速查（FAQ）</b></summary>
 
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，64 位（x64）。仅专注模式依赖 Microsoft Edge WebView2 Runtime（部分精简版 Win10 若缺失，可于 [微软官网](https://developer.microsoft.com/microsoft-edge/webview2/#download) 安装）。
+- **离线安装或升级**：手动运行安装向导时，会尝试联网补装缺少的 Microsoft Visual C++（x64）或 WebView2 组件。下载失败仍会继续安装 Melos。静默升级不会下载或安装这两项。若 Melos 无法启动，可联网后重新运行安装向导。
 - **网易云连不上 / 切歌或拖进度弹窗？**：网易云 3.x 进「设置 → 系统」往下滚勾选 **「开启 SMTC」** 后切一首歌；V1.4 已完整适配网易云 3.1.44 多歌手 SMTC 与后台静默拖进度，不再弹出主窗口。
 - **QQ / 酷狗不滚歌词、卡片右下角显示「暂无进度信息」？**：请把 Melos 升到 V1.4、播放器升到官方最新版；酷狗需使用 **20.1+ 标准桌面版**（非概念版、勿切迷你模式），且**勿以管理员身份单独运行音乐软件**。
-- **任务栏胶囊太窄 / 被图标挤短 / 左右晃？**：在「设置 → 显示模式」把宽度设为 **「固定宽度」** 并用滑杆调宽；若空间局促可关闭「避开任务栏图标」，或切 **灵动岛 / 独立桌面音乐卡片**。
-- **想看双语翻译 / 歌词校准能否保存？**：横向任务栏胶囊受高度限制为单行，双语翻译可切 **灵动岛或展开/独立桌面卡片**（在歌词页开启「双行歌词」）；展开面板的「歌词校准」按单曲自动保存。
+- **任务栏胶囊太窄或宽度变化频繁？** 在「设置 → 胶囊」（开发版为「胶囊与卡片」）选择「固定宽度」，再拖动滑杆。任务栏空间不足时也可使用独立桌面音乐卡片。
+- **怎样看双语歌词？校准能保存吗？** 横向任务栏胶囊显示一行歌词。在「设置 → 歌词 → 歌词语言显示」选择双语，展开面板或打开独立桌面卡片即可查看歌曲提供的译文或音译。歌词校准按单曲自动保存。
 - **安装后启动报 `Unknown Hard Error`？**：按 `Win+R` 输入 `%TEMP%` 回车，删除 `.net\AFMediaBar` 缓存文件夹并检查杀软隔离区；若系精简版 Win10 可补装微软官方 **VC++ 2015–2022（x64）运行库** 后重启。
 - **是否支持 macOS / Linux？**：当前仅支持 Windows 10 1809+ / 11（64 位），跨平台暂未排期。
 
 </details>
 
 ## 支持的音乐软件与开启速查
+
+V1.4.3 不将普通浏览器标签页和通用视频播放器列为来源。开发版可在「设置 → 媒体与通知」开启「允许浏览器网页与其他播放器」。普通网页需在「切换媒体源」里手动选择，不会自动接管。
 
 > 改完播放器设置后请**切一首新歌**，再点 Melos 内的 **「重新连接」**。请勿以「管理员身份」单独运行音乐软件，高权限进程会阻断普通权限下的音量与本地状态读取。
 
@@ -127,18 +129,18 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 | **网易云音乐** | Windows SMTC（首选） / 标题兜底 | 3.x 新版打开「设置 → 系统」勾选 **「开启 SMTC」**，切一首歌连上（支持红心与静默后台切歌不弹窗）；未开 SMTC 时自动进入仅识别歌名兜底模式。 | ✅ | SMTC 时 ✅ | SMTC 时 ✅ | 在线逐字 |
 | **QQ 音乐** | Windows SMTC | 「设置 → 常规设置 / 热键」开启「系统媒体控制（SMTC）」，切歌重连；支持扫码红心、四态循环与进度拖动。 | ✅ | ✅ | ✅ | QQ / 在线逐字 |
 | **Apple Music（Windows）** | Windows SMTC | 商店版开箱即用；V1.3 已修复时钟延迟导致的歌词慢一拍与暂停失灵，并打通红心收藏与音量控制。 | ✅ | ✅ | ✅ | 在线逐字 |
-| **酷狗音乐** | Windows SMTC + 桌面适配 | 需 Windows **20.1+ 标准桌面版**（非概念版/迷你模式），支持四键播控、红心与 5 态循环；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | 酷狗 / 在线逐字 |
-| **酷我音乐** | Windows SMTC + 桌面适配 | V1.3 完整适配，打通播放控制、播放模式与「我喜欢」红心收藏。 | ✅ | ✅ | ✅ | 酷我 / 在线逐字 |
-| **汽水音乐** | Windows SMTC + 后台控制 | 桌面端开始播放即自动同步，补齐无 SMTC 后台播控与红心收藏，优先匹配汽水词源。 | ✅ | ✅ | ✅ | 汽水 / 在线逐字 |
+| **酷狗音乐** | Windows SMTC + 桌面适配 | 使用酷狗 **20.1+ 标准桌面版**，退出迷你模式。支持切歌、红心与 5 种播放模式。 | ✅ | ✅ | SMTC 支持跳转或能识别进度滑块时可拖动 | 酷狗 / 在线逐字 |
+| **酷我音乐** | Windows SMTC + 桌面适配 | 使用红心时请让酷我窗口保持可见，勿最小化。桌面适配不提供播放模式切换。 | ✅ | ✅ | 客户端提供可调进度时可拖动 | 在线匹配 |
+| **汽水音乐** | Windows SMTC + 后台控制 | 无 SMTC 时仍可后台切歌，能读取播放状态时也可播放和暂停。 | ✅ | ✅ | 需 SMTC 支持跳转 | 汽水 / 在线逐字 |
 | **波点音乐** | 桌面原生适配（免 SMTC） | V1.3 原生适配，正常/最小化/隐藏托盘全态无焦点播控与读歌（需保留波点默认媒体快捷键）；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | QQ / 在线逐字 |
 | **foobar2000** | 内置 SMTC + DUI 状态栏 / `foo_beefweb` | 零插件即支持播控与默认界面（DUI）只读进度和歌词滚动；装官方组件 `foo_beefweb`（`127.0.0.1:8880`）可解锁全界面与托盘态的精确进度、绝对拖动、循环/随机双向同步与内嵌封面。 | ✅ | ✅ | 零插件仅查看 / `foo_beefweb` ✅ | 在线匹配 |
-| **Spotify** | Windows SMTC | 头像 →「设置 → 显示」开启「使用媒体键时显示桌面叠加层」。 | ✅ | ✅ | ✅ | 在线逐字 |
+| **Spotify** | Windows SMTC | 若有「使用媒体键时显示桌面叠加层」，请在「设置 → 显示」中开启。红心仅限桌面端，需在 Melos「媒体与通知 → Spotify Connect」授权 Premium 账号并「绑定本机」。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **YouTube Music（PWA / 桌面端）** | Windows SMTC（一等音乐源） | 自动识别并清洗 `- YouTube` / `Official MV` / `- Topic` 后缀精准匹配歌词，支持红心与手动选源。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **洛雪音乐（LX Music）** | SMTC / 官方 OpenAPI | 安装版原生 SMTC；绿色版或同步原生歌词请在「设置 → 开放 API」开启本地服务（默认端口 `23330`）后重连。 | ✅ | ✅ | ✅ | 洛雪 / 在线逐字 |
 | **AIMP** | 官方 Remote SDK 原生直连 | **无需插件**，直接播放本地音乐即可读取歌名、进度、拖动与切歌（适配官方 5.40 SDK）。 | ✅ | ✅ | ✅ | 在线匹配 |
 | **AnyListen / MusicBee / 椒盐** | Windows SMTC / 插件 SMTC | 保持播放器 SMTC / 媒体键集成开启（MusicBee 需装 `mb_MediaControl` 插件），自动清理文件名后缀匹配歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 
-卸载安装版请前往 Windows「已安装的应用」选择 Melos；便携版退出后删除目录即可。设置与缓存保存在 `%LOCALAPPDATA%\AFMediaBar`。在软件内打开 **「设置 → 关于与更新 → 检查更新」** 即可自动检查并无缝升级；老版本也可直接运行新版 `Setup` 覆盖安装，个人配置与登录态会自动保留。遇到问题或有好点子，欢迎提交 [GitHub Issues](https://github.com/Yourkaikai/Melos/issues)。
+安装版可在 Windows「已安装的应用」中卸载。免安装版退出后可删除解压目录，更新时请另行解压新版，或通过安装向导安装。两种版本默认共用 `%LOCALAPPDATA%\AFMediaBar` 中的设置与缓存。遇到问题请提交 [GitHub Issues](https://github.com/Yourkaikai/Melos/issues)。
 
 ## 工作方式
 
@@ -154,21 +156,21 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ## 隐私与安全
 
-- 媒体信息与音量控制全部在本机处理，无广告、无遥测、无联网分析。
-- 启用在线歌词来源后，程序仅使用清洗后的曲名、歌手、专辑或时长检索匹配歌词，可在设置中调整或全部关闭。
-- 播放器收藏与专用控制依赖对应客户端能力或授权：网易云音乐沿用桌面客户端本地状态，QQ 音乐需扫码或配置与桌面客户端一致的账号。
+- Melos 在本机读取播放状态和调节音量，无广告、无遥测。
+- 自动检查更新和在线歌词来源默认开启，均可在设置中关闭。在线取词可能向服务商发送曲名、歌手、专辑、时长或歌曲标识。只隐藏胶囊歌词仍可能在线取词，若要停用自动取词，请关闭全部在线歌词来源。
+- 封面缺失或清晰度不足时，Melos 可能自动向 QQ 音乐或网易云音乐查询封面。这项查询独立于歌词来源，暂无单独开关。
+- 收藏功能取决于播放器和账号授权。网易云音乐可沿用桌面客户端状态，也可扫码登录。QQ 音乐可扫码或用 Cookie 登录对应账号。使用 Spotify Connect 时，若未预置 Client ID，需先创建 Spotify Web API 应用、登记设置页所示的回调地址并填写 Client ID，再在浏览器中完成 OAuth 授权。登录和同步操作会与相应服务通信。
 - 程序以当前用户权限运行。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
-- This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ### Code signing policy（代码签名声明）
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+V1.4.3 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
 
 - **Team roles / 维护者角色**：
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
   - **Reviewers**: [Yourkaikai](https://github.com/Yourkaikai)
   - **Approvers**: [Yourkaikai](https://github.com/Yourkaikai)
-- **Privacy policy / 隐私声明**：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.（本程序无广告、无遥测；仅在用户主动启用在线歌词/封面补全、检查更新或授权播放器收藏时发起对应网络请求。）
+- **Privacy policy / 隐私声明** — By default, Melos checks for updates and may request lyrics and cover art online. Account sign-in and syncing contact the relevant music service. 具体设置见上方「隐私与安全」。
 
 ## 从源码构建
 

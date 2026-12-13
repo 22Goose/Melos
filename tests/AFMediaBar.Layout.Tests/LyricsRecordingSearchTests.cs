@@ -168,6 +168,30 @@ public sealed class LyricsRecordingSearchTests
     }
 
     [TestMethod]
+    public void BilingualKoreanChineseAlbumAndTitleMatchWithTightDurationWhileBlockingVersionMismatch()
+    {
+        // BUG-097: Bilingual Korean/Chinese title + album display suffixes must match primary catalog entries
+        // when duration corroborates within 1500ms, while rejecting translation-only titles, live versions, and drift.
+        var track = new TrackMetadata
+        {
+            Title = "티라미수 케익 (提拉米苏蛋糕)",
+            Artist = "We Are The Night (위 아 더 나잇)",
+            Album = "별, 불, 밤 이런 것들 (星,火,夜这些东西)",
+            DurationMs = 190_000
+        };
+        var primary = Song("티라미수 케익", ["We Are The Night"], "별, 불, 밤 이런 것들", 190_000);
+        Assert.IsTrue(LyricsMatchPolicy.Evaluate(track, primary) >= MatchType.High);
+
+        // Must reject translation-only title, edition mismatch, and timing mismatch.
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track,
+            Song("提拉米苏蛋糕", ["We Are The Night"], "별, 불, 밤 이런 것들", 190_000)));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track,
+            Song("티라미수 케익 (Live)", ["We Are The Night"], "별, 불, 밤 이런 것들", 190_000)));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track,
+            Song("티라미수 케익", ["We Are The Night"], "별, 불, 밤 이런 것들", 194_000)));
+    }
+
+    [TestMethod]
     public async Task CancelDuringSearchReturnsWithoutStartingAnotherQuery()
     {
         using var cancellation = new CancellationTokenSource();
@@ -303,6 +327,116 @@ public sealed class LyricsRecordingSearchTests
             query => Task.FromResult<List<ISearchResult>?>(query == "Song Elaine Kim Full Album" ? [expected] : []),
             MatchType.High, default);
         Assert.AreSame(expected, result);
+    }
+
+    [TestMethod]
+    public void AnimeAndSoundtrackSuffixesMatchOriginalRecordingWithoutLooseningEditions()
+    {
+        var playerTrack = new TrackMetadata
+        {
+            Title = "这里是神奇的赛尔号-《赛尔号》动画插曲",
+            Artist = "张杰",
+            Album = "赛尔号 原声带 [FLAC] Disc 1",
+            DurationMs = 202400
+        };
+
+        var qqOriginal = Song("这里是神奇的赛尔号", ["张杰"], "赛尔号之寻找凤凰神兽 动画电影原声带", 202000);
+        var neteaseBracketed = Song("这里是神奇的赛尔号（《赛尔号》动画插曲）", ["张杰"], "赛尔号之雷伊与迈尔斯", 202395);
+        var neteaseEnding = Song("这里是神奇的赛尔号（《赛尔号第12季：焰宇战神》动画片尾曲）", ["张杰"], "经典动漫歌曲合辑1", 202395);
+        var liveTake = Song("这里是神奇的赛尔号 (2023我们的客栈现场)", ["张杰"], "", 202000);
+        var instrumental = Song("这里是神奇的赛尔号（伴奏）", ["张杰"], "赛尔号之寻找凤凰神兽 动画电影原声带", 202000);
+        var otherSinger = Song("这里是神奇的赛尔号", ["锦苏Jux"], "这里是神奇的赛尔号", 202000);
+
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(playerTrack, qqOriginal));
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(playerTrack, neteaseBracketed));
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(playerTrack, neteaseEnding));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(playerTrack, liveTake));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(playerTrack, instrumental));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(playerTrack, otherSinger));
+
+        // Explicit Live/Instrumental suffix after a soundtrack tag must still be preserved.
+        var livePlayerTrack = new TrackMetadata
+        {
+            Title = "这里是神奇的赛尔号-《赛尔号》动画插曲 (Live)",
+            Artist = "张杰",
+            DurationMs = 202400
+        };
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(livePlayerTrack, qqOriginal));
+    }
+
+    [TestMethod]
+    public async Task DirtyLocalAlbumAndSlowFirstQueryStillFallBackToCleanAlbumFreeSearch()
+    {
+        var track = new TrackMetadata
+        {
+            Title = "这里是神奇的赛尔号-《赛尔号》动画插曲",
+            Artist = "张杰",
+            Album = "赛尔号 原声带 [FLAC] Disc 1",
+            DurationMs = 202400
+        };
+        var expected = Song("这里是神奇的赛尔号", ["张杰"], "赛尔号之寻找凤凰神兽 动画电影原声带", 202000);
+        var stalled = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+
+        try
+        {
+            var result = await LyricsSearch.FindAsync(track, query =>
+            {
+                calls.Add(query);
+                if (query.Contains("[FLAC]", StringComparison.Ordinal))
+                    return stalled.Task;
+                return Task.FromResult<List<ISearchResult>?>(query == "这里是神奇的赛尔号 张杰" ? [expected] : []);
+            }, MatchType.High, default,
+                hedgeDelay: TimeSpan.FromMilliseconds(35),
+                searchBudget: TimeSpan.FromMilliseconds(250),
+                fallbackBudget: TimeSpan.FromMilliseconds(250)).WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.AreSame(expected, result);
+            Assert.IsTrue(calls.Count >= 2);
+            Assert.AreEqual("这里是神奇的赛尔号 张杰", calls[1], "Second query must be the clean album-free fallback.");
+        }
+        finally
+        {
+            stalled.TrySetResult([]);
+        }
+    }
+
+    [TestMethod]
+    public async Task ExhaustedPrimarySearchBudgetStillRunsGuaranteedAlbumFreeFallbackWindow()
+    {
+        var track = new TrackMetadata
+        {
+            Title = "这里是神奇的赛尔号-《赛尔号》动画插曲",
+            Artist = "张杰",
+            Album = "赛尔号 原声带 [FLAC] Disc 1",
+            DurationMs = 202400
+        };
+        var expected = Song("这里是神奇的赛尔号", ["张杰"], "赛尔号之寻找凤凰神兽 动画电影原声带", 202000);
+        var stalled = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+
+        try
+        {
+            // Force searchBudget to expire before hedgeDelay triggers so only the dirty-album query ran
+            // during the primary window; the guaranteed album-free rescue window must still fire and hit.
+            var result = await LyricsSearch.FindAsync(track, query =>
+            {
+                calls.Add(query);
+                return query.Contains("[FLAC]", StringComparison.Ordinal)
+                    ? stalled.Task
+                    : Task.FromResult<List<ISearchResult>?>(query == "这里是神奇的赛尔号 张杰" ? [expected] : []);
+            }, MatchType.High, default,
+                hedgeDelay: TimeSpan.FromMilliseconds(400),
+                searchBudget: TimeSpan.FromMilliseconds(45),
+                fallbackBudget: TimeSpan.FromMilliseconds(500)).WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.AreSame(expected, result);
+            CollectionAssert.Contains(calls, "这里是神奇的赛尔号 张杰");
+        }
+        finally
+        {
+            stalled.TrySetResult([]);
+        }
     }
 
 }

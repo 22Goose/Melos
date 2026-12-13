@@ -25,7 +25,9 @@ public static partial class LyricsMatchPolicy
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FeaturedCreditRegex();
 
-    [GeneratedRegex(@"[\(\[【]\s*(?:电影|电视剧|网剧|动漫)?《[^》]+》(?:片头曲|片尾曲|片尾主题曲|主题曲|插曲|推广曲)\s*[)\]】]")]
+    [GeneratedRegex(
+        @"(?:[\(\[（【]\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?《[^》]+》\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?\s*(?:片头主题曲|片尾主题曲|片头曲|片尾曲|片尾插曲|主题曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声带|原声|OST)\s*[\)\]）】]|\s*[-–—]\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?《[^》]+》\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?\s*(?:片头主题曲|片尾主题曲|片头曲|片尾曲|片尾插曲|主题曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声带|原声|OST)(?=$|\s*[\(\[（【]))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SoundtrackNoteRegex();
 
     [GeneratedRegex(@"\s*[\(\)\[\]【】]\s*|\s+[-–—]\s+|\s+")]
@@ -85,7 +87,10 @@ public static partial class LyricsMatchPolicy
             return CompareHelper.MatchType.NoMatch;
 
         var sameAlbum = !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(candidate.Album) &&
-            SameText(track.Album, candidate.Album);
+            (SameText(track.Album, candidate.Album) ||
+             (track.DurationMs is > 0 && candidate.DurationMs is > 0 &&
+              Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) <= 1500 &&
+              QQMusicDesktopCatalog.SameLabel(track.Album, candidate.Album, allowAlias: true)));
         // Kugou appends "(Explicit)" to some otherwise identical release names. If
         // playback omits this label (or vice versa), require close timing and cap at Balanced.
         var ratingUnconfirmed = !sameAlbum && playerRating != catalogRating && (playerRating == "explicit" || catalogRating == "explicit") &&
@@ -161,8 +166,52 @@ public static partial class LyricsMatchPolicy
         return title;
     }
 
-    private static string TitleKey(string title) =>
-        SoundtrackNoteRegex().Replace(FeaturedCreditRegex().Replace(TrackMetadataNormalizer.StripVideoNoise(title), ""), "");
+    /// <summary>
+    /// 仅供已锁定精确音频文件 hash 的酷狗 KRC 候选校验：当录音曲名仅带通用现场尾缀（如 <c>(Live)</c>/<c>(现场)</c>）、
+    /// 而同 hash 下的 KRC 候选省略该尾缀且自身不含任何冲突版本标签（如巡演地/DJ/伴奏/Remix）时，在严格校验全部歌手与 ±1.5s 时长后放行。
+    /// Strictly for Kugou KRC candidates already looked up by exact audio file hash: permits an omitted generic live
+    /// suffix on the candidate title when the candidate carries no conflicting edition/version tag, all credited artists
+    /// match, and duration agrees within 1500 ms. Never strips instrumental suffixes.
+    /// </summary>
+    internal static bool MatchesSameHashOmittedGenericLiveSuffix(TrackMetadata recording, ISearchResult candidate)
+    {
+        if (string.IsNullOrWhiteSpace(recording.Title) || string.IsNullOrWhiteSpace(candidate.Title) ||
+            recording.DurationMs is not > 0 || candidate.DurationMs is not > 0 ||
+            Math.Abs((long)recording.DurationMs.Value - candidate.DurationMs.Value) > 1500)
+            return false;
+
+        var normalizedRecordingTitle = TitleKey(recording.Title.Normalize(NormalizationForm.FormKC));
+        var generic = GenericVersionRegex().Match(normalizedRecordingTitle);
+        if (!generic.Success || ReleaseEdition(generic.Groups["version"].Value) != "live")
+            return false;
+
+        var baseTitle = normalizedRecordingTitle[..generic.Index].Trim();
+        if (baseTitle.Length == 0)
+            return false;
+
+        var normalizedCandidateTitle = TitleKey(candidate.Title.Normalize(NormalizationForm.FormKC));
+        if (VersionLabelRegex().IsMatch(normalizedCandidateTitle) ||
+            LiveReleaseRegex().IsMatch(normalizedCandidateTitle) ||
+            InstrumentalReleaseRegex().IsMatch(normalizedCandidateTitle))
+            return false;
+
+        var baseTrack = new TrackMetadata
+        {
+            Title = baseTitle,
+            Artist = recording.Artist,
+            Album = recording.Album,
+            DurationMs = recording.DurationMs
+        };
+        return Evaluate(baseTrack, candidate) >= CompareHelper.MatchType.High;
+    }
+
+    private static string TitleKey(string title)
+    {
+        var stripped = SoundtrackNoteRegex().Replace(
+            FeaturedCreditRegex().Replace(TrackMetadataNormalizer.StripVideoNoise(title), ""),
+            "").Trim();
+        return stripped.Length > 0 ? stripped : title.Trim();
+    }
 
     private static (string Name, string? Rating) AlbumAndRating(string? text)
     {

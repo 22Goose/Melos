@@ -37,6 +37,11 @@ public static class TaskbarMotionPolicy
         return !observedRect.Equals(current.LastRect) || fromSettleTimer;
     }
 
+    // The capsule can be rotated separately. Only the shell window determines the reveal axis.
+    internal static TaskbarMotionState Observe(
+        TaskbarMotionState previous, NativeMethods.RECT taskbarRect, Rect monitorBounds) =>
+        Observe(previous, taskbarRect, monitorBounds, TaskbarMonitorPolicy.PhysicalOrientation(taskbarRect));
+
     /// <summary>推进一次任务栏矩形观察。/ Advances one taskbar-rectangle observation.</summary>
     public static TaskbarMotionState Observe(
         TaskbarMotionState previous,

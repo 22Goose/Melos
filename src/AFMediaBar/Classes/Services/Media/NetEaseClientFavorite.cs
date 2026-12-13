@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -237,6 +238,11 @@ internal static class NetEaseClientFavorite
         }
     }
 
+    // 录音标识只否决冲突，不能单独决定收藏目标。 / A numeric recording ID can veto a mismatch, never select a song by itself.
+    internal static bool AcceptsSongId(MediaSnapshot snapshot, long candidate) =>
+        candidate > 0 && (!long.TryParse(snapshot.NetEaseRecordingId, NumberStyles.None, CultureInfo.InvariantCulture,
+            out var known) || known <= 0 || candidate == known);
+
     internal static long? ResolveSongId(string directory, MediaSnapshot snapshot)
     {
         try
@@ -265,7 +271,7 @@ internal static class NetEaseClientFavorite
                     var names = string.Join(',', artists.EnumerateArray().Select(artist =>
                         artist.TryGetProperty("name", out var name) ? name.GetString() : null));
                     if (!SameArtist(names, snapshot.Artist) || !item.TryGetProperty("id", out var identifier) ||
-                        !long.TryParse(identifier.ToString(), out long id) || id <= 0)
+                        !long.TryParse(identifier.ToString(), out long id) || !AcceptsSongId(snapshot, id))
                         continue;
                     if (matchedId.HasValue && matchedId != id)
                         return null;

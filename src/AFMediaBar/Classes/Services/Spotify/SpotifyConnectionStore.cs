@@ -14,7 +14,7 @@ internal sealed record SpotifyConnection(string ClientId, string ProtectedRefres
 internal sealed class SpotifyConnectionStore(string path)
 {
     internal static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AFMediaBar", "spotify.json");
+        SettingsPersistenceService.ResolveDefaultDataDirectory(), "spotify.json");
 
     internal SpotifyConnection? Load()
     {
