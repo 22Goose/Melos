@@ -25,9 +25,10 @@ public sealed class TrayMenuFocusTests
         foreach (string name in new[] { "MainWindow", "TaskbarWindow", "DynamicIslandWindow" })
         {
             var tree = XDocument.Load(Path.Combine(folder, name + ".xaml"));
-            Assert.AreEqual("{ui:SymbolIcon PlugConnected24}", Icon(tree, "Common.ReconnectSmtc"), name);
+            string size = name == "TaskbarWindow" ? ", FontSize=15" : "";
+            Assert.AreEqual("{ui:SymbolIcon PlugConnected24" + size + "}", Icon(tree, "Common.ReconnectSmtc"), name);
             if (name != "DynamicIslandWindow")
-                Assert.AreEqual("{ui:SymbolIcon ArrowSync24}", Icon(tree, "Common.ReloadTaskbarHost"), name);
+                Assert.AreEqual("{ui:SymbolIcon ArrowSync24" + size + "}", Icon(tree, "Common.ReloadTaskbarHost"), name);
         }
 
         Assert.AreEqual(SymbolRegular.ArrowCircleUp24, MainWindow.TrayUpdateSymbol(UpdatePhase.Idle));

@@ -15,9 +15,12 @@ public static class TaskbarOverlayOwnerPolicy
     internal static bool IsSodaTaskbarWidget(string? process, string windowClass, RECT window, RECT tray, bool hit)
     {
         int thickness = tray.Bottom - tray.Top;
+        // At 175% the widget is 72 px high on a 70 px bar, with their bottom edges flush.
+        int topOverhang = tray.Top - window.Top;
         return hit && thickness > 0 && tray.Right - tray.Left > thickness &&
             string.Equals(Path.GetFileNameWithoutExtension(process), "SodaMusic", StringComparison.OrdinalIgnoreCase) &&
-            windowClass == "Chrome_WidgetWin_1" && window.Top == tray.Top &&
+            windowClass == "Chrome_WidgetWin_1" && topOverhang >= 0 &&
+            (topOverhang == 0 || (window.Bottom == tray.Bottom && topOverhang <= Math.Ceiling(thickness * 0.05))) &&
             window.Left >= tray.Left && window.Right <= tray.Right && window.Right > window.Left &&
             window.Bottom >= tray.Bottom && window.Bottom - window.Top <= 2 * thickness &&
             window.Right - window.Left <= 10 * thickness;

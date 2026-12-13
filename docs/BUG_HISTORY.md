@@ -67,10 +67,18 @@
 - **修复**　仅给发布与重试任务声明 Pages 写权限，保留线上版本和安装包摘要校验。
 - **回归锚点**　DeliveryBoundaryTests.Bug450，另需实发时验证 Pages 实际响应。
 
+### BUG-451｜面板设置贴靠播放卡片时底边高出一截
+- **版本 / 提交**　V2.0 后续设计修订 · P2
+- **来源**　用户截图。175% 缩放下，右侧设置面板比左侧播放卡片高约 17 像素。
+- **涉及文件**　FullPanelPreferencesWindow.xaml、FullPanelPreferencesWindow.xaml.cs、FullPanelPreferencesWindow.Controls.cs、PanelLyricTimingControl.xaml。
+- **根因**　定位时把包含透明阴影的外窗与卡片内容对齐，忽略了内侧的阴影留白。分数缩放下，两侧留白合并取整还会带来一像素的浮动。
+- **修复**　先对齐可见表面，再换算为物理窗口坐标。逐边对阴影取整，保持底部或顶部锚点。统一四张背景预览的高度，重排常用选项和歌词校准。
+- **回归锚点**　FullPanelPresentationSettingsTests 的 Bug451 用例覆盖左右侧、上下边、负屏幕坐标、100% 到 225% 缩放及横向空间不足的情况。
+
 ### BUG-452｜汽水音乐的任务栏浮窗在部分缩放下截住胶囊点击
 - **版本 / 提交**　V2.0 → V2.0.1 · P1
 - **来源**　Windows 10 22H2 真实来宾，1920×1200。100% 下 19 个位置全落入汽水音乐，125% 下 5 个位置被挡，150% 下该浮窗消失。
 - **涉及文件**　TaskbarOverlayOwnerPolicy.cs、TaskbarOccupiedAreaProbe.cs、TaskbarOccupiedAreaServiceTests.cs。
 - **根因**　汽水的 Chromium 小窗从横向任务栏顶边向下伸出屏幕。之前只把系统控件和完全落在任务栏内的受支持工具条计为占用，小窗即使实际接收鼠标也被排除。
 - **修复**　沿用任务栏命中取样。实际命中且进程、窗口类、尺寸和边缘均符合汽水小窗时，在自动避让中扣除它占用的位置。普通浮窗与单纯处于上层的透明窗口不参与，无需转发点击或关闭其他程序。
-- **回归锚点**　TaskbarOccupiedAreaServiceTests.Bug452，覆盖实测 388×64、135×64 窗口及反例。
+- **回归锚点**　TaskbarOccupiedAreaServiceTests.Bug452，覆盖 100% 到 200% 实测窗口，包括 175% 缩放下底边对齐而顶边高出 2 像素的情况及反例。

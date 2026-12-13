@@ -21,10 +21,10 @@
                         <EventSetter Event="Unchecked" Handler="Section_Changed" />
                         <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
                         <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                        <Setter Property="FontSize" Value="12" />
+                        <Setter Property="FontSize" Value="11.5" />
                         <Setter Property="FontWeight" Value="Normal" />
                         <Setter Property="MinHeight" Value="28" />
-                        <Setter Property="Padding" Value="4,3" />
+                        <Setter Property="Padding" Value="3,4" />
                         <Setter Property="Margin" Value="1.5,0" />
                         <Setter Property="Cursor" Value="Hand" />
                         <Setter Property="Template">
@@ -53,8 +53,7 @@
                                                        Text="{TemplateBinding Content}"
                                                        TextWrapping="Wrap"
                                                        TextAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       MaxHeight="32"
+
                                                        LineHeight="14.5"
                                                        LineStackingStrategy="BlockLineHeight"
                                                        VerticalAlignment="Center"
@@ -73,10 +72,10 @@
                                         <Trigger Property="IsChecked" Value="True">
                                             <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfPanelThemeCardSelectedBrush}" />
                                             <Setter TargetName="KeySurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
-                                            <Setter TargetName="StatusDot" Property="Fill" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                            <Setter TargetName="StatusDot" Property="Fill" Value="{DynamicResource AfSettingsActionInkBrush}" />
                                             <Setter TargetName="StatusDot" Property="Opacity" Value="1" />
                                             <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
-                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Setter Property="FontWeight" Value="Medium" />
                                         </Trigger>
                                         <MultiTrigger>
                                             <MultiTrigger.Conditions>

@@ -14,7 +14,7 @@ public partial class FullPanelPreferencesWindow
 {
     private long _disclosureVersion;
     private static readonly IEasingFunction SmoothOutEase = CreateEase(4.5);
-    private static readonly IEasingFunction ChoiceSlideEase = CreateEase(5.0);
+    private static readonly IEasingFunction ChoiceSlideEase = CreateEase(4.2);
 
     private static IEasingFunction CreateEase(double exponent)
     {
@@ -36,6 +36,14 @@ public partial class FullPanelPreferencesWindow
         // The RGB editor opens in a separate visual tree and shares the sheet's resource dictionary.
         Resources["SheetControlMotionStrength"] = strength;
         GlassControlMotion.SetMotionStrength(SheetMotionRoot, strength);
+    }
+
+    private void PreferencesScroll_Changed(object sender, ScrollChangedEventArgs e)
+    {
+        if (ScrollEdge is null || ScrollTopEdge is null || e.OriginalSource != PreferencesScroll) return;
+        ScrollTopEdge.Opacity = SystemParameters.HighContrast ? 0 : Math.Clamp(e.VerticalOffset / 12, 0, 1);
+        double remaining = PreferencesScroll.ScrollableHeight - e.VerticalOffset;
+        ScrollEdge.Opacity = SystemParameters.HighContrast ? 0 : Math.Clamp(remaining / 16, 0, 1);
     }
 
     private void Choices_Loaded(object sender, RoutedEventArgs e) => PlaceChoiceIndicator((Grid)sender, false);
@@ -74,7 +82,7 @@ public partial class FullPanelPreferencesWindow
 
         var motion = ControlMotion();
         bool travel = animate && choices.IsLoaded && motion.UseDecorativeEffects && indicator.Width > 0;
-        var slideDuration = TimeSpan.FromMilliseconds(usesDualLabelPill ? 150 : 155);
+        var slideDuration = TimeSpan.FromMilliseconds(usesDualLabelPill ? 185 : 205);
         var offset = EnsureTransform<TranslateTransform>(indicator);
         double left = selected.TranslatePoint(new Point(), track).X;
         GlassControlMotion.Animate(offset, TranslateTransform.XProperty, left, slideDuration, travel, easing: ChoiceSlideEase);
@@ -118,7 +126,7 @@ public partial class FullPanelPreferencesWindow
         var slideDuration = TimeSpan.FromMilliseconds(155);
         var fadeDuration = TimeSpan.FromMilliseconds(120);
         var offset = EnsureTransform<TranslateTransform>(knob);
-        GlassControlMotion.Animate(offset, TranslateTransform.XProperty, enabled ? 16 : 0,
+        GlassControlMotion.Animate(offset, TranslateTransform.XProperty, enabled ? 14 : 0,
             slideDuration, animate && motion.UseDecorativeEffects, easing: SmoothOutEase);
         GlassControlMotion.Animate(track, OpacityProperty, enabled ? 1 : 0, fadeDuration, animate, easing: SmoothOutEase);
         if (knobOn != null)
@@ -158,6 +166,21 @@ public partial class FullPanelPreferencesWindow
             easing: SmoothOutEase);
     }
 
+    private void MoreSettings_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not Expander { IsExpanded: true, IsLoaded: true } drawer ||
+            e.NewSize.Height <= e.PreviousSize.Height || PreferencesScroll.ViewportHeight <= 0)
+            return;
+
+        // Keep the header in reach as the drawer opens. Long material controls still
+        // scroll normally and the footer stays fixed at the card edge.
+        double top = drawer.TranslatePoint(new Point(), PreferencesScroll).Y;
+        double overflow = top + drawer.ActualHeight + PreferencesScroll.Padding.Bottom - PreferencesScroll.ActualHeight;
+        double advance = Math.Min(overflow, top - PreferencesScroll.Padding.Top);
+        if (advance > 0.5)
+            PreferencesScroll.ScrollToVerticalOffset(PreferencesScroll.VerticalOffset + advance);
+    }
+
     private void Disclosure_StateChanged(object sender, RoutedEventArgs e)
     {
         if (sender is not Expander expander || !ReferenceEquals(e.OriginalSource, expander) ||
@@ -194,13 +217,11 @@ public partial class FullPanelPreferencesWindow
         viewport.IsEnabled = opening;
         double startViewportHeight = double.IsNaN(viewport.Height) ? viewport.ActualHeight : viewport.Height;
 
-        double maxSheetInner = Math.Max(0, MaxHeight - 20);
+        double maxSheetInner = Math.Max(0, MaxHeight - SheetMotionRoot.Margin.Top - SheetMotionRoot.Margin.Bottom);
         double nonScrollHeight = SheetMotionRoot.ActualHeight > 0 && PreferencesScroll.ActualHeight > 0
             ? Math.Max(0, SheetMotionRoot.ActualHeight - PreferencesScroll.ActualHeight)
             : 78;
         double maxScrollViewport = Math.Max(0, maxSheetInner - nonScrollHeight);
-        double baseContentHeight = Math.Max(0, PreferencesScroll.ExtentHeight - startViewportHeight);
-        double visibleExpandRoom = Math.Max(0, maxScrollViewport - baseContentHeight);
 
         double targetViewportHeight = 0;
         double animStartHeight = startViewportHeight;
@@ -209,13 +230,11 @@ public partial class FullPanelPreferencesWindow
             double measureWidth = viewport.ActualWidth > 1 ? viewport.ActualWidth : Math.Max(1, expander.ActualWidth - 2);
             content.Measure(new Size(measureWidth, double.PositiveInfinity));
             double fullContentHeight = content.DesiredSize.Height;
-            targetViewportHeight = visibleExpandRoom > 1 ? Math.Min(fullContentHeight, visibleExpandRoom) : fullContentHeight;
+            targetViewportHeight = Math.Min(fullContentHeight, Math.Max(1, maxScrollViewport));
         }
         else
         {
-            if (PreferencesScroll.VerticalOffset > 0)
-                PreferencesScroll.ScrollToTop();
-            animStartHeight = visibleExpandRoom > 1 ? Math.Min(startViewportHeight, visibleExpandRoom) : startViewportHeight;
+            animStartHeight = Math.Min(startViewportHeight, Math.Max(1, maxScrollViewport));
         }
 
         viewport.Height = animStartHeight;

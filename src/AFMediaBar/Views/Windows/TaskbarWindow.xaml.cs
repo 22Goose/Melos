@@ -3589,6 +3589,15 @@ public partial class TaskbarWindow : Window
             () => !HostUnavailable && MediaControl.IsVisible && CanPresentCapsule);
     }
 
+    private void PlayerMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        // Keep the native hit area stationary, including when opened from the keyboard.
+        bool animate = MotionPolicy.ResolveCurrent().UseTransitions && !SystemParameters.HighContrast;
+        GlassControlMotion.Animate(PlayerMenu, OpacityProperty, animate ? 0.78 : 1, TimeSpan.Zero, false);
+        if (animate)
+            GlassControlMotion.Animate(PlayerMenu, OpacityProperty, 1, TimeSpan.FromMilliseconds(105), true);
+    }
+
     private void DesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
     {
         var current = SettingsManager.Current.DesktopCard;

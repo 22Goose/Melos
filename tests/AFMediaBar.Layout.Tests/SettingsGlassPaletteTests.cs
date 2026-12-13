@@ -304,6 +304,29 @@ public sealed class SettingsGlassPaletteTests
     }
 
     [TestMethod]
+    public void CapsuleAndPanel_ChecksStayLegibleWithoutInvertingTheWholeRow()
+    {
+        foreach (bool dark in new[] { true, false })
+        foreach (var (name, cover) in TenHues)
+        {
+            var resources = new ResourceDictionary();
+            var theme = new SettingsGlassPalette.SurfaceTheme(dark ? Colors.Black : Colors.White, cover, dark, !dark);
+            SettingsGlassPalette.ApplyPanelPreferences(resources, theme, highContrast: false);
+            Color Read(string key) => ((SolidColorBrush)resources[key]).Color;
+            var surface = Read("AfSettingsCapsuleMenuSurfaceBrush");
+            var track = Read("AfSettingsActionInkBrush");
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(track, surface) >= 4.5, name);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(track, Read("AfSettingsActionKnobBrush")) >= 4.5, name);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(track, Read("AfSettingsSwitchKnobOnBrush")) >= 4.5, name);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(Read("AfPanelSelectedPillBrush"),
+                Read("AfSettingsMenuSurfaceBrush")) < 2, name);
+            SettingsGlassPalette.ApplyPanelPreferences(resources, theme, highContrast: true);
+            Assert.AreSame(SystemColors.WindowTextBrush, resources["AfSettingsSelectedTextBrush"]);
+            Assert.AreSame(SystemColors.HighlightTextBrush, resources["AfPanelActivePillInkBrush"]);
+        }
+    }
+
+    [TestMethod]
     public void PanelPreferences_ObsidianHierarchy_PopulatesAllTokensAndPreservesContrast()
     {
         string[] panelKeys =

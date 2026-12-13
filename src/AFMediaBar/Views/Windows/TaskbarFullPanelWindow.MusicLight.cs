@@ -122,10 +122,10 @@ public partial class TaskbarFullPanelWindow
 
         // Sculpted overlapping light clouds sized inside the reading stage so orbital counter-flow
         // and subtle warm/cool color-temperature shifts remain clearly perceptible while staying soft.
-        PlaceInLyricArea(ColorOrb1, 0.84, 0.08, 0.82, 1.04);
-        PlaceInLyricArea(ColorOrb2, 0.56, 0.34, 0.94, 1.08);
-        PlaceInLyricArea(ColorOrb3, 0.34, 0.78, 0.98, 1.02);
-        PlaceInLyricArea(ColorOrbSilk, 0.50, 0.24, 1.12, 0.56);
+        PlaceInLyricArea(ColorOrb1, 0.81, 0.12, 0.98, 1.14);
+        PlaceInLyricArea(ColorOrb2, 0.35, 0.39, 1.11, 1.22);
+        PlaceInLyricArea(ColorOrb3, 0.63, 0.85, 1.22, 1.04);
+        PlaceInLyricArea(ColorOrbSilk, 0.45, 0.24, 1.28, 0.62);
     }
 
     private void PositionAlbumAccents(double width, double height, bool animate)
@@ -232,7 +232,7 @@ public partial class TaskbarFullPanelWindow
 
         double strength = preferences.MotionIntensityPercent / 100.0;
         if (preferences.UseFocusPalette) strength *= 0.55;
-        double tempo = 0.72 + 0.48 * strength + 0.28 * shapedEnergy * strength + 0.55 * _smoothedTrackSwell * strength;
+        double tempo = 0.46 + 0.34 * strength + 0.24 * shapedEnergy * strength + 0.38 * _smoothedTrackSwell * strength;
         double motionCarry = Math.Max((previousSpeed + _smoothedSpeed) / 2.0, _smoothedTrackSwell * 0.55);
         _colorFieldPhase += dt * motionCarry * tempo;
 
@@ -259,8 +259,8 @@ public partial class TaskbarFullPanelWindow
 
         double width = MediaControlsSection.Width;
         double height = HeroDeck.Height;
-        // Incommensurate fluid frequencies (~5.3s - 8.2s cycles) weave luminous blooms and the
-        // counter-flowing deep shadow pocket across the reading field with zero jump at t = 0.
+        // Keep the light near the sleeve, let its reflection travel the far edge. A bounded
+        // excursion avoids driving both large washes out of the card at higher intensities.
         double primary = Math.Sin(t * 0.92) * strength;
         double primaryQuad = (1 - Math.Cos(t * 0.92)) * strength;
         double counter = (Math.Sin(t * 0.76 + 1.05) - Sin105) * strength;
@@ -272,38 +272,38 @@ public partial class TaskbarFullPanelWindow
         double swell = _smoothedTrackSwell * strength;
 
         // Secondary harmonic color-temperature glow weaving along an orthogonal diagonal (pure GPU matrix transforms, zero brush re-upload).
-        ColorOrb1Shift.X = width * (-0.26 * counter - 0.09 * primary);
-        ColorOrb1Shift.Y = height * (0.24 * cross + 0.12 * primaryQuad);
+        ColorOrb1Shift.X = width * (0.13 * counter + 0.055 * primary);
+        ColorOrb1Shift.Y = height * (0.14 * cross + 0.095 * primaryQuad);
         ColorOrb1Scale.ScaleX = 1 + 0.20 * cross + 0.08 * bass + 0.04 * swell;
         ColorOrb1Scale.ScaleY = 1 + 0.16 * drift + 0.06 * bass + 0.04 * swell;
-        ColorOrb1.Opacity = Math.Clamp(_colorOrb1BaseOpacity * (1 + 0.16 * shimmer + 0.08 * bass + 0.07 * swell), 0, 1);
+        ColorOrb1.Opacity = Math.Clamp(_colorOrb1BaseOpacity * (1 + 0.11 * shimmer + 0.06 * bass + 0.05 * swell), 0, 1);
 
         // Primary luminous album bloom sweeping figure-eight across the lyric stage.
-        ColorOrb2Shift.X = width * (-0.30 * primary + 0.08 * cross);
-        ColorOrb2Shift.Y = height * (0.16 * primaryQuad - 0.14 * cross);
+        ColorOrb2Shift.X = width * (0.20 * primary - 0.045 * cross);
+        ColorOrb2Shift.Y = height * (0.085 * primaryQuad - 0.11 * cross);
         ColorOrb2Scale.ScaleX = 1 + 0.24 * drift + 0.11 * bass + 0.07 * swell;
         ColorOrb2Scale.ScaleY = 1 - 0.18 * drift + 0.09 * bass + 0.06 * swell;
         ColorOrb2Shear.AngleX = -16 + 24 * primary + 10 * cross;
-        ColorOrb2.Opacity = Math.Clamp(_colorOrb2BaseOpacity * (1 + 0.14 * cross + 0.10 * bass + 0.08 * swell), 0, 1);
+        ColorOrb2.Opacity = Math.Clamp(_colorOrb2BaseOpacity * (1 + 0.085 * cross + 0.065 * bass + 0.05 * swell), 0, 1);
 
         // Counter-flowing deep shadow pocket moving opposite the primary bloom for tidal light-and-dark depth.
-        ColorOrb3Shift.X = width * (0.28 * primary - 0.14 * counter);
-        ColorOrb3Shift.Y = height * (-0.22 * primaryQuad + 0.16 * counterQuad);
+        ColorOrb3Shift.X = width * (-0.19 * primary + 0.12 * counter);
+        ColorOrb3Shift.Y = height * (-0.08 * primaryQuad + 0.10 * counterQuad);
         ColorOrb3Scale.ScaleX = 1 - 0.20 * drift;
         ColorOrb3Scale.ScaleY = 1 + 0.22 * drift - 0.06 * bass;
         ColorOrb3Shear.AngleX = 14 - 20 * counter + 8 * cross;
         ColorOrb3.Opacity = Math.Clamp(_colorOrb3BaseOpacity * (1 - 0.10 * cross + 0.08 * drift), 0, 1);
 
         // Slender diagonal silk veil sweeping slowly across the field with axial scale breathing.
-        ColorOrbSilkShift.X = width * (-0.24 * primary + 0.20 * counter);
-        ColorOrbSilkShift.Y = height * (0.18 * primaryQuad + 0.14 * cross);
+        ColorOrbSilkShift.X = width * (0.19 * primary - 0.09 * counter);
+        ColorOrbSilkShift.Y = height * (0.11 * primaryQuad + 0.13 * cross);
         if (_colorOrbSilkScale is not null)
         {
             _colorOrbSilkScale.ScaleX = 1 + 0.11 * drift + 0.06 * bass + 0.08 * swell;
             _colorOrbSilkScale.ScaleY = 1 - 0.08 * cross + 0.05 * bass + 0.05 * swell;
         }
         ColorOrbSilkRotate.Angle = -18 + 16 * primary + 9 * counter;
-        ColorOrbSilk.Opacity = Math.Clamp(_colorOrbSilkBaseOpacity * (1 + 0.18 * shimmer - 0.10 * drift + 0.12 * bass + 0.10 * swell), 0, 1);
+        ColorOrbSilk.Opacity = Math.Clamp(_colorOrbSilkBaseOpacity * (1 + 0.12 * shimmer - 0.07 * drift + 0.08 * bass + 0.07 * swell), 0, 1);
 
         // Upper-right specular sheen & outer album halo breathe gently in phase with the internal clouds.
         if (_cardTopSheenHost is not null)

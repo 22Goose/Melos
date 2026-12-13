@@ -234,7 +234,7 @@ public partial class TaskbarFullPanelWindow
         NextLyricHost.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(0, 8, 0, 0);
         if (Next2LyricHost is not null)
         {
-            bool showNext2 = lyricsOn && PanelPreferences.LyricDrumEnabled;
+            bool showNext2 = lyricsOn && PanelPreferences.LyricDrumEnabled && !HasBilingualRows;
             Next2LyricHost.Visibility = showNext2 ? Visibility.Visible : Visibility.Collapsed;
             Next2LyricHost.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(0, 5, 0, 0);
         }

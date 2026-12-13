@@ -376,12 +376,12 @@ public partial class TaskbarFullPanelWindow
                 {
                     static Color CompositeOver(Color fg, Color bg) => Mix(bg, fg, fg.A / 255.0);
                     var tone = OklchColor.FromColor(colorLight);
-                    var shapedLight = (tone with { L = Math.Max(0.66, tone.L - 0.040) }).ToColor();
+                    var shapedLight = (tone with { L = Math.Max(0.69, tone.L - 0.018) }).ToColor();
                     if (PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, shapedLight) >= 6.00 &&
                         PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, shapedLight), shapedLight) >= 4.50)
                         colorLight = shapedLight;
                     var shadeTone = OklchColor.FromColor(reflectedShade);
-                    var deeperShade = (shadeTone with { L = Math.Max(0.64, shadeTone.L - 0.028) }).ToColor();
+                    var deeperShade = (shadeTone with { L = Math.Max(0.68, shadeTone.L - 0.012) }).ToColor();
                     if (PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, deeperShade) >= 5.60 &&
                         PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, deeperShade), deeperShade) >= 4.50)
                         reflectedShade = deeperShade;
@@ -730,7 +730,8 @@ public partial class TaskbarFullPanelWindow
         if (hasAccentHighlight)
         {
             double gap = OklchColor.HueDistance(baseTone.H, accentTone.H);
-            double pull = gap >= 75.0 ? 0.88 : 0.94;
+            // Keep complementary pigments apart instead of rotating them through unrelated hues.
+            double pull = 1.0 - Math.Min(0.06, 4.0 / Math.Max(gap, 1.0));
             secondaryHue = OklchColor.LerpHue(baseTone.H, accentTone.H, pull);
         }
         else if (!chromatic)
@@ -758,29 +759,29 @@ public partial class TaskbarFullPanelWindow
             secondaryHue = (baseTone.H + 11.0) % 360.0;
         }
 
-        double primaryTargetL = Math.Min(0.59, baseTone.L + 0.128);
+        double primaryTargetL = Math.Min(0.59, baseTone.L + 0.115);
         double secondaryTargetL = hasAccentHighlight
             ? Math.Clamp(Math.Max(baseTone.L + 0.115, accentTone.L + 0.075), 0.36, 0.57)
             : Math.Min(0.56, baseTone.L + 0.105);
-        double silkTargetL = Math.Min(0.68, baseTone.L + 0.195);
+        double silkTargetL = Math.Min(0.65, baseTone.L + 0.165);
 
         double primaryWallScale = mossOliveZone ? 0.82 : (coolBlueViolet ? 0.86 : 0.92);
         double primaryChroma = chromatic
             ? Math.Min(baseTone.C * (mossOliveZone ? 1.02 : 1.08), OklchColor.MaxSrgbChroma(primaryTargetL, primaryHue) * primaryWallScale)
             : 0;
         double secondaryChroma = hasAccentHighlight
-            ? Math.Min(Math.Clamp(accentTone.C * 1.08, 0.052, 0.112), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * 0.84)
+            ? Math.Min(Math.Clamp(accentTone.C * 0.96, 0.035, 0.100), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * 0.84)
             : chromatic
                 ? Math.Min(Math.Max(orb1Tone.C, baseTone.C * 0.88), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * (coolBlueViolet || mossOliveZone ? 0.80 : 0.86))
                 : 0;
 
         double silkHue = hasAccentHighlight
-            ? OklchColor.LerpHue(primaryHue, accentTone.H, 0.78)
+            ? OklchColor.LerpHue(primaryHue, accentTone.H, 0.94)
             : chromatic
                 ? OklchColor.LerpHue(primaryHue, secondaryHue, 0.65)
                 : baseTone.H;
         double silkChroma = hasAccentHighlight
-            ? Math.Min(Math.Min(accentTone.C * 0.78, 0.068), OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.62)
+            ? Math.Min(Math.Min(accentTone.C * 0.66, 0.052), OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.62)
             : chromatic
                 ? Math.Min(baseTone.C * 0.82, OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.60)
                 : 0;
@@ -793,14 +794,14 @@ public partial class TaskbarFullPanelWindow
         if (field.ShadowUndertone is { } shadowUndertone)
         {
             var shadowOk = OklchColor.FromColor(shadowUndertone);
-            double shadowL = Math.Clamp(Math.Min(shadowOk.L, shadeTone.L - 0.085), 0.115, 0.28);
+            double shadowL = Math.Clamp(Math.Min(shadowOk.L, shadeTone.L - 0.055), 0.15, 0.28);
             double shadowC = Math.Min(shadowOk.C * 0.92, OklchColor.MaxSrgbChroma(shadowL, shadowOk.H) * 0.80);
             shadow = new OklchColor(shadowL, shadowC, shadowOk.H).ToColor();
         }
         else
         {
-            double shadeDip = shadeTone.L >= 0.36 ? 0.080 : 0.112;
-            double shadowL = Math.Max(0.115, shadeTone.L - shadeDip);
+            double shadeDip = shadeTone.L >= 0.36 ? 0.065 : 0.085;
+            double shadowL = Math.Max(0.15, shadeTone.L - shadeDip);
             double shadowShift = shadeTone.C < 0.015 ? 0.0
                 : shadeTone.H is >= 75 and <= 165 ? 16.0
                 : shadeTone.H is >= 45 and < 75 ? -14.0

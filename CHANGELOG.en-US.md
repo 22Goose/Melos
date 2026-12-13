@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.1
+
+- Panel settings align with the player card. Find display options, compact layout and lyric timing more easily. Expanding more settings keeps the panel anchored.
+- The capsule menu has clearer switches and groups. Bilingual lyrics have more space, and album lighting moves more gently.
+- Corrected the capsule drag origin on displays with different scaling. The obstruction check now samples the ends and both sides of the capsule.
+- With automatic avoidance enabled, the capsule can move into available space when the Soda Music taskbar widget intercepts clicks.
+
 ## V2.0
 
 - Capsule & cards brings common controls together. Switch between playing and idle previews to check width, material and text as you adjust them.

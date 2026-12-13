@@ -18,22 +18,82 @@
         ContextMenuOpening="Window_ContextMenuOpening"
         Visibility="Collapsed">
     <Window.ContextMenu>
-        <ContextMenu x:Name="PlayerMenu" Width="280"
-                     Padding="5"
+        <ContextMenu x:Name="PlayerMenu" Width="270"
+                     Background="{DynamicResource AfSettingsCapsuleMenuSurfaceBrush}"
+                     Padding="6,7" Opened="PlayerMenu_Opened"
                      StaysOpen="False"
                      DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <ContextMenu.Resources>
+                <Style TargetType="ui:MenuItem" BasedOn="{StaticResource AfMenuItemStyle}">
+                    <Setter Property="MinHeight" Value="33" />
+                    <Setter Property="Margin" Value="0,0.5" />
+                    <Setter Property="Padding" Value="9,5" />
+                    <Setter Property="FontSize" Value="12" />
+                </Style>
+                <Style x:Key="CapsuleSwitchRow" TargetType="ui:MenuItem" BasedOn="{StaticResource {x:Type ui:MenuItem}}">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ui:MenuItem">
+                                <Border x:Name="Surface" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                    <Grid VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ContentPresenter x:Name="Glyph" Content="{TemplateBinding Icon}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          TextElement.Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}">
+                                            <ContentPresenter.Resources>
+                                                <Style TargetType="ui:SymbolIcon">
+                                                    <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
+                                                </Style>
+                                            </ContentPresenter.Resources>
+                                        </ContentPresenter>
+                                        <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" Margin="8,0" TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" />
+                                        <Border x:Name="Track" Grid.Column="2" Width="27" Height="15" CornerRadius="7.5" Padding="2"
+                                                Background="{DynamicResource AfSettingsActionTrackBrush}">
+                                            <Ellipse x:Name="Thumb" Width="11" Height="11" HorizontalAlignment="Left"
+                                                     Fill="{DynamicResource AfSettingsActionThumbBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                                        <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource AfSettingsActionKnobBrush}" />
+                                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource AfSettingsActionInkBrush}" />
+                                        <Setter TargetName="Glyph" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsActionInkBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsHighlighted" Value="True">
+                                        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                                        <Setter TargetName="Glyph" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter Property="Opacity" Value="0.55" />
+                                        <Setter Property="Cursor" Value="Arrow" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ContextMenu.Resources>
             <ui:MenuItem Header="{DynamicResource Loc.Common.OpenFullPanel}"
-                         Icon="{ui:SymbolIcon ProjectionScreen24}"
+                         Icon="{ui:SymbolIcon ProjectionScreen24, FontSize=15}"
                          Click="OpenFullPanelMenuItem_Click" />
             <ui:MenuItem x:Name="DesktopCardMenuItem"
                          Header="{DynamicResource Loc.Common.DesktopMusicCard}"
-                         Icon="{ui:SymbolIcon Window24}"
+                         Icon="{ui:SymbolIcon Window24, FontSize=15}"
+                         Style="{StaticResource CapsuleSwitchRow}"
                          IsCheckable="True"
                          Click="DesktopCardMenuItem_Click" />
             <ui:MenuItem x:Name="SessionsMenuItem"
                          IsEnabled="{Binding HasItems, RelativeSource={RelativeSource Self}}"
                          Header="{DynamicResource Loc.Common.SwitchMediaSource}"
-                         Icon="{ui:SymbolIcon MusicNote224}" />
+                         Icon="{ui:SymbolIcon MusicNote224, FontSize=15}" />
             <!--
                 快速打开：列出快速启动绑定项，条目在菜单打开时代码重建（设置可随时增删）。
                 Quick open: lists quick-launch entries, rebuilt in code each time the menu opens (entries can
@@ -41,33 +101,41 @@
             -->
             <ui:MenuItem x:Name="QuickOpenMenuItem"
                          Header="{DynamicResource Loc.Common.QuickOpen}"
-                         Icon="{ui:SymbolIcon Open24}"
+                         Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          Visibility="Collapsed" />
-            <Separator />
+            <Separator Style="{StaticResource AfMenuSeparatorStyle}" Margin="10,5" />
             <ui:MenuItem x:Name="CapsuleStageMenuItem"
                          Header="{DynamicResource Loc.Common.CapsuleKineticStage}"
-                         Icon="{ui:SymbolIcon Sparkle24}"
+                         Icon="{ui:SymbolIcon Sparkle24, FontSize=15}"
+                         Style="{StaticResource CapsuleSwitchRow}"
                          IsCheckable="True"
                          Click="CapsuleStageMenuItem_Click" />
             <ui:MenuItem x:Name="CapsuleAlbumBgMenuItem"
                          Header="{DynamicResource Loc.Common.CapsuleAlbumBackground}"
-                         Icon="{ui:SymbolIcon Color24}"
+                         Icon="{ui:SymbolIcon Color24, FontSize=15}"
+                         Style="{StaticResource CapsuleSwitchRow}"
                          IsCheckable="True"
                          Click="CapsuleAlbumBgMenuItem_Click" />
-            <Separator />
+            <Separator Style="{StaticResource AfMenuSeparatorStyle}" Margin="10,5" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
-                         Icon="{ui:SymbolIcon PlugConnected24}"
+                         Icon="{ui:SymbolIcon PlugConnected24, FontSize=15}"
                          Command="{Binding ReconnectMediaSessionCommand}" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReloadTaskbarHost}"
-                         Icon="{ui:SymbolIcon ArrowSync24}"
+                         Icon="{ui:SymbolIcon ArrowSync24, FontSize=15}"
                          Click="ReloadTaskbarHostMenuItem_Click" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Settings}"
-                         Icon="{ui:SymbolIcon Settings24}"
+                         Icon="{ui:SymbolIcon Settings24, FontSize=15}"
                          Command="{Binding OpenSettingsCommand}" />
-            <Separator />
+            <Separator Style="{StaticResource AfMenuSeparatorStyle}" Margin="10,5" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}"
-                         Icon="{ui:SymbolIcon ArrowExit24}"
-                         Command="{Binding ExitApplicationCommand}" />
+                         Command="{Binding ExitApplicationCommand}">
+                <ui:MenuItem.Icon>
+                    <Path Width="14" Height="14" Opacity="0.72" StrokeThickness="1.2" StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=MenuItem}}"
+                          Data="M 7,1 L 7,6 M 4,2.8 A 5.3,5.3 0 1 0 10,2.8" />
+                </ui:MenuItem.Icon>
+            </ui:MenuItem>
         </ContextMenu>
     </Window.ContextMenu>
     <Canvas Name="WidgetCanvas" Background="{x:Null}">

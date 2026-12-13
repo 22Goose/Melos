@@ -470,6 +470,8 @@ internal static partial class SettingsGlassPalette
 
         if (highContrast)
         {
+            // Checked labels sit directly on the sheet. Only the sliding indicator uses HighlightText.
+            palette["AfSettingsSelectedTextBrush"] = SystemColors.WindowTextBrush;
             palette["AfPanelSheetRimBrush"] = SystemColors.WindowTextBrush;
             palette["AfPanelHeaderAuraBrush"] = Brushes.Transparent;
             palette["AfPanelRecessedBrush"] = SystemColors.ControlBrush;
@@ -496,7 +498,7 @@ internal static partial class SettingsGlassPalette
         {
             // Dry Matte Cool-Alabaster Monochrome (SolidColorBrush only, B >= R, zero gradients/sheens).
             var lightGround = PearlSolid("#F7F7FA");
-            var lightChamber = PearlSolid("#EFEFF4");
+            var lightChamber = PearlSolid("#EBEBF0");
             var lightRecessed = PearlSolid("#E6E6EE");
             var lightControlIdle = PearlSolid("#FFFFFF");
             var lightControlHover = PearlSolid("#F1F1F6");
@@ -531,11 +533,12 @@ internal static partial class SettingsGlassPalette
             palette["AfSettingsButtonHoverStrokeBrush"] = palette["AfSettingsStrokeHoverBrush"] = PearlSolid("#C4C4D0");
             palette["AfSettingsHoverBrush"] = PearlSolid("#EAEAF1");
 
-            palette["AfPanelSelectedPillBrush"] = palette["AfSettingsSelectionBrush"] = lightPrimaryFill;
-            palette["AfPanelActivePillInkBrush"] = PearlSolid("#FAFAFC");
+            palette["AfSettingsSelectionBrush"] = lightPrimaryFill;
+            palette["AfPanelSelectedPillBrush"] = lightControlIdle;
+            palette["AfPanelActivePillInkBrush"] = lightPrimaryFill;
             palette["AfSettingsSelectionHoverBrush"] = PearlSolid("#24242C");
             palette["AfPanelThemeCardSelectedBrush"] = PearlSolid("#FFFFFF");
-            palette["AfPanelThemeCardRimBrush"] = PearlSolid("#141418");
+            palette["AfPanelThemeCardRimBrush"] = PearlSolid("#C7C7D1");
             palette["AfPanelPrimaryButtonFillBrush"] = lightPrimaryFill;
             palette["AfPanelPrimaryButtonHoverBrush"] = PearlSolid("#24242C");
             palette["AfPanelPrimaryButtonPressedBrush"] = PearlSolid("#09090B");
@@ -552,8 +555,8 @@ internal static partial class SettingsGlassPalette
             palette["AfSettingsSliderThumbFillBrush"] = PearlSolid("#111115");
             palette["AfSettingsSliderThumbStrokeBrush"] = PearlSolid("#FFFFFF");
             palette["AfSettingsSwitchOutlineBrush"] = PearlSolid("#C6C6D2");
-            palette["AfSettingsSwitchFillBrush"] = PearlSolid("#141418");
-            palette["AfSettingsSwitchOnStrokeBrush"] = PearlSolid("#141418");
+            palette["AfSettingsSwitchFillBrush"] = palette["AfSettingsActionInkBrush"];
+            palette["AfSettingsSwitchOnStrokeBrush"] = palette["AfSettingsActionInkBrush"];
             palette["AfSettingsSwitchKnobOffBrush"] = PearlSolid("#7A7A88");
             palette["AfSettingsSwitchKnobOnBrush"] = PearlSolid("#FFFFFF");
             palette["AfSettingsFocusBrush"] = PearlSolid("#6C6C7A");
@@ -567,7 +570,7 @@ internal static partial class SettingsGlassPalette
         // Dry Matte Cool-Zinc Monochrome (SolidColorBrush only, B >= R, zero gloss, zero gradients, zero yellow).
         var ground = PearlSolid("#09090B");
         var recessed = PearlSolid("#0D0D10");
-        var chamber = PearlSolid("#111114");
+        var chamber = PearlSolid("#141417");
         var controlIdle = PearlSolid("#16161B");
         var controlHover = PearlSolid("#25252C");
         var controlPressed = PearlSolid("#121216");
@@ -583,9 +586,10 @@ internal static partial class SettingsGlassPalette
         palette["AfSettingsControlHoverBrush"] = palette["AfSettingsButtonHoverBrush"] = palette["AfSettingsPopupControlHoverBrush"] = controlHover;
         palette["AfSettingsControlPressedBrush"] = controlPressed;
 
-        // Crisp high-contrast inverted white active pills & primary buttons
-        palette["AfPanelSelectedPillBrush"] = palette["AfSettingsSelectionBrush"] = crispWhite;
-        palette["AfPanelActivePillInkBrush"] = jetBlack;
+        // Raised graphite selection keeps the primary action distinct from persistent choices.
+        palette["AfSettingsSelectionBrush"] = crispWhite;
+        palette["AfPanelSelectedPillBrush"] = PearlSolid("#26262B");
+        palette["AfPanelActivePillInkBrush"] = PearlSolid("#FCFCFF");
         palette["AfSettingsSelectionHoverBrush"] = PearlSolid("#FFFFFF");
         palette["AfPanelPrimaryButtonFillBrush"] = crispWhite;
         palette["AfPanelPrimaryButtonHoverBrush"] = PearlSolid("#FFFFFF");
@@ -593,7 +597,7 @@ internal static partial class SettingsGlassPalette
 
         // Dry matte selected visual-design card + machined cool-platinum rim
         palette["AfPanelThemeCardSelectedBrush"] = PearlSolid("#1E1E25");
-        palette["AfPanelThemeCardRimBrush"] = PearlSolid("#D4D4DE");
+        palette["AfPanelThemeCardRimBrush"] = PearlSolid("#505058");
 
         // Dropdown menu states
         palette["AfSettingsPopupSelectedBrush"] = PearlSolid("#202027");
@@ -622,7 +626,7 @@ internal static partial class SettingsGlassPalette
         // 4-tier cool-zinc ink hierarchy
         palette["AfSettingsSelectedTextBrush"] = palette["AfSettingsPopupHoverTextBrush"] = PearlSolid("#FAFAFC");
         palette["AfSettingsPrimaryTextBrush"] = palette["AfSettingsPopupTextBrush"] = PearlSolid("#E4E4EA");
-        palette["AfSettingsMutedTextBrush"] = palette["AfSettingsPopupMutedTextBrush"] = PearlSolid("#93939A");
+        palette["AfSettingsMutedTextBrush"] = palette["AfSettingsPopupMutedTextBrush"] = PearlSolid("#A3A3AC");
         palette["AfSettingsSubtleTextBrush"] = PearlSolid("#7D7D84");
 
         // Solid monochrome switches, sliders, badges, focus & scrollbar
@@ -632,8 +636,8 @@ internal static partial class SettingsGlassPalette
 
         palette["AfSettingsSwitchOffFillBrush"] = recessed;
         palette["AfSettingsSwitchOutlineBrush"] = PearlSolid("#32323C");
-        palette["AfSettingsSwitchFillBrush"] = crispWhite;
-        palette["AfSettingsSwitchOnStrokeBrush"] = crispWhite;
+        palette["AfSettingsSwitchFillBrush"] = palette["AfSettingsActionInkBrush"];
+        palette["AfSettingsSwitchOnStrokeBrush"] = palette["AfSettingsActionInkBrush"];
         palette["AfSettingsSwitchKnobOffBrush"] = PearlSolid("#7C7C88");
         palette["AfSettingsSwitchKnobOnBrush"] = jetBlack;
 
@@ -653,6 +657,14 @@ internal static partial class SettingsGlassPalette
     {
         void Put(string name, Brush brush) => palette["AfSettings" + name + "Brush"] = brush;
 
+        // A small hint of the cover belongs on the switches and icons, never on the reading surface.
+        var pigment = OklchColor.FromColor(accent);
+        Put("CapsuleMenuSurface", highContrast ? SystemColors.WindowBrush : PearlSolid(dark ? "#131316" : "#F8F8FA"));
+        Put("ActionInk", highContrast ? SystemColors.WindowTextBrush :
+            SolidOklch(dark ? 0.86 : 0.43, Math.Min(pigment.C, dark ? 0.065 : 0.095), pigment.H));
+        Put("ActionKnob", highContrast ? SystemColors.WindowBrush : PearlSolid(dark ? "#131316" : "#FFFFFF"));
+        Put("ActionTrack", highContrast ? SystemColors.WindowTextBrush : PearlSolid(dark ? "#4A4A51" : "#CECED6"));
+        Put("ActionThumb", highContrast ? SystemColors.WindowBrush : PearlSolid(dark ? "#D1D1D8" : "#666670"));
         if (highContrast)
         {
             Put("MenuSurface", SystemColors.WindowBrush);

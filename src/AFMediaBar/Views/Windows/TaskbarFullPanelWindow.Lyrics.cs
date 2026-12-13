@@ -296,38 +296,37 @@ public partial class TaskbarFullPanelWindow
         SyncDrumOpticalVisibility();
     }
 
+    private bool HasBilingualRows =>
+        PanelTranslationLyric?.Visibility == Visibility.Visible ||
+        PanelPrevSubLyric?.Visibility == Visibility.Visible ||
+        PanelNextSubLyric?.Visibility == Visibility.Visible;
+
     private void ApplyAdaptiveLyricDrumSpacing()
     {
         if (PrevLyricHost is null || NextLyricHost is null || PanelLyricViewport is null)
             return;
 
         bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width <= 592);
-        bool drumEnabled = PanelPreferences.LyricDrumEnabled;
-        bool bilingual = (PanelTranslationLyric?.Visibility == Visibility.Visible) ||
-            (PanelPrevSubLyric?.Visibility == Visibility.Visible) ||
-            (PanelNextSubLyric?.Visibility == Visibility.Visible);
-
+        bool bilingual = HasBilingualRows;
+        bool drum = PanelPreferences.LyricDrumEnabled;
+        // Spend the distant fourth row on separation between pairs. Reserve the same space
+        // for each context row when only one has a translation, so the active baseline stays put.
+        double gap = !bilingual && !drum ? 10 : compact ? 6 : 8;
+        double contextSize = bilingual ? (compact ? 13 : 14) : 15.75;
+        double contextHeight = bilingual ? (compact ? 32 : 35) : 20;
         PanelLyricViewport.Height = bilingual ? 30 : 32;
-        if (!drumEnabled)
-        {
-            // Classic original flat 3-row editorial layout: crisp breathing room, zero 4th horizon line.
-            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? 6 : 10);
-            NextLyricHost.Margin = new Thickness(0, bilingual ? 6 : 10, 0, 0);
-            if (Next2LyricHost is not null)
-                Next2LyricHost.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8));
-            NextLyricHost.Margin = new Thickness(0, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8), 0, 0);
-            if (Next2LyricHost is not null)
-            {
-                Next2LyricHost.Visibility = PanelPreferences.LyricsVisible ? Visibility.Visible : Visibility.Collapsed;
-                Next2LyricHost.Margin = new Thickness(0, bilingual ? 2.5 : (compact ? 4 : 5), 0, 0);
-            }
-        }
+        PanelPrevLyric.FontSize = PanelNextLyric.FontSize = contextSize;
+        PanelPrevLyric.LineStackingStrategy = PanelNextLyric.LineStackingStrategy =
+            bilingual ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
+        PanelPrevLyric.LineHeight = PanelNextLyric.LineHeight = bilingual ? (compact ? 17 : 19) : double.NaN;
+        PanelPrevSubLyric.LineHeight = PanelNextSubLyric.LineHeight = 14;
+        PrevLyricHost.MinHeight = NextLyricHost.MinHeight = contextHeight;
+        PrevLyricHost.Margin = new Thickness(0, 0, 32, gap);
+        NextLyricHost.Margin = new Thickness(0, gap, 0, 0);
+        if (Next2LyricHost is not null)
+            Next2LyricHost.Margin = new Thickness(0, compact ? 4 : 5, 0, 0);
         if (PanelTranslationLyric is not null)
-            PanelTranslationLyric.Margin = new Thickness(0, bilingual ? 2 : 2.5, 0, 0);
+            PanelTranslationLyric.Margin = new Thickness(0, bilingual && !compact ? 3.5 : 2.5, 0, 0);
     }
 
     private void UpdateContextLyricSeek()

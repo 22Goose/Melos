@@ -11,12 +11,16 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarOccupiedAreaServiceTests
 {
     [TestMethod]
-    [DataRow(1160, 1219, 1607, 1224)]
-    [DataRow(1150, 1270, 1405, 1214)]
-    public void Bug452_OnlyTheInputOwningSodaWidgetReservesSpace(int top, int left, int right, int bottom)
+    [DataRow(1160, 1219, 1160, 1607, 1224)]
+    [DataRow(1150, 1270, 1150, 1405, 1214)]
+    [DataRow(1150, 890, 1150, 1375, 1214)]
+    [DataRow(1140, 1102, 1140, 1266, 1204)]
+    [DataRow(1130, 971, 1128, 1162, 1200)]
+    [DataRow(1120, 984, 1120, 1202, 1200)]
+    public void Bug452_OnlyTheInputOwningSodaWidgetReservesSpace(int top, int left, int widgetTop, int right, int bottom)
     {
         var tray = CreateRect(0, top, 1920, 1200);
-        var widget = CreateRect(left, top, right, bottom);
+        var widget = CreateRect(left, widgetTop, right, bottom);
         const string name = "Chrome_WidgetWin_1";
         Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, widget, tray, true));
         Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, widget, tray, false));
