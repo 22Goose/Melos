@@ -10,6 +10,19 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class TaskbarOverlayOwnerPolicy
 {
+    // BUG-452. The Win10 taskbar widget can extend below the screen. Only a real pointer
+    // hit qualifies it. Never reserve space for an ordinary browser, flyout or a Z-order match.
+    internal static bool IsSodaTaskbarWidget(string? process, string windowClass, RECT window, RECT tray, bool hit)
+    {
+        int thickness = tray.Bottom - tray.Top;
+        return hit && thickness > 0 && tray.Right - tray.Left > thickness &&
+            string.Equals(Path.GetFileNameWithoutExtension(process), "SodaMusic", StringComparison.OrdinalIgnoreCase) &&
+            windowClass == "Chrome_WidgetWin_1" && window.Top == tray.Top &&
+            window.Left >= tray.Left && window.Right <= tray.Right && window.Right > window.Left &&
+            window.Bottom >= tray.Bottom && window.Bottom - window.Top <= 2 * thickness &&
+            window.Right - window.Left <= 10 * thickness;
+    }
+
     private static readonly HashSet<string> ShellProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer",

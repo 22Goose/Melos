@@ -40,15 +40,15 @@ public sealed class InstallerPrerequisiteTests
     }
 
     [TestMethod]
-    [DataRow("README.md", "开机自动启动", "允许浏览器网页与其他播放器", "切换媒体源", "开发版", "在线歌词", "查询封面", "绑定本机")]
-    [DataRow("README.en-US.md", "Start when signing in", "Allow web browsers & other players", "Switch media source", "development build", "online lyric", "Artwork lookup", "PC binding")]
+    [DataRow("README.md", "开机自动启动", "允许浏览器网页与其他播放器", "切换媒体源", "默认关闭", "在线歌词", "查询封面", "绑定本机")]
+    [DataRow("README.en-US.md", "Start when signing in", "Allow web browsers & other players", "Switch media source", "off by default", "online lyric", "Artwork lookup", "PC binding")]
     public void Bug387_BothGuidesDistinguishReleasedFeaturesAndAutomaticNetworkRequests(
-        string file, string login, string optIn, string select, string development, string lyrics, string artwork, string spotify)
+        string file, string login, string optIn, string select, string disabledByDefault, string lyrics, string artwork, string spotify)
     {
         var guide = Read(file);
         var line = guide.Split('\n').FirstOrDefault(s => s.Contains(optIn, StringComparison.Ordinal));
         Assert.IsNotNull(line, $"Missing {optIn} in {file}");
-        foreach (var part in new[] { "V1.4.3", development, select })
+        foreach (var part in new[] { "V2.0", disabledByDefault, select })
             StringAssert.Contains(line, part);
         foreach (var part in new[] { login, lyrics, artwork, spotify })
             StringAssert.Contains(guide, part);

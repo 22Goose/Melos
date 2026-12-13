@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe"><b>Direct Installer (V1.4.3)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-Setup-V2.0.exe"><b>Direct Installer (V2.0)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -36,20 +36,20 @@
 
 </div>
 
-## Download Melos V1.4.3
+## Download Melos V2.0
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe) (119.3 MiB) | Per-user install by default, one-click updates in the app |
-| **Portable ZIP** | [Download `Melos-V1.4.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-win-x64.zip) (143.1 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
-| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Choose `Melos-Setup-V1.4.3.exe`. Use GitHub if the mirror has not synced yet. |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-Setup-V2.0.exe) (117.9 MiB) | Per-user install by default, one-click updates in the app |
+| **Portable ZIP** | [Download `Melos-V2.0-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-V2.0-win-x64.zip) (140.9 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Choose `Melos-Setup-V2.0.exe`. Use GitHub if the mirror has not synced yet. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
 > **Do not click the green `Code -> Download ZIP` button or download `Source code` archives** — those contain developer source code, not a runnable Windows installer.
 
 > [!IMPORTANT]
-> **Trying the V1.4.3 portable ZIP?** Both copies share settings. If the installed app is running, launching the ZIP copy opens the existing window. If it has stopped and **Start when signing in** is on, V1.4.3 may change the startup path to the extracted folder. Before removing it, quit the portable copy, reopen the installed app and check your startup entry. The development build keeps the existing registration until you explicitly enable the other copy.
+> **Trying the portable ZIP?** Both copies share settings. Quit Melos from the tray before switching copies. Opening a second copy brings up the existing window. **Start when signing in** keeps the registered path until you enable it in another copy.
 
 > [!TIP]
 > **Already installed Melos?** Open **Settings → About & updates → Check for updates**. You can also check the [latest GitHub release](https://github.com/Yourkaikai/Melos/releases/latest).
@@ -85,18 +85,18 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.4.3.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
+1. **Install**: Run **`Melos-Setup-V2.0.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
 2. **Play a song** in one of the supported players listed below. Ordinary browser tabs do not take over the capsule automatically.
 3. **No song title?** Right-click the Melos tray icon and choose **Switch media source**. If a player is listed with a troubleshooting message, select that entry. Otherwise, choose **Can't see song title? Connection guide**. Follow the steps for your player, then select **Done, reconnect now**.
 
 <details>
 <summary><b>How do I check my download?</b></summary>
 
-The **V1.4.3 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V1.4.3 release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3).
+The **V2.0 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0).
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
-# 34b9219579265cf5ab43b7329217c55a3a8ed025e66bc357fa024129aa9d6152
+Get-FileHash .\Melos-Setup-V2.0.exe -Algorithm SHA256
+# ffd95fce5ea3cd61bd0cb216473fe54cdeb2d9a950b5d546e711813884e85cde
 ```
 
 A matching checksum confirms that the file contents agree. If the values differ or Windows blocks the installer, stop the installation, leave Windows protection enabled and report the filename and warning to the project.
@@ -109,8 +109,8 @@ A matching checksum confirms that the file contents agree. If the values differ 
 - **Requirements**: 64-bit Windows 11 or Windows 10 1809 (build 17763) or later. Only Focus Mode requires Microsoft Edge WebView2 Runtime ([Microsoft download](https://developer.microsoft.com/microsoft-edge/webview2/#download)).
 - **Offline installation and updates**: The setup wizard tries to download and install missing Microsoft Visual C++ (x64) or WebView2 components. Melos installation continues if a download fails. Silent updates skip both components. If Melos won't start, rerun Setup while online.
 - **NetEase Cloud Music not detected / window popping up?**: Enable *Settings -> System -> Enable SMTC* in v3.x and skip a track; V1.4 fully fixes NetEase 3.1.44 multi-artist SMTC merge and silent background seeking without popping up the main window.
-- **QQ / Kugou lyrics stuck on line 1 ("No timeline")?**: Upgrade both Melos to V1.4 and the player to its latest desktop build (Kugou requires **20.1+ standard desktop**, not Concept or mini mode); never launch music players "As Administrator".
-- **Capsule too narrow or changing width?** In **Settings → Capsule** (**Capsule & cards** in the development build), choose **Fixed width** and adjust the slider. If the taskbar is crowded, try the floating desktop card.
+- **QQ Music or Kugou lyrics stuck?** Update Melos and the desktop player. Use the standard Kugou desktop app 20.1 or later and run both apps without elevation.
+- **Capsule too narrow or changing width?** Choose **Fixed width** in **Settings → Capsule & cards** and adjust the slider. If the taskbar is crowded, try the floating desktop card.
 - **How do I see bilingual lyrics? Are timing offsets saved?** The horizontal capsule shows one line. Choose bilingual display under **Settings → Lyrics → Lyric language**, then open the expanded panel or floating desktop card to see translations or romanization when available. Timing offsets are saved per track.
 - **`Unknown Hard Error` on launch?**: Press `Win+R`, open `%TEMP%`, delete `.net\AFMediaBar`, check antivirus quarantine, and install the latest Microsoft **VC++ 2015–2022 (x64) Redistributable** on stripped Windows 10 builds.
 
@@ -118,7 +118,7 @@ A matching checksum confirms that the file contents agree. If the values differ 
 
 ## Supported Music Players
 
-V1.4.3 excludes ordinary browser tabs and general-purpose video players from the source list. In the development build, you can enable **Allow web browsers & other players** under **Settings → Media & alerts**. Select the browser manually under **Switch media source**. Ordinary tabs never take over automatically.
+Since V2.0 you can enable **Allow web browsers & other players** under **Settings → Media & alerts**, then select the browser manually under **Switch media source**. This option is off by default. Ordinary tabs never take over automatically.
 
 > After changing a player's media-control setting, **skip to a new track** and click **Reconnect** in Melos. Avoid launching music players "As Administrator", as elevated processes block standard-privilege volume control and local reads.
 
@@ -162,7 +162,7 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ### Code signing policy
 
-The V1.4.3 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
+The V2.0 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
 
 - **Team roles**:
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)

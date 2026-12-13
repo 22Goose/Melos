@@ -3009,16 +3009,27 @@ public partial class TaskbarWindow : Window
         var primarySizeDip = isVertical ? canvas?.Height ?? 168 : canvas?.Width ?? 300;
         var primarySize = (int)Math.Round(primarySizeDip * dpiScale);
 
+        // Invert PositionBar's canvas transform even while the host and WPF disagree on DPI.
+        if (!TryGetDragOrigin(GetActiveControl(), isVertical, ResolveCanvasDpiScale(dpiScale), out _dragStartBarPrimary))
+            return;
         _dragStartCursorPrimary = isVertical ? cursor.Y : cursor.X;
-        _dragStartBarPrimary = (int)Math.Round((isVertical
-            ? Canvas.GetTop(GetActiveControl())
-            : Canvas.GetLeft(GetActiveControl())) * dpiScale);
         _dragPrimaryLimit = Math.Max(0, primaryLength - primarySize);
         // 延迟捕获鼠标直到超过拖动阈值：小于 4 DIP 的短按保持原生点击语义（打开完整层/切换播放/待机卡片），
         // 按住拖动超过阈值后才接管鼠标并抑制松手后的点击。
         // Defer mouse capture until the drag threshold is crossed so clicks under 4 DIP preserve normal click actions
         // (open full panel / toggle playback / idle card) while sustained drags seamlessly reposition the capsule.
         _isDragPending = true;
+    }
+
+    internal static bool TryGetDragOrigin(FrameworkElement control, bool vertical,
+        (double X, double Y) canvasDpi, out int origin)
+    {
+        double pixels = vertical ? Canvas.GetTop(control) * canvasDpi.Y : Canvas.GetLeft(control) * canvasDpi.X;
+        origin = 0;
+        if (!double.IsFinite(pixels) || pixels < int.MinValue || pixels > int.MaxValue)
+            return false;
+        origin = (int)Math.Round(pixels);
+        return true;
     }
 
     private void MediaControl_PreviewMouseMove(object sender, MouseEventArgs e)

@@ -26,8 +26,8 @@
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
     <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe"><b>直下 V1.4.3 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-Setup-V2.0.exe"><b>直下 V2.0 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -37,20 +37,20 @@
 
 </div>
 
-## 下载 Melos V1.4.3
+## 下载 Melos V2.0
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 选择 `Melos-Setup-V1.4.3.exe`。若暂未同步，请用下方官方直连 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe)（119.3 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **免安装版** | [下载 `Melos-V1.4.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-win-x64.zip)（143.1 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
+| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 选择 `Melos-Setup-V2.0.exe`。若暂未同步，请用下方官方直连 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-Setup-V2.0.exe)（117.9 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **免安装版** | [下载 `Melos-V2.0-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0/Melos-V2.0-win-x64.zip)（140.9 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
 > **请勿点击本页右上角绿色的 `Code → Download ZIP`，也不要在 Releases 里下载 `Source code`**——那是开发者源代码压缩包，里面没有可直接运行的 `.exe` 安装程序。
 
 > [!IMPORTANT]
-> **试用 V1.4.3 免安装版前**　两份程序共用设置。安装版运行时，打开免安装版会唤起原窗口。若安装版已退出且「开机自动启动」开启，V1.4.3 可能把启动路径切到解压目录。删除该目录前，请退出免安装版，重新打开安装版并核对启动项。开发版已改为保留原登记，需手动开启才能改用另一份。
+> **试用免安装版前**　安装版与免安装版默认共用设置。安装版正在运行时，打开另一份会唤起已有窗口。要切换版本，请先从托盘退出。开机自动启动仍使用原来登记的程序，需在新版本中手动开启才会更改。
 
 > [!TIP]
 > **已安装 Melos？** 打开「设置 → 关于与更新 → 检查更新」。也可以在 [GitHub 发布页](https://github.com/Yourkaikai/Melos/releases/latest) 查看最新版本。
@@ -86,18 +86,18 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V1.4.3.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
+1. **安装运行**：双击 **`Melos-Setup-V2.0.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
 2. **播放一首歌**。在下方支持列表中的播放器里开始播放。普通网页不会自动接管胶囊。
 3. **没看到歌名？** 右键单击系统托盘里的 Melos 图标，打开「切换媒体源」。如果看到播放器旁的排查提示，点它查看对应步骤。否则选「找不到歌名？查看连接指引」。按提示调整播放器后，点「我开好了，重新连接」。
 
 <details>
 <summary><b>下载后怎样核对安装包？</b></summary>
 
-GitHub 上的 **V1.4.3 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V1.4.3 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3) 中 `SHA256SUMS.txt` 对应文件的值一致。
+GitHub 上的 **V2.0 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0) 中 `SHA256SUMS.txt` 对应文件的值一致。
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
-# 34b9219579265cf5ab43b7329217c55a3a8ed025e66bc357fa024129aa9d6152
+Get-FileHash .\Melos-Setup-V2.0.exe -Algorithm SHA256
+# ffd95fce5ea3cd61bd0cb216473fe54cdeb2d9a950b5d546e711813884e85cde
 ```
 
 校验值只用于检查文件内容是否一致。如果结果不符或 Windows 阻止运行，请停止安装，保留系统防护，向项目反馈文件名和提示内容。
@@ -110,8 +110,9 @@ Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，64 位（x64）。仅专注模式依赖 Microsoft Edge WebView2 Runtime（部分精简版 Win10 若缺失，可于 [微软官网](https://developer.microsoft.com/microsoft-edge/webview2/#download) 安装）。
 - **离线安装或升级**：手动运行安装向导时，会尝试联网补装缺少的 Microsoft Visual C++（x64）或 WebView2 组件。下载失败仍会继续安装 Melos。静默升级不会下载或安装这两项。若 Melos 无法启动，可联网后重新运行安装向导。
 - **网易云连不上 / 切歌或拖进度弹窗？**：网易云 3.x 进「设置 → 系统」往下滚勾选 **「开启 SMTC」** 后切一首歌；V1.4 已完整适配网易云 3.1.44 多歌手 SMTC 与后台静默拖进度，不再弹出主窗口。
-- **QQ / 酷狗不滚歌词、卡片右下角显示「暂无进度信息」？**：请把 Melos 升到 V1.4、播放器升到官方最新版；酷狗需使用 **20.1+ 标准桌面版**（非概念版、勿切迷你模式），且**勿以管理员身份单独运行音乐软件**。
-- **任务栏胶囊太窄或宽度变化频繁？** 在「设置 → 胶囊」（开发版为「胶囊与卡片」）选择「固定宽度」，再拖动滑杆。任务栏空间不足时也可使用独立桌面音乐卡片。
+- **QQ 音乐或酷狗歌词不动？** 请更新 Melos 和音乐客户端。酷狗请使用标准桌面版 20.1 或更新版本。建议两边都以普通权限运行。
+- **胶囊点不动？** 在设置里搜索「点不动」，选择「检查遮挡」。如果提示有其他窗口遮挡，请先收起对应的浮窗。
+- **胶囊太窄或宽度变化频繁？** 在「设置 → 胶囊与卡片」选择「固定宽度」，再拖动滑杆。任务栏空间不足时也可使用独立桌面音乐卡片。
 - **怎样看双语歌词？校准能保存吗？** 横向任务栏胶囊显示一行歌词。在「设置 → 歌词 → 歌词语言显示」选择双语，展开面板或打开独立桌面卡片即可查看歌曲提供的译文或音译。歌词校准按单曲自动保存。
 - **安装后启动报 `Unknown Hard Error`？**：按 `Win+R` 输入 `%TEMP%` 回车，删除 `.net\AFMediaBar` 缓存文件夹并检查杀软隔离区；若系精简版 Win10 可补装微软官方 **VC++ 2015–2022（x64）运行库** 后重启。
 - **是否支持 macOS / Linux？**：当前仅支持 Windows 10 1809+ / 11（64 位），跨平台暂未排期。
@@ -120,7 +121,7 @@ Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
 
 ## 支持的音乐软件与开启速查
 
-V1.4.3 不将普通浏览器标签页和通用视频播放器列为来源。开发版可在「设置 → 媒体与通知」开启「允许浏览器网页与其他播放器」。普通网页需在「切换媒体源」里手动选择，不会自动接管。
+从 V2.0 起，可在「设置 → 媒体与通知」开启「允许浏览器网页与其他播放器」，再从「切换媒体源」手动选择浏览器。开关默认关闭。普通网页不会自动接管胶囊。
 
 > 改完播放器设置后请**切一首新歌**，再点 Melos 内的 **「重新连接」**。请勿以「管理员身份」单独运行音乐软件，高权限进程会阻断普通权限下的音量与本地状态读取。
 
@@ -164,7 +165,7 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ### Code signing policy（代码签名声明）
 
-V1.4.3 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
+V2.0 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
 
 - **Team roles / 维护者角色**：
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)

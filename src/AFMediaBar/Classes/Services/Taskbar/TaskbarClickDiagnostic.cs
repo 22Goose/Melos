@@ -12,8 +12,8 @@ internal readonly record struct TaskbarClickReport(TaskbarClickState State, stri
 }
 
 /// <summary>
-/// 只在用户检查时抽样胶囊的物理中线。不会发送点击、修改避让范围或记录命中的窗口。
-/// Samples the capsule's physical centreline on request, without sending clicks, changing layout or recording hits.
+/// 只在用户检查时抽样胶囊的中线、两端与上下区域。不会发送点击、修改避让范围或记录命中的窗口。
+/// Samples the capsule body and end controls on request, without sending clicks, changing layout or recording hits.
 /// </summary>
 internal static class TaskbarClickDiagnostic
 {
@@ -59,13 +59,33 @@ internal static class TaskbarClickDiagnostic
         if (width <= 0 || height <= 0)
             yield break;
 
-        for (var i = 1; i <= 9; i++)
+        bool vertical = width < height;
+        int length = Math.Max(width, height);
+        int thickness = Math.Min(width, height);
+        POINT PointAt(int along, int across) => new()
         {
-            yield return new POINT
-            {
-                X = bounds.Left + (width >= height ? width * i / 10 : width / 2),
-                Y = bounds.Top + (width < height ? height * i / 10 : height / 2)
-            };
+            X = bounds.Left + (vertical ? across : along),
+            Y = bounds.Top + (vertical ? along : across)
+        };
+
+        for (int i = 1; i <= 9; i++)
+            yield return PointAt(length * i / 10, thickness / 2);
+
+        // Keep the extra probes inside the rounded body, including on narrow idle capsules.
+        if (thickness < 4)
+            yield break;
+        int inset = thickness / 2;
+        if (inset < length / 10)
+        {
+            yield return PointAt(inset, thickness / 2);
+            yield return PointAt(length - 1 - inset, thickness / 2);
+        }
+        int span = length - 1 - 2 * inset;
+        for (int i = 0; i <= (span > 0 ? 4 : 0); i++)
+        {
+            int along = inset + span * i / 4;
+            yield return PointAt(along, thickness / 4);
+            yield return PointAt(along, thickness - 1 - thickness / 4);
         }
     }
 }

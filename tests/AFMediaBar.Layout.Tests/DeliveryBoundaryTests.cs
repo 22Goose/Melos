@@ -58,6 +58,22 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug450_ManifestJobsCanRequestPagesBuilds()
+    {
+        var workflow = Read(".github/workflows/release.yml").ReplaceLineEndings("\n");
+        foreach (var job in new[] { "release", "retry-manifest" })
+        {
+            int start = workflow.IndexOf($"\n  {job}:\n", StringComparison.Ordinal);
+            Assert.IsTrue(start > 0);
+            int steps = workflow.IndexOf("\n    steps:", start, StringComparison.Ordinal);
+            Assert.IsTrue(steps > start);
+            var permissions = workflow[start..steps];
+            StringAssert.Contains(permissions, "contents: write");
+            StringAssert.Contains(permissions, "pages: write");
+        }
+    }
+
+    [TestMethod]
     public void Bug427_PublishAndRelaunchRejectUndeclaredRuntimeFiles()
     {
         var project = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));

@@ -571,7 +571,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         var accepted = new List<(IntPtr Handle, int ProcessId, RECT WindowRect, TaskbarPrimaryRange Range)>();
         var rejected = new List<(IntPtr Handle, int ProcessId, RECT WindowRect, TaskbarOverlayRejection Reason)>();
 
-        void Consider(IntPtr candidate)
+        void Consider(IntPtr candidate, bool hit)
         {
             if (candidate == IntPtr.Zero || candidate == taskbarHandle || IsDescendantOf(candidate, taskbarHandle))
                 return;
@@ -597,14 +597,11 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (!TaskbarOverlayRangePolicy.TryResolve(windowRect, taskbarRect, orientation, out var range, out _))
                 return;
 
-            // 几何只能说明“有一个窄窗口盖在任务栏带上”，无法区分 Windows 10 搜索框与截图工具的浮动工具条。
-            // 仅 Windows Shell 体验进程及完整落在任务栏内的受支持第三方工具条（如 BtcTaskbar，见社区 PR #15）可计入占用区；
-            // 普通应用覆盖或第三方工具弹出的设置/提示浮层不得让媒体栏折叠或跳位。
-            // Geometry only says that a narrow window overlaps the taskbar band; it cannot distinguish the Windows 10 search box
-            // from a capture tool's floating toolbar. Only Windows Shell experience processes and supported third-party widgets
-            // fully contained within the taskbar (such as BtcTaskbar, PR #15) may reserve occupancy; ordinary overlays and popups must not.
+            // Geometry alone cannot distinguish an interactive taskbar widget from a floating toolbar.
             var processName = TryGetProcessName(processId);
-            if (!TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner(processName, windowRect, taskbarRect))
+            bool sodaWidget = hit && string.Equals(processName, "SodaMusic", StringComparison.OrdinalIgnoreCase) &&
+                TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget(processName, ReadWindowClass(candidate), windowRect, taskbarRect, hit);
+            if (!sodaWidget && !TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner(processName, windowRect, taskbarRect))
             {
                 if (ShouldLogRejectedOverlay(TaskbarOverlayRejection.NotShellOwned))
                 {
@@ -618,8 +615,10 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             occupied.Add(range);
         }
 
-        CollectWindowsAboveTaskbar(taskbarHandle, Consider);
-        CollectHitTestWindows(taskbarHandle, taskbarRect, orientation, primaryLength, ownProcessId, Consider);
+        // Check actual pointer ownership before the Z-order walk de-duplicates the same HWND.
+        CollectHitTestWindows(taskbarHandle, taskbarRect, orientation, primaryLength, ownProcessId,
+            candidate => Consider(candidate, hit: true));
+        CollectWindowsAboveTaskbar(taskbarHandle, candidate => Consider(candidate, hit: false));
 
         if (accepted.Count == 0 && rejected.Count == 0)
         {
@@ -722,10 +721,16 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
     }
 
-    private static string DescribeWindow(IntPtr handle, int processId, RECT rect)
+    private static string ReadWindowClass(IntPtr handle)
     {
         var className = new System.Text.StringBuilder(128);
         _ = GetClassName(handle, className, className.Capacity);
+        return className.ToString();
+    }
+
+    private static string DescribeWindow(IntPtr handle, int processId, RECT rect)
+    {
+        var className = ReadWindowClass(handle);
         var processName = TryGetProcessName(processId) ?? "?";
         return $"{className} process={processName} pid={processId} rect=({rect.Left},{rect.Top})-({rect.Right},{rect.Bottom})";
     }

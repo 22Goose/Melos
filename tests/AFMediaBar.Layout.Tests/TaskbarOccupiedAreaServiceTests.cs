@@ -11,6 +11,27 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarOccupiedAreaServiceTests
 {
     [TestMethod]
+    [DataRow(1160, 1219, 1607, 1224)]
+    [DataRow(1150, 1270, 1405, 1214)]
+    public void Bug452_OnlyTheInputOwningSodaWidgetReservesSpace(int top, int left, int right, int bottom)
+    {
+        var tray = CreateRect(0, top, 1920, 1200);
+        var widget = CreateRect(left, top, right, bottom);
+        const string name = "Chrome_WidgetWin_1";
+        Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, widget, tray, true));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, widget, tray, false));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("Other", name, widget, tray, true));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", "Popup", widget, tray, true));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, CreateRect(left, top - 20, right, bottom), tray, true));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsSodaTaskbarWidget("SodaMusic", name, CreateRect(left, top, right, 1400), tray, true));
+        Assert.IsTrue(TaskbarOverlayRangePolicy.TryResolve(widget, tray, LayoutOrientation.Horizontal, out var range));
+        Assert.AreEqual(new TaskbarPrimaryRange(left, right), range);
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCalculateSafeRanges(1920, [new(0, 600)], [range], 4, 2, out var safe));
+        Assert.IsTrue(safe.Any(r => r.Length >= 400));
+        Assert.IsTrue(safe.All(r => r.End <= left || r.Start >= right));
+    }
+
+    [TestMethod]
     [DataRow(1.0)]
     [DataRow(1.25)]
     [DataRow(1.75)]

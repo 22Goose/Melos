@@ -96,6 +96,45 @@ public sealed class TaskbarInputBoundaryTests
         }
     }
 
+    [STATestMethod]
+    public void Bug449_CanvasDragOriginAndPhysicalInputRegionAgreeAcrossScaleChanges()
+    {
+        using var child = new HwndSource(new HwndSourceParameters("Hidden DPI test", 2048, 2048) { WindowStyle = WS_POPUP });
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        var control = new System.Windows.Controls.Border();
+        Assert.IsFalse(TaskbarWindow.TryGetDragOrigin(control, false, (1, 1), out _));
+        var region = CreateRectRgn(0, 0, 0, 0);
+        Assert.AreNotEqual(IntPtr.Zero, region);
+        try
+        {
+            double[] scales = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3];
+            foreach (double monitor in scales)
+            foreach (bool vertical in new[] { false, true })
+            {
+                int span = (int)Math.Round(252 * monitor), cross = (int)Math.Round(36 * monitor);
+                var body = new RECT { Left = vertical ? 7 : 601, Top = vertical ? 601 : 7 };
+                body.Right = body.Left + (vertical ? cross : span);
+                body.Bottom = body.Top + (vertical ? span : cross);
+                Assert.IsTrue(dock.ApplyInputRegion(child.Handle,
+                    [TaskbarWindow.ResolveCapsulePaintBounds(body, true, false, monitor)]));
+                Assert.AreEqual(2, GetWindowRgn(child.Handle, region));
+                Assert.IsTrue(PtInRegion(region, body.Left, body.Top));
+                Assert.IsTrue(PtInRegion(region, body.Right - 1, body.Bottom - 1));
+                Assert.IsFalse(PtInRegion(region, body.Left - 1, body.Top));
+                Assert.IsFalse(PtInRegion(region, body.Right, body.Bottom - 1));
+                foreach (double canvas in scales)
+                {
+                    var dpi = vertical ? (monitor, canvas) : (canvas, monitor);
+                    System.Windows.Controls.Canvas.SetLeft(control, body.Left / dpi.Item1);
+                    System.Windows.Controls.Canvas.SetTop(control, body.Top / dpi.Item2);
+                    Assert.IsTrue(TaskbarWindow.TryGetDragOrigin(control, vertical, dpi, out int actual));
+                    Assert.AreEqual(601, actual, $"vertical={vertical}, canvas={canvas}, monitor={monitor}");
+                }
+            }
+        }
+        finally { DeleteObject(region); }
+    }
+
     [DllImport("user32.dll")]
     private static extern int GetWindowRgn(nint window, nint region);
 
