@@ -221,13 +221,13 @@ public partial class TaskbarFullPanelWindow
         bool drumActive = EffectiveDrumStrength > 0.01 && !SystemParameters.HighContrast;
         if (LyricLinesFadeHost is not null)
         {
-            var desiredMask = drumActive ? TryFindResource("DrumCylinderFadeMask") as Brush : null;
+            var desiredMask = drumActive ? TryFindResource(HasBilingualRows ? "BilingualDrumFadeMask" : "DrumCylinderFadeMask") as Brush : null;
             if (!ReferenceEquals(LyricLinesFadeHost.OpacityMask, desiredMask))
                 LyricLinesFadeHost.OpacityMask = desiredMask;
         }
         if (Next2LyricHost is not null)
         {
-            var desiredNext2 = PanelPreferences.LyricsVisible && PanelPreferences.LyricDrumEnabled
+            var desiredNext2 = PanelPreferences.LyricsVisible && PanelPreferences.LyricDrumEnabled && !HasBilingualRows
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             if (Next2LyricHost.Visibility != desiredNext2)
@@ -261,7 +261,7 @@ public partial class TaskbarFullPanelWindow
         bool backwardStep = animate && advance && !previewEntry && flowDir < 0;
 
         bool carryPrevious = forwardStep && rows.Previous is not null && rows.Previous == _panelLyricLine;
-        bool carryNextFromNext2 = forwardStep && rows.Next is not null && rows.Next == _panelLyricRows.Next2;
+        bool carryNextFromNext2 = forwardStep && Next2LyricHost.Visibility == Visibility.Visible && rows.Next is not null && rows.Next == _panelLyricRows.Next2;
         bool carryNextFromOldActive = backwardStep && rows.Next is not null && rows.Next == _panelLyricLine;
         bool carryNext2FromOldNext = backwardStep && rows.Next2 is not null && rows.Next2 == _panelLyricRows.Next;
         bool carriedActiveSubLyric = (forwardStep && PanelNextSubLyric?.Visibility == Visibility.Visible) ||
@@ -502,7 +502,7 @@ public partial class TaskbarFullPanelWindow
         // Flagship 4-part cylindrical drum choreography (380-440ms, cubic-bezier(0.22, 1.0, 0.36, 1.0), zero EaseIn):
         // 1) Outgoing active -> Prev slot rolls upward immediately (0ms delay)
         // 2) Incoming hero -> Active slot rises with 0.91 -> 1.012 -> 1.00 micro-elastic focal bloom + warm ridge crest
-        // 3) Bilingual translation follows 50ms behind (+7 DIP -> 0, Opacity 0.22 -> 0.84) like an independent silk ribbon
+        // 3) Bilingual translation follows 50ms behind (+3.5 DIP -> 0, Opacity 0.22 -> 0.84) like an independent silk ribbon
         // 4) Next preview glides in with 30ms follow-through from lower horizon (+14 DIP -> 0, Opacity 0.08 -> rest)
         double nextFollowDelay = Math.Min(0.14, 0.030 / Math.Max(0.18, glide.Duration));
         double subStaggerDelay = Math.Min(0.22, 0.050 / Math.Max(0.18, glide.Duration));
@@ -572,10 +572,10 @@ public partial class TaskbarFullPanelWindow
             LyricDrumProjectionPolicy.Next2RestAngleDegrees,
             EvaluateStaggeredDeceleration(clamped, next2Delay));
 
-        // Bilingual translation staggered 50ms silk-ribbon follow-through (+7 DIP -> 0, Opacity 0.22 -> 0.84).
+        // Bilingual translation staggered 50ms silk-ribbon follow-through (+3.5 DIP -> 0, Opacity 0.22 -> 0.84).
         double subEase = EvaluateStaggeredDeceleration(clamped, subStaggerDelay);
         if (PanelTranslationShift is not null)
-            PanelTranslationShift.Y = (forward ? 7.0 : -7.0) * (1.0 - subEase);
+            PanelTranslationShift.Y = (forward ? 3.5 : -3.5) * (1.0 - subEase);
         double startSubOpacity = glide.CarriedActiveSubLyric ? 0.54 : 0.22;
         PanelTranslationLyric.Opacity = startSubOpacity + (0.84 - startSubOpacity) * subEase;
     }

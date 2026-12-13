@@ -39,7 +39,7 @@
 
         <Style x:Key="SectionEyebrow" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -98,8 +98,8 @@
                             <ScrollBar
                                 x:Name="PART_VerticalScrollBar"
                                 HorizontalAlignment="Right"
-                                Margin="0,4,2,4"
-                                Opacity="0.58"
+                                Margin="0,5,3,5"
+                                Opacity="0.36"
                                 AutomationProperties.AutomationId="VerticalScrollBar"
                                 Maximum="{TemplateBinding ScrollableHeight}"
                                 Minimum="0"
@@ -152,10 +152,10 @@
                             <Border x:Name="CardHover" CornerRadius="9.5" BorderThickness="1"
                                     Background="Transparent" BorderBrush="Transparent" SnapsToDevicePixels="False" />
                             <StackPanel Margin="3.5,4,3.5,3.5">
-                                <components:PanelThemeSwatch x:Name="ThemeSwatch" Height="34" Opacity="0.78" Focusable="False" IsHitTestVisible="False"
+                                <components:PanelThemeSwatch x:Name="ThemeSwatch" Height="38" Opacity="0.90" Focusable="False" IsHitTestVisible="False"
                                     Theme="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
                                     Source="{Binding PreviewArtwork.Source, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                <Grid Margin="2.5,5,2,0">
+                                <Grid Margin="3,4,2,1">
                                     <ContentPresenter Margin="0,0,8,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                                                       TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
                                     <Ellipse x:Name="SelectedBadge"
@@ -164,7 +164,7 @@
                                              Margin="0,0,1.5,0"
                                              HorizontalAlignment="Right"
                                              VerticalAlignment="Center"
-                                             Fill="{DynamicResource AfPanelAccentBadgeBgBrush}"
+                                             Fill="{DynamicResource AfSettingsActionInkBrush}"
                                              Visibility="Hidden" />
                                 </Grid>
                             </StackPanel>
@@ -213,7 +213,7 @@
                                                 Background="{DynamicResource SolidThemeSwatchInkBrush}" Opacity="0.46" />
                                     </StackPanel>
                                 </Border>
-                                <Grid Margin="2.5,5,2,0">
+                                <Grid Margin="3,4,2,1">
                                     <ContentPresenter Margin="0,0,8,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                                                       TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
                                     <Ellipse x:Name="SelectedBadge"
@@ -222,7 +222,7 @@
                                              Margin="0,0,1.5,0"
                                              HorizontalAlignment="Right"
                                              VerticalAlignment="Center"
-                                             Fill="{DynamicResource AfPanelAccentBadgeBgBrush}"
+                                             Fill="{DynamicResource AfSettingsActionInkBrush}"
                                              Visibility="Hidden" />
                                 </Grid>
                             </StackPanel>
@@ -354,18 +354,24 @@
                     <ControlTemplate TargetType="RadioButton">
                         <Grid Background="Transparent">
                             <Border x:Name="SegmentHover" CornerRadius="9" Background="Transparent" SnapsToDevicePixels="False" />
-                            <Grid x:Name="LabelHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
-                                <ContentPresenter x:Name="InactiveLabel"
-                                                  TextElement.Foreground="{TemplateBinding Foreground}"
-                                                  RecognizesAccessKey="True" />
-                                <ContentPresenter x:Name="ActiveLabel"
-                                                  Opacity="0"
-                                                  TextElement.Foreground="{DynamicResource AfPanelActivePillInkBrush}"
-                                                  TextElement.FontWeight="SemiBold"
-                                                  RecognizesAccessKey="True" />
-                            </Grid>
+                            <DockPanel x:Name="LabelHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
+                                <Path x:Name="LayoutGlyph" Width="16" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"
+                                      StrokeThickness="1.1" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Stroke="{TemplateBinding Foreground}" />
+                                <Grid VerticalAlignment="Center">
+                                    <ContentPresenter x:Name="InactiveLabel" TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
+                                    <ContentPresenter x:Name="ActiveLabel" Opacity="0" TextElement.Foreground="{DynamicResource AfPanelActivePillInkBrush}"
+                                                      TextElement.FontWeight="SemiBold" RecognizesAccessKey="True" />
+                                </Grid>
+                            </DockPanel>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="GroupName" Value="PlayerLayout">
+                                <Setter TargetName="LayoutGlyph" Property="Data" Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
+                            </Trigger>
+                            <Trigger Property="GroupName" Value="LyricLanguage">
+                                <Setter TargetName="LayoutGlyph" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="SegmentHover" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
@@ -376,6 +382,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="SegmentHover" Property="Background" Value="Transparent" />
+                                <Setter TargetName="LayoutGlyph" Property="Stroke" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                             </Trigger>
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
@@ -469,7 +476,7 @@
         <Style x:Key="AccentActionButton" BasedOn="{StaticResource ActionButton}" TargetType="Button">
             <Setter Property="Background" Value="{DynamicResource AfPanelPrimaryButtonFillBrush}" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AfPanelChipCheckInkBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -495,47 +502,17 @@
             </Setter>
         </Style>
 
-        <Style x:Key="FocusSplitAccentButton" BasedOn="{StaticResource AccentActionButton}" TargetType="Button">
-            <Setter Property="MinHeight" Value="44" />
-            <Setter Property="Padding" Value="8,7" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="10" SnapsToDevicePixels="False">
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonPressedBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.42" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="FocusSplitSecondaryButton" BasedOn="{StaticResource ActionButton}" TargetType="Button">
-            <Setter Property="MinHeight" Value="44" />
-            <Setter Property="Padding" Value="8,7" />
+            <Setter Property="MinHeight" Value="46" />
+            <Setter Property="Padding" Value="10,6" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="10"
-                                SnapsToDevicePixels="False">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="11" SnapsToDevicePixels="False">
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                                               RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
@@ -543,14 +520,11 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.52" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
@@ -558,6 +532,10 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="FocusSplitAccentButton" BasedOn="{StaticResource FocusSplitSecondaryButton}" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
         </Style>
 
         <Style x:Key="QuietAction" BasedOn="{StaticResource ActionButton}" TargetType="Button">
@@ -655,8 +633,8 @@
         <Style x:Key="PanelToggle" TargetType="CheckBox">
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="MinHeight" Value="33" />
             <Setter Property="Padding" Value="8,5" />
             <Setter Property="Cursor" Value="Hand" />
@@ -669,12 +647,12 @@
                         <Grid Background="Transparent">
                             <Border x:Name="RowSurface" CornerRadius="9" Background="Transparent" SnapsToDevicePixels="False" />
                             <DockPanel Margin="{TemplateBinding Padding}">
-                                <Grid DockPanel.Dock="Right" Width="36" Height="20" Margin="8,0,0,0" VerticalAlignment="Center">
-                                    <Border x:Name="SwitchTrack" CornerRadius="10" BorderThickness="1"
+                                <Grid DockPanel.Dock="Right" Width="32" Height="18" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <Border x:Name="SwitchTrack" CornerRadius="9" BorderThickness="1"
                                             Background="{DynamicResource AfSettingsSwitchOffFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOutlineBrush}" />
-                                    <Border x:Name="SwitchOnTrack" CornerRadius="10" BorderThickness="1" Opacity="0"
+                                    <Border x:Name="SwitchOnTrack" CornerRadius="9" BorderThickness="1" Opacity="0"
                                             Background="{DynamicResource AfSettingsSwitchFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOnStrokeBrush}" />
-                                    <Grid x:Name="SwitchKnob" Width="14" Height="14" Margin="3,0"
+                                    <Grid x:Name="SwitchKnob" Width="12" Height="12" Margin="3,0"
                                           HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <Border CornerRadius="7" Background="{DynamicResource AfSettingsSwitchKnobOffBrush}" />
                                         <Border x:Name="SwitchKnobOn" CornerRadius="7" Opacity="0" Background="{DynamicResource AfSettingsSwitchKnobOnBrush}" />
@@ -842,12 +820,12 @@
     </Window.Resources>
 
     <Grid x:Name="SheetMotionRoot" Margin="10">
-        <Border x:Name="SheetShadow" CornerRadius="18" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
+        <Border x:Name="SheetShadow" CornerRadius="17" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="22" Direction="270" Opacity="0.46" ShadowDepth="6" Color="#000000" />
             </Border.Effect>
         </Border>
-        <Border x:Name="SheetSurface" CornerRadius="18" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
+        <Border x:Name="SheetSurface" CornerRadius="17" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
                 BorderThickness="1" BorderBrush="{DynamicResource AfPanelSheetRimBrush}"
                 SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled">
             <Grid>
@@ -858,7 +836,7 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0">
-                    <DockPanel Margin="16,10,10,8" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                    <DockPanel Margin="18,10,12,7" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
                         <Button
                             x:Name="CloseSheetButton"
                             DockPanel.Dock="Right"
@@ -872,11 +850,10 @@
                         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center"
                                    Margin="8,0,0,0" MaxWidth="165" TextAlignment="Right"
                                    Text="{DynamicResource Loc.Panel.Preferences.SavedAutomatically}" />
-                        <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"
+                        <TextBlock FontSize="15.5" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"
                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                    Text="{DynamicResource Loc.Panel.Utility.Settings}" />
                     </DockPanel>
-                    <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
                     <Border x:Name="UpdateNoticeStrip"
                             Margin="16,8,16,2"
                             CornerRadius="11"
@@ -927,8 +904,9 @@
 
                 <ScrollViewer
                     x:Name="PreferencesScroll"
+                    ScrollChanged="PreferencesScroll_Changed"
                     Grid.Row="1"
-                    Padding="16,6,16,7"
+                    Padding="16,8,16,10"
                     Style="{StaticResource SheetScrollViewerStyle}"
                     VerticalScrollBarVisibility="Auto"
                     HorizontalScrollBarVisibility="Disabled"
@@ -952,9 +930,9 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <ui:SymbolIcon x:Name="FlyToSecondaryFocusIcon"
+                                        <ui:SymbolIcon x:Name="FlyToSecondaryFocusIcon" Foreground="{DynamicResource AfSettingsActionInkBrush}"
                                                        Grid.Column="0"
-                                                       FontSize="14"
+                                                       FontSize="16"
                                                        Symbol="ArrowLeft16"
                                                        Margin="0,0,7,0"
                                                        VerticalAlignment="Center" />
@@ -968,7 +946,7 @@
                                             <TextBlock x:Name="FlyToSecondaryFocusSubtitle"
                                                        Margin="0,1,0,0"
                                                        FontSize="10.5"
-                                                       Opacity="0.78"
+                                                       Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                                        LineHeight="13"
                                                        LineStackingStrategy="BlockLineHeight"
                                                        TextTrimming="CharacterEllipsis" />
@@ -985,7 +963,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <ui:SymbolIcon Grid.Column="0"
-                                                       FontSize="14"
+                                                       FontSize="16"
                                                        Symbol="FullScreenMaximize16"
                                                        Margin="0,0,7,0"
                                                        VerticalAlignment="Center" />
@@ -1022,7 +1000,7 @@
                             </Button>
                             <TextBlock Margin="2,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.Layout}" />
                         </DockPanel>
-                        <Border Style="{StaticResource ChoiceTrack}" Margin="0,0,0,9">
+                        <Border Style="{StaticResource ChoiceTrack}" Margin="0,0,0,11">
                             <Grid x:Name="LayoutChoices" KeyboardNavigation.DirectionalNavigation="Cycle"
                                   RadioButton.Checked="ChoiceIndicator_Checked" Loaded="Choices_Loaded" SizeChanged="Choices_SizeChanged">
                                 <Grid.ColumnDefinitions>
@@ -1032,20 +1010,20 @@
                                 </Grid.ColumnDefinitions>
                                 <Canvas x:Name="LayoutIndicatorTrack" Grid.ColumnSpan="3" IsHitTestVisible="False">
                                     <Border x:Name="LayoutIndicator" Width="0" Height="{Binding ActualHeight, ElementName=LayoutIndicatorTrack}"
-                                            CornerRadius="9" Background="{DynamicResource AfPanelSelectedPillBrush}"
-                                            BorderThickness="0" />
+                                            CornerRadius="8" Background="{DynamicResource AfPanelSelectedPillBrush}"
+                                            BorderBrush="{DynamicResource AfSettingsButtonStrokeBrush}" BorderThickness="1" />
                                 </Canvas>
-                                <RadioButton x:Name="LyricsLayoutButton" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
+                                <RadioButton x:Name="LyricsLayoutButton" Tag="M 2,2 H 14 Q 15,2 15,3 V 11 Q 15,12 14,12 H 2 Q 1,12 1,11 V 3 Q 1,2 2,2 Z M 6,2 V 12 M 8.5,5.5 H 12.5 M 8.5,8.5 H 11" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
                                          Content="{DynamicResource Loc.Panel.Preferences.LayoutLyrics}" Checked="Layout_Checked" Click="Layout_Click" />
-                                <RadioButton x:Name="WideLayoutButton" Grid.Column="1" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
+                                <RadioButton x:Name="WideLayoutButton" Tag="M 2,2 H 14 Q 15,2 15,3 V 11 Q 15,12 14,12 H 2 Q 1,12 1,11 V 3 Q 1,2 2,2 Z M 1.5,10 L 6,5.5 L 10,9 L 12.5,7 L 15,9.5" Grid.Column="1" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
                                          Content="{DynamicResource Loc.Panel.FullPanel.PanoramicSleeve}" Checked="Layout_Checked" Click="Layout_Click" />
-                                <RadioButton x:Name="SquareLayoutButton" Grid.Column="2" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
+                                <RadioButton x:Name="SquareLayoutButton" Tag="M 8,1 A 6,6 0 1 1 7.99,1 Z M 8,5.4 A 1.6,1.6 0 1 1 7.99,5.4 Z M 4.3,7 A 3.7,3.7 0 0 1 8,3.3" Grid.Column="2" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
                                          Content="{DynamicResource Loc.Panel.FullPanel.SquareSleeve}" Checked="Layout_Checked" Click="Layout_Click" />
                             </Grid>
                         </Border>
 
                         <TextBlock Margin="2,0,0,5" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.VisualTheme}" />
-                        <Border Margin="0,0,0,9" Style="{StaticResource ChoiceTrack}" Padding="3.5" CornerRadius="13">
+                        <Border Margin="0,0,0,11" Style="{StaticResource ChoiceTrack}" Padding="3.5" CornerRadius="13">
                             <Grid x:Name="ThemeChoices" KeyboardNavigation.DirectionalNavigation="Cycle"
                                   RadioButton.Checked="ChoiceIndicator_Checked" Loaded="Choices_Loaded" SizeChanged="Choices_SizeChanged">
                                 <Grid.ColumnDefinitions>
@@ -1056,7 +1034,7 @@
                                 </Grid.ColumnDefinitions>
                                 <Canvas x:Name="ThemeIndicatorTrack" Grid.ColumnSpan="4" IsHitTestVisible="False">
                                     <Border x:Name="ThemeIndicator" Width="0" Height="{Binding ActualHeight, ElementName=ThemeIndicatorTrack}"
-                                            CornerRadius="9.5" Background="{DynamicResource AfPanelThemeCardSelectedBrush}"
+                                            CornerRadius="10" Background="{DynamicResource AfPanelThemeCardSelectedBrush}"
                                             BorderBrush="{DynamicResource AfPanelThemeCardRimBrush}" BorderThickness="1" />
                                 </Canvas>
                                 <RadioButton
@@ -1100,7 +1078,7 @@
 
                         <!-- Solid Background Color Section: defaults to live album-sampled pigment with full custom RGB/swatch/hex tuning -->
                         <Border x:Name="SolidColorPickerSection"
-                                Margin="0,0,0,9"
+                                Margin="0,0,0,11"
                                 Padding="10,8,10,9"
                                 CornerRadius="12"
                                 Background="{DynamicResource AfSettingsWellBrush}"
@@ -1230,7 +1208,7 @@
                         </Border>
 
                         <TextBlock Margin="2,0,0,5" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.LyricLanguage}" />
-                        <Border Margin="0,0,0,9" Style="{StaticResource ChoiceTrack}">
+                        <Border Margin="0,0,0,11" Style="{StaticResource ChoiceTrack}">
                             <Grid x:Name="LyricLanguageChoices" KeyboardNavigation.DirectionalNavigation="Cycle"
                                   RadioButton.Checked="ChoiceIndicator_Checked" Loaded="Choices_Loaded" SizeChanged="Choices_SizeChanged">
                                 <Grid.ColumnDefinitions>
@@ -1240,8 +1218,8 @@
                                 </Grid.ColumnDefinitions>
                                 <Canvas x:Name="LyricLanguageIndicatorTrack" Grid.ColumnSpan="3" IsHitTestVisible="False">
                                     <Border x:Name="LyricLanguageIndicator" Width="0" Height="{Binding ActualHeight, ElementName=LyricLanguageIndicatorTrack}"
-                                            CornerRadius="9" Background="{DynamicResource AfPanelSelectedPillBrush}"
-                                            BorderThickness="0" />
+                                            CornerRadius="8" Background="{DynamicResource AfPanelSelectedPillBrush}"
+                                            BorderBrush="{DynamicResource AfSettingsButtonStrokeBrush}" BorderThickness="1" />
                                 </Canvas>
                                 <RadioButton
                                     x:Name="BilingualLanguageButton"
@@ -1293,13 +1271,12 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <CheckBox x:Name="LyricDrumCheckBox" Grid.Row="0" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                <CheckBox x:Name="LyricDrumCheckBox" Grid.Row="0" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="32" Padding="8,5"
                                           Content="{DynamicResource Loc.Panel.Preferences.LyricDrum}" ContentTemplate="{StaticResource WrapLabel}"
                                           AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.LyricDrum}"
                                           ToolTip="{DynamicResource Loc.Panel.Preferences.LyricDrumHint}"
                                           AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.LyricDrumHint}"
                                           Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
-                                <Border Grid.Row="0" Grid.Column="1" Width="1" Margin="0,6" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
                                 <CheckBox
                                     x:Name="StayOpenCheckBox"
                                     Grid.Row="0"
@@ -1314,22 +1291,21 @@
                                     Style="{StaticResource PanelToggle}"
                                     Checked="Preference_Toggled"
                                     Unchecked="Preference_Toggled" />
-                                <Border Grid.Row="1" Grid.ColumnSpan="3" Height="1" Margin="8,2" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
-                                <CheckBox x:Name="CapsuleNextLineCheckBox" Grid.Row="2" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                <Border Grid.Row="1" Grid.ColumnSpan="3" Height="1" Margin="9,0" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
+                                <CheckBox x:Name="CapsuleNextLineCheckBox" Grid.Row="2" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="32" Padding="8,5"
                                           Content="{DynamicResource Loc.Panel.Preferences.CapsuleNextLine}" ContentTemplate="{StaticResource WrapLabel}"
                                           AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.CapsuleNextLine}"
                                           ToolTip="{DynamicResource Loc.Panel.Preferences.CapsuleNextLineHint}"
                                           AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.CapsuleNextLineHint}"
                                           Checked="CapsuleNextLine_Toggled" Unchecked="CapsuleNextLine_Toggled" />
-                                <Border Grid.Row="2" Grid.Column="1" Width="1" Margin="0,6" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
-                                <CheckBox x:Name="FocusPaletteCheckBox" Grid.Row="2" Grid.Column="2" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                <CheckBox x:Name="FocusPaletteCheckBox" Grid.Row="2" Grid.Column="2" Style="{StaticResource PanelToggle}" MinHeight="32" Padding="8,5"
                                           Content="{DynamicResource Loc.Panel.Preferences.SoftColors}" ContentTemplate="{StaticResource WrapLabel}"
                                           AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SoftColors}"
                                           ToolTip="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
                                           AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
                                           Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
-                                <Border Grid.Row="3" Grid.ColumnSpan="3" Height="1" Margin="8,2" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
-                                <CheckBox x:Name="HideArtworkCheckBox" Grid.Row="4" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                <Border Grid.Row="3" Grid.ColumnSpan="3" Height="1" Margin="9,0" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
+                                <CheckBox x:Name="HideArtworkCheckBox" Grid.Row="4" Grid.ColumnSpan="3" Style="{StaticResource PanelToggle}" MinHeight="32" Padding="8,5"
                                           Content="{DynamicResource Loc.Panel.Preferences.HideArtwork}" ContentTemplate="{StaticResource WrapLabel}"
                                           AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.HideArtwork}"
                                           ToolTip="{DynamicResource Loc.Panel.Preferences.HideArtworkHint}"
@@ -1618,6 +1594,17 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <Border x:Name="ScrollEdge" Grid.Row="1" Height="26" Margin="14,0,14,0"
+                        VerticalAlignment="Bottom" IsHitTestVisible="False" Opacity="0"
+                        Background="{DynamicResource AfSettingsMenuSurfaceBrush}">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#00000000" Offset="0" />
+                            <GradientStop Color="#A6000000" Offset="0.44" />
+                            <GradientStop Color="#FF000000" Offset="0.70" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
                 <StackPanel Grid.Row="2">
                     <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
                     <Grid x:Name="PreferencesFooter" Margin="10,6,10,7">

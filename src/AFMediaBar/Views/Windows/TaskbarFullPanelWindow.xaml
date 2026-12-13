@@ -65,6 +65,12 @@
                 <GradientStop Color="#68FFFFFF" Offset="0.83" />
                 <GradientStop Color="Transparent" Offset="1" />
             </LinearGradientBrush>
+            <LinearGradientBrush x:Key="BilingualDrumFadeMask" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#00FFFFFF" Offset="0" />
+                <GradientStop Color="#FFFFFFFF" Offset="0.052" />
+                <GradientStop Color="#FFFFFFFF" Offset="0.953" />
+                <GradientStop Color="#00FFFFFF" Offset="1" />
+            </LinearGradientBrush>
             <LinearGradientBrush x:Key="DrumCylinderFadeMask" StartPoint="0,0" EndPoint="0,1">
                 <GradientStop Color="#00FFFFFF" Offset="0.00" />
                 <GradientStop Color="#72FFFFFF" Offset="0.04" />
@@ -704,7 +710,7 @@
                                                        Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                             <TextBlock x:Name="PanelDepartingSubLyric" Margin="0,0.5,0,0"
-                                                       FontSize="10.5" FontWeight="Normal" Opacity="0.72"
+                                                       FontSize="10.5" FontWeight="Normal" Opacity="0.88"
                                                        Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                                        Visibility="Collapsed" />
@@ -726,7 +732,7 @@
                                                 <TextBlock x:Name="PanelPrevLyric" FontSize="15.75" FontWeight="Medium"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="PanelPrevSubLyric" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.72"
+                                                <TextBlock x:Name="PanelPrevSubLyric" LineStackingStrategy="BlockLineHeight" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.88"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                                             </StackPanel>
@@ -788,7 +794,7 @@
                                                 <TextBlock x:Name="PanelNextLyric" FontSize="15.75" FontWeight="Medium"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="PanelNextSubLyric" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.72"
+                                                <TextBlock x:Name="PanelNextSubLyric" LineStackingStrategy="BlockLineHeight" Margin="0,1,0,0" FontSize="10.5" FontWeight="Normal" Opacity="0.88"
                                                            Foreground="{DynamicResource HiFiContextLyricBrush}"
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                                             </StackPanel>
