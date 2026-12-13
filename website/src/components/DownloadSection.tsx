@@ -77,13 +77,13 @@ const DOWNLOAD_COPY: Record<
     installerTag: '推荐 · 免管理员权限',
     installerDetail: `从 GitHub 下载 ${RELEASE.installerFilename} 后双击安装（默认装到当前用户目录，支持后续在「设置 → 关于与更新」一键自动升级）。`,
     installerAction: '下载安装版（GitHub 直链）',
-    installerMirrorAction: '国内高速下载（夸克网盘）',
+    installerMirrorAction: `夸克网盘 · 选 ${RELEASE.version} 的 EXE`,
     installerGithubAction: 'GitHub 官方直链',
     portable: '便携版',
     portableTag: 'ZIP · 解压即用',
     portableDetail: `下载 ${RELEASE.portableFilename} 解压后运行 AFMediaBar.exe，并保留同目录下的 Assets 文件夹。`,
     portableAction: '下载便携版（GitHub 直链）',
-    portableMirrorAction: '国内高速下载（夸克网盘）',
+    portableMirrorAction: `夸克网盘 · 选 ${RELEASE.version} 的 ZIP`,
     portableGithubAction: 'GitHub 直链',
     preview: '开发预览。发布构建提供安装包、便携包和源码下载。',
     sourcePackage: '对应源码',
@@ -118,7 +118,11 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: '为什么任务栏没有显示正在播放的歌曲？',
-        a: '① 请先在音乐软件中播放一首歌（未播歌时任务栏只保留一枚小音符）；② 直接点击任务栏小音符或右键托盘选择「找不到歌名？」，Melos 会自动识别正在运行的播放器并只展示对应的开启步骤；③ 常见开关：网易云 3.x 在「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新至最新 3.x，或使用 BetterNCM InfLink-rs）；QQ 音乐在「设置 → 常规设置 / 热键」开 SMTC；Spotify 在「设置 → 显示」开「使用媒体键时显示桌面叠加层」；旧版 Edge 如果已经出现在「切换媒体源」里但没有自动接管，可手动选中它。浏览器可能只上报曲名，没有播放进度；洛雪便携版可在设置开开放 API（23330 端口）。请勿以管理员身份运行音乐软件，改完后切一首歌再点「我开好了，重新连接」。',
+        a: '在音乐软件里播放一首歌，打开「设置 → 媒体与通知」，点「重新检测」。如果还没显示歌名，右键单击托盘里的 Melos 图标，打开「切换媒体源」，按播放器旁的提示操作。请用普通权限运行播放器。',
+      },
+      {
+        q: '换了屏幕或调整缩放后，胶囊能看到却点不动怎么办？',
+        a: '在「设置 → 关于与更新」点「检查遮挡」。如果提示有浮窗挡住胶囊，先收起对应浮窗。开启自动避让后，只要任务栏还有空间，胶囊会避开挡住点击的汽水音乐小窗。仍有问题时，请反馈 Windows 版本、每块屏幕的缩放比例和任务栏截图。',
       },
       {
         q: '任务栏图标靠左、Windows 10 或左右竖向任务栏也能用吗？',
@@ -140,7 +144,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '支持哪些音乐播放器？',
-        a: '支持 QQ 音乐、网易云音乐（SMTC 首选，窗口标题自动降级为仅识别歌名模式）、Spotify、Apple Music、酷狗音乐（20.1+ 切歌与 5 模式，进度仅供查看）、汽水音乐、YouTube Music、Chrome / Edge / Firefox 等网页播歌（支持桌面暂停时一键跟随）、洛雪音乐（SMTC / OpenAPI 23330）、AIMP（官方 5.40 SDK 免插件直连）、AnyListen、foobar2000（免插件内置 SMTC + DUI 只读进度；安装 foo_beefweb 解锁拖动进度与循环/随机控制，无通用红心收藏）、MusicBee（mb_MediaControl）、椒盐音乐与 PotPlayer / VLC。',
+        a: '支持 QQ 音乐、网易云音乐、汽水音乐、酷我音乐、酷狗音乐、波点音乐、Spotify、Apple Music、YouTube Music 等。不同播放器支持的控制和歌词功能有所不同。要手动选择普通网页、PotPlayer 或 VLC，请先在「设置 → 媒体与通知」中开启「允许浏览器网页与其他播放器」，再右键单击 Melos 托盘图标，打开「切换媒体源」。普通网页不会自动接管播放。',
       },
       {
         q: '遇到 Bug 或想提新功能建议去哪里反馈？',
@@ -203,7 +207,11 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: 'Why is the current track missing?',
-        a: 'Start playing a track first (while idle, Melos shows a subtle note icon). Click that note icon — or right-click the tray icon and choose "Can\'t find track?" — to open the built-in guide tailored to your running player. Ensure system media controls are enabled (Spotify Display overlay, NetEase 3.x Settings → System → Enable SMTC, QQ Music SMTC, or LX Music OpenAPI port 23330), avoid running players as Administrator, then skip to a new track and click Reconnect. If an older Edge appears under Switch media source, select it there. Some versions report the title without playback progress.',
+        a: 'Play a track and select Re-scan in Settings → Media & alerts. If the title is still missing, right-click the Melos tray icon, choose Switch media source and follow the guidance next to your player. Run the player without administrator privileges.',
+      },
+      {
+        q: 'Why can I see the capsule but not click it after changing displays or scaling?',
+        a: 'Go to Settings → About & updates → Check for overlap. Hide any floating window it finds. With automatic avoidance on, the capsule can move around the Soda Music widget when space permits. If clicks still fail, include your Windows version, scaling for each display and a taskbar screenshot in your report.',
       },
       {
         q: 'Does Melos work with left-aligned, Windows 10, or vertical side taskbars?',
@@ -225,7 +233,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'Which music players work with Melos?',
-        a: 'QQ Music, NetEase Cloud Music (SMTC preferred; safe title-only caption fallback), Spotify, Apple Music, Kugou Music (20.1+ skip & 5 modes, view-only progress), Soda Music, YouTube Music, Chrome/Edge/Firefox web players (with one-click follow when desktop players pause), LX Music (SMTC / OpenAPI 23330), AIMP (plugin-free 5.40 Remote SDK), AnyListen, foobar2000 (plugin-free built-in SMTC + DUI view-only progress; install foo_beefweb for seek, repeat/shuffle, and tray-minimized support; no universal Favorites), MusicBee (mb_MediaControl), Salt Player, and PotPlayer/VLC.',
+        a: 'Players include QQ Music, NetEase Cloud Music, Soda Music, Kuwo, Kugou, Bodian, Spotify, Apple Music and YouTube Music. Controls and lyrics vary by player. For regular tabs, PotPlayer or VLC, enable Allow web browsers & other players in Settings → Media & alerts. Right-click the Melos tray icon and choose Switch media source. Regular tabs never take over automatically.',
       },
       {
         q: 'Where can I report bugs or request features?',
@@ -304,7 +312,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
   const [groupCopyState, setGroupCopyState] = useState<'idle' | 'copied'>('idle');
   const { downloads } = RELEASE;
   const changelog = zh ? RELEASE.changelog : RELEASE.englishChangelog;
-  const quarkMirrorUrl = RELEASE.version === 'V1.4.2' ? MELOS_MIRRORS.quarkShareUrl.trim() : '';
+  const quarkMirrorUrl = RELEASE.version === MELOS_MIRRORS.quarkVersion ? MELOS_MIRRORS.quarkShareUrl.trim() : '';
   const showChinaMirror = Boolean(zh && quarkMirrorUrl);
 
   const packages = [
@@ -403,7 +411,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                   </span>
                 </button>
 
-                {quarkMirrorUrl && (
+                {showChinaMirror && (
                   <a
                     className="btn-hairline"
                     href={quarkMirrorUrl}

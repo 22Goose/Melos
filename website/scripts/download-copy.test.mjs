@@ -21,7 +21,7 @@ const legacy = {
   portableFilename: 'Melos-V1.4.2-win-x64.zip',
 };
 
-for (const fixture of [future, legacy]) {
+for (const fixture of [future, legacy, current]) {
   test('BUG-401: download instructions use release filenames for ' + fixture.version, async () => {
     const release = { ...current, ...fixture };
     const info = file => ({ href: 'https://example.invalid/' + file, size: 100, sha256: 'a'.repeat(64) });
@@ -59,8 +59,10 @@ for (const fixture of [future, legacy]) {
         assert.deepEqual(names(steps), [fixture.installerFilename], locale + ' first launch');
         assert.ok(steps.includes(locale === 'zh' ? '媒体与通知' : 'Media &amp; alerts'));
         assert.ok(steps.includes(locale === 'zh' ? '重新检测' : 'Re-scan'));
+        assert.ok(html.includes(locale === 'zh' ? '检查遮挡' : 'Check for overlap'));
+        assert.ok(html.includes(locale === 'zh' ? '允许浏览器网页与其他播放器' : 'Allow web browsers &amp; other players'));
         const mirror = MELOS_MIRRORS.quarkShareUrl.trim();
-        assert.equal(html.includes('href="' + mirror + '"'), Boolean(mirror && locale === 'zh' && fixture === legacy));
+        assert.equal(html.includes('href="' + mirror + '"'), Boolean(mirror && locale === 'zh' && fixture === current));
       }
     } finally {
       await server.close();

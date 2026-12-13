@@ -28,9 +28,10 @@ export const MELOS_RELEASES_URL = `https://github.com/Yourkaikai/Melos/releases/
 
 /**
  * Domestic high-speed mirror configuration (permanent public Quark Drive share
- * containing Melos-Setup-V1.4.2.exe, Melos-V1.4.2-win-x64.zip, and SHA256SUMS.txt).
+ * enabled only for the version verified in that folder).
  */
 export const MELOS_MIRRORS = {
+  quarkVersion: 'V2.0.1' as string,
   quarkShareUrl: 'https://pan.quark.cn/s/2d22fe9c3d2a' as string,
 } as const;
 
