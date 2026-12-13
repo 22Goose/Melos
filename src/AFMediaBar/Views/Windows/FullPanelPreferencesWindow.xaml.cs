@@ -122,36 +122,28 @@ public partial class FullPanelPreferencesWindow : Window
         if (!TryResolvePlacementContext(out var work, out var card, out var physLeft, out var physTop, out var sx, out var sy))
             return;
 
-        double heightLimit = Math.Min(616, work.Height);
+        // Snap the 10-DIP shadow on both sides separately. Otherwise WPF rounds an odd
+        // total (35 px at 175%) differently as the sheet expands or collapses.
+        var inset = ResolveShadowInsets(sx, sy);
+        if (SheetMotionRoot.Margin != inset) SheetMotionRoot.Margin = inset;
+        double verticalInset = inset.Top + inset.Bottom;
+        double horizontalInset = inset.Left + inset.Right;
+        double surfaceHeight = Math.Min(620, work.Height);
         if (_userPositioned || !work.IntersectsWith(card))
         {
-            MaxHeight = heightLimit;
+            MaxHeight = surfaceHeight + verticalInset;
             return;
         }
 
-        double width = Math.Min(Width, MaxWidth);
-        var available = ResolveSheetBounds(work, card, new Size(width, heightLimit));
-        bool anchorBottom;
-        if (available.Left >= card.Right || available.Right <= card.Left)
-        {
-            if (card.Bottom >= work.Top + available.Height)
-            {
-                anchorBottom = true;
-                available.Y = Math.Clamp(card.Bottom - available.Height, work.Top, work.Bottom - available.Height);
-            }
-            else
-            {
-                anchorBottom = false;
-                available.Y = Math.Clamp(card.Top, work.Top, work.Bottom - available.Height);
-            }
-        }
-        else
-        {
-            anchorBottom = available.Bottom <= card.Top + 1;
-        }
-
-        MaxHeight = available.Height;
+        // Place the painted surface in work-area coordinates. The transparent shadow is
+        // outside that rectangle and may extend past the work area near a taskbar.
+        var available = ResolveSheetBounds(work, card, new Size(
+            Math.Max(1, Math.Min(Width, MaxWidth) - horizontalInset), surfaceHeight));
+        bool beside = available.Left >= card.Right || available.Right <= card.Left;
+        bool anchorBottom = beside ? available.Bottom <= card.Bottom + 0.5 : available.Bottom <= card.Top;
+        MaxHeight = available.Height + verticalInset;
         SheetMotionRoot.VerticalAlignment = anchorBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+
         _towardCard = available.Left >= card.Right ? new Vector(-7, 0)
             : available.Right <= card.Left ? new Vector(7, 0)
             : new Vector(0, available.Top >= card.Bottom ? -6 : 6);
@@ -161,15 +153,10 @@ public partial class FullPanelPreferencesWindow : Window
 
         if (SizeToContent != SizeToContent.Manual)
             SizeToContent = SizeToContent.Manual;
-        if (Math.Abs(Height - available.Height) > 0.5)
-            Height = available.Height;
+        if (Math.Abs(Height - MaxHeight) > 0.5 || double.IsNaN(Height))
+            Height = MaxHeight;
 
-        var rect = (
-            X: (int)Math.Round(physLeft + available.Left * sx),
-            Y: (int)Math.Round(physTop + available.Top * sy),
-            W: Math.Max(1, (int)Math.Round(available.Width * sx)),
-            H: Math.Max(1, (int)Math.Round(available.Height * sy))
-        );
+        var rect = ResolveDockedPixels(available, inset, anchorBottom, physLeft, physTop, sx, sy);
         if (_lastDockedRect != rect)
         {
             // Use physical screen coordinates here. Neighboring monitors may have different DIP origins.
@@ -205,9 +192,31 @@ public partial class FullPanelPreferencesWindow : Window
         return true;
     }
 
+    internal static Thickness ResolveShadowInsets(double sx, double sy)
+    {
+        double x = Math.Round(10 * sx) / sx;
+        double y = Math.Round(10 * sy) / sy;
+        return new Thickness(x, y, x, y);
+    }
+
+    internal static (int X, int Y, int W, int H) ResolveDockedPixels(
+        Rect available, Thickness inset, bool anchorBottom, double physLeft, double physTop, double sx, double sy)
+    {
+        // Round the anchored edge first, so a half-pixel shadow cannot round twice at 125/175%.
+        int height = Math.Max(1, (int)Math.Round((available.Height + inset.Top + inset.Bottom) * sy));
+        int bottom = (int)Math.Round(physTop + available.Bottom * sy);
+        return (
+            X: (int)Math.Round(physLeft + available.Left * sx) - (int)Math.Round(inset.Left * sx),
+            Y: anchorBottom ? bottom + (int)Math.Round(inset.Bottom * sy) - height
+                : (int)Math.Round(physTop + available.Top * sy) - (int)Math.Round(inset.Top * sy),
+            W: Math.Max(1, (int)Math.Round((available.Width + inset.Left + inset.Right) * sx)),
+            H: height
+        );
+    }
+
     internal static Rect ResolveSheetBounds(Rect workArea, Rect card, Size sheet)
     {
-        const double gap = 4;
+        const double gap = 12;
         double width = Math.Min(sheet.Width, workArea.Width), height = Math.Min(sheet.Height, workArea.Height);
         double x = card.Right + gap, y = card.Bottom - height;
         if (x + width > workArea.Right)
@@ -222,6 +231,22 @@ public partial class FullPanelPreferencesWindow : Window
                 // Leave room for the header, a settings row and the expanded reset confirmation.
                 if (room >= 240) height = Math.Min(height, room);
                 y = openAbove ? card.Top - gap - height : card.Bottom + gap;
+            }
+        }
+        if ((x >= card.Right || x + width <= card.Left) && y < workArea.Top)
+        {
+            // Prefer the matching top edge near a top taskbar. When neither edge fits,
+            // align to the edge with more space and keep the controls scrollable.
+            double roomAbove = card.Bottom - workArea.Top, roomBelow = workArea.Bottom - card.Top;
+            if (roomBelow >= height || roomBelow > roomAbove)
+            {
+                height = Math.Min(height, Math.Max(1, roomBelow));
+                y = card.Top;
+            }
+            else
+            {
+                height = Math.Min(height, Math.Max(1, roomAbove));
+                y = card.Bottom - height;
             }
         }
         return new Rect(Math.Clamp(x, workArea.Left, workArea.Right - width),
@@ -686,12 +711,10 @@ public partial class FullPanelPreferencesWindow : Window
 
             FlyToSecondaryFocusIcon.Symbol = FocusDisplayTargetPickerWindow.ResolveDirectionSymbol(directionHint);
             FlyToSecondaryFocusTitle.Text = secondaryTitle;
-            FlyToSecondaryFocusSubtitle.Text = secondarySubtitle;
             FlyToSecondaryFocusButton.ToolTip = $"{secondaryTitle} · {secondarySubtitle}";
             AutomationProperties.SetName(FlyToSecondaryFocusButton, $"{secondaryTitle} · {secondarySubtitle}");
 
             StayOnPrimaryFocusTitle.Text = primaryTitle;
-            StayOnPrimaryFocusSubtitle.Text = primarySubtitle;
             StayOnPrimaryFocusButton.ToolTip = $"{primaryTitle} · {primarySubtitle}";
             AutomationProperties.SetName(StayOnPrimaryFocusButton, $"{primaryTitle} · {primarySubtitle}");
         }

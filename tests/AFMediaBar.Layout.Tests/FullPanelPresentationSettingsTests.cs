@@ -1,3 +1,5 @@
+using AFMediaBar.Views.Windows;
+using System.Windows;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
@@ -10,6 +12,41 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class FullPanelPresentationSettingsTests
 {
+    [TestMethod]
+    public void Bug451_PreferencesAlignPaintedEdgesAcrossTaskbarSidesAndFractionalDpi()
+    {
+        var work = new Rect(0, 0, 1200, 900);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2, 2.25 })
+        foreach (bool left in new[] { false, true })
+        foreach (bool top in new[] { false, true })
+        {
+            var card = new Rect(left ? 12 : 552, top ? 12 : 660, 636, 224);
+            var inset = FullPanelPreferencesWindow.ResolveShadowInsets(scale, scale);
+            var face = FullPanelPreferencesWindow.ResolveSheetBounds(work, card,
+                new Size(396 - inset.Left - inset.Right, 620));
+            var window = FullPanelPreferencesWindow.ResolveDockedPixels(face, inset, !top, -2160, -320, scale, scale);
+            Assert.IsTrue(work.Contains(face));
+            Assert.AreEqual(12, left ? face.Left - card.Right : card.Left - face.Right, 0.001);
+            double edge = top ? window.Y + inset.Top * scale : window.Y + window.H - inset.Bottom * scale;
+            Assert.AreEqual(Math.Round((top ? card.Top : card.Bottom) * scale) - 320, edge, 0.001);
+            Assert.AreEqual(Math.Round(inset.Top * scale), inset.Top * scale, 0.001);
+        }
+    }
+
+    [TestMethod]
+    public void Bug451_NarrowWorkAreaPlacesSettingsAboveOrBelowRatherThanOverTheCard()
+    {
+        var work = new Rect(0, 0, 800, 720);
+        foreach (var card in new[] { new Rect(24, 465, 636, 224), new Rect(24, 12, 636, 224) })
+        {
+            var sheet = FullPanelPreferencesWindow.ResolveSheetBounds(work, card, new Size(376, 620));
+            Assert.IsTrue(work.Contains(sheet));
+            Assert.IsFalse(card.IntersectsWith(sheet));
+            Assert.AreEqual(card.Right, sheet.Right);
+            Assert.AreEqual(12, card.Top > sheet.Top ? card.Top - sheet.Bottom : sheet.Top - card.Bottom, 0.001);
+        }
+    }
+
     [TestMethod]
     public void Bug145_AudioAndTransportOccupyIndependentSectionsInEveryLayout()
     {
