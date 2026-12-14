@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.4
+
+- Dark artwork retains more of its original color, especially on deep blue backgrounds.
+- Word highlights and the progress bar share an accent from the cover. Sung words, upcoming words, translations and nearby lines are easier to distinguish.
+- The expanded player and all five desktop card layouts update their lyric colors with each cover. The play button is clearer in the soft palette.
+
 ## V2.0.3
 
 - Audio visualization now runs in the background. Track changes and capsule resizing trigger fewer taskbar updates.

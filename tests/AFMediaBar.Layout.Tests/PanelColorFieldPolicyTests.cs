@@ -10,6 +10,68 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class PanelColorFieldPolicyTests
 {
     [TestMethod]
+    public void Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField()
+    {
+        var navy = Rgb(0x1B2633);
+        var ember = Rgb(0xE34825);
+        var sleeve = CreateArtwork((_, y) => y switch
+        {
+            < 7 => navy,
+            >= 15 and < 19 => ember,
+            _ => Rgb(0x111113)
+        });
+        var raw = PanelColorFieldPolicy.Resolve(sleeve, Colors.Gray);
+        var rail = CapsuleGlowPolicy.ExtractArtworkProgressColors(sleeve);
+        Assert.IsTrue(rail is { IsChromatic: true });
+        var pigment = rail.Value.Primary;
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, pigment);
+        var body = OklchColor.FromColor(field.FieldMid);
+        Assert.IsTrue(field.AccentSeparation > .35, "Keep the complementary wash local on both cards.");
+        Assert.IsTrue(body.C > .043 && OklchColor.HueDistance(body.H, OklchColor.FromColor(navy).H) < 15,
+            $"Expected navy, got {field.FieldMid}, pigment {pigment}");
+        Assert.IsTrue(OklchColor.HueDistance(OklchColor.FromColor(pigment).H, OklchColor.FromColor(ember).H) < 15);
+        Assert.IsTrue(OklchColor.FromColor(field.LyricSung).C > .09);
+        foreach (var ink in new[] { field.LyricSung, field.LyricPeak, field.LyricHalo, field.LyricUnsung, field.LyricContext })
+            Assert.IsTrue(OklchColor.HueDistance(OklchColor.FromColor(ink).H, OklchColor.FromColor(pigment).H) < 6, $"{ink}");
+
+        var cold = PanelColorFieldPolicy.FinishAlbumSurface(raw, navy);
+        Assert.AreEqual(field.FieldMid, cold.FieldMid);
+        Assert.IsTrue(cold.LyricSung.B > cold.LyricSung.R + 40);
+        var soft = PanelColorFieldPolicy.Soften(field);
+        Assert.IsTrue(soft.LyricSung.R > soft.LyricSung.B);
+    }
+
+    [TestMethod]
+    public void Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays()
+    {
+        foreach (var gray in new[] { 0x111111, 0x808080, 0xFFFFFF })
+        {
+            var raw = PanelColorFieldPolicy.Resolve(CreateArtwork(gray), Colors.Gray);
+            Assert.AreEqual(PanelColorFieldPolicy.FinishAlbumSurface(raw),
+                PanelColorFieldPolicy.FinishAlbumSurface(raw, Rgb(gray)));
+        }
+        foreach (double lightness in new[] { .24, .42, .66, .94 })
+        for (int hue = 0; hue < 360; hue += 20)
+        {
+            var seed = new OklchColor(lightness, OklchColor.MaxSrgbChroma(lightness, hue) * .8, hue).ToColor();
+            var accent = new OklchColor(.58, .14, (hue + 160) % 360).ToColor();
+            var raw = PanelColorFieldPolicy.Resolve(CreateArtwork((_, _) => seed), Colors.Gray);
+            var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, accent);
+            var soft = PanelColorFieldPolicy.Soften(field);
+            foreach (var face in new[] { soft.OrbButtonStart, soft.OrbButtonEnd })
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(soft.OrbButtonInk, face) >= 7);
+
+            foreach (var bg in new[] { field.FieldStart, field.FieldMid, field.FieldEnd, field.Orb1Core, field.Orb2Core, field.Orb3Core })
+            {
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, bg) >= 5.8,
+                    $"Sung {field.LyricSung} on {bg}");
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, bg), bg) >= 4.5,
+                    $"Unsung {field.LyricUnsung} on {bg}");
+            }
+        }
+    }
+
+    [TestMethod]
     public void Bug456_AlbumFinishPreservesBlueUnderYellowLightWithoutDyeingNeutralCovers()
     {
         var art = CreateArtwork(0x35426A, 0xFFD941, 0x60732A);

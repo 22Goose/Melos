@@ -59,6 +59,17 @@ public static partial class PanelColorFieldPolicy
         public Color? ShadowUndertone { get; init; }
         // Confidence that one pigment covers the sleeve, rather than a small logo on neutral paper.
         internal double AlbumColorWeight { get; init; }
+        // Complementary washes cancel the base hue where they overlap.
+        internal double AccentSeparation
+        {
+            get
+            {
+                if (AlbumColorWeight <= 0 || AccentHighlight is not { } accent) return 0;
+                double gap = OklchColor.HueDistance(OklchColor.FromColor(FieldMid).H, OklchColor.FromColor(accent).H);
+                return AlbumColorWeight * Math.Clamp((gap - 65) / 80, 0, 1);
+            }
+        }
+
         // Manual gray and the default empty sleeve share neutral overlays. Album-derived gray keeps its accent.
         internal bool UsesNeutralSolidInk { get; init; }
 
@@ -275,6 +286,16 @@ public static partial class PanelColorFieldPolicy
         double saturationFidelity = Math.Clamp(0.16 + 1.08 * Math.Pow(relativeChroma, 0.92), 0, 1);
         double strength = presence * Math.Clamp(0.26 + 0.94 * Math.Pow(relativeChroma, 0.85), 0, 1);
         double dye = presence * coverage * saturationFidelity;
+        // A navy sleeve can be close to the sRGB boundary even at low absolute chroma.
+        // Require a coherent area so a small logo cannot turn a charcoal sleeve blue.
+        double shadowColor = Math.Clamp((.55 - source.L) / .18, 0, 1)
+            * Math.Clamp((relativeChroma - .16) / .22, 0, 1)
+            * Math.Clamp((source.C - .020) / .010, 0, 1);
+        double bodyColor = Math.Clamp((source.C - .030) / .030, 0, 1);
+        double albumWeight = Math.Max(
+            shadowColor * Math.Clamp((mainArea - .065) / .18, 0, 1),
+            bodyColor * Math.Clamp((mainArea - .12) / .18, 0, 1));
+
         var accent = pigments.Count > 1 ? pigments[1] : (Pigment?)null;
         var reflected = pigments.Count > 2 ? pigments[2] : (Pigment?)null;
         if (pigments.Count > 3 && pigments[3].Center.Y > reflected!.Value.Center.Y)
@@ -502,8 +523,7 @@ public static partial class PanelColorFieldPolicy
             isChromatic: pigments.Count > 0, reflected?.Color);
         return palette with
         {
-            AlbumColorWeight = presence * Math.Clamp((source.C - .030) / .050, 0, 1)
-                * Math.Clamp((mainArea - .12) / .34, 0, 1),
+            AlbumColorWeight = albumWeight,
             FieldStart = fieldStart,
             FieldMid = fieldMid,
             FieldEnd = fieldEnd,
@@ -1211,10 +1231,8 @@ public static partial class PanelColorFieldPolicy
 
     private static Color Alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 
-    internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field)
+    internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field, Color? artworkAccent = null)
     {
-        // Only a broad patch of color should carry through the shadows. Paper and
-        // low-chroma covers keep their gentle falloff and original foreground inks.
         bool paper = field.IsLightSurface;
         var baseInk = paper ? Color.FromRgb(35, 32, 29) : Color.FromRgb(246, 246, 244);
         var ground = paper ? Color.FromRgb(255, 254, 251) : Color.FromRgb(22, 22, 24);
@@ -1225,12 +1243,12 @@ public static partial class PanelColorFieldPolicy
             if (paper || field.AlbumColorWeight <= 0) return soft;
             var tone = OklchColor.FromColor(color);
             double lift = Math.Clamp((.43 - tone.L) * .52, 0, .074);
-            double ratio = SampleStageChromaRatio(tone.H) * .94;
+            double ratio = SampleStageChromaRatio(tone.H) * 1.12;
             // Back off the lightness before sacrificing hue or saturating the lyric ink.
             for (int step = 4; step >= 0; step--)
             {
                 double lightness = tone.L + lift * step / 4;
-                double chroma = Math.Min(OklchColor.MaxSrgbChroma(lightness, tone.H) * .82, lightness * ratio);
+                double chroma = Math.Min(OklchColor.MaxSrgbChroma(lightness, tone.H) * .91, lightness * ratio);
                 var clean = new OklchColor(lightness, chroma, tone.H).ToColor();
                 var surface = Mix(soft, clean, field.AlbumColorWeight);
                 var unsung = Mix(surface, field.LyricUnsung, field.LyricUnsung.A / 255d);
@@ -1242,7 +1260,7 @@ public static partial class PanelColorFieldPolicy
             return soft;
         }
 
-        return field with
+        var finished = field with
         {
             FieldStart = Finish(field.FieldStart, paper ? .35 : .10),
             FieldMid = Finish(field.FieldMid, paper ? .48 : .29),
@@ -1254,6 +1272,60 @@ public static partial class PanelColorFieldPolicy
             OrbButtonStart = face,
             OrbButtonEnd = Mix(face, field.LyricSung, .18),
             OrbButtonInk = ground
+        };
+        return artworkAccent is { } accent ? ApplyAlbumInk(finished, accent) : finished;
+    }
+
+    // Keep the progress slit and sung words on the same pigment, even when a different
+    // pigment fills the sleeve. Refit the ink to the card rather than copying a rail RGB.
+    private static ColorFieldPalette ApplyAlbumInk(ColorFieldPalette field, Color accent)
+    {
+        var tone = OklchColor.FromColor(accent);
+        if (OpticalColorCurve.IsNeutralChroma(tone.C)) return field;
+
+        bool paper = field.IsLightSurface;
+        double chroma = Math.Min(.15, tone.C * 2.4);
+        Color Ink(double lightness, double intensity)
+        {
+            double limit = OklchColor.MaxSrgbChroma(lightness, tone.H) * .93;
+            return new OklchColor(lightness, Math.Min(limit, chroma * intensity), tone.H).ToColor();
+        }
+
+        // Check the worst stop, including the moving lights, once per sleeve change.
+        var pole = paper ? Colors.Black : Colors.White;
+        Color worst = field.FieldMid;
+        double lowest = PanelArtworkPalettePolicy.ContrastRatio(pole, worst);
+        ReadOnlySpan<Color> stops = [field.FieldStart, field.FieldEnd, field.Orb1Core, field.Orb2Core, field.Orb3Core];
+        foreach (var stop in stops)
+        {
+            double contrast = PanelArtworkPalettePolicy.ContrastRatio(pole, stop);
+            if (contrast >= lowest) continue;
+            worst = stop;
+            lowest = contrast;
+        }
+
+        Color FitInk(double lightness, double intensity, byte alpha, double minimum)
+        {
+            Color ink = Ink(lightness, intensity);
+            while (lightness is > .10 and < .98 &&
+                   PanelArtworkPalettePolicy.ContrastRatio(Mix(worst, ink, alpha / 255d), worst) < minimum)
+            {
+                lightness += paper ? -.01 : .01;
+                ink = Ink(lightness, intensity);
+            }
+            return Alpha(ink, alpha);
+        }
+
+        var sung = FitInk(paper ? .33 : .795, 1, 255, 5.8);
+        double sungL = OklchColor.FromColor(sung).L;
+        double restL = OklchColor.FromColor(field.LyricUnsung).L;
+        return field with
+        {
+            LyricSung = sung,
+            LyricPeak = Ink(paper ? Math.Max(.10, sungL - .10) : Math.Min(.99, sungL + .13), .68),
+            LyricContext = Ink(paper ? .245 : .90, .38),
+            LyricUnsung = FitInk(restL, .27, field.LyricUnsung.A, 4.5),
+            LyricHalo = Alpha(sung, field.LyricHalo.A)
         };
     }
 
