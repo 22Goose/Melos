@@ -10,11 +10,11 @@ public static class UpdateSourcePlanPolicy
     /// <summary>
     /// 按清单顺序展开完整尝试序列：每条直链后面紧跟它自己的加速候选。
     ///
-    /// 顺序即优先级，发布侧把国内可用的镜像放前面就生效，不需要改代码。
+    /// 前四个地址参与下载前选路。测速结果相同或无法测速时按此顺序尝试。
     /// Expands the full attempt sequence in manifest order, with each direct link followed by its own accelerator
     /// candidates.
     ///
-    /// Order is priority: putting a China-reachable mirror first is enough, with no code change.
+    /// The first four URLs are sampled. This order breaks ties and prioritizes unmeasured fallbacks.
     /// </summary>
     /// <param name="manifest">清单；为 null 时没有可尝试来源。/ Manifest; null means nothing can be tried.</param>
     /// <returns>去重后的尝试序列。/ Deduplicated attempt sequence.</returns>

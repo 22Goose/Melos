@@ -81,6 +81,9 @@ public sealed record UpdateState(
     /// <summary>清单声明的可用版本；没有清单时为 null。/ Version offered by the manifest, or null.</summary>
     public string? AvailableVersion => Manifest?.Version;
 
+    internal bool IsChoosingSource => Phase == UpdatePhase.Downloading && ActiveSource is null &&
+        ProgressPercent == 0 && Manifest is { HasInstallablePackage: true };
+
     /// <summary>正在检查、下载、校验或启动安装程序。 / Checking, downloading, verifying or launching Setup.</summary>
     public bool IsBusy => Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Verifying ||
         IsReady && InstallMode == UpdateInstallMode.Launching;

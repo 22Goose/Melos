@@ -1414,6 +1414,7 @@ internal static class StringsEn
         table.Add("Update.Relative.Minutes", "{0} minutes ago");
         table.Add("Update.Status.Available", "Version {0} is available (current {1})");
         table.Add("Update.Status.Checking", "Checking for updates…");
+        table.Add("Update.Status.ChoosingSource", "Finding a fast source…");
         table.Add("Update.Status.Downloading", "Downloading and verifying the installer {0}%");
         table.Add("Update.Status.Failed", "Update failed: {0}");
         table.Add("Update.Status.Idle", "Not checked for updates yet");
@@ -1453,7 +1454,8 @@ internal static class StringsEn
         table.Add("Update.Card.Demo.Highlight2", "Refined matte dark update window with minimize-to-capsule progress");
         table.Add("Update.Card.Demo.Highlight3", "Smooth resizing and crisp matte finish across taskbar and desktop cards");
         table.Add("Update.Card.Demo.Highlight4", "Quiet power-saving mode that stays out of the way during fullscreen games");
-        table.Add("Update.Card.Detail.BackgroundHint", "Minimize to keep downloading inside the taskbar capsule");
+        table.Add("Update.Card.Detail.BackgroundHint", "Downloads continue when minimized.");
+        table.Add("Update.Card.Detail.ChoosingSource", "The download will start automatically.");
         table.Add("Update.Card.Detail.LaunchingInstaller", "Launching setup — Melos will return automatically once finished");
         table.Add("Update.Card.Detail.PreviewDownloading", "Preview mode · Simulating download and verification");
         table.Add("Update.Card.Detail.PreviewFinale", "Preview finished — your current installation was not changed.");

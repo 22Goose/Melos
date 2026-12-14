@@ -952,15 +952,19 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             case UpdatePhase.Downloading:
                 _stage = CardStage.ActiveProgress;
                 _targetProgress = Math.Clamp(state.ProgressPercent, 0.0, 100.0);
-                CeremonyPercentText.Visibility = Visibility.Visible;
-                EnergySlitHost.Visibility = Visibility.Visible;
+                CeremonyPercentText.Visibility = EnergySlitHost.Visibility =
+                    state.IsChoosingSource ? Visibility.Hidden : Visibility.Visible;
                 CeremonyBadgeIcon.Symbol = SymbolRegular.ArrowDownload16;
                 CeremonyBadgeIcon.Foreground = ReadyBadgeBrush;
-                CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Downloading", "正在下载新版本…");
+                CeremonyPhaseText.Text = state.IsChoosingSource
+                    ? ResolveText("Update.Status.ChoosingSource", "正在选择下载线路…")
+                    : ResolveText("Update.Card.Phase.Downloading", "正在下载新版本…");
 
                 // F10: Separate transfer telemetry (detail) from download channel (footer) — never duplicate channel text.
                 var declaredSize = state.Manifest?.Packages.FirstOrDefault()?.Size;
-                CeremonyDetailText.Text = CapsuleUpdateVisualPolicy.FormatTransferTelemetry(_targetProgress, declaredSize);
+                CeremonyDetailText.Text = state.IsChoosingSource
+                    ? ResolveText("Update.Card.Detail.ChoosingSource", "选好后会自动开始下载")
+                    : CapsuleUpdateVisualPolicy.FormatTransferTelemetry(_targetProgress, declaredSize);
                 var channel = UpdatePresentationPolicy.ResolveChannelText(state.ActiveSource);
                 CeremonyFooterHintText.Text = string.IsNullOrWhiteSpace(channel)
                     ? ResolveText("Update.Card.Detail.BackgroundHint", "点击最小化后将继续在任务栏胶囊后台下载")
@@ -1149,7 +1153,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             IsInstallBlocked: _currentState.IsInstallBlocked,
             FailureReason: _currentState.FailureReason,
             ChannelText: UpdatePresentationPolicy.ResolveChannelText(_currentState.ActiveSource),
-            TotalBytes: _currentState.Manifest?.Packages.FirstOrDefault()?.Size);
+            TotalBytes: _currentState.Manifest?.Packages.FirstOrDefault()?.Size)
+        {
+            IsChoosingSource = _currentState.IsChoosingSource
+        };
     }
 
     private void SyncCapsuleBannerIfMinimized()

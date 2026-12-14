@@ -774,14 +774,18 @@ public sealed class UpdateService : IDisposable
 
         // Every user attempt starts with a fresh list. Local cache failures never consume a network source.
         UpdateDownloadSource? active = null;
-        foreach (var source in UpdateSourcePlanPolicy.BuildDownloadPlan(manifest))
+        if (outcome?.Succeeded != true && !token.IsCancellationRequested)
         {
-            if (token.IsCancellationRequested || outcome?.Succeeded == true)
-                break;
-            active = source;
-            _lastReportedPercent = -1;
-            PublishState(CurrentState with { Phase = UpdatePhase.Downloading, ActiveSource = source, ProgressPercent = 0 });
-            outcome = await _downloader.DownloadAsync(source, asset, manifest.Version, progress, token).ConfigureAwait(false);
+            if (CurrentState.Phase == UpdatePhase.Verifying)
+                SetPhase(UpdatePhase.Downloading, 0, null);
+            outcome = await _downloader.DownloadFromPlanAsync(
+                UpdateSourcePlanPolicy.BuildDownloadPlan(manifest), asset, manifest.Version,
+                source =>
+                {
+                    active = source;
+                    _lastReportedPercent = -1;
+                    PublishState(CurrentState with { Phase = UpdatePhase.Downloading, ActiveSource = source, ProgressPercent = 0 });
+                }, progress, token).ConfigureAwait(false);
         }
 
         if (token.IsCancellationRequested)

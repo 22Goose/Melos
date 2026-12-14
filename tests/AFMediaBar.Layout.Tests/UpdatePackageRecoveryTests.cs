@@ -26,6 +26,62 @@ public sealed partial class UpdatePackageRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug453_CheckAndReuseNeverContactPackageHosts()
+    {
+        var manifest = WriteManifest();
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new
+        {
+            product = "melos", version = "91.0",
+            packages = new[] { new { url = "https://github.com/example/project/releases/download/V91/setup.exe", sha256 = Digest } }
+        }));
+        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var previousSettings = SettingsManager.Current.Update;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifest);
+            int calls = 0;
+            using var client = new HttpClient(new Handler(async token =>
+            {
+                Interlocked.Increment(ref calls);
+                await Task.Delay(Timeout.Infinite, token);
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }));
+            var store = new UpdatePackageStore(_directory);
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+                TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
+            var check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+            Assert.AreEqual(0, calls);
+            Assert.AreEqual(4, UpdateSourcePlanPolicy.BuildDownloadPlan(service.CurrentState.Manifest).Count);
+
+            service.StartDownload();
+            PumpUntil(() => Volatile.Read(ref calls) == 4);
+            Assert.IsTrue(service.CurrentState.IsChoosingSource);
+            service.CancelDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+            Assert.IsNull(store.ReadPendingRecord());
+            Assert.AreEqual(4, calls);
+
+            // A previous instance completed a download while the update invitation was open.
+            calls = 0;
+            CreatePending(store);
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+            Assert.AreEqual(0, calls);
+        }
+        finally
+        {
+            SettingsManager.Current.Update = previousSettings;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
+        }
+    }
+
+    [STATestMethod]
     public void RetryAfterAllSourcesFailedDownloadsAgainAndCanRecoverACorruptReadyFile()
     {
         var manifestPath = WriteManifest();

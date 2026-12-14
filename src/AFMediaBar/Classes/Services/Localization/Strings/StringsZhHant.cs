@@ -1413,6 +1413,7 @@ internal static class StringsZhHant
         table.Add("Update.Relative.Minutes", "{0} 分鐘前");
         table.Add("Update.Status.Available", "發現新版本 {0}（目前 {1}）");
         table.Add("Update.Status.Checking", "正在檢查更新…");
+        table.Add("Update.Status.ChoosingSource", "正在選擇下載線路…");
         table.Add("Update.Status.Downloading", "正在下載並校驗安裝程式 {0}%");
         table.Add("Update.Status.Failed", "更新失敗：{0}");
         table.Add("Update.Status.Idle", "尚未檢查更新");
@@ -1453,7 +1454,8 @@ internal static class StringsZhHant
         table.Add("Update.Card.Demo.Highlight2", "全新深色霧面更新視窗，支援最小化收進工作列膠囊查看進度");
         table.Add("Update.Card.Demo.Highlight3", "工作列膠囊與獨立桌面卡片皆支援流暢縮放與柔和霧面質感");
         table.Add("Update.Card.Demo.Highlight4", "內建低資源省電檔位，全螢幕遊戲與閒置待機期間安靜不打擾");
-        table.Add("Update.Card.Detail.BackgroundHint", "點擊最小化後將繼續在工作列膠囊背景下載");
+        table.Add("Update.Card.Detail.BackgroundHint", "最小化後仍會繼續下載");
+        table.Add("Update.Card.Detail.ChoosingSource", "選好後會自動開始下載");
         table.Add("Update.Card.Detail.LaunchingInstaller", "正在啟動安裝程式，完成後將自動回到 Melos");
         table.Add("Update.Card.Detail.PreviewDownloading", "示範模式 · 正在模擬下載與核對流程");
         table.Add("Update.Card.Detail.PreviewFinale", "示範已完成，不會更動目前安裝的版本。");

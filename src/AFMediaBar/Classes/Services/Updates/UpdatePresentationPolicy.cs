@@ -103,6 +103,7 @@ public static class UpdatePresentationPolicy
             // 下载阶段同时流式计算 SHA-256，因此这里说"下载并校验"：安装前不会再有第二遍读取。
             // The download phase computes the SHA-256 while streaming, hence "download and verify": there is no
             // second pass before installing.
+            UpdatePhase.Downloading when state.IsChoosingSource => Translations.Get("Update.Status.ChoosingSource"),
             UpdatePhase.Downloading =>
                 Translations.Format("Update.Status.Downloading", FormatPercent(state.ProgressPercent))
                 + ChannelSuffix(state),
@@ -132,6 +133,7 @@ public static class UpdatePresentationPolicy
         {
             UpdatePhase.Idle or UpdatePhase.UpToDate => Translations.Get("Update.Tray.Check"),
             UpdatePhase.Checking => Translations.Get("Update.Tray.Checking"),
+            UpdatePhase.Downloading when state.IsChoosingSource => Translations.Get("Update.Status.ChoosingSource"),
             UpdatePhase.Downloading => Translations.Format("Update.Tray.Downloading", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Verifying => Translations.Format("Update.Tray.Verifying", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Available => Translations.Format("Update.Tray.Available", version),
@@ -213,6 +215,7 @@ public static class UpdatePresentationPolicy
         return state.Phase switch
         {
             UpdatePhase.Available or UpdatePhase.Skipped or UpdatePhase.ManualOnly => Translations.Format("Update.Navigation.Available", version),
+            UpdatePhase.Downloading when state.IsChoosingSource => Translations.Get("Update.Status.ChoosingSource"),
             UpdatePhase.Downloading => Translations.Format("Update.Navigation.Downloading", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Verifying => Translations.Get("Update.Navigation.Verifying"),
             UpdatePhase.Ready => Translations.Format("Update.Navigation.Ready", version),

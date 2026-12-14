@@ -65,7 +65,11 @@ public sealed class UpdatePackageDownloader
     /// </summary>
     public const long MaximumDownloadBytes = 400L * 1024 * 1024;
 
-    private static readonly HttpClient SharedClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+    // Stop reading losing responses immediately instead of draining additional data for connection reuse.
+    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler { MaxResponseDrainSize = 0 })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
     private readonly UpdatePackageStore _store;
     private readonly HttpClient _client;
     private readonly TimeSpan _idleTimeout;
@@ -91,12 +95,50 @@ public sealed class UpdatePackageDownloader
     /// <param name="version">安装包版本，仅用于日志与记录。/ Installer version, used for the record and the log.</param>
     /// <param name="progress">0–100 的进度回调。/ Progress callback reporting 0–100.</param>
     /// <param name="cancellationToken">取消标记。/ Cancellation token.</param>
-    public async Task<UpdateDownloadOutcome> DownloadAsync(
+    public Task<UpdateDownloadOutcome> DownloadAsync(
         UpdateDownloadSource source,
         UpdatePackageAsset asset,
         string version,
         IProgress<double>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        DownloadCoreAsync(source, asset, version, progress, cancellationToken, null);
+
+    internal async Task<UpdateDownloadOutcome> DownloadFromPlanAsync(
+        IReadOnlyList<UpdateDownloadSource> plan, UpdatePackageAsset asset, string version,
+        Action<UpdateDownloadSource> onSource, IProgress<double>? progress, CancellationToken token)
+    {
+        UpdateDownloadOutcome? outcome = null;
+        UpdateDownloadSource? first = null;
+        UpdateDownloadSource? backup = null;
+        bool retrySlowSourceLast = false;
+        using (var start = await UpdateDownloadStart.SelectAsync(_client, plan, _idleTimeout, token).ConfigureAwait(false))
+        {
+            if (start is not null && !token.IsCancellationRequested)
+            {
+                first = start.Source;
+                backup = start.FastBackup;
+                onSource(first);
+                outcome = await DownloadCoreAsync(first, asset, version, progress, token, start).ConfigureAwait(false);
+                if (outcome.Succeeded) return outcome;
+                retrySlowSourceLast = start.YieldedToBackup;
+            }
+        }
+
+        // Try a proven alternative first. A slow but working URL remains a last resort.
+        foreach (var source in plan.OrderBy(s => s == backup ? 0 : s == first ? 2 : 1))
+        {
+            if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
+            if (source == first && !retrySlowSourceLast) continue;
+            onSource(source);
+            outcome = await DownloadAsync(source, asset, version, progress, token).ConfigureAwait(false);
+            if (outcome.Succeeded) return outcome;
+        }
+        return outcome ?? UpdateDownloadOutcome.Failure(Translations.Get("Update.Reason.NoUsableSource"), null);
+    }
+
+    private async Task<UpdateDownloadOutcome> DownloadCoreAsync(
+        UpdateDownloadSource source, UpdatePackageAsset asset, string version,
+        IProgress<double>? progress, CancellationToken cancellationToken, UpdateDownloadStart? start)
     {
         var target = _store.ResolveInstallerPath(source.Url, version);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".part";
@@ -105,11 +147,10 @@ public sealed class UpdatePackageDownloader
             Directory.CreateDirectory(_store.DirectoryPath);
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             idle.CancelAfter(_idleTimeout);
-            using var request = new HttpRequestMessage(HttpMethod.Get, source.Url);
-            using var response = await _client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            using var response = start is null
+                ? await _client.GetAsync(source.Url, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false)
+                : null;
+            if (response is { IsSuccessStatusCode: false })
             {
                 return UpdateDownloadOutcome.Failure(
                     Translations.Format("Update.Reason.DownloadHttp", (int)response.StatusCode),
@@ -124,7 +165,8 @@ public sealed class UpdatePackageDownloader
             progress?.Report(0d);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long received = 0;
-            await using (var sourceStream = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
+            await using (var sourceStream = start?.Stream ??
+                await response!.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
             await using (var destination = new FileStream(
                              temporary,
                              FileMode.Create,
@@ -133,11 +175,21 @@ public sealed class UpdatePackageDownloader
                              CopyBufferSize,
                              FileOptions.Asynchronous))
             {
+                if (start is not null)
+                {
+                    hash.AppendData(start.Prefix.Span);
+                    await destination.WriteAsync(start.Prefix, cancellationToken).ConfigureAwait(false);
+                    received = start.Prefix.Length;
+                }
+
                 var buffer = new byte[CopyBufferSize];
+                var networkTime = new Stopwatch();
                 while (true)
                 {
                     idle.CancelAfter(_idleTimeout);
+                    networkTime.Start();
                     var read = await sourceStream.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                    networkTime.Stop();
                     idle.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (read == 0)
                     {
@@ -145,6 +197,8 @@ public sealed class UpdatePackageDownloader
                     }
 
                     received += read;
+                    if (start?.TryYieldToBackup(received, asset.Size, networkTime.Elapsed) == true)
+                        throw new IOException("下载线路持续低速，尝试备用线路。");
                     if (received > MaximumDownloadBytes)
                     {
                         throw new InvalidDataException("下载内容超过保护上限。");

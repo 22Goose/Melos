@@ -28,6 +28,8 @@ public sealed record CapsuleUpdateBannerState(
     string? ChannelText,
     long? TotalBytes)
 {
+    internal bool IsChoosingSource { get; init; }
+
     /// <summary>未激活的空胶囊更新状态。/ Inactive sentinel capsule update state.</summary>
     public static CapsuleUpdateBannerState Inactive { get; } = new(
         IsActive: false,
@@ -126,7 +128,7 @@ public static class CapsuleUpdateVisualPolicy
         if (state is null || !state.IsActive)
             return string.Empty;
 
-        if (state.Phase is not (UpdatePhase.Downloading or UpdatePhase.Verifying))
+        if (state.IsChoosingSource || state.Phase is not (UpdatePhase.Downloading or UpdatePhase.Verifying))
             return string.Empty;
 
         var clamped = double.IsFinite(state.ProgressPercent)
@@ -151,6 +153,8 @@ public static class CapsuleUpdateVisualPolicy
 
         if (state.Phase == UpdatePhase.Downloading)
         {
+            if (state.IsChoosingSource && !ultraCompact && !compact)
+                return ResolveText("Update.Status.ChoosingSource", "正在选择下载线路…");
             return ultraCompact
                 ? ResolveText("Update.Capsule.Short.Downloading", "更新")
                 : compact
@@ -213,6 +217,7 @@ public static class CapsuleUpdateVisualPolicy
 
         return state.Phase switch
         {
+            UpdatePhase.Downloading when state.IsChoosingSource => ResolveText("Update.Status.ChoosingSource", "正在选择下载线路…"),
             UpdatePhase.Downloading => ResolveFormat("Update.Capsule.Tooltip.Downloading", "正在下载 Melos {0}（{1}）· 点击展开更新窗口", ver, pct),
             UpdatePhase.Verifying => ResolveFormat("Update.Capsule.Tooltip.Verifying", "正在核对 Melos {0} 安装包 · 点击展开更新窗口", ver),
             UpdatePhase.Ready when state.IsPreview => ResolveText("Update.Capsule.Tooltip.PreviewDone", "更新演示已完成 · 点击展开窗口"),
