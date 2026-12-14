@@ -47,6 +47,10 @@
                     <SolidColorBrush x:Key="CardWideArtistInk" Color="#E2E9F4" />
                     <SolidColorBrush x:Key="CardSquareArtistInk" Color="#DCE5F4" />
                     <SolidColorBrush x:Key="CardSquareLyricInk" Color="#F4F7FC" />
+                    <LinearGradientBrush x:Key="CardSquareProgressBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Color="#D8FFFFFF" Offset="0" />
+                        <GradientStop Color="#FFFFFFFF" Offset="1" />
+                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="CardArtworkHoverVeil" Color="#2E090B10" />
                     <SolidColorBrush x:Key="CardArtworkHoverDisc" Color="#C411141C" />
                     <SolidColorBrush x:Key="CardSquareDisc" Color="#4810141E" />
@@ -1642,14 +1646,7 @@
                                   LostMouseCapture="HairlineProgress_LostMouseCapture">
                                 <Border Height="2.5" VerticalAlignment="Center" CornerRadius="1.25" Background="#44FFFFFF" />
                                 <Border x:Name="SquareProgressFill" Height="2.5" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                        CornerRadius="1.25">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                            <GradientStop Color="#D8FFFFFF" Offset="0" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
+                                        CornerRadius="1.25" Background="{DynamicResource CardSquareProgressBrush}" />
                             </Grid>
                         </StackPanel>
                     </Grid>

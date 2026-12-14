@@ -49,6 +49,59 @@ public sealed class DesktopSecondaryLyricTests
     }
 
     [STATestMethod]
+    public void Bug460_DesktopLyricBrushTracksTheArtworkWhenChangingSongs()
+    {
+        var card = CreateCard();
+        var type = typeof(DesktopMusicCardWindow);
+        foreach (var f in type.GetFields(Members).Where(f => f.FieldType == typeof(RadialGradientBrush)))
+            f.SetValue(card, new RadialGradientBrush());
+        var original = Brushes.AliceBlue;
+        card.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            ["CardJacketTitleInk"] = Brushes.White,
+            ["CardSquareLyricInk"] = original,
+            ["CardSquareProgressBrush"] = Brushes.White
+        });
+        var square = ReadText(card, "SquareLyricText");
+        var lines = new[] { "BarPrimaryText", "WideCurrentLyricText", "CurrentLyricText" }
+            .Select(name => ReadText(card, name)).ToArray();
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            foreach (int rgb in new[] { 0xA6442C, 0x0B1D2F })
+            {
+                var pixels = Enumerable.Repeat(rgb | unchecked((int)0xFF000000), 36 * 36).ToArray();
+                var art = System.Windows.Media.Imaging.BitmapSource.Create(36, 36, 96, 96, PixelFormats.Bgra32, null, pixels, 36 * 4);
+                art.Freeze();
+                type.GetField("_snapshot", Members)!.SetValue(card, MediaSnapshot.Disconnected with { Artwork = art });
+                type.GetMethod("ApplyColorFieldAppearance", Members)!.Invoke(card, [false]);
+                var field = (PanelColorFieldPolicy.ColorFieldPalette)type.GetField("_activeColorField", Members)!.GetValue(card)!;
+                var expected = SystemParameters.HighContrast ? field.DockInkStrong : field.LyricSung;
+                foreach (var line in lines)
+                    Assert.AreEqual(expected, ((SolidColorBrush)line.Foreground).Color, line.Name);
+                if (!SystemParameters.HighContrast)
+                {
+                    Assert.AreEqual(rgb == 0xA6442C, expected.R > expected.B);
+                    Assert.AreEqual(expected, ((SolidColorBrush)square.Foreground).Color);
+                    var fill = (LinearGradientBrush)card.Resources["CardSquareProgressBrush"];
+                    Assert.IsTrue(fill.IsFrozen);
+                    Assert.AreEqual(field.LyricContext, ((SolidColorBrush)card.Resources["CardNeighborLyricBrush"]).Color);
+                }
+            }
+            type.GetField("_snapshot", Members)!.SetValue(card, MediaSnapshot.Disconnected);
+            type.GetMethod("ApplyColorFieldAppearance", Members)!.Invoke(card, [false]);
+            // Standby uses a neutral copy of each jacket brush. Artwork overrides
+            // must be gone before that copy is created.
+            byte gray = original.Color.G;
+            Assert.AreEqual(SystemParameters.HighContrast ? original.Color : Color.FromRgb(gray, gray, gray),
+                ((SolidColorBrush)square.Foreground).Color);
+            Assert.AreEqual(Colors.White, ((SolidColorBrush)card.Resources["CardSquareProgressBrush"]).Color);
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
     [DataRow("BarSecondaryText")]
     [DataRow("WideCurrentSubText")]
     [DataRow("CurrentSubLyricText")]

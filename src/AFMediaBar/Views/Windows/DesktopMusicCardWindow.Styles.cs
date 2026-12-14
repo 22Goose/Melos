@@ -545,7 +545,7 @@ public partial class DesktopMusicCardWindow
         bool seekable = _snapshot.CanSeek;
         if (_lyricPreview == (preview, seekable))
             return;
-        var ink = seekable ? "CardCurrentLyricBrush" : "HiFiContextLyricBrush";
+        var ink = seekable ? "CardNeighborLyricBrush" : "HiFiContextLyricBrush";
         if (_lyricPreview.Seekable != seekable)
         {
             ApplyLyricFadeMasks();

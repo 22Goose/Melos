@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Media;
 using System.Xml.Linq;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -37,10 +38,15 @@ public sealed class DesktopSeekLyricTests
         button.ApplyTemplate();
         var hover = button.Template.Triggers.OfType<Trigger>().Single(t => t.Property == UIElement.IsMouseOverProperty);
         double emphasis = (double)hover.Setters.OfType<Setter>().Single(s => s.Property == UIElement.OpacityProperty).Value;
+        var album = PanelColorFieldPolicy.FinishAlbumSurface(
+            PanelColorFieldPolicy.BuildFromColor(Colors.MidnightBlue, null, false, true), Colors.Coral);
+        apply.Invoke(card, [album, true]);
+        Assert.IsTrue(button.Opacity >= 0.5 && button.Opacity < emphasis);
+
         foreach (string hex in new[] { "#232323", "#DDDDDD", "#757575", "#767676", "#254A6E", "#232323" })
         {
             var bg = SolidCardThemePalette.ParseSolidColor(hex);
-            apply.Invoke(card, [SolidCardThemePalette.BuildColorFieldPalette(bg, false, false)]);
+            apply.Invoke(card, [SolidCardThemePalette.BuildColorFieldPalette(bg, false, false), false]);
             var rest = button.Opacity;
             Assert.IsTrue(rest >= 0.5 && rest < emphasis && emphasis <= 1, $"{key}, {hex}, {rest:F3} to {emphasis:F3}");
             Assert.AreSame(Cursors.Hand, button.Cursor);

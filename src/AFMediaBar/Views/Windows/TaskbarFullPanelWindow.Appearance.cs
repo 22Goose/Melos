@@ -366,10 +366,9 @@ public partial class TaskbarFullPanelWindow
             byte sheenAlpha = tonal ? (byte)0x26 : (byte)0x76;
             // Opposite colors cancel to gray when two broad translucent lights overlap.
             // Keep the smaller pigment as a local reflection over a dominant sleeve.
-            if (richAlbumLight && field.AlbumColorWeight > 0 && field.AccentHighlight is { } highlightColor)
+            if (richAlbumLight)
             {
-                double gap = OklchColor.HueDistance(OklchColor.FromColor(field.FieldMid).H, OklchColor.FromColor(highlightColor).H);
-                double separation = field.AlbumColorWeight * Math.Clamp((gap - 65) / 80, 0, 1);
+                double separation = field.AccentSeparation;
                 orb1BaseOpacity *= 1 - .64 * separation;
                 silkBaseOpacity *= 1 - .72 * separation;
             }

@@ -26,6 +26,7 @@ public sealed class PanelColorFieldPolicyTests
         var pigment = rail.Value.Primary;
         var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, pigment);
         var body = OklchColor.FromColor(field.FieldMid);
+        Assert.IsTrue(field.AccentSeparation > .35, "Keep the complementary wash local on both cards.");
         Assert.IsTrue(body.C > .043 && OklchColor.HueDistance(body.H, OklchColor.FromColor(navy).H) < 15,
             $"Expected navy, got {field.FieldMid}, pigment {pigment}");
         Assert.IsTrue(OklchColor.HueDistance(OklchColor.FromColor(pigment).H, OklchColor.FromColor(ember).H) < 15);

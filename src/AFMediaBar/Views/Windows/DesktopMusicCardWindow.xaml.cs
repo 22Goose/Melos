@@ -1218,6 +1218,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         Color thumbAccent;
         Color thumbHighlight;
         bool wasNeutral = _activeColorField.UsesNeutralSolidInk;
+        bool useAlbumInk = false;
 
         if (isSolidTheme)
         {
@@ -1254,7 +1255,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             field = PanelColorFieldPolicy.ResolveCardStage(_snapshot.Artwork, primary, secondary,
                 presentation.VisualTheme, SystemParameters.HighContrast);
             if (_snapshot.Artwork is not null && presentation.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
-                field = PanelColorFieldPolicy.FinishAlbumSurface(field);
+            {
+                useAlbumInk = extracted is { IsChromatic: true };
+                field = PanelColorFieldPolicy.FinishAlbumSurface(field, useAlbumInk ? primary : null);
+            }
             if (focusPalette)
                 field = PanelColorFieldPolicy.Soften(field);
             if (field.IsLightSurface != wasLight) duration = TimeSpan.Zero;
@@ -1269,7 +1273,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             AnimateColor(ColorFieldGradMid, GradientStop.ColorProperty, field.FieldMid, duration);
             AnimateColor(ColorFieldGradEnd, GradientStop.ColorProperty, field.FieldEnd, duration);
 
-            ApplyOrbStops(ColorOrb1Brush, field.AccentHighlight ?? field.Orb1Core, field.IsLightSurface ? (byte)0xB0 : (byte)0xA2, duration);
+            double separation = presentation.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast
+                ? field.AccentSeparation : 0;
+            byte accentAlpha = field.IsLightSurface ? (byte)0xB0 : (byte)Math.Round(0xA2 * (1 - .64 * separation));
+            ApplyOrbStops(ColorOrb1Brush, field.AccentHighlight ?? field.Orb1Core, accentAlpha, duration);
             ApplyOrbStops(ColorOrb2Brush, field.Orb2Core, field.IsLightSurface ? (byte)0x84 : (byte)0xAE, duration);
             ApplyOrbStops(ColorOrb3Brush, field.ShadowUndertone ?? field.Orb3Core, field.IsLightSurface ? (byte)0x42 : (byte)0x98, duration);
 
@@ -1294,7 +1301,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         TintResourceSolid("HiFiDockInkStrongBrush", field.DockInkStrong);
         _utilityOpacity = UtilityOpacity(field.FieldMid, field.DockInkStrong);
         UpdateUtilityActions(IsMouseOver, animate: false);
-        ApplyCurrentLyricInk(field);
+        ApplyCurrentLyricInk(field, useAlbumInk);
         TintResourceSolid("HiFiDockHoverBrush", field.DockHover);
         TintResourceSolid("HiFiDockDividerBrush", field.DockBorder);
         TintResourceSolid("HiFiContextLyricBrush", field.LyricContext);
@@ -1318,6 +1325,14 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             : Mix(railPrimary, Colors.White, 0.45));
         TintResourceSolid("CardCoverRimBrush", field.IsLightSurface ? Alpha(rimInk, 0x36) : Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
 
+        // The square sleeve always puts its caption on a dark scrim, including on paper covers.
+        // Drop local artwork overrides before the jacket restores its original or neutral brushes.
+        if (!wasNeutral && !useAlbumInk)
+        {
+            Resources.Remove("CardSquareLyricInk");
+            Resources.Remove("CardSquareProgressBrush");
+        }
+
         if (wasNeutral != neutralSolid)
         {
             SyncOverlayInk("HiFiHeroAuraBrush");
@@ -1330,6 +1345,17 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 UpdateResizeScaleBadgeVisual(_activeScale);
             else if (_hoveredResizeEdge is not null)
                 SyncDesktopResizeOpticalBrushes(_activeStyle);
+        }
+
+        if (useAlbumInk)
+        {
+            var squareRail = field.IsLightSurface
+                ? CapsuleGlowPolicy.ResolveProgressRailPalette(railPrimary, railSecondary, isDarkTheme: true, useFocusPalette: focusPalette)
+                : rail;
+            Resources["CardSquareLyricInk"] = CreateFrozenBrush(field.IsLightSurface ? Alpha(squareRail.Body, 255) : field.LyricSung);
+            var fill = new LinearGradientBrush(squareRail.Body, squareRail.Tip, 0);
+            fill.Freeze();
+            Resources["CardSquareProgressBrush"] = fill;
         }
 
         TintResourceGradient("HiFiPlayOrbFillBrush", [field.OrbButtonStart, field.OrbButtonEnd]);
@@ -1435,9 +1461,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         Resources[key] = copy;
     }
 
-    private void ApplyCurrentLyricInk(PanelColorFieldPolicy.ColorFieldPalette field)
+    private void ApplyCurrentLyricInk(PanelColorFieldPolicy.ColorFieldPalette field, bool useAlbumInk)
     {
-        var primary = field.DockInkStrong;
+        var primary = useAlbumInk ? field.LyricSung : field.DockInkStrong;
         var secondary = field.LyricContext;
         double minimumOpacity = 0;
         if (field.UsesNeutralSolidInk)
@@ -1465,11 +1491,12 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
 
         TintResourceSolid("CardCurrentLyricBrush", primary);
+        TintResourceSolid("CardNeighborLyricBrush", useAlbumInk ? field.LyricContext : primary);
         TintResourceSolid("CardSecondaryLyricBrush", secondary);
         Resources["CardBarSubOpacity"] = Math.Max(0.72, minimumOpacity);
         Resources["CardWideSubOpacity"] = Math.Max(0.82, minimumOpacity);
         Resources["CardPortraitSubOpacity"] = Math.Max(0.78, minimumOpacity);
-        Resources["CardSeekLyricOpacity"] = Math.Clamp(minimumOpacity * 0.82, field.IsLightSurface ? 0.65 : 0.52, 0.82);
+        Resources["CardSeekLyricOpacity"] = Math.Clamp(minimumOpacity * 0.82, field.IsLightSurface ? 0.65 : useAlbumInk ? 0.62 : 0.52, 0.82);
     }
 
     private void TintResourceSolid(string key, Color color)

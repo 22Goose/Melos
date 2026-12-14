@@ -143,7 +143,7 @@
 
 - **版本 / 提交**　V2.0.3 后续 · P3
 - **来源**　《Broken String》双语卡片截图，深蓝暗纹配橙红花，进度条偏珊瑚，已唱歌词接近灰白。
-- **涉及文件**　PanelColorFieldPolicy.cs、PanelColorFieldPolicy.Focus.cs、TaskbarFullPanelWindow.Appearance.cs。
-- **根因**　按绝对彩度判断暗色封面时低估了深蓝的饱和度，互补色大面积叠加使底色发灰。歌词取自背景色，进度条则独立取色。柔和配色还把不透明播放键当作背景光斑压暗。
-- **修复**　按暗部可用色域和覆盖面积保留底色，互补色保留在局部反光。默认卡片的逐字高亮、未唱文字、译文和上下句沿用进度条取到的封面色，按背景和光斑亮度校正对比度。柔和配色单独处理实心播放键。
-- **回归锚点**　PanelColorFieldPolicyTests.Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField、Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays。
+- **涉及文件**　PanelColorFieldPolicy.cs、PanelColorFieldPolicy.Focus.cs、TaskbarFullPanelWindow.Appearance.cs、DesktopMusicCardWindow.xaml、DesktopMusicCardWindow.xaml.cs、DesktopMusicCardWindow.Styles.cs。
+- **根因**　按绝对彩度判断暗色封面时低估了深蓝的饱和度，互补色大面积叠加使底色发灰。歌词取自背景色，进度条则独立取色。桌面卡片还会以按钮前景色覆盖当前歌词，方形封面另有固定白色画刷。柔和配色还把不透明播放键当作背景光斑压暗。
+- **修复**　按暗部可用色域和覆盖面积保留底色，互补色保留在局部反光。默认展开卡片和独立桌面卡片的逐字高亮、未唱文字、译文和上下句沿用进度条取到的封面色，按背景和光斑亮度校正对比度。柔和配色单独处理实心播放键。
+- **回归锚点**　PanelColorFieldPolicyTests.Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField、Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays、DesktopSecondaryLyricTests.Bug460_DesktopLyricBrushTracksTheArtworkWhenChangingSongs。

@@ -59,6 +59,17 @@ public static partial class PanelColorFieldPolicy
         public Color? ShadowUndertone { get; init; }
         // Confidence that one pigment covers the sleeve, rather than a small logo on neutral paper.
         internal double AlbumColorWeight { get; init; }
+        // Complementary washes cancel the base hue where they overlap.
+        internal double AccentSeparation
+        {
+            get
+            {
+                if (AlbumColorWeight <= 0 || AccentHighlight is not { } accent) return 0;
+                double gap = OklchColor.HueDistance(OklchColor.FromColor(FieldMid).H, OklchColor.FromColor(accent).H);
+                return AlbumColorWeight * Math.Clamp((gap - 65) / 80, 0, 1);
+            }
+        }
+
         // Manual gray and the default empty sleeve share neutral overlays. Album-derived gray keeps its accent.
         internal bool UsesNeutralSolidInk { get; init; }
 
