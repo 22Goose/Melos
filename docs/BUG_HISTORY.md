@@ -84,17 +84,25 @@
 - **回归锚点**　TaskbarOccupiedAreaServiceTests.Bug452，覆盖 100% 到 200% 实测窗口，包括 175% 缩放下底边对齐而顶边高出 2 像素的情况及反例。
 
 ### BUG-453｜更新直连持续低速时无法利用更快的下载线路
-- **版本 / 提交**　V2.0.1 后续 · P2
+- **版本 / 提交**　V2.0.2 · P2
 - **来源**　更新耗时较长的用户反馈。本机曾耗时 4 分 46 秒完成默认网络的安装包下载与校验，未在反馈人设备上复现。
 - **涉及文件**　UpdateDownloadStart.cs、UpdatePackageDownloader.cs、UpdateService.cs、UpdateCeremonyCardWindow.xaml.cs。
 - **根因**　下载器按固定顺序尝试，直连持续收到数据时不会触发空闲超时，后续加速地址也就没有机会参与选择。
-- **修复**　用户发起下载且无可用本地副本时才并行试读最多四条线路，复测开头突发高速的线路，选取实测较快的响应并复用首段和连接。初期持续低速且有测速合格的备用线路时可换线一次，保留原线路兜底。选路时显示独立提示并允许取消。每次重试独立下载并核验整包 SHA-256。
+- **修复**　测速和安装包下载独立于应用代理，检查更新和其他功能沿用原网络设置。用户发起下载且无可用本地副本时才并行试读最多四条线路，复测开头突发高速的线路，选取实测较快的响应并复用首段和连接。初期持续低速且有测速合格的备用线路时可换线一次，保留原线路兜底。选路时显示独立提示并允许取消。每次重试独立下载并核验整包 SHA-256。
 - **回归锚点**　UpdateDownloadRoutingTests.Bug453、UpdatePackageRecoveryTests.Bug453。覆盖响应头快但传输慢、错误页、超时、取消、摘要不符、单源、复用和回退。
 
 ### BUG-454｜已连接但歌名为空时仍提示重新配置播放器
-- **版本 / 提交**　V2.0.1 后续 · P2
+- **版本 / 提交**　V2.0.2 · P2
 - **来源**　用户反馈已开启 Spotify 相关设置，播放时仍提示「还没传来歌名」。已用模拟会话复现两条路径显示同一提示，反馈设备的实际连接状态尚未核实。
 - **涉及文件**　RunningPlayerDiagnosticService.cs、TaskbarFullPanelWindow.xaml.cs、ExtraFeaturesViewModel.cs、ExtraFeaturesPage.xaml、MainWindow.xaml.cs、MediaSourceMenu.cs。
 - **根因**　面板将「有音频活动但未连接」与「已连接但标题为空」合并，设置页的指引也沿用首次接入步骤。会话变化和诊断结果到达时间不同，旧结果还可能遮住当前播放器。
 - **修复**　按连接状态显示下一步。已连接时保留重新检测和选源，手动选择时可恢复自动跟随。设置页在来源或歌名有无变化时更新诊断。打开切换菜单时读取可选来源及歌名，仍按原会话键选择。Spotify 重试提示按 Windows 是否显示歌名提供排查建议。
 - **回归锚点**　ConnectionFeedbackTests.Bug454、ConnectionGuideTargetTests.Bug454、MediaSourceMenuTests.Bug454、SettingsPersistenceServiceTests.Bug454。覆盖音频活动、空标题、允许列表、旧扫描结果、多来源、标题恢复和页面退出。
+
+### BUG-455｜更新提示和安装确认的主按钮偏离正文左边缘
+- **版本 / 提交**　V2.0.2 · P3
+- **来源**　用户提供的安装确认截图。用中文手动安装状态复现，主按钮比标题和版本标记向右偏约 27 DIP。
+- **涉及文件**　UpdateCeremonyCardWindow.xaml、StringsEn.cs、UpdateWindowAndCapsuleTests.cs。
+- **根因**　底部横向堆叠容器按文案计算宽度并整体靠右，文字长度决定按钮组的起点。
+- **修复**　两组按钮分别沿用日志和正文的实际宽度，主按钮填充余量。单按钮保留提示空间，长文案可以自然扩展。失败时将前往下载页的链接放到左侧，避免挤开重试按钮。缩短英文下次启动安装按钮的文字。
+- **回归锚点**　UpdateWindowAndCapsuleTests.Bug455，另以 192 DPI 离屏渲染核对中英文的更新、安装和重播状态。

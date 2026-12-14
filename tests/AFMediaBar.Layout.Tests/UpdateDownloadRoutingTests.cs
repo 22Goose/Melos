@@ -41,6 +41,14 @@ public sealed class UpdateDownloadRoutingTests
     }
 
     [TestMethod]
+    public void Bug453_PackageProbesAndDownloadsDoNotUseTheApplicationProxy()
+    {
+        using var handler = UpdatePackageDownloader.CreateDownloadHandler();
+        Assert.IsFalse(handler.UseProxy);
+        Assert.AreEqual(0, handler.MaxResponseDrainSize);
+    }
+
+    [TestMethod]
     public async Task Bug453_FasterBodyBeatsEarlierHeadersAndContinuesTheSameResponse()
     {
         var slow = new MeasuredStream(Package, 120);

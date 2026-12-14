@@ -65,8 +65,15 @@ public sealed class UpdatePackageDownloader
     /// </summary>
     public const long MaximumDownloadBytes = 400L * 1024 * 1024;
 
-    // Stop reading losing responses immediately instead of draining additional data for connection reuse.
-    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler { MaxResponseDrainSize = 0 })
+    // Only the package probes and payload use this transport. Keep manifest checks and
+    // other features on their own clients. Do not drain losing responses after selection.
+    internal static SocketsHttpHandler CreateDownloadHandler() => new()
+    {
+        UseProxy = false,
+        MaxResponseDrainSize = 0
+    };
+
+    private static readonly HttpClient SharedClient = new(CreateDownloadHandler())
     {
         Timeout = Timeout.InfiniteTimeSpan
     };

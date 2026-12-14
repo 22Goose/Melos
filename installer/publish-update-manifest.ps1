@@ -106,7 +106,9 @@ function Publish-Manifest([string]$File, [version]$Version, $Package) {
 
 function Confirm-PagesManifest([version]$Version, [string]$ExpectedText) {
     $buildRequested = $false
-    for ($attempt = 1; $attempt -le 16; $attempt++) {
+    # Pages builds can queue behind a previous deployment. Allow five minutes of retries.
+    $maxChecks = 31
+    for ($attempt = 1; $attempt -le $maxChecks; $attempt++) {
         try {
             $response = Invoke-WebRequest -Uri $pagesManifest -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 15
             $publishedText = $response.Content.Replace("`r", '')
@@ -128,7 +130,7 @@ function Confirm-PagesManifest([version]$Version, [string]$ExpectedText) {
             }
             $buildRequested = $true
         }
-        if ($attempt -lt 16) {
+        if ($attempt -lt $maxChecks) {
             Start-Sleep -Seconds 10
         }
     }

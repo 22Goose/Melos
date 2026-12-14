@@ -153,6 +153,74 @@ public sealed class UpdateWindowAndCapsuleTests
         Assert.AreEqual(UpdateTrayAction.ShowUpdateWindow, UpdatePresentationPolicy.ResolveTrayAction(verifying));
     }
 
+    [TestMethod]
+    public void TonearmFollowsGroovesWithoutCrossingTheLabel()
+    {
+        double previous = 0;
+        for (int i = 0; i <= 100; i++)
+        {
+            double fraction = i / 100d;
+            double angle = UpdateTurntable.TrackingAngle(fraction) * Math.PI / 180;
+            Assert.IsTrue(angle > previous);
+            double x = 175 - 134 * Math.Sin(angle) - 66;
+            double y = 36 + 134 * Math.Cos(angle) - 114;
+            Assert.AreEqual(97 - 54 * fraction, Math.Sqrt(x * x + y * y), .001);
+            previous = angle;
+        }
+    }
+
+    [STATestMethod]
+    public void UpdateSleeveParksTheArmAndReopensForReplayWithoutMotion()
+    {
+        var deck = new UpdateTurntable();
+        var side = (System.Windows.Controls.TextBlock)deck.FindName("SideLetter");
+        var jacket = (FrameworkElement)deck.FindName("Jacket");
+        var arm = (RotateTransform)deck.FindName("ArmRotation");
+
+        Assert.AreEqual("A", side.Text);
+        Assert.AreEqual(Visibility.Visible, jacket.Visibility);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            deck.SetSleeve(open: true, back: false, animate: false);
+            Assert.AreEqual(Visibility.Hidden, jacket.Visibility);
+            deck.SetProgress(.6, waiting: true, stopped: false, reducedMotion: true);
+            Assert.AreEqual(0d, arm.Angle);
+            deck.SetProgress(.6, waiting: false, stopped: false, reducedMotion: true);
+            Assert.AreEqual(UpdateTurntable.TrackingAngle(.6), arm.Angle, .001);
+
+            deck.SetProgress(1, waiting: false, stopped: true, reducedMotion: true);
+            deck.SetSleeve(open: false, back: true, animate: false, waitForArm: true);
+            Assert.AreEqual(0d, arm.Angle);
+            Assert.AreEqual(Visibility.Visible, jacket.Visibility);
+            Assert.AreEqual("B", side.Text);
+        }
+
+        deck.SetSleeve(open: false, back: false, animate: false);
+        Assert.AreEqual("A", side.Text);
+    }
+
+    [STATestMethod]
+    public void UpdateWaveformShowsNeedleOnlyAfterAChannelIsSelected()
+    {
+        var waveform = new UpdateWaveform { Width = 268, Height = 40 };
+        int NeedleColumn(double fraction, bool waiting)
+        {
+            waveform.SetPosition(fraction, waiting);
+            waveform.Measure(new Size(268, 40));
+            waveform.Arrange(new Rect(0, 0, 268, 40));
+            waveform.UpdateLayout();
+            var image = new RenderTargetBitmap(536, 80, 192, 192, PixelFormats.Pbgra32);
+            image.Render(waveform);
+            var pixels = new byte[536 * 4];
+            image.CopyPixels(new Int32Rect(0, 5, 536, 1), pixels, pixels.Length, 0);
+            return Enumerable.Range(0, 536).FirstOrDefault(i => pixels[i * 4 + 2] > 160, -1);
+        }
+
+        Assert.AreEqual(-1, NeedleColumn(0, true));
+        foreach (var progress in new[] { 0, .25, .5, .91, 1 })
+            Assert.AreEqual(528 * progress, (double)NeedleColumn(progress, false), 2);
+    }
+
     [STATestMethod]
     public void CapsuleUpdateOverlay_AdvancesProgressAndSettlesToZeroHzOnReady()
     {
@@ -208,6 +276,25 @@ public sealed class UpdateWindowAndCapsuleTests
         overlay.Dismiss(immediate: true);
         Assert.IsFalse(overlay.IsUpdateActive);
         Assert.AreEqual(0d, overlay.Reveal, 0.001);
+    }
+
+    [TestMethod]
+    public void Bug455_UpdateButtonPairsFollowTheirContentColumn()
+    {
+        var path = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Views", "Windows", "UpdateCeremonyCardWindow.xaml");
+        var card = System.Xml.Linq.XDocument.Load(path);
+        var name = System.Xml.Linq.XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
+        foreach (var (button, anchor) in new[] { ("UpdateNowButton", "NotesScroll"), ("CeremonyPrimaryActionButton", "PhaseCopy") })
+        {
+            var row = card.Descendants().Single(node => node.Attribute(name)?.Value == button).Parent!;
+            var ns = row.Name.Namespace;
+            Assert.AreEqual("Grid", row.Name.LocalName);
+            var columns = row.Element(ns + "Grid.ColumnDefinitions")!.Elements().ToArray();
+            Assert.AreEqual("*", columns[0].Attribute("Width")?.Value);
+            Assert.IsTrue(row.Descendants(ns + "Setter").Any(setter =>
+                setter.Attribute("Property")?.Value == "MinWidth" &&
+                setter.Attribute("Value")?.Value == $"{{Binding ActualWidth, ElementName={anchor}}}"));
+        }
     }
 
     [TestMethod]

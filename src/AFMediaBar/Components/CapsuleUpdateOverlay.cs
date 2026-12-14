@@ -10,10 +10,10 @@ namespace AFMediaBar.Components;
 
 /// <summary>
 /// 融合进任务栏与灵动岛音乐胶囊的软件更新进度动画覆盖层。
-/// 与宿主胶囊共享同心胶囊几何，零额外句柄与零区域裁剪变更；下载/核对期间呈现液态铂金流光推进，
+/// 与宿主胶囊共享同心胶囊几何，零额外句柄与零区域裁剪变更；下载/核对期间呈现与更新卡片同色的光带，
 /// 静止状态（可用/已就绪/失败）及宿主挂起/减弱动效下严格归零至 0 Hz 零空转。
 /// Concentric update-progress animation overlay embedded inside the taskbar and Dynamic Island media capsule.
-/// Shares host capsule geometry with zero extra HWNDs or SetWindowRgn churn, renders a liquid-platinum fill sweep
+/// Shares host capsule geometry with zero extra HWNDs or SetWindowRgn churn, renders a record-inspired progress rail
 /// during active downloads/verification, and settles strictly to 0 Hz when static or suspended.
 /// </summary>
 public sealed class CapsuleUpdateOverlay : FrameworkElement
@@ -32,7 +32,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
     private static readonly SolidColorBrush SecondaryInkBrush = CreateFrozenBrush(0xB6, 0xB8, 0xC0);
     private static readonly SolidColorBrush RailTrackBrush = CreateFrozenBrush(0x1E, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush AvailableDotBrush = CreateFrozenBrush(0xF2, 0xE2, 0xC4);
-    private static readonly SolidColorBrush ReadyAccentBrush = CreateFrozenBrush(0xF4, 0xE6, 0xCC);
+    private static readonly SolidColorBrush ReadyAccentBrush = CreateFrozenBrush(0xF4, 0xED, 0xD6);
     private static readonly SolidColorBrush FailedAmberBrush = CreateFrozenBrush(0xF2, 0xA6, 0x5A);
 
     private static readonly LinearGradientBrush BorderBrushNormal = CreateFrozenLinearBrush(
@@ -43,39 +43,20 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
 
     private static readonly LinearGradientBrush BorderBrushHover = CreateFrozenLinearBrush(
         new Point(0, 0), new Point(0, 1),
-        (Color.FromArgb(0x4C, 0xF4, 0xE8, 0xD2), 0.0),
+        (Color.FromArgb(0x4C, 0xF7, 0xDA, 0xBD), 0.0),
         (Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF), 0.55),
         (Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF), 1.0));
 
-    private static readonly LinearGradientBrush HorizontalTransferWash = CreateFrozenLinearBrush(
-        new Point(0, 0.5), new Point(1, 0.5),
-        (Color.FromArgb(0x1C, 0xA6, 0xB6, 0xCB), 0.0),
-        (Color.FromArgb(0x2A, 0xDF, 0xCE, 0xB0), 0.62),
-        (Color.FromArgb(0x24, 0xF6, 0xE9, 0xD2), 0.82),
-        (Color.FromArgb(0x00, 0xF6, 0xE9, 0xD2), 1.0));
-
-    private static readonly LinearGradientBrush VerticalTransferWash = CreateFrozenLinearBrush(
-        new Point(0.5, 1), new Point(0.5, 0),
-        (Color.FromArgb(0x1C, 0xA6, 0xB6, 0xCB), 0.0),
-        (Color.FromArgb(0x2A, 0xDF, 0xCE, 0xB0), 0.62),
-        (Color.FromArgb(0x24, 0xF6, 0xE9, 0xD2), 0.82),
-        (Color.FromArgb(0x00, 0xF6, 0xE9, 0xD2), 1.0));
-
-    private static readonly LinearGradientBrush ProgressRailFill = CreateFrozenLinearBrush(
-        new Point(0, 0.5), new Point(1, 0.5),
-        (Color.FromArgb(0xD8, 0xB0, 0xBC, 0xCC), 0.0),
-        (Color.FromArgb(0xF0, 0xE4, 0xD4, 0xB6), 0.65),
-        (Color.FromArgb(0xFF, 0xFF, 0xF8, 0xEC), 1.0));
-
     private static readonly LinearGradientBrush ReadyCavityFill = CreateFrozenLinearBrush(
         new Point(0, 0.5), new Point(1, 0.5),
-        (Color.FromArgb(0x0A, 0xD8, 0xC8, 0xAA), 0.0),
-        (Color.FromArgb(0x16, 0xF2, 0xE4, 0xC8), 1.0));
+        (Color.FromArgb(0x12, 0xF2, 0xCB, 0x9A), 0.0),
+        (Color.FromArgb(0x0A, 0xFC, 0xE9, 0xDB), 1.0));
 
     private static readonly Pen BorderPenNormal = CreateFrozenPen(BorderBrushNormal, 1.0);
     private static readonly Pen BorderPenHover = CreateFrozenPen(BorderBrushHover, 1.0);
     private static readonly Pen RingTrackPen = CreateFrozenPen(CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF), 1.5);
-    private static readonly Pen RingArcPen = CreateFrozenPen(ReadyAccentBrush, 1.65, PenLineCap.Round);
+    private static readonly Brush TransferInk = CreateFrozenBrush(0xFF, 0x79, 0x51);
+    private static readonly Pen RingArcPen = CreateFrozenPen(TransferInk, 1.65, PenLineCap.Round);
     private static readonly Pen CheckGlyphPen = CreateFrozenPen(ReadyAccentBrush, 1.65, PenLineCap.Round);
     private static readonly Pen ChevronPen = CreateFrozenPen(SecondaryInkBrush, 1.35, PenLineCap.Round);
     private static readonly Pen ChevronHoverPen = CreateFrozenPen(PrimaryInkBrush, 1.45, PenLineCap.Round);
@@ -94,7 +75,6 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
     private double _hoverFactor;
     private double _displayedProgress;
     private double _targetProgress;
-    private double _sheenPhase;
     private double _spinnerAngle;
     private double _readyPulseElapsed = ReadyPulseDurationSeconds;
     private bool _readyPulseActive;
@@ -393,7 +373,6 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
 
         if (CapsuleUpdateVisualPolicy.ShouldAnimateSheen(_state, _reducedMotion, _hostSuspended))
         {
-            _sheenPhase = (_sheenPhase + dt * 0.62) % 1.0;
             _spinnerAngle = (_spinnerAngle + dt * (_state.Phase == UpdatePhase.Verifying ? 230.0 : 150.0)) % 360.0;
         }
 
@@ -444,16 +423,11 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
             dc.Pop();
         }
 
-        // 2. Smooth progress cavity fill & subtle silk sheen during active download/verification.
         double progress = Math.Clamp(_displayedProgress, 0.0, 1.0);
         bool isActiveTransfer = _state.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying;
         bool isReadyClean = _state.Phase == UpdatePhase.Ready && !_state.IsInstallBlocked && string.IsNullOrWhiteSpace(_state.FailureReason);
 
-        if (isActiveTransfer && progress > 0.005)
-        {
-            DrawTransferFill(dc, rect, progress, isVertical);
-        }
-        else if (isReadyClean)
+        if (isReadyClean)
         {
             dc.DrawRoundedRectangle(ReadyCavityFill, null, rect, radius, radius);
             if (_readyPulseActive)
@@ -462,7 +436,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
                 double pulseAlpha = Math.Sin(u * Math.PI) * 0.12;
                 if (pulseAlpha > 0.005)
                 {
-                    var pulseBrush = new SolidColorBrush(Color.FromArgb((byte)(pulseAlpha * 255), 0xFA, 0xEE, 0xD6));
+                    var pulseBrush = new SolidColorBrush(Color.FromArgb((byte)(pulseAlpha * 255), 0xF8, 0xE8, 0xCF));
                     pulseBrush.Freeze();
                     dc.DrawRoundedRectangle(pulseBrush, null, rect, radius, radius);
                 }
@@ -472,7 +446,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         // 3. Precision 2px optical bottom/side progress rail inside the flat capsule chord (skipped on IconOnly where ring carries progress).
         if ((isActiveTransfer || isReadyClean) && layoutMode != CapsuleUpdateLayoutMode.IconOnly)
         {
-            DrawProgressRail(dc, rect, radius, isReadyClean ? 1.0 : progress, isVertical);
+            DrawProgressRail(dc, rect, radius, isReadyClean ? 1.0 : progress, isVertical, isReadyClean);
         }
 
         // 4. Foreground glyph, adaptive text, and trailing percentage / expand cue.
@@ -499,78 +473,32 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         dc.Pop(); // alpha
     }
 
-    private void DrawTransferFill(DrawingContext dc, Rect rect, double progress, bool isVertical)
+    private void DrawProgressRail(DrawingContext dc, Rect rect, double radius, double progress, bool vertical, bool ready)
     {
-        // Soft feathered wash fades smoothly ahead of the progress front so text and glyphs never get sliced by a hard wall.
-        double featheredSpan = Math.Min(1.0, progress + 0.14);
-        Rect washRect = isVertical
-            ? new Rect(rect.Left, rect.Bottom - rect.Height * featheredSpan, rect.Width, rect.Height * featheredSpan)
-            : new Rect(rect.Left, rect.Top, rect.Width * featheredSpan, rect.Height);
-
-        dc.DrawRectangle(isVertical ? VerticalTransferWash : HorizontalTransferWash, null, washRect);
-
-        if (CapsuleUpdateVisualPolicy.ShouldAnimateSheen(_state, _reducedMotion, _hostSuspended))
+        // Rotate the same light field to run from bottom to top on vertical taskbars.
+        double length = vertical ? rect.Height : rect.Width;
+        double inset = Math.Min(radius + 2, length * (vertical ? .22 : .16));
+        double width = length - 2 * inset;
+        if (vertical)
         {
-            Rect activeRect = isVertical
-                ? new Rect(rect.Left, rect.Bottom - rect.Height * progress, rect.Width, rect.Height * progress)
-                : new Rect(rect.Left, rect.Top, rect.Width * progress, rect.Height);
-            double span = isVertical ? activeRect.Height : activeRect.Width;
-            if (span > 20)
-            {
-                double bandSize = Math.Min(68, Math.Max(28, span * 0.44));
-                double offset = -bandSize + _sheenPhase * (span + bandSize * 1.4);
-                var sheenBrush = new LinearGradientBrush(
-                    new GradientStopCollection
-                    {
-                        new(Color.FromArgb(0x00, 0xFF, 0xFA, 0xEE), 0.0),
-                        new(Color.FromArgb(0x1E, 0xFF, 0xFA, 0xEE), 0.5),
-                        new(Color.FromArgb(0x00, 0xFF, 0xFA, 0xEE), 1.0)
-                    },
-                    isVertical ? new Point(0.5, 0) : new Point(0, 0.5),
-                    isVertical ? new Point(0.5, 1) : new Point(1, 0.5));
-                sheenBrush.Freeze();
-
-                Rect sheenRect = isVertical
-                    ? new Rect(activeRect.Left, activeRect.Bottom - offset - bandSize, activeRect.Width, bandSize)
-                    : new Rect(activeRect.Left + offset, activeRect.Top, bandSize, activeRect.Height);
-
-                var fillClip = new RectangleGeometry(activeRect);
-                fillClip.Freeze();
-                dc.PushClip(fillClip);
-                dc.DrawRectangle(sheenBrush, null, sheenRect);
-                dc.Pop();
-            }
-        }
-    }
-
-    private static void DrawProgressRail(DrawingContext dc, Rect rect, double radius, double progress, bool isVertical)
-    {
-        if (isVertical)
-        {
-            double insetY = Math.Min(radius + 2, rect.Height * 0.22);
-            double trackHeight = Math.Max(8, rect.Height - insetY * 2);
-            var trackRect = new Rect(rect.Right - 4.0, rect.Top + insetY, 2.0, trackHeight);
-            dc.DrawRoundedRectangle(RailTrackBrush, null, trackRect, 1.0, 1.0);
-            double fillHeight = trackHeight * Math.Clamp(progress, 0.0, 1.0);
-            if (fillHeight > 0.5)
-            {
-                var fillRect = new Rect(trackRect.Left, trackRect.Bottom - fillHeight, 2.0, fillHeight);
-                dc.DrawRoundedRectangle(ProgressRailFill, null, fillRect, 1.0, 1.0);
-            }
-            return;
+            var turn = new MatrixTransform(0, -1, 1, 0, rect.Left, rect.Bottom);
+            turn.Freeze();
+            dc.PushTransform(turn);
         }
 
-        double insetX = Math.Min(radius + 2, rect.Width * 0.16);
-        double trackWidth = Math.Max(16, rect.Width - insetX * 2);
-        var hTrack = new Rect(rect.Left + insetX, rect.Bottom - 3.5, trackWidth, 2.0);
-        dc.DrawRoundedRectangle(RailTrackBrush, null, hTrack, 1.0, 1.0);
-
-        double fillWidth = trackWidth * Math.Clamp(progress, 0.0, 1.0);
-        if (fillWidth > 0.5)
+        double left = vertical ? inset : rect.Left + inset;
+        double y = vertical ? rect.Width - 3 : rect.Bottom - 2.5;
+        double fill = width * progress;
+        dc.DrawRoundedRectangle(RailTrackBrush, null, new Rect(left, y - 1, width, 2), 1, 1);
+        if (fill > .5)
         {
-            var hFill = new Rect(hTrack.Left, hTrack.Top, fillWidth, 2.0);
-            dc.DrawRoundedRectangle(ProgressRailFill, null, hFill, 1.0, 1.0);
+            var ink = ready ? ReadyAccentBrush : TransferInk;
+            dc.DrawRoundedRectangle(ink, null, new Rect(left, y - 1, fill, 2), 1, 1);
+            if (!ready)
+                dc.DrawEllipse(PrimaryInkBrush, null, new Point(left + fill, y), 1.7, 1.7);
         }
+        if (vertical)
+            dc.Pop();
     }
 
     private void DrawHorizontalContent(DrawingContext dc, Rect rect, double radius, double progress, bool isReadyClean, bool allowCenterLabel)
@@ -656,10 +584,10 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
             const double r = 6.2;
             dc.DrawEllipse(null, RingTrackPen, center, r, r);
 
-            double sweep = _state.Phase == UpdatePhase.Verifying
+            double sweep = _state.IsChoosingSource || _state.Phase == UpdatePhase.Verifying
                 ? 110.0
                 : Math.Clamp(Math.Max(28.0, progress * 360.0), 28.0, 355.0);
-            double startDeg = _state.Phase == UpdatePhase.Verifying ? _spinnerAngle - 90.0 : -90.0;
+            double startDeg = _state.IsChoosingSource || _state.Phase == UpdatePhase.Verifying ? _spinnerAngle - 90.0 : -90.0;
             var arcGeo = BuildArcGeometry(center, r, startDeg, sweep);
             dc.DrawGeometry(null, RingArcPen, arcGeo);
             return;

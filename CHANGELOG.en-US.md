@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.2
+
+- The update card now uses a record and tonearm to show download progress. Install when ready or wait until the next launch.
+- Melos tests download routes and can switch if the initial transfer stays slow. Route checks and installer downloads bypass the application proxy. Melos still verifies the complete installer.
+- Connection diagnostics distinguish a missing connection, a connected player without a title and a blocked source. Spotify gets specific guidance after a re-scan.
+- The media source menu shows track titles to help you choose between players.
+
 ## V2.0.1
 
 - Panel settings align with the player card. Find display options, compact layout and lyric timing more easily. Expanding more settings keeps the panel anchored.
