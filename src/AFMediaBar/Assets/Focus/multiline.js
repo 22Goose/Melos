@@ -90,7 +90,7 @@
       lit = 0;
     }
 
-    function layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate) {
+    function layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context) {
       if (source !== lines) {
         clear();
         hasTranslations = lines.some(line => line.translation);
@@ -100,19 +100,22 @@
       const delta = previous ? center - previous.center : 0;
       const stable = previous && previous.width === width && previous.height === height &&
         previous.bilingual === bilingual && previous.stage === stage && previous.family === type.family;
-      const step = stable && Math.abs(delta) === 1 && !reduced;
-      const duration = step ? window.focusMediaTimeline.verseMotionMs(lines, center, position, rate, delta < 0) : 0;
+      const rest = restNext >= 0;
+      const restChanged = previous && previous.restNext !== restNext;
+      const step = stable && !reduced && (Math.abs(delta) === 1 || (restChanged && delta === 0));
+      const duration = !step ? 0 : rest ? 360 :
+        window.focusMediaTimeline.verseMotionMs(lines, center, position, rate, delta < 0);
       const before = new Map();
       if (duration >= 80) {
         for (const { row } of rows.values()) before.set(row, anchor(row));
       }
-      if (delta || !stable || reduced) {
+      if (delta || restChanged || !stable || reduced) {
         for (const entry of rows.values()) entry.motion?.cancel();
       }
       source = lines;
-      previous = { center, active, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
+      previous = { center, active, restNext, context, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
       stack.hidden = false;
-      if (delta || !stable) stack.style.setProperty('--verse-fade', (step ? Math.round(duration * .65) : 145) + 'ms');
+      if (delta || restChanged || !stable) stack.style.setProperty('--verse-fade', (step ? Math.round(duration * .65) : 145) + 'ms');
       const paired = bilingual && hasTranslations;
       stack.classList.toggle('is-bilingual', paired);
       stack.dataset.tone = type.tone;
@@ -136,12 +139,16 @@
           rows.set(i, entry);
         }
         const { row } = rows.get(i);
-        const distance = Math.abs(i - center);
-        row.inert = distance > radius;
-        row.disabled = !canSeek;
+        // The rest occupies the active slot. Keep the next verse in its real row
+        // so glide() can bring that same element forward at the vocal boundary.
+        const slotIndex = rest ? i - restNext + (i >= restNext ? 1 : 0) : i - center;
+        const distance = Math.abs(slotIndex);
+        row.inert = distance > radius || (!context && i !== restNext);
+        row.disabled = !canSeek || !context;
         row.setAttribute('aria-current', String(i === active));
-        row.dataset.depth = distance > radius ? 'off' : String(distance);
-        row.style.setProperty('--step', i - center);
+        row.dataset.depth = row.inert ? 'off' : String(distance);
+        row.style.setProperty('--step', rest ? slotIndex - Math.sign(slotIndex) * .15 : slotIndex);
+        row.style.removeProperty('--scale');
         if (!stable || added) {
           row.style.fontSize = Math.round(size * 2) / 2 + 'px';
           row.classList.remove('has-overflow');
@@ -183,15 +190,27 @@
       lit = currentCues?.length || 0;
     }
 
-    function render(lines, phrase, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate) {
+    function render(lines, phrase, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, context = true) {
+      const restNext = phrase?.rest?.nextIndex ?? -1;
       const active = phrase?.index ?? -1;
       // Hold the last row through a breath. Do not light the next one before its cue.
       const center = phrase?.index ?? Math.max(0, window.focusMediaTimeline.precedingLine(lines, position));
       if (source !== lines || previous.center !== center || previous.active !== active ||
+          previous.restNext !== restNext || previous.context !== context ||
           previous.width !== width || previous.height !== height || previous.bilingual !== bilingual ||
           previous.canSeek !== canSeek || previous.timed !== timed || previous.stage !== stage ||
           previous.reduced !== reduced || previous.family !== type.family) {
-        layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate);
+        layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context);
+      }
+      // In single-line mode the kinetic canvas takes over at the cue. Lift the preview
+      // as the dots leave, using song time so a seek or pause lands on the same pose.
+      if (!context && phrase?.rest?.hasNext && !reduced) {
+        const remaining = phrase.rest.end - position;
+        const t = Math.max(0, Math.min(1, (.48 - remaining) / .46));
+        const lift = t * t * (3 - 2 * t);
+        const row = rows.get(restNext).row;
+        row.style.setProperty('--step', (.85 * (1 - lift)).toFixed(3));
+        row.style.setProperty('--scale', (.755 + .245 * lift).toFixed(3));
       }
       if (!currentCues?.length) return;
       while (lit && currentCues[lit - 1].start > phrase.age) currentCues[--lit].span.classList.add('is-ahead');

@@ -111,6 +111,10 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.MelodyHint.Auto", "依曲目氛圍搭配樣式。將游標移至律動上，可開啟選單選擇其他樣式。");
         table.Add("Panel.Preferences.MelodyHint.VelvetFilaments", "柔光羽化的絲絨音絲陣列，伴隨主旋律漫射光池，暫停時沉降為靜謐珍珠微點。");
         table.Add("Panel.Preferences.MelodyHint.FrostedCadence", "通透清晰的磨砂聲浪隨低音、旋律和泛音起伏。");
+        table.Add("Panel.Preferences.MelodyStyle.Dots", "三點");
+        table.Add("Panel.Preferences.MelodyStyle.Off", "關閉");
+        table.Add("Panel.Preferences.MelodyHint.Dots", "沒有歌詞時靜靜顯示圓點，有下句時間時才依次點亮。");
+        table.Add("Panel.Preferences.MelodyHint.Off", "隱藏卡片上的旋律和圓點，保留下句歌詞預告。");
         table.Add("Panel.Melody.ChooseStyle", "旋律樣式");
         table.Add("Panel.Preferences.MotionIntensity", "動效強度");
         table.Add("Panel.Preferences.MotionHint", "設為 0 可關閉動效；始終尊重系統的減少動畫設定。");

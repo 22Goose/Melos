@@ -111,6 +111,10 @@ internal static class StringsEn
         table.Add("Panel.Preferences.MelodyHint.Auto", "Matches the style to the track. Hover over the visualizer to choose another style.");
         table.Add("Panel.Preferences.MelodyHint.VelvetFilaments", "Softly feathered pearl filaments with a gliding melodic glow that settles into quiet beads on pause.");
         table.Add("Panel.Preferences.MelodyHint.FrostedCadence", "A crisp, translucent frosted acoustic wave swells with the bass, melody, and overtones.");
+        table.Add("Panel.Preferences.MelodyStyle.Dots", "Three dots");
+        table.Add("Panel.Preferences.MelodyStyle.Off", "Off");
+        table.Add("Panel.Preferences.MelodyHint.Dots", "Show quiet dots. They light in sequence only when the next lyric is timed.");
+        table.Add("Panel.Preferences.MelodyHint.Off", "Hide the visualizer and dots on cards. Keep the next lyric preview.");
         table.Add("Panel.Melody.ChooseStyle", "Melody style");
         table.Add("Panel.Preferences.MotionIntensity", "Motion intensity");
         table.Add("Panel.Preferences.MotionHint", "Set to 0 to turn motion off. System reduced motion is always respected.");

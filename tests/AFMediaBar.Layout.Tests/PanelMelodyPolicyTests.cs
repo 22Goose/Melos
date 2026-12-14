@@ -279,6 +279,37 @@ public sealed class PanelMelodyPolicyTests
     }
 
     [TestMethod]
+    public void Bug462_QuietDotsAndOffSurviveSettingsAndStyleResolution()
+    {
+        foreach (var style in new[] { PanelMelodyStyle.Dots, PanelMelodyStyle.Off })
+        {
+            var settings = new FullPanelPresentationSettings { MelodyStyle = style }.Normalize();
+            Assert.AreEqual(style, settings.MelodyStyle);
+            Assert.AreEqual(style, PanelMelodyPolicy.ResolveEffectiveStyle(settings.MelodyStyle, "Piano", "Solo"));
+        }
+        var retired = new FullPanelPresentationSettings { MelodyStyle = (PanelMelodyStyle)2 };
+        Assert.AreEqual(PanelMelodyStyle.Auto, retired.Normalize().MelodyStyle);
+    }
+
+    [TestMethod]
+    public void Bug462_OnlyTheVocalPickupLightsDotsAndTheyClearBeforeTheLyricMoves()
+    {
+        static int Lit(double remaining) => Enumerable.Range(0, 3).Count(i =>
+            PanelMelodyStage.DotPose(i, remaining, reduced: false).Opacity > .9);
+
+        Assert.AreEqual(0, Lit(10));
+        Assert.AreEqual(1, Lit(1.98));
+        Assert.AreEqual(2, Lit(1.5));
+        Assert.AreEqual(3, Lit(1.23));
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.AreEqual(PanelMelodyStage.DotPose(i, 10, false), PanelMelodyStage.DotPose(i, 4, false));
+            Assert.AreEqual(PanelMelodyStage.DotPose(i, 10, true), PanelMelodyStage.DotPose(i, .70, true));
+            Assert.AreEqual(0d, PanelMelodyStage.DotPose(i, .70, false).Opacity, 1e-6);
+        }
+    }
+
+    [TestMethod]
     public void MapAcousticFieldIsStrictlyMonotonicCoversSubBassAndPreservesTreble()
     {
         // Pure ramp FFT (0 -> 1): monotonic mapping MUST produce monotonically non-decreasing channel response with zero folds!

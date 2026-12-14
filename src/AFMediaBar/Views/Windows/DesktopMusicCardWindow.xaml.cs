@@ -983,7 +983,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void SyncDesktopMelody()
     {
-        Grid? host = !_snapshot.IsConnected || !_lyricsVisible || _snapshot.Lyrics?.Document.Lines.Count > 0
+        var style = SettingsManager.Current.FullPanelPresentation.MelodyStyle;
+        Grid? host = style == PanelMelodyStyle.Off || !_snapshot.IsConnected || !_lyricsVisible || _snapshot.Lyrics?.Document.Lines.Count > 0
             ? null : _activeStyle switch
             {
                 DesktopCardStyle.PortraitVinyl => PortraitMelodyHost,
@@ -1000,7 +1001,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (stage.Parent is null) host.Children.Add(stage);
         stage.SetHighContrastMode(SystemParameters.HighContrast);
         stage.ConfigurePalette(_activeColorField, animate: false);
-        stage.SetStyle(PanelMelodyPolicy.ResolveEffectiveStyle(SettingsManager.Current.FullPanelPresentation.MelodyStyle,
+        stage.SetStyle(PanelMelodyPolicy.ResolveEffectiveStyle(style,
             _snapshot.Title, _snapshot.Artist), animate: false);
         if (!_ambientSubscribed || !_snapshot.IsPlaying)
             stage.SetReducedMotionPose(_snapshot.IsPlaying, isInterlude: false);

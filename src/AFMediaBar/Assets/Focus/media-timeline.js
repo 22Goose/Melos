@@ -73,13 +73,33 @@
     };
   }
 
-  // Judge the entire gap, not its remaining length. Short breaths stay clear of artwork.
-  function isListeningBreak(lines, position, duration) {
-    if (!lines.length) return true;
+  // Only actual timed rests replace the verse. A brief breath holds the previous line.
+  function presentationAt(lines, position, duration) {
+    if (!lines.length) return null;
     const index = precedingLine(lines, position);
-    const start = lines[index]?.end ?? 0;
-    const end = lines[index + 1]?.start ?? duration;
-    return position >= start && position < end && end - start >= 9;
+    const line = lines[index];
+    const next = lines[index + 1];
+    const start = line?.end ?? 0;
+    const end = next?.start ?? duration;
+    const minimum = !line ? 2.6 : next ? 3.8 : 3.2;
+    if (position >= start && position < end && end - start >= minimum)
+      return { rest: { start, end, nextIndex: index + 1, hasNext: Boolean(next) } };
+    if (!line) return null;
+    return { index, line, age: Math.min(position, line.end) - line.start };
+  }
+
+  // A single cue tied to the playhead. Do not count down to the end of the track.
+  function dotPose(index, elapsed, remaining, reduced, liftLead = 0) {
+    if (reduced) return { opacity: .76, scale: 1, shift: 0 };
+    const ease = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+    const enter = ease(elapsed / .28);
+    const lit = ease((2.35 - .36 * index - remaining) / .30);
+    const release = ease((.55 + liftLead - .055 * index - remaining) / .39);
+    return {
+      opacity: (.46 + .52 * lit) * (.18 + .82 * enter) * (1 - release),
+      scale: (.92 + .15 * lit) * (.82 + .18 * enter) * (1 - .58 * release),
+      shift: (1 - index) * 68 * release,
+    };
   }
 
   function positionAt(state, stamp) {
@@ -112,5 +132,5 @@
     return 0;
   }
 
-  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, isListeningBreak };
+  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, dotPose };
 })();

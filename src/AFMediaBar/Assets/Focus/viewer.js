@@ -17,6 +17,7 @@
   const bilingualTextEl = document.querySelector('#focus-bilingual-text');
   const lyricLive = document.querySelector('#lyric');
   const emptyState = document.querySelector('#focus-empty');
+  const restDots = document.querySelector('#rest-dots');
   const emptyTitle = document.querySelector('#focus-title');
   const emptyDetail = document.querySelector('#focus-detail');
   const sleeve = document.querySelector('#focus-art');
@@ -1125,9 +1126,20 @@
     }
 
     const position = timeline.positionAt(media, stamp);
-    const index = timeline.precedingLine(lyrics, position);
-    const line = lyrics[index];
-    return line && position < line.end ? { index, line, age: position - line.start } : null;
+    return timeline.presentationAt(lyrics, position, media.duration);
+  }
+
+  function paintRest(rest, position, reduced) {
+    if (restDots.hidden === Boolean(rest)) restDots.hidden = !rest;
+    if (!rest) return;
+    // In single-line view the preview moves up before the canvas takes over.
+    const liftLead = multiEnabled && lyrics.length > 1 ? 0 : .42;
+    for (let i = 0; i < 3; i++) {
+      const dot = restDots.children[i];
+      const pose = timeline.dotPose(i, position - rest.start, rest.hasNext ? rest.end - position : Infinity, reduced, liftLead);
+      dot.style.opacity = pose.opacity.toFixed(3);
+      dot.style.transform = 'translateX(' + pose.shift.toFixed(2) + '%) scale(' + pose.scale.toFixed(3) + ')';
+    }
   }
 
   function applyBackgroundSoftPass() {
@@ -1269,8 +1281,10 @@
     };
 
     const position = timeline.positionAt(media, lastStamp);
-    const showEmpty = !line && (!media.isConnected || timeline.isListeningBreak(lyrics, position, media.duration));
-    const multi = multiEnabled && !previewLine && media.isConnected && lyrics.length > 1 && !showEmpty;
+    const showEmpty = !line && (!media.isConnected || !lyrics.length);
+    paintRest(phrase?.rest, position, staticMode || forcedColors.matches);
+    const context = multiEnabled && lyrics.length > 1;
+    const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
     if (!line || multi) couplingTelemetry = neutralCoupling;
     bgDtAcc += dt;
     const bgTargetFps = activeStage.engine === 'mist' ? 45 : 60;
@@ -1318,7 +1332,7 @@
       lyricDissolve = null;
       if (!verses.visible) hideBilingualOverlay(true);
       verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
-        mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate);
+        mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context);
     } else if (verses.visible) {
       verses.clear();
     }
@@ -1338,10 +1352,10 @@
       }
     }
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
-    if (!multi) updateBilingualOverlay(phrase, frame, activePlan);
+    if (!multi) updateBilingualOverlay(line ? phrase : null, frame, activePlan);
 
     if (!dockEl.inert && trackStrip.hidden && !dockPlayback.inert) {
-      const progress = `scaleX(${phrase ? Math.min(1, phrase.age / duration).toFixed(4) : 0})`;
+      const progress = `scaleX(${line ? Math.min(1, phrase.age / duration).toFixed(4) : 0})`;
       if (phraseFill.style.transform !== progress) phraseFill.style.transform = progress;
     }
 
@@ -1439,17 +1453,23 @@
     const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning);
     // Sea runs independently. With the dock asleep the DOM only needs the next cue boundary.
     const quietVerses = verses.visible && dockEl.inert;
-    const needsFrames = activeStage.engine !== 'sea' || (phrase && !quietVerses);
+    const rest = phrase?.rest;
+    const cueStart = rest?.hasNext ? rest.end - 2.35 : Infinity;
+    const playhead = timeline.positionAt(media, stamp);
+    const animatingCue = rest && (playhead < rest.start + .28 || playhead >= cueStart);
+    const needsFrames = activeStage.engine !== 'sea' || animatingCue || (phrase && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
       if (previewPausedAge === null) phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
     } else if (media.isPlaying && media.playbackRate > 0) {
-      const position = timeline.positionAt(media, stamp);
+      const position = playhead;
       const nextLine = lyrics[timeline.precedingLine(lyrics, position) + 1];
       const nextWord = quietVerses && mode === 'letters' && !motionQuery.matches
-        ? phrase?.line.partStarts?.find(start => start > phrase.age) : undefined;
-      const boundary = Math.min(phrase?.line.end ?? Infinity, nextLine?.start ?? Infinity,
+        ? phrase?.line?.partStarts?.find(start => start > phrase.age) : undefined;
+      const lineEnd = phrase?.line?.end;
+      const boundary = Math.min(!motionQuery.matches && cueStart > position ? cueStart : Infinity,
+        lineEnd > position ? lineEnd : Infinity, nextLine?.start ?? Infinity,
         nextWord == null ? Infinity : phrase.line.start + nextWord);
       if (Number.isFinite(boundary) && boundary <= (media.positionLimit ?? (media.duration || Infinity))) {
         phraseTimer = setTimeout(tick, Math.max(16, Math.ceil((boundary - position) * 1000 / media.playbackRate)));
@@ -1689,6 +1709,9 @@
     };
     if (changedSong || !media.canSeek || media.duration <= 0) cancelScrub();
     if (changedSong || typeof state.sleeve === 'string') {
+      if (isConnected && /^#[0-9a-f]{6}$/i.test(state.sleeveAccent))
+        restDots.style.setProperty('--sleeve-accent', state.sleeveAccent);
+      else restDots.style.removeProperty('--sleeve-accent');
       const src = isConnected && state.sleeve?.startsWith('data:image/jpeg;base64,') ? state.sleeve : '';
       for (const image of [sleeve, trackArt]) {
         if (src && image.getAttribute('src') !== src) image.src = src;

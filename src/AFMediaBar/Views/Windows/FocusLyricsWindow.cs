@@ -142,6 +142,7 @@ public sealed class FocusLyricsWindow : Window
     private LyricDocument? _lastDocument;
     private BitmapSource? _sleeveSource;
     private string _sleeveData = "";
+    private string? _sleeveAccent;
     private bool _sleeveChanged;
     private PlaybackIdentity _displayedTrack;
     private long _trackId;
@@ -1202,15 +1203,19 @@ public sealed class FocusLyricsWindow : Window
         if (ReferenceEquals(source, _sleeveSource)) return;
         _sleeveSource = source;
         _sleeveData = "";
+        _sleeveAccent = null;
         _sleeveChanged = true;
         if (source is null) return;
 
         try
         {
             var safe = source.IsFrozen ? source : (BitmapSource)source.GetAsFrozen();
-            string data = await Task.Run(() => EncodeSleeve(safe));
+            var (data, pigment) = await Task.Run(() =>
+                (EncodeSleeve(safe), CapsuleGlowPolicy.ExtractArtworkProgressColors(safe)));
             if (_closed || !ReferenceEquals(source, _sleeveSource)) return;
             _sleeveData = data;
+            _sleeveAccent = pigment is { IsChromatic: true } colors
+                ? $"#{colors.Primary.R:X2}{colors.Primary.G:X2}{colors.Primary.B:X2}" : null;
             _sleeveChanged = true;
             PublishState();
         }
@@ -1301,7 +1306,7 @@ public sealed class FocusLyricsWindow : Window
         try
         {
             if (_sleeveChanged || sendLyrics)
-                message = message with { Sleeve = _sleeveData };
+                message = message with { Sleeve = _sleeveData, SleeveAccent = _sleeveAccent };
             _core.PostWebMessageAsJson(JsonSerializer.Serialize(message, JsonOptions));
         _sleeveChanged = false;
             var sendDecision = _delivery.RecordStateSent(requiresAck: sendLyrics, newDocument: newDocument);
@@ -1586,5 +1591,6 @@ public sealed class FocusLyricsWindow : Window
         public string BilingualTooltip { get; init; } = "切换双语译文显示 (T)";
         public IEnumerable<object>? Lyrics { get; init; }
         public string? Sleeve { get; init; }
+        public string? SleeveAccent { get; init; }
     }
 }

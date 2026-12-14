@@ -175,7 +175,7 @@ public static class PanelMelodyPolicy
     /// </summary>
     public static PanelMelodyStyle ResolveEffectiveStyle(PanelMelodyStyle configured, string? title, string? artist)
     {
-        if (configured is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence)
+        if (configured is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence or PanelMelodyStyle.Dots or PanelMelodyStyle.Off)
             return configured;
 
         string combined = $"{title ?? string.Empty} {artist ?? string.Empty}".Trim().ToLowerInvariant();

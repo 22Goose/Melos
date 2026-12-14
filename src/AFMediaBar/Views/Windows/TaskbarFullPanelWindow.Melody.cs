@@ -32,7 +32,8 @@ public partial class TaskbarFullPanelWindow
     private bool _melodyHintKeyboardFocused;
     private bool _melodyHoverQaOverride;
     private bool _melodyFadeOutPendingCollapse;
-    private bool ShowsMelody => _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
+    private bool ShowsMelody => _melodyEffectiveStyle != PanelMelodyStyle.Off &&
+        _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
     private bool EmphasizesNextLyric => _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
     private bool HasTopStageOverlay =>
         _onboardingBannerMode != PanelOnboardingBannerMode.None ||
@@ -86,6 +87,11 @@ public partial class TaskbarFullPanelWindow
         bool highContrast = SystemParameters.HighContrast;
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool active = ShowsMelody;
+        if (!EmphasizesNextLyric || resolvedStyle == PanelMelodyStyle.Off)
+        {
+            _animatingVocalCue = false;
+            InterludeRowShift.Y = 0;
+        }
 
         // 20Hz steady-state fast path when lyrics are actively showing and melody stage is collapsed/idle.
         if (!modeChanged && !styleChanged && !active && !wasVisible &&
@@ -109,7 +115,10 @@ public partial class TaskbarFullPanelWindow
         // Only animate internal spring/blend values when the continuous loop can actually tick them
         // (paused Interlude intentionally freezes the frame, so style switches must snap cleanly instead of stalling at 0%).
         bool canAnimateStage = allowTransitions && allowContinuous && active && (playing || !EmphasizesNextLyric);
-        MelodyStage.SetStyle(resolvedStyle, animate: canAnimateStage && !modeChanged);
+        // Timed rests have a lyric cue. Style selection applies to tracks without lyrics.
+        if (active)
+            MelodyStage.SetStyle(mode == PanelMelodyStageMode.NoLyrics ? resolvedStyle : PanelMelodyStyle.Dots,
+                animate: canAnimateStage && !modeChanged);
         if (active)
             MelodyStage.SetInterludeMode(EmphasizesNextLyric, animate: false);
 
@@ -216,7 +225,8 @@ public partial class TaskbarFullPanelWindow
         if (MelodyHoverHintButton is null)
             return;
 
-        bool stageActive = ShowsMelody &&
+        // Keep the menu reachable when the user has switched the visualization off.
+        bool stageActive = _melodyMode == PanelMelodyStageMode.NoLyrics &&
                            LyricTheaterRoot?.Visibility == Visibility.Visible &&
                            !HasTopStageOverlay;
         if (!stageActive)
@@ -256,7 +266,7 @@ public partial class TaskbarFullPanelWindow
                             (ShowsMelody || _melodyFadeOutPendingCollapse);
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool allowLoop = stageVisible && motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
-        bool wanted = allowLoop && (playing || !EmphasizesNextLyric && MelodyStage.HasPendingMotion);
+        bool wanted = allowLoop && MelodyStage.ActiveStyle != PanelMelodyStyle.Dots && (playing || !EmphasizesNextLyric && MelodyStage.HasPendingMotion);
 
         MelodyStage.SetHighContrastMode(highContrast);
         if (!allowLoop && stageVisible && ShowsMelody)
@@ -309,9 +319,6 @@ public partial class TaskbarFullPanelWindow
             Array.Clear(_melodySpectrumBuffer);
         }
 
-        if (_melodyMode == PanelMelodyStageMode.Interlude)
-            MelodyStage.SetInterludeTiming(_melodyInterval.End - _melodyInterval.Start,
-                _melodyInterval.End - ResolvePanelLyricPosition(DateTimeOffset.UtcNow));
         var experience = SettingsManager.Current.TaskbarExperience;
         if (IsMouseOver || IsKeyboardFocusWithin || experience.RhythmModeEnabled ||
             experience.CapsuleMotionMode == CapsuleMotionMode.KineticStage)
@@ -362,28 +369,28 @@ public partial class TaskbarFullPanelWindow
     private void LyricTheaterRoot_MouseEnter(object sender, MouseEventArgs e)
     {
         _melodyStageHovered = true;
-        if (ShowsMelody)
+        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void LyricTheaterRoot_MouseLeave(object sender, MouseEventArgs e)
     {
         _melodyStageHovered = false;
-        if (ShowsMelody)
+        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void MelodyHoverHintButton_MouseEnter(object sender, MouseEventArgs e)
     {
         _melodyHintHovered = true;
-        if (ShowsMelody)
+        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void MelodyHoverHintButton_MouseLeave(object sender, MouseEventArgs e)
     {
         _melodyHintHovered = false;
-        if (ShowsMelody)
+        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
@@ -392,7 +399,7 @@ public partial class TaskbarFullPanelWindow
         // Only keep hint pinned for genuine keyboard Tab navigation, never sticky after a mouse click
         _melodyHintKeyboardFocused = MelodyHoverHintButton.IsKeyboardFocused &&
                                      InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        if (ShowsMelody)
+        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 

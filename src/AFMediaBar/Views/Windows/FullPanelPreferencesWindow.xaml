@@ -1199,6 +1199,18 @@
                                                 Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.FrostedCadence}"
                                                 ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}"
                                                 AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}" />
+                                            <ComboBoxItem
+                                                Style="{StaticResource MelodyOption}"
+                                                Tag="{x:Static settings:PanelMelodyStyle.Dots}"
+                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Dots}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Dots}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Dots}" />
+                                            <ComboBoxItem
+                                                Style="{StaticResource MelodyOption}"
+                                                Tag="{x:Static settings:PanelMelodyStyle.Off}"
+                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Off}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Off}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Off}" />
                                         </ComboBox>
 
                                         <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MotionIntensity}" />

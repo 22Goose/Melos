@@ -353,6 +353,30 @@ body[data-polarity="light"] .focus-bilingual__text {
   color: color-mix(in srgb, var(--bilingual-ink-top) 92%, var(--stage-accent) 8%);
 }
 
+/* Quiet instrumental cue, sharing the lyric axis and a tint of the sleeve. */
+#rest-dots:not([hidden]) {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  display: flex;
+  gap: .72em;
+  font-size: clamp(9px, 1.65vmin, 22px);
+  pointer-events: none;
+  color: color-mix(in oklab, var(--sleeve-accent, var(--stage-accent)) 39%, #fff);
+}
+body[data-polarity="light"] #rest-dots {
+  color: color-mix(in oklab, var(--sleeve-accent, var(--stage-accent)) 45%, #121624);
+}
+#rest-dots i {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (forced-colors: active) {
+  #rest-dots i { background: CanvasText; }
+}
 .focus-empty {
   position: absolute;
   top: 49%;
@@ -2116,7 +2140,7 @@ body[data-playback="playing"]:not([data-perf-tier="minimal"]) .listening-grooves
 }
 #track-seek:enabled:is(:hover,:focus-visible,:active)::-webkit-slider-thumb { scale: 1; }
 body:has(.focus-empty:not([hidden])) .track-credit { display: none; }
-body:has(.stage-popover:is(:popover-open, .\:popover-open)) #verse-stack,
+body:has(.stage-popover:is(:popover-open, .\:popover-open)) :is(#verse-stack, #rest-dots),
 body:has(#studio-popover:is(:popover-open, .\:popover-open)) :is(.focus-empty,#lyric-canvas,.focus-bilingual) { opacity: .18; }
 body.is-quiet .dock { transition: opacity 370ms ease, translate 460ms var(--control-ease); }
 #pause-btn:not(:disabled) { color: var(--control-lit); }

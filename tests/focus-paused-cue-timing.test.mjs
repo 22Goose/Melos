@@ -61,21 +61,41 @@ test('reduced motion continues to draw the original settled line and keep time c
   assert.deepEqual(read({ reduced: true }).enters, [1, 1, 1]);
 });
 
-test('Focus keeps the sleeve through long instrumental gaps and clears it on the exact lyric boundary', () => {
+test('Focus reserves a lyric slot through timed rests and hands off at the exact vocal cue', () => {
   const window = { focusEmojiCatalog: {} };
   const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
   new Function('window', js)(window);
-  const { isListeningBreak } = window.focusMediaTimeline;
+  const { presentationAt } = window.focusMediaTimeline;
   const lines = [{ start: 10, end: 14 }, { start: 16, end: 19 }, { start: 30, end: 37 }];
-  assert.equal(isListeningBreak([], 0, 0), true);
-  assert.equal(isListeningBreak(lines, 0, 60), true);
-  assert.equal(isListeningBreak(lines, 10, 60), false);
-  assert.equal(isListeningBreak(lines, 15, 60), false);
-  assert.equal(isListeningBreak(lines, 19, 60), true);
-  assert.equal(isListeningBreak(lines, 29.99, 60), true);
-  assert.equal(isListeningBreak(lines, 30, 60), false);
-  assert.equal(isListeningBreak(lines, 42, 60), true);
-  assert.equal(isListeningBreak(lines, 42, 0), false);
+  const at = t => presentationAt(lines, t, 60);
+  assert.equal(presentationAt([], 0, 0), null);
+  assert.deepEqual(at(0).rest, { start: 0, end: 10, nextIndex: 0, hasNext: true });
+  assert.equal(at(10).index, 0);
+  assert.deepEqual(at(15), { index: 0, line: lines[0], age: 4 });
+  assert.equal(at(19).rest.nextIndex, 2);
+  assert.equal(at(29.99).rest.nextIndex, 2);
+  assert.equal(at(30).line, lines[2]);
+  assert.equal(at(42).rest.hasNext, false);
+  assert.equal(presentationAt(lines, 42, 0).line, lines[2]);
+});
+
+test('BUG-462 rest dots wait quietly, light in order and fold once on the playhead', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { dotPose, positionAt } = window.focusMediaTimeline;
+  const dots = remaining => [0, 1, 2].map(i => dotPose(i, 16 - remaining, remaining, false));
+  assert.deepEqual(dots(12), dots(5));
+  for (const [remaining, count] of [[2.4, 0], [1.98, 1], [1.5, 2], [1, 3], [.04, 0]]) {
+    assert.equal(dots(remaining).filter(p => p.opacity > .9).length, count);
+  }
+  assert.equal(dotPose(2, 4, .45, false, .42).opacity, 0);
+  assert.ok(dots(.24)[0].shift > 0 && dots(.24)[2].shift < 0);
+  assert.deepEqual(dotPose(0, 1, 4, true), dotPose(0, 5, .05, true));
+  assert.deepEqual(dotPose(0, 4, Infinity, false), dotPose(0, 9, Infinity, false));
+  const clock = { receivedAt: 0, position: 14, isPlaying: false, playbackRate: 2 };
+  assert.deepEqual(dots(16 - positionAt(clock, 2200)), dots(2));
+  assert.deepEqual(dots(16 - positionAt({ ...clock, isPlaying: true }, 250)), dots(1.5));
 });
 
 test('multi-line lyrics keep one incoming row per edge and clamp after jumps', () => {

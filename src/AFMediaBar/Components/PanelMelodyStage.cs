@@ -40,8 +40,9 @@ public sealed class PanelMelodyStage : FrameworkElement
 
     private bool _isInterlude;
     private double _interludeBlend;
-    private double _cueHeight = 1;
-    private double _cueOpacity = 1;
+    internal const double CueDuration = 2.35;
+    private double _cueRemaining = double.PositiveInfinity;
+    private SolidColorBrush _dotBrush = Brushes.White;
     private readonly MatrixTransform _stagePlacement = new();
     internal FrameworkElement? PreviousLyricRow { get; set; }
 
@@ -164,6 +165,7 @@ public sealed class PanelMelodyStage : FrameworkElement
     {
         get
         {
+            if (_activeStyle == PanelMelodyStyle.Dots) return false;
             if (_styleBlend < 0.999 || _paletteBlend < 0.999) return true;
             double interludeTarget = _isInterlude ? 1.0 : 0.0;
             if (Math.Abs(_interludeBlend - interludeTarget) > 0.004) return true;
@@ -203,6 +205,11 @@ public sealed class PanelMelodyStage : FrameworkElement
     /// <summary>同步当前专辑色域的 OKLCH 双极性光学色板，支持切歌时在线性光空间平滑融色。 / Syncs the OKLCH optical palette with optional linear-RGB crossfade.</summary>
     public void ConfigurePalette(in PanelColorFieldPolicy.ColorFieldPalette field, bool animate = false)
     {
+        if (_dotBrush.Color != field.LyricSung)
+        {
+            _dotBrush = CreateFrozenSolid(field.LyricSung);
+            if (_activeStyle == PanelMelodyStyle.Dots) InvalidateVisual();
+        }
         var resolved = PanelMelodyPolicy.ResolveMelodyPalette(field);
         if (!animate || !_hasPalette || !IsVisible || _highContrast || resolved.IsLightSurface != _currentPalette.IsLightSurface)
         {
@@ -231,7 +238,7 @@ public sealed class PanelMelodyStage : FrameworkElement
     /// <summary>切换生效的具体风格（C1/C3），冻结退场层形态以防交叉淡变期间布局扭曲。 / Sets concrete style, freezing outgoing channels during crossfade.</summary>
     public void SetStyle(PanelMelodyStyle concreteStyle, bool animate)
     {
-        var resolved = concreteStyle is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence
+        var resolved = concreteStyle is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence or PanelMelodyStyle.Dots
             ? concreteStyle
             : PanelMelodyStyle.VelvetFilaments;
 
@@ -239,7 +246,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             return;
 
         _hasReducedPose = false;
-        if (animate && IsVisible)
+        if (animate && IsVisible && resolved != PanelMelodyStyle.Dots && _activeStyle != PanelMelodyStyle.Dots)
         {
             Array.Copy(_levels, _outgoingLevels, ChannelCount);
             Array.Copy(_slowGlow, _outgoingSlow, ChannelCount);
@@ -265,47 +272,50 @@ public sealed class PanelMelodyStage : FrameworkElement
             return;
 
         _isInterlude = isInterlude;
-        _cueHeight = _cueOpacity = 1;
+        _cueRemaining = double.PositiveInfinity;
         _hasReducedPose = false;
         if (!animate)
             _interludeBlend = isInterlude ? 1.0 : 0.0;
         InvalidateVisual();
     }
 
-    public void SetInterludeTiming(double durationSeconds, double remainingSeconds)
+    public void SetInterludeTiming(double remainingSeconds)
     {
-        if (!_isInterlude || _hasReducedPose || _highContrast) return;
-
-        double height = 1;
-        double opacity = 1;
-        if (double.IsFinite(durationSeconds) && double.IsFinite(remainingSeconds) && durationSeconds > 0)
-        {
-            // Tie the slower breaths to the last pickup so seeking always lands on the same pose.
-            const double pickup = 2.15;
-            const double quiet = 0.70;
-            double period = Math.Clamp(durationSeconds / 4.0, 3.2, 6.4);
-            if (remainingSeconds > pickup)
-            {
-                double breath = 0.5 - 0.5 * Math.Cos((remainingSeconds - pickup) / period * Math.Tau);
-                height = 0.79 + 0.21 * breath;
-                opacity = 0.83 + 0.15 * breath;
-            }
-            else
-            {
-                double t = Math.Clamp((pickup - remainingSeconds) / (pickup - quiet), 0, 1);
-                double inhale = Math.Clamp(t / 0.39, 0, 1);
-                double release = Math.Clamp((t - 0.39) / 0.61, 0, 1);
-                inhale *= inhale * (3 - 2 * inhale);
-                release *= release * (3 - 2 * release);
-                height = (0.79 + 0.40 * inhale) * (1 - 0.72 * release);
-                opacity = (0.83 + 0.17 * inhale) * (1 - release);
-            }
-        }
-
-        if (_cueHeight == height && _cueOpacity == opacity) return;
-        _cueHeight = height;
-        _cueOpacity = opacity;
+        if (!_isInterlude || !double.IsFinite(remainingSeconds)) return;
+        // The lyric clock drives this once. A long rest needs no render loop.
+        double remaining = Math.Clamp(remainingSeconds, 0, CueDuration);
+        if (_cueRemaining == remaining && !_hasReducedPose) return;
+        _hasReducedPose = false;
+        _cueRemaining = remaining;
         InvalidateVisual();
+    }
+
+    internal static (double Offset, double Radius, double Opacity) DotPose(
+        int index, double remaining, bool reduced)
+    {
+        double lit = reduced ? 0 : EaseInOutCubic(Math.Clamp((CueDuration - .36 * index - remaining) / .30, 0, 1));
+        // Finish folding just before the panel brings the next lyric forward.
+        double release = reduced ? 0 : EaseInOutCubic(Math.Clamp((1.20 - .055 * index - remaining) / .39, 0, 1));
+        double offset = (index - 1) * 3.4 * (1 - .4 * release);
+        return (offset, (.92 + .15 * lit) * (1 - .58 * release),
+            reduced ? .76 : (.46 + .52 * lit) * (1 - release));
+    }
+
+    private void DrawDots(DrawingContext dc, double width, double height)
+    {
+        double radius = Math.Clamp(height * .028, 2.4, 3.2);
+        double origin = _isInterlude ? radius * 4.45 : width / 2;
+        double centerY = height * (_isInterlude ? .35 : FullCenterYFraction);
+        Brush ink = _highContrast ? SystemColors.WindowTextBrush : _dotBrush;
+        for (int i = 0; i < 3; i++)
+        {
+            var pose = DotPose(i, _cueRemaining, _hasReducedPose || _highContrast || !_isInterlude);
+            if (pose.Opacity < .005) continue;
+            double r = radius * pose.Radius;
+            dc.PushOpacity(_highContrast ? 1 : pose.Opacity);
+            dc.DrawEllipse(ink, null, new Point(origin + radius * pose.Offset, centerY), r, r);
+            dc.Pop();
+        }
     }
 
     /// <summary>推进一帧临界阻尼弹簧、光晕记忆与光学色板过渡。 / Advances critically damped springs, glow memory, and palette transitions.</summary>
@@ -320,6 +330,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         _hasReducedPose = false;
         double dt = double.IsFinite(deltaSeconds) ? Math.Clamp(deltaSeconds, 0.001, 0.065) : 0.016;
         double strength = double.IsFinite(motionStrength) ? Math.Clamp(motionStrength, 0, 1) : 1.0;
+        if (_activeStyle == PanelMelodyStyle.Dots) return;
         bool active = playing && strength > 0.01;
         bool hasSpectrum = active && audioAvailable && !melodyBands.IsEmpty;
         bool frosted = _activeStyle == PanelMelodyStyle.FrostedCadence;
@@ -486,8 +497,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         _styleBlend = 1.0;
         _previousStyle = _activeStyle;
         _interludeBlend = _isInterlude ? 1.0 : 0.0;
-        _cueHeight = 1.0;
-        _cueOpacity = 1.0;
+        _cueRemaining = double.PositiveInfinity;
         _hasReducedPose = false;
         if (_paletteBlend < 1.0)
         {
@@ -574,7 +584,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         double activity = 1.0,
         bool isInterlude = false)
     {
-        var resolved = style is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence
+        var resolved = style is PanelMelodyStyle.VelvetFilaments or PanelMelodyStyle.FrostedCadence or PanelMelodyStyle.Dots
             ? style
             : PanelMelodyStyle.VelvetFilaments;
         _activeStyle = resolved;
@@ -582,8 +592,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         _styleBlend = 1.0;
         _isInterlude = isInterlude;
         _interludeBlend = isInterlude ? 1.0 : 0.0;
-        _cueHeight = 1.0;
-        _cueOpacity = 1.0;
+        _cueRemaining = double.PositiveInfinity;
         _activity = Math.Clamp(activity, 0, 1);
         _responseStrength = 1.0;
         _melodicFocus = Math.Clamp(melodicFocus, 0.14, 0.86);
@@ -629,6 +638,12 @@ public sealed class PanelMelodyStage : FrameworkElement
         if (w < 48 || h < 36)
             return;
 
+        if (_activeStyle == PanelMelodyStyle.Dots)
+        {
+            DrawDots(dc, w, h);
+            return;
+        }
+
         if (_cachedDpiScaleX <= 0)
         {
             var dpi = VisualTreeHelper.GetDpi(this);
@@ -645,16 +660,8 @@ public sealed class PanelMelodyStage : FrameworkElement
             ? Math.Max(15.0, row.TranslatePoint(new Point(0, row.ActualHeight / 2), this).Y + InterludeVerticalLift)
             : h * (_isInterlude ? 0.23 : FullCenterYFraction);
         centerY = Snap(centerY, scaleY);
-        bool showCue = _isInterlude && !_hasReducedPose && !_highContrast;
-        double heightScale = showCue ? _cueHeight : 1;
-        double opacity = showCue ? _cueOpacity : 1;
-        if (opacity <= 0.005) return;
-
-        // Geometry is drawn around y=0 inside x in [0, spanWidth]. One transform places the entire material.
-        _stagePlacement.Matrix = new Matrix(1, 0, 0, heightScale, x, centerY);
+        _stagePlacement.Matrix = new Matrix(1, 0, 0, 1, x, centerY);
         dc.PushTransform(_stagePlacement);
-        dc.PushOpacity(opacity);
-
         if (_styleBlend < 0.999 && _previousStyle != _activeStyle)
         {
             double t = EaseInOutCubic(_styleBlend);
@@ -665,7 +672,6 @@ public sealed class PanelMelodyStage : FrameworkElement
         {
             RenderStyle(dc, _activeStyle, spanWidth, h, 1.0, _levels, _slowGlow, _onsets, scaleX);
         }
-        dc.Pop();
         dc.Pop();
     }
 

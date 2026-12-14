@@ -169,8 +169,16 @@ public partial class TaskbarFullPanelWindow
         {
             SettlePanelLyricRowsOpacity();
         }
-        if (preview && ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast)
-            MelodyStage.SetInterludeTiming(_melodyInterval.End - _melodyInterval.Start, _melodyInterval.End - position);
+        if (preview && _melodyEffectiveStyle != PanelMelodyStyle.Off)
+        {
+            bool animateCue = ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+            if (animateCue) UpdateVocalCue(position);
+            else
+            {
+                _animatingVocalCue = false;
+                InterludeRowShift.Y = 0;
+            }
+        }
         if (changed || _lastContextCanSeek != _snapshot.CanSeek)
             UpdateContextLyricSeek();
         UpdatePanelLyricHighlight(position);

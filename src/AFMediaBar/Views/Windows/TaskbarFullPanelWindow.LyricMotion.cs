@@ -674,10 +674,22 @@ public partial class TaskbarFullPanelWindow
         ApplyRestingDrumGeometry();
     }
 
+    private bool _animatingVocalCue;
+
+    private void UpdateVocalCue(double position)
+    {
+        double remaining = _melodyInterval.End - position;
+        _animatingVocalCue = remaining is > 0 and <= AFMediaBar.Components.PanelMelodyStage.CueDuration;
+        MelodyStage.SetInterludeTiming(remaining);
+        // The card hands the last 700 ms to the preview. Keep the drum's own transform intact.
+        double t = Math.Clamp(remaining / .70, 0, 1);
+        InterludeRowShift.Y = 20 * t * t * (3 - 2 * t);
+    }
+
     private bool PanelLyricShouldRender() => !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
         LiveLyricsCard.IsVisible &&
         ((_panelLyricGlide is not null && !_isSeeking) ||
-         (PanelLyricPlaying && !PanelLyricSeeking && _panelLyricSweepIncomplete));
+         (PanelLyricPlaying && !PanelLyricSeeking && (_panelLyricSweepIncomplete || _animatingVocalCue)));
 
     private void RefreshPanelLyricRendering() => SetPanelLyricRendering(PanelLyricShouldRender());
 
@@ -724,7 +736,9 @@ public partial class TaskbarFullPanelWindow
             if (progress >= 1 || !PanelLyricCanGlide) SettlePanelLyricTransition();
             else ApplyPanelLyricGlide(glide, progress);
         }
-        UpdatePanelLyricHighlight(ResolvePanelLyricPosition(DateTimeOffset.UtcNow));
+        double position = ResolvePanelLyricPosition(DateTimeOffset.UtcNow);
+        if (_animatingVocalCue) UpdateVocalCue(position);
+        UpdatePanelLyricHighlight(position);
         RefreshPanelLyricRendering();
     }
 

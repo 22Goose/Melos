@@ -147,3 +147,12 @@
 - **根因**　按绝对彩度判断暗色封面时低估了深蓝的饱和度，互补色大面积叠加使底色发灰。歌词取自背景色，进度条则独立取色。桌面卡片还会以按钮前景色覆盖当前歌词，方形封面另有固定白色画刷。柔和配色还把不透明播放键当作背景光斑压暗。
 - **修复**　按暗部可用色域和覆盖面积保留底色，互补色保留在局部反光。默认展开卡片和独立桌面卡片的逐字高亮、未唱文字、译文和上下句沿用进度条取到的封面色，按背景和光斑亮度校正对比度。柔和配色单独处理实心播放键。
 - **回归锚点**　PanelColorFieldPolicyTests.Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField、Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays、DesktopSecondaryLyricTests.Bug460_DesktopLyricBrushTracksTheArtworkWhenChangingSongs。
+
+### BUG-462｜间奏时专注模式切换到封面或空白，卡片旋律无法关闭
+
+- **版本 / 提交**　V2.0.4 后续 · P3
+- **来源**　用户反馈长间奏时歌词区域表现不一致，希望临近开唱时有轻量的行内提示，并能关闭卡片旋律。
+- **涉及文件**　Assets/Focus/media-timeline.js、multiline.js、viewer.js、FocusLyricsWindow.cs、PanelMelodyStage.cs、TaskbarFullPanelWindow.Lyrics.cs、TaskbarFullPanelWindow.LyricMotion.cs、TaskbarFullPanelWindow.Melody.cs、FullPanelPresentationSettings.cs。
+- **根因**　专注模式把已知歌词间奏和整曲无同步歌词共用同一占位画面。卡片的旋律样式也没有关闭选项。
+- **修复**　有时间标记的长间奏单独占一行，低调显示圆点，按播放位置依次点亮后收起并让下句接上。短换气保留上一句，尾奏不预告开唱。卡片提供静态圆点和关闭选项，保留自动及两种原有样式。本项不处理歌词来源或时间识别问题。
+- **回归锚点**　PanelMelodyPolicyTests.Bug462_QuietDotsAndOffSurviveSettingsAndStyleResolution、Bug462_OnlyTheVocalPickupLightsDotsAndTheyClearBeforeTheLyricMoves、tests/focus-paused-cue-timing.test.mjs。

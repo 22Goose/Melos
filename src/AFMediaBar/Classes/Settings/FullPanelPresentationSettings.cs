@@ -11,7 +11,9 @@ public enum PanelMelodyStyle
     Auto = 0,
     VelvetFilaments = 1,
     // 2 was previously FlutedGlass (retired); keeping FrostedCadence = 3 preserves existing persisted settings.
-    FrostedCadence = 3
+    FrostedCadence = 3,
+    Dots = 4,
+    Off = 5
 }
 
 /// <summary>Personal presentation choices for the expanded player. Defaults preserve existing layouts.</summary>
