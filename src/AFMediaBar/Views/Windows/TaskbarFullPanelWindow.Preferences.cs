@@ -102,7 +102,8 @@ public partial class TaskbarFullPanelWindow
             if (_preferencesDisposed || _isClosing) return;
             var next = PanelPreferences;
             if (next == _lastPanelPreferences && e.PropertyName is not null) return;
-            bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle;
+            bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle ||
+                                 next.InterludeStyle != _lastPanelPreferences.InterludeStyle;
             bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
             bool layoutChanged = next.LyricsVisible != _lastPanelPreferences.LyricsVisible;
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||

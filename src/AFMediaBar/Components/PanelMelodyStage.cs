@@ -17,13 +17,13 @@ public sealed class PanelMelodyStage : FrameworkElement
 {
     public const int ChannelCount = 40;
     internal const double FullSpanFraction = 0.86;
-    internal const double InterludeSpanFraction = 0.42;
+    internal const double InterludeSpanFraction = 0.335;
     // Optical centering tokens:
     // - FullOpticalOffsetX (+3.5 DIP) counterbalances the left 16-DIP album contact shadow and the visually heavier left Play-orb dock cluster.
     // - FullCenterYFraction (0.53) lands at the exact visual midpoint between the card top (Y=0) and the bottom control dock's visual center (Y=191).
     internal const double FullOpticalOffsetX = 3.5;
     internal const double FullCenterYFraction = 0.53;
-    internal const double InterludeVerticalLift = -2.0;
+    private const double CueCenterYFraction = .35;
 
     private readonly double[] _targets = new double[ChannelCount];
     private readonly double[] _levels = new double[ChannelCount];
@@ -44,7 +44,6 @@ public sealed class PanelMelodyStage : FrameworkElement
     private double _cueRemaining = double.PositiveInfinity;
     private SolidColorBrush _dotBrush = Brushes.White;
     private readonly MatrixTransform _stagePlacement = new();
-    internal FrameworkElement? PreviousLyricRow { get; set; }
 
     private double _activity;
     private double _responseStrength = 1.0;
@@ -132,7 +131,6 @@ public sealed class PanelMelodyStage : FrameworkElement
     /// <summary>宿主面板关闭时清空交叉引用与缓存的画刷/画笔，确保整棵视觉树可被立即回收。 / Clears cross-element references and cached brushes/pens when the host panel closes.</summary>
     internal void ReleaseResources()
     {
-        PreviousLyricRow = null;
         _c1LowSheathBrush = null;
         _c1MidSheathBrush = null;
         _c1HighSheathBrush = null;
@@ -272,6 +270,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             return;
 
         _isInterlude = isInterlude;
+        if (_hasPalette) RebuildPaletteBrushes();
         _cueRemaining = double.PositiveInfinity;
         _hasReducedPose = false;
         if (!animate)
@@ -301,11 +300,22 @@ public sealed class PanelMelodyStage : FrameworkElement
             reduced ? .76 : (.46 + .52 * lit) * (1 - release));
     }
 
+    // Preserve the beat while drawing the wave back to the same left edge as the lyric.
+    // The final 700 ms are reserved for the preview row to move into its singing position.
+    internal static (double Width, double Height, double Opacity) InterludePose(double remaining, bool reduced)
+    {
+        if (reduced) return (1, 1, 1);
+        double pickup = EaseInOutCubic((CueDuration - remaining) / .91);
+        double settle = EaseInOutCubic((1.44 - remaining) / .74);
+        return (1 - .38 * settle, (.86 + .14 * pickup) * (1 - .81 * settle),
+            (.82 + .18 * pickup) * (1 - settle));
+    }
+
     private void DrawDots(DrawingContext dc, double width, double height)
     {
         double radius = Math.Clamp(height * .028, 2.4, 3.2);
         double origin = _isInterlude ? radius * 4.45 : width / 2;
-        double centerY = height * (_isInterlude ? .35 : FullCenterYFraction);
+        double centerY = height * (_isInterlude ? CueCenterYFraction : FullCenterYFraction);
         Brush ink = _highContrast ? SystemColors.WindowTextBrush : _dotBrush;
         for (int i = 0; i < 3; i++)
         {
@@ -652,15 +662,15 @@ public sealed class PanelMelodyStage : FrameworkElement
         }
         double scaleX = _cachedDpiScaleX;
         double scaleY = _cachedDpiScaleY;
-        double spanWidth = Snap(w * (_isInterlude ? InterludeSpanFraction : FullSpanFraction), scaleX);
-        double x = _isInterlude
-            ? 0
-            : Snap(Math.Clamp((w - spanWidth) / 2 + FullOpticalOffsetX, 0, Math.Max(0, w - spanWidth)), scaleX);
-        double centerY = _isInterlude && PreviousLyricRow is { IsArrangeValid: true, ActualHeight: > 0 } row
-            ? Math.Max(15.0, row.TranslatePoint(new Point(0, row.ActualHeight / 2), this).Y + InterludeVerticalLift)
-            : h * (_isInterlude ? 0.23 : FullCenterYFraction);
-        centerY = Snap(centerY, scaleY);
-        _stagePlacement.Matrix = new Matrix(1, 0, 0, 1, x, centerY);
+        double spanWidth = Snap(_isInterlude ? Math.Min(144, w * InterludeSpanFraction) : w * FullSpanFraction, scaleX);
+        double x = _isInterlude ? 0 :
+            Snap(Math.Clamp((w - spanWidth) / 2 + FullOpticalOffsetX, 0, Math.Max(0, w - spanWidth)), scaleX);
+        double centerY = Snap(h * (_isInterlude ? CueCenterYFraction : FullCenterYFraction), scaleY);
+        var pose = _isInterlude ? InterludePose(_cueRemaining, _hasReducedPose || _highContrast)
+                                : (Width: 1d, Height: 1d, Opacity: 1d);
+        if (pose.Opacity <= .005) return;
+        if (_isInterlude) dc.PushOpacity(pose.Opacity);
+        _stagePlacement.Matrix = new Matrix(pose.Width, 0, 0, pose.Height, x, centerY);
         dc.PushTransform(_stagePlacement);
         if (_styleBlend < 0.999 && _previousStyle != _activeStyle)
         {
@@ -673,6 +683,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             RenderStyle(dc, _activeStyle, spanWidth, h, 1.0, _levels, _slowGlow, _onsets, scaleX);
         }
         dc.Pop();
+        if (_isInterlude) dc.Pop();
     }
 
     private void RenderStyle(
@@ -697,7 +708,7 @@ public sealed class PanelMelodyStage : FrameworkElement
     }
 
     // =========================================================================
-    // C1 — VelvetFilaments (丝绒音丝 — Jewel-Grade Optical Polish)
+    // C1 — VelvetFilaments (音柱 — Jewel-Grade Optical Polish)
     // Concentric acoustic silk-fiber architecture:
     //   1. Tight, clean gliding melodic diffuse light pool (zero background mud)
     //   2. 3-register harmonic velvet outer sheath (warm bass -> vivid melody -> airy treble)
@@ -716,12 +727,12 @@ public sealed class PanelMelodyStage : FrameworkElement
         double scaleX)
     {
         int count = _isInterlude
-            ? Math.Clamp((int)Math.Round(width / 7.0), 16, 23)
+            ? Math.Clamp((int)Math.Round(width / 5.6), 14, 24)
             : Math.Clamp((int)Math.Round(width / 7.4), 28, 44);
         double pitch = width / count;
         double response = OpticalResponse;
         double playingHalf = Math.Min(height * Lerp(0.31, 0.36, response), Lerp(43.0, 50.0, response));
-        double interludeHalf = Lerp(interludeHeight * 0.48, Math.Min(height * 0.24, 26.0) * 0.44, response);
+        double interludeHalf = interludeHeight * Lerp(.40, .58, response);
         double maxHalf = Lerp(playingHalf, interludeHalf, _interludeBlend);
         double activity = _activity;
         bool light = _currentPalette.IsLightSurface && !_highContrast;
@@ -804,7 +815,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             double bottom = restRadius + reach * 0.85;
 
             double centerX = Snap((i + 0.5) * pitch, scaleX);
-            double endFade = env.EndFade;
+            double endFade = _isInterlude ? env.EndFade * (1 - .32 * u * u) : env.EndFade;
 
             // Harmonic register sheath width + concentric fine silk thread width
             double sheathWidth = Math.Min(pitch * 0.60, 1.85 + 0.42 * focus * level + 0.70 * reachLevel * response);
@@ -902,7 +913,7 @@ public sealed class PanelMelodyStage : FrameworkElement
     }
 
     // =========================================================================
-    // C3 — FrostedCadence (磨砂声浪 — Crisp Dual-Layer Translucent Frosted Glass Wave)
+    // C3 — FrostedCadence (波形 — Crisp Dual-Layer Translucent Frosted Glass Wave)
     // Zero muddy background fog, zero hazy blob stacking:
     //   1. Crisp rear translucent frosted harmonic wave (distinct glass sheet in depth)
     //   2. High-definition front frosted acoustic wave directly sculpted by real audio peaks
@@ -924,7 +935,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         double activity = _activity;
 
         double playingTravel = Math.Min(height * Lerp(0.30, 0.36, response), Lerp(41.0, 50.0, response));
-        double interludeTravel = Math.Min(height * 0.16, 15.5);
+        double interludeTravel = Math.Min(height * .13, 13.5);
         double travel = Lerp(playingTravel, interludeTravel, _interludeBlend);
 
         EnsureFrostedRimPens(width);
@@ -954,7 +965,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             ref readonly var env = ref stationEnvelopes[i];
             double u = env.U;
             double x = u * width;
-            double envelope = env.Envelope;
+            double envelope = _isInterlude ? env.Envelope * (1 - .24 * u * u) : env.Envelope;
             double tipPin = env.TipPin;
 
             double fast = rawFast[i];
@@ -1138,9 +1149,25 @@ public sealed class PanelMelodyStage : FrameworkElement
         dc.Pop();
     }
 
+    private MelodyStagePalette DrawingPalette
+    {
+        get
+        {
+            if (_highContrast) return CreateHighContrastPalette();
+            if (!_isInterlude) return _currentPalette;
+            var ink = _dotBrush.Color;
+            return _currentPalette with
+            {
+                MelodicTone = MixLinear(_currentPalette.MelodicTone, ink, .5),
+                PeakTone = MixLinear(_currentPalette.PeakTone, ink, .60),
+                SpecularTone = MixLinear(_currentPalette.SpecularTone, ink, .42)
+            };
+        }
+    }
+
     private void RebuildPaletteBrushes()
     {
-        var p = _highContrast ? CreateHighContrastPalette() : _currentPalette;
+        var p = DrawingPalette;
         bool light = p.IsLightSurface && !_highContrast;
 
         // ---- C1 VelvetFilaments brushes (3 harmonic registers + razor-fine luminous inner silk core) ----
@@ -1253,7 +1280,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             return;
 
         _cachedFrostedRimWidth = width;
-        var p = _highContrast ? CreateHighContrastPalette() : _currentPalette;
+        var p = DrawingPalette;
         bool light = p.IsLightSurface && !_highContrast;
 
         Color frontRim = light ? p.PeakTone : MixLinear(p.PeakTone, p.SpecularTone, 0.72);
@@ -1272,7 +1299,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             return;
 
         _cachedHorizonWidth = width;
-        var p = _highContrast ? CreateHighContrastPalette() : _currentPalette;
+        var p = DrawingPalette;
         _horizonCenteredPen = CreateHorizontalTaperedPen(width, p.HairlineTone, thickness: 0.75, centered: true);
         _horizonInterludePen = CreateHorizontalTaperedPen(width, p.HairlineTone, thickness: 0.75, centered: false);
     }

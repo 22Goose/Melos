@@ -32,8 +32,10 @@ public partial class TaskbarFullPanelWindow
     private bool _melodyHintKeyboardFocused;
     private bool _melodyHoverQaOverride;
     private bool _melodyFadeOutPendingCollapse;
-    private bool ShowsMelody => _melodyEffectiveStyle != PanelMelodyStyle.Off &&
-        _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
+    private bool OffersMelodyStyles => _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
+    private bool ShowsMelody => _melodyEffectiveStyle != PanelMelodyStyle.Off && OffersMelodyStyles;
+    private PanelMelodyStyle ConfiguredMelodyStyle => _melodyMode == PanelMelodyStageMode.NoLyrics
+        ? PanelPreferences.MelodyStyle : PanelPreferences.InterludeStyle;
     private bool EmphasizesNextLyric => _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
     private bool HasTopStageOverlay =>
         _onboardingBannerMode != PanelOnboardingBannerMode.None ||
@@ -64,7 +66,16 @@ public partial class TaskbarFullPanelWindow
         bool modeChanged = mode != _melodyMode;
         _melodyMode = mode;
 
-        var configured = PanelPreferences.MelodyStyle;
+        var configured = ConfiguredMelodyStyle;
+        if (modeChanged && OffersMelodyStyles && MelodyHoverHintButton?.ContextMenu is { } menu)
+        {
+            // A late lyric document can switch an open menu from "no lyrics" to an interlude.
+            if (menu.IsOpen) menu.IsOpen = false;
+            string key = mode == PanelMelodyStageMode.NoLyrics ? "Loc.Panel.Melody.ChooseStyle" : "Loc.Panel.Melody.ChooseInterlude";
+            MelodyHintLabel.SetResourceReference(TextBlock.TextProperty, key);
+            MelodyHoverHintButton.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, key);
+            menu.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, key);
+        }
         var title = _snapshot.Title;
         var artist = _snapshot.Artist;
         PanelMelodyStyle resolvedStyle;
@@ -115,12 +126,11 @@ public partial class TaskbarFullPanelWindow
         // Only animate internal spring/blend values when the continuous loop can actually tick them
         // (paused Interlude intentionally freezes the frame, so style switches must snap cleanly instead of stalling at 0%).
         bool canAnimateStage = allowTransitions && allowContinuous && active && (playing || !EmphasizesNextLyric);
-        // Timed rests have a lyric cue. Style selection applies to tracks without lyrics.
         if (active)
-            MelodyStage.SetStyle(mode == PanelMelodyStageMode.NoLyrics ? resolvedStyle : PanelMelodyStyle.Dots,
-                animate: canAnimateStage && !modeChanged);
-        if (active)
+        {
+            MelodyStage.SetStyle(resolvedStyle, animate: canAnimateStage && !modeChanged);
             MelodyStage.SetInterludeMode(EmphasizesNextLyric, animate: false);
+        }
 
         bool hideContextNow = EmphasizesNextLyric || _melodyMode == PanelMelodyStageMode.Outro;
         if (modeChanged || (hideContextNow && PrevLyricHost is { Opacity: > 0.01 }))
@@ -226,7 +236,7 @@ public partial class TaskbarFullPanelWindow
             return;
 
         // Keep the menu reachable when the user has switched the visualization off.
-        bool stageActive = _melodyMode == PanelMelodyStageMode.NoLyrics &&
+        bool stageActive = OffersMelodyStyles &&
                            LyricTheaterRoot?.Visibility == Visibility.Visible &&
                            !HasTopStageOverlay;
         if (!stageActive)
@@ -369,28 +379,28 @@ public partial class TaskbarFullPanelWindow
     private void LyricTheaterRoot_MouseEnter(object sender, MouseEventArgs e)
     {
         _melodyStageHovered = true;
-        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
+        if (OffersMelodyStyles)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void LyricTheaterRoot_MouseLeave(object sender, MouseEventArgs e)
     {
         _melodyStageHovered = false;
-        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
+        if (OffersMelodyStyles)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void MelodyHoverHintButton_MouseEnter(object sender, MouseEventArgs e)
     {
         _melodyHintHovered = true;
-        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
+        if (OffersMelodyStyles)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void MelodyHoverHintButton_MouseLeave(object sender, MouseEventArgs e)
     {
         _melodyHintHovered = false;
-        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
+        if (OffersMelodyStyles)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
@@ -399,7 +409,7 @@ public partial class TaskbarFullPanelWindow
         // Only keep hint pinned for genuine keyboard Tab navigation, never sticky after a mouse click
         _melodyHintKeyboardFocused = MelodyHoverHintButton.IsKeyboardFocused &&
                                      InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        if (_melodyMode == PanelMelodyStageMode.NoLyrics)
+        if (OffersMelodyStyles)
             UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
@@ -413,7 +423,7 @@ public partial class TaskbarFullPanelWindow
     {
         var menu = (ContextMenu)sender;
         foreach (MenuItem item in menu.Items)
-            item.IsChecked = (PanelMelodyStyle)item.Tag == PanelPreferences.MelodyStyle;
+            item.IsChecked = (PanelMelodyStyle)item.Tag == ConfiguredMelodyStyle;
         UpdateMelodyHoverHintVisibility(animate: false);
     }
 
@@ -421,8 +431,10 @@ public partial class TaskbarFullPanelWindow
     {
         if (MelodyHoverHintButton?.ContextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
-        if (sender is MenuItem { Tag: PanelMelodyStyle style } && style != PanelPreferences.MelodyStyle)
-            SettingsManager.SetFullPanelPresentationSettings(PanelPreferences with { MelodyStyle = style });
+        if (OffersMelodyStyles && sender is MenuItem { Tag: PanelMelodyStyle style } && style != ConfiguredMelodyStyle)
+            SettingsManager.SetFullPanelPresentationSettings(_melodyMode == PanelMelodyStageMode.NoLyrics
+                ? PanelPreferences with { MelodyStyle = style }
+                : PanelPreferences with { InterludeStyle = style });
     }
 
     private void MelodyStyleMenu_Closed(object sender, RoutedEventArgs e)

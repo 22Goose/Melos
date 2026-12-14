@@ -645,9 +645,6 @@
 
                                 <Grid x:Name="LyricLinesFadeHost" VerticalAlignment="Stretch"
                                       OpacityMask="{StaticResource DrumCylinderFadeMask}">
-                                    <Grid.RenderTransform>
-                                        <TranslateTransform x:Name="InterludeRowShift" />
-                                    </Grid.RenderTransform>
                                     <!-- Departing top-line ghost rolling back over the upper 3D drum crest -->
                                     <Grid x:Name="PanelDepartingLyricHost" MinHeight="19" VerticalAlignment="Top"
                                           Margin="0,0,28,0" HorizontalAlignment="Stretch" IsHitTestVisible="False"
@@ -699,6 +696,7 @@
                                             <TransformGroup>
                                                 <ScaleTransform x:Name="ActiveLyricDrumScale" />
                                                 <TranslateTransform x:Name="ActiveLyricShift" />
+                                                <TranslateTransform x:Name="InterludeRowShift" />
                                             </TransformGroup>
                                         </StackPanel.RenderTransform>
                                         <Grid x:Name="PanelLyricViewport" Height="27" ClipToBounds="False" RenderTransformOrigin="0,0.5">
@@ -1158,7 +1156,7 @@
                                          AutomationProperties.Name="{DynamicResource Loc.Panel.Melody.ChooseStyle}" />
                         </Button.ContextMenu>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{DynamicResource Loc.Panel.Melody.ChooseStyle}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
+                            <TextBlock x:Name="MelodyHintLabel" Text="{DynamicResource Loc.Panel.Melody.ChooseStyle}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
                             <ui:SymbolIcon Symbol="ChevronDown16" FontSize="9.5" Margin="4.5,0.5,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>

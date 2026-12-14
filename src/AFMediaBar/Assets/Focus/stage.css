@@ -1970,6 +1970,20 @@ body[data-polarity="light"] .mini-curl {
   text-wrap: balance;
 }
 .focus-empty[hidden] { opacity: 0; translate: -50% -52%; }
+.focus-empty.is-interlude .listening-art {
+  width: min(28vmin, 326px);
+  margin-bottom: clamp(14px, 3.1vmin, 34px);
+}
+.focus-empty.is-interlude strong { font-size: clamp(19px, 3.25vmin, 42px); }
+.focus-empty.is-interlude span { opacity: .78; }
+@media (prefers-reduced-motion: no-preference) {
+  #verse-stack:not([hidden]):has(~ .focus-empty.is-interlude[hidden]) {
+    animation: verse-return 230ms 75ms var(--control-ease) backwards;
+  }
+}
+@keyframes verse-return {
+  from { opacity: 0; }
+}
 @starting-style {
   .focus-empty:not([hidden]) { opacity: 0; translate: -50% -47%; }
 }

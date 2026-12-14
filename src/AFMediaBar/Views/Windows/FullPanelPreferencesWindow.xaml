@@ -1162,12 +1162,30 @@
                                         </Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" MinHeight="33" />
+                                            <RowDefinition Height="Auto" MinHeight="33" />
                                             <RowDefinition Height="Auto" MinHeight="29" />
                                         </Grid.RowDefinitions>
-                                        <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
+                                        <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.InterludeStyle}" />
+                                        <ComboBox
+                                            x:Name="InterludeStyleCombo"
+                                            Grid.Row="0"
+                                            Grid.Column="1"
+                                            MinHeight="29"
+                                            Margin="0,1"
+                                            Padding="9,3,24,3"
+                                            HorizontalContentAlignment="Stretch"
+                                            VerticalAlignment="Center"
+                                            SelectedValuePath="Tag"
+                                            Style="{StaticResource SheetSelect}"
+                                            DropDownOpened="Select_DropDownChanged" DropDownClosed="Select_DropDownChanged"
+                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.InterludeStyle}"
+                                            AutomationProperties.HelpText="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
+                                            ToolTip="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
+                                            SelectionChanged="MelodyStyle_Changed" />
+                                        <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
                                         <ComboBox
                                             x:Name="MelodyStyleCombo"
-                                            Grid.Row="0"
+                                            Grid.Row="1"
                                             Grid.Column="1"
                                             MinHeight="29"
                                             Margin="0,1"
@@ -1180,41 +1198,9 @@
                                             AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MelodyStyle}"
                                             AutomationProperties.HelpText="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
                                             ToolTip="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
-                                            SelectionChanged="MelodyStyle_Changed">
-                                            <ComboBoxItem
-                                                Style="{StaticResource MelodyOption}"
-                                                Tag="{x:Static settings:PanelMelodyStyle.Auto}"
-                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Auto}"
-                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}"
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}" />
-                                            <ComboBoxItem
-                                                Style="{StaticResource MelodyOption}"
-                                                Tag="{x:Static settings:PanelMelodyStyle.VelvetFilaments}"
-                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.VelvetFilaments}"
-                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}"
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}" />
-                                            <ComboBoxItem
-                                                Style="{StaticResource MelodyOption}"
-                                                Tag="{x:Static settings:PanelMelodyStyle.FrostedCadence}"
-                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.FrostedCadence}"
-                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}"
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}" />
-                                            <ComboBoxItem
-                                                Style="{StaticResource MelodyOption}"
-                                                Tag="{x:Static settings:PanelMelodyStyle.Dots}"
-                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Dots}"
-                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Dots}"
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Dots}" />
-                                            <ComboBoxItem
-                                                Style="{StaticResource MelodyOption}"
-                                                Tag="{x:Static settings:PanelMelodyStyle.Off}"
-                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Off}"
-                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Off}"
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Off}" />
-                                        </ComboBox>
-
-                                        <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MotionIntensity}" />
-                                        <DockPanel Grid.Row="1" Grid.Column="1">
+                                            SelectionChanged="MelodyStyle_Changed" />
+                                        <TextBlock Grid.Row="2" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MotionIntensity}" />
+                                        <DockPanel Grid.Row="2" Grid.Column="1">
                                             <TextBlock x:Name="MotionValue" MinWidth="36" VerticalAlignment="Center"
                                                        TextAlignment="Right" Style="{StaticResource ValueText}" />
                                             <Slider

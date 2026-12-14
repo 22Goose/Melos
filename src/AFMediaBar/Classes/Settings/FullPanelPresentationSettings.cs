@@ -27,6 +27,7 @@ public readonly record struct FullPanelPresentationSettings
     public PlayerVisualTheme VisualTheme { get; init; } = PlayerVisualTheme.Default;
     public bool UseFocusPalette { get; init; }
     public PanelMelodyStyle MelodyStyle { get; init; } = PanelMelodyStyle.Auto;
+    public PanelMelodyStyle InterludeStyle { get; init; } = PanelMelodyStyle.Dots;
     public GradFlowMaterialSettings CausticsMaterial { get; init; } = GradFlowMaterialSettings.Caustics;
     public GradFlowMaterialSettings AuroraMaterial { get; init; } = GradFlowMaterialSettings.Aurora;
     public GradFlowMaterialSettings GetMaterial() => VisualTheme == PlayerVisualTheme.Caustics ? CausticsMaterial : AuroraMaterial;
@@ -79,6 +80,7 @@ public readonly record struct FullPanelPresentationSettings
             ? Classes.Utils.ColorHex.Format(solidColor)
             : DefaultSolidBackgroundColorHex,
         MelodyStyle = Enum.IsDefined(MelodyStyle) ? MelodyStyle : PanelMelodyStyle.Auto,
+        InterludeStyle = Enum.IsDefined(InterludeStyle) ? InterludeStyle : PanelMelodyStyle.Dots,
         CoverRevolutionSeconds = double.IsFinite(CoverRevolutionSeconds)
             ? Math.Clamp(Math.Round(CoverRevolutionSeconds), 12, 60) : Default.CoverRevolutionSeconds,
         MotionIntensityPercent = NormalizeIntensity(MotionIntensityPercent),

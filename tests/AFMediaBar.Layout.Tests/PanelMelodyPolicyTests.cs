@@ -338,6 +338,36 @@ public sealed class PanelMelodyPolicyTests
     }
 
     [TestMethod]
+    public void InterludeAndMissingLyricsHaveIndependentStyles()
+    {
+        var defaults = new FullPanelPresentationSettings().Normalize();
+        Assert.AreEqual(PanelMelodyStyle.Dots, defaults.InterludeStyle);
+        Assert.AreEqual(PanelMelodyStyle.Auto, defaults.MelodyStyle);
+        foreach (var style in Enum.GetValues<PanelMelodyStyle>())
+        {
+            var saved = (defaults with { InterludeStyle = style, MelodyStyle = PanelMelodyStyle.Off }).Normalize();
+            Assert.AreEqual(style, saved.InterludeStyle);
+            Assert.AreEqual(PanelMelodyStyle.Off, saved.MelodyStyle);
+        }
+        Assert.AreEqual(PanelMelodyStyle.Dots,
+            (defaults with { InterludeStyle = (PanelMelodyStyle)2 }).Normalize().InterludeStyle);
+    }
+
+    [TestMethod]
+    public void WavesHoldTheirWidthUntilThePickupAndLeaveSpaceForTheLyric()
+    {
+        var wait = PanelMelodyStage.InterludePose(12, false);
+        Assert.AreEqual(wait, PanelMelodyStage.InterludePose(4, false));
+        var pickup = PanelMelodyStage.InterludePose(1.44, false);
+        var fold = PanelMelodyStage.InterludePose(1.05, false);
+        Assert.AreEqual(wait.Width, pickup.Width);
+        Assert.IsTrue(pickup.Height > wait.Height && pickup.Opacity > wait.Opacity);
+        Assert.IsTrue(fold.Width < pickup.Width && fold.Height < pickup.Height && fold.Opacity < pickup.Opacity);
+        Assert.AreEqual(0d, PanelMelodyStage.InterludePose(.70, false).Opacity, 1e-6);
+        Assert.AreEqual(PanelMelodyStage.InterludePose(12, true), PanelMelodyStage.InterludePose(.70, true));
+    }
+
+    [TestMethod]
     public void MapAcousticFieldIsStrictlyMonotonicCoversSubBassAndPreservesTreble()
     {
         // Pure ramp FFT (0 -> 1): monotonic mapping MUST produce monotonically non-decreasing channel response with zero folds!

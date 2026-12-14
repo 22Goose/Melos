@@ -88,6 +88,12 @@
     return { index, line, age: Math.min(position, line.end) - line.start };
   }
 
+  // Leave a beat for the preview to enter its slot before the vocal line moves up.
+  // A tail has no incoming verse, so the sleeve can stay until the track changes.
+  function showRestCover(rest, position, style) {
+    return style === 'cover' && Boolean(rest) && (!rest.hasNext || rest.end - position > .76);
+  }
+
   // A single cue tied to the playhead. Do not count down to the end of the track.
   function dotPose(index, elapsed, remaining, reduced, liftLead = 0) {
     if (reduced) return { opacity: .76, scale: 1, shift: 0 };
@@ -132,5 +138,5 @@
     return 0;
   }
 
-  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, dotPose };
+  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, dotPose };
 })();

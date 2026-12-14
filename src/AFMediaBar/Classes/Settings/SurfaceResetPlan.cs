@@ -130,7 +130,8 @@ internal sealed class SurfaceResetPlan
             a.FullPanelPresentation = a.FullPanelPresentation with
             {
                 CoverRevolutionSeconds = source.CoverRevolutionSeconds, MotionIntensityPercent = source.MotionIntensityPercent,
-                MelodyStyle = source.MelodyStyle, CausticsMaterial = source.CausticsMaterial, AuroraMaterial = source.AuroraMaterial
+                MelodyStyle = source.MelodyStyle, InterludeStyle = source.InterludeStyle,
+                CausticsMaterial = source.CausticsMaterial, AuroraMaterial = source.AuroraMaterial
             };
         });
     }

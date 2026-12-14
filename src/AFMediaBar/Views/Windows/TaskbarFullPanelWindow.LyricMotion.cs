@@ -50,8 +50,6 @@ public partial class TaskbarFullPanelWindow
     private void InitializePanelLyricMotion()
     {
         IsVisibleChanged += PanelLyricMotion_VisibilityChanged;
-        LyricRowsHost.SizeChanged += LyricRowsHost_SizeChanged;
-        MelodyStage.PreviousLyricRow = PrevLyricHost;
         if (PanelPrevLyricStack is not null)
             PanelPrevLyricStack.RenderTransform = _panelPrevLyricScale;
         else
@@ -78,12 +76,6 @@ public partial class TaskbarFullPanelWindow
             setHovered: hovered => _next2DrumHovered = hovered);
 
         ApplyRestingDrumGeometry();
-    }
-
-    private void LyricRowsHost_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (ShowsMelody && EmphasizesNextLyric)
-            MelodyStage?.InvalidateVisual();
     }
 
     private void WireContextLyricHover(
@@ -676,14 +668,19 @@ public partial class TaskbarFullPanelWindow
 
     private bool _animatingVocalCue;
 
+    private static double InterludePreviewOffset(double remaining)
+    {
+        double t = Math.Clamp(remaining / .70, 0, 1);
+        return 20 * t * t * (3 - 2 * t);
+    }
+
     private void UpdateVocalCue(double position)
     {
         double remaining = _melodyInterval.End - position;
         _animatingVocalCue = remaining is > 0 and <= AFMediaBar.Components.PanelMelodyStage.CueDuration;
         MelodyStage.SetInterludeTiming(remaining);
         // The card hands the last 700 ms to the preview. Keep the drum's own transform intact.
-        double t = Math.Clamp(remaining / .70, 0, 1);
-        InterludeRowShift.Y = 20 * t * t * (3 - 2 * t);
+        InterludeRowShift.Y = InterludePreviewOffset(remaining);
     }
 
     private bool PanelLyricShouldRender() => !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
@@ -766,8 +763,6 @@ public partial class TaskbarFullPanelWindow
     {
         _panelLyricMotionDisposed = true;
         IsVisibleChanged -= PanelLyricMotion_VisibilityChanged;
-        if (LyricRowsHost is not null)
-            LyricRowsHost.SizeChanged -= LyricRowsHost_SizeChanged;
         ResetPanelLyricMotion();
     }
 }

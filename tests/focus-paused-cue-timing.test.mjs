@@ -79,6 +79,23 @@ test('Focus reserves a lyric slot through timed rests and hands off at the exact
   assert.equal(presentationAt(lines, 42, 0).line, lines[2]);
 });
 
+test('Focus can keep the cover during a timed rest and gives the incoming lyric a beat', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { presentationAt, showRestCover } = window.focusMediaTimeline;
+  const lines = [{ start: 10, end: 14 }, { start: 26, end: 32 }];
+  const cover = (t, style = 'cover') => showRestCover(presentationAt(lines, t, 40)?.rest, t, style);
+  assert.equal(cover(4), true);
+  assert.equal(cover(11), false);
+  assert.equal(cover(20, 'dots'), false);
+  assert.equal(cover(24), true);
+  assert.equal(cover(25.5), false);
+  assert.equal(cover(26), false);
+  assert.equal(cover(39.9), true);
+  assert.equal(showRestCover(null, 0, 'cover'), false);
+});
+
 test('BUG-462 rest dots wait quietly, light in order and fold once on the playhead', () => {
   const window = { focusEmojiCatalog: {} };
   const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');

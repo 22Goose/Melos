@@ -89,6 +89,10 @@
 
   const presetButtons = [...document.querySelectorAll('[data-preset]')];
   const modeButtons = [...document.querySelectorAll('[data-mode]')];
+  const restButtons = [...document.querySelectorAll('[data-rest-style]')];
+  const restPreference = 'melos.focus.interlude.v1';
+  let restStyle = 'dots';
+  try { if (localStorage.getItem(restPreference) === 'cover') restStyle = 'cover'; } catch {}
   const blurButtons = [...document.querySelectorAll('[data-blur]')];
 
   const faceButtons = [...document.querySelectorAll('[data-face]')];
@@ -549,6 +553,7 @@
 
     const activePreset = resolveActivePresetKey();
     presetButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === activePreset)));
+    restButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.restStyle === restStyle)));
     modeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
     blurButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.blur === blurMode)));
 
@@ -1281,9 +1286,19 @@
     };
 
     const position = timeline.positionAt(media, lastStamp);
-    const showEmpty = !line && (!media.isConnected || !lyrics.length);
-    paintRest(phrase?.rest, position, staticMode || forcedColors.matches);
-    const context = multiEnabled && lyrics.length > 1;
+    const rest = phrase?.rest;
+    const cover = timeline.showRestCover(rest, position, restStyle);
+    const showEmpty = cover || (!line && (!media.isConnected || !lyrics.length));
+    if (showEmpty) {
+      const detail = media.isConnected
+        ? (cover ? media.artist : [media.artist, t('noLyrics')].filter(Boolean).join(' · ')) : '';
+      if (emptyDetail.textContent !== detail) emptyDetail.textContent = detail;
+    }
+    if (showEmpty && emptyState.classList.contains('is-interlude') !== cover)
+      emptyState.classList.toggle('is-interlude', cover);
+    paintRest(restStyle === 'dots' ? rest : null, position, staticMode || forcedColors.matches);
+    // A sleeve yields to one preview, then the surrounding verses return at the cue.
+    const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
     if (!line || multi) couplingTelemetry = neutralCoupling;
     bgDtAcc += dt;
@@ -1454,10 +1469,10 @@
     // Sea runs independently. With the dock asleep the DOM only needs the next cue boundary.
     const quietVerses = verses.visible && dockEl.inert;
     const rest = phrase?.rest;
-    const cueStart = rest?.hasNext ? rest.end - 2.35 : Infinity;
+    const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
     const playhead = timeline.positionAt(media, stamp);
-    const animatingCue = rest && (playhead < rest.start + .28 || playhead >= cueStart);
-    const needsFrames = activeStage.engine !== 'sea' || animatingCue || (phrase && !quietVerses);
+    const animatingCue = rest && ((restStyle === 'dots' && playhead < rest.start + .28) || playhead >= cueStart);
+    const needsFrames = activeStage.engine !== 'sea' || animatingCue || (phrase && !rest && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
@@ -1468,7 +1483,7 @@
       const nextWord = quietVerses && mode === 'letters' && !motionQuery.matches
         ? phrase?.line?.partStarts?.find(start => start > phrase.age) : undefined;
       const lineEnd = phrase?.line?.end;
-      const boundary = Math.min(!motionQuery.matches && cueStart > position ? cueStart : Infinity,
+      const boundary = Math.min(cueStart > position ? cueStart : Infinity,
         lineEnd > position ? lineEnd : Infinity, nextLine?.start ?? Infinity,
         nextWord == null ? Infinity : phrase.line.start + nextWord);
       if (Number.isFinite(boundary) && boundary <= (media.positionLimit ?? (media.duration || Infinity))) {
@@ -1863,9 +1878,7 @@
     document.body.dataset.playback = trial || media.isPlaying ? 'playing' : media.isConnected ? 'paused' : 'idle';
     syncTrackClock();
     const title = media.isConnected ? (media.title || t('now')) : t('disconnected');
-    const detail = media.isConnected ? [media.artist, t('noLyrics')].filter(Boolean).join(' · ') : '';
     if (emptyTitle.textContent !== title) emptyTitle.textContent = title;
-    if (emptyDetail.textContent !== detail) emptyDetail.textContent = detail;
   }
 
   let statusTimer = 0;
@@ -2130,6 +2143,13 @@
   sizeButtons.forEach(btn => btn.addEventListener('click', () => chooseLyricType(fontChoice, btn.dataset.typeSize)));
   presetButtons.forEach((b) => b.addEventListener('click', () => applyStudioPreset(b.dataset.preset)));
   modeButtons.forEach((b) => b.addEventListener('click', () => chooseMode(b.dataset.mode)));
+  restButtons.forEach(b => b.addEventListener('click', () => {
+    restStyle = b.dataset.restStyle;
+    try { localStorage.setItem(restPreference, restStyle); } catch {}
+    syncChrome();
+    tick();
+    wake();
+  }));
   blurButtons.forEach((b) => b.addEventListener('click', () => chooseBlur(b.dataset.blur)));
 
   labForm.addEventListener('submit', (e) => {

@@ -73,6 +73,11 @@ public partial class TaskbarFullPanelWindow
         var melodyMode = PanelMelodyPolicy.ResolveMode(
             _snapshot.IsConnected, PanelPreferences.LyricsVisible, document, line, position, _snapshot.Duration, out _melodyInterval);
         bool preview = melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
+        bool animateCue = preview && PanelPreferences.InterludeStyle != PanelMelodyStyle.Off &&
+            ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+        // Measure the glide against the preview's final position. Neighbouring lines stay put.
+        if (preview && !EmphasizesNextLyric && animateCue)
+            InterludeRowShift.Y = InterludePreviewOffset(_melodyInterval.End - position);
         LyricDisplayContent activeResolved;
         if (_hasCachedResolvedActiveContent &&
             ReferenceEquals(line, _cachedResolvedActiveLine) &&
@@ -171,7 +176,6 @@ public partial class TaskbarFullPanelWindow
         }
         if (preview && _melodyEffectiveStyle != PanelMelodyStyle.Off)
         {
-            bool animateCue = ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
             if (animateCue) UpdateVocalCue(position);
             else
             {

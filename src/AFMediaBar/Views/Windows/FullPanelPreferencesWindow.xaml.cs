@@ -70,6 +70,17 @@ public partial class FullPanelPreferencesWindow : Window
         _artworkImage = owner.FindName("ArtworkImage") as Image;
         _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
+        foreach (var combo in new[] { InterludeStyleCombo, MelodyStyleCombo })
+        {
+            foreach (var style in Enum.GetValues<PanelMelodyStyle>())
+            {
+                var item = new ComboBoxItem { Tag = style, Style = (Style)FindResource("MelodyOption") };
+                item.SetResourceReference(ContentControl.ContentProperty, "Loc.Panel.Preferences.MelodyStyle." + style);
+                item.SetResourceReference(ToolTipProperty, "Loc.Panel.Preferences.MelodyHint." + style);
+                item.SetResourceReference(System.Windows.Automation.AutomationProperties.HelpTextProperty, "Loc.Panel.Preferences.MelodyHint." + style);
+                combo.Items.Add(item);
+            }
+        }
         var sheet = (FrameworkElement)Content;
         sheet.RenderTransform = _sheetOffset;
         sheet.Opacity = 0;
@@ -318,6 +329,7 @@ public partial class FullPanelPreferencesWindow : Window
                 MotionSlider.Value = preferences.MotionIntensityPercent;
                 MotionValue.Text = preferences.MotionIntensityPercent.ToString(CultureInfo.CurrentCulture) + "%";
             }
+            if (!Equals(InterludeStyleCombo.SelectedValue, preferences.InterludeStyle)) InterludeStyleCombo.SelectedValue = preferences.InterludeStyle;
             if (!Equals(MelodyStyleCombo.SelectedValue, preferences.MelodyStyle)) MelodyStyleCombo.SelectedValue = preferences.MelodyStyle;
             if (_displayedLanguageMode != languageMode || reconcileControls)
             {
@@ -543,9 +555,12 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void MelodyStyle_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || MelodyStyleCombo.SelectedItem is not ComboBoxItem { Tag: PanelMelodyStyle style }) return;
+        if (_loading || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: PanelMelodyStyle style } }) return;
 
-        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { MelodyStyle = style });
+        var settings = SettingsManager.Current.FullPanelPresentation;
+        SettingsManager.SetFullPanelPresentationSettings(sender == InterludeStyleCombo
+            ? settings with { InterludeStyle = style }
+            : settings with { MelodyStyle = style });
     }
 
     private void Preference_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -861,6 +876,8 @@ public partial class FullPanelPreferencesWindow : Window
 
         if (SessionSourceCombo.IsDropDownOpen)
             SessionSourceCombo.IsDropDownOpen = false;
+        else if (InterludeStyleCombo.IsDropDownOpen)
+            InterludeStyleCombo.IsDropDownOpen = false;
         else if (MelodyStyleCombo.IsDropDownOpen)
             MelodyStyleCombo.IsDropDownOpen = false;
         else if (MaterialPresetCombo.IsDropDownOpen)

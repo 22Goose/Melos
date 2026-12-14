@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261214-handshake-v2-verse-cue">
+  <link rel="stylesheet" href="stage.css?v=20261214-handshake-v2-rest-styles">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -155,6 +155,13 @@
           <div class="seg-control" role="group" aria-label="歌词出现节奏" data-i18n-aria-label="animation">
             <button type="button" data-mode="letters" aria-pressed="true" data-i18n="letters">逐字流动</button>
             <button type="button" data-mode="line" aria-pressed="false" data-i18n="line">整句浮现</button>
+          </div>
+        </div>
+        <div class="studio-row">
+          <span class="studio-row__label" data-i18n="longBreak">长间奏</span>
+          <div class="seg-control" role="group" aria-label="长间奏" data-i18n-aria-label="longBreak">
+            <button type="button" data-rest-style="dots" aria-pressed="true" data-i18n="restDots">圆点</button>
+            <button type="button" data-rest-style="cover" aria-pressed="false" data-i18n="restCover">封面</button>
           </div>
         </div>
         <div class="studio-row">
@@ -306,7 +313,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261214-handshake-v2-verse-cue';
+          script.src = name + '?v=20261214-handshake-v2-rest-styles';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);
