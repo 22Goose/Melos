@@ -1,35 +1,37 @@
 {
-  "version": "V2.0.4",
-  "title": "Melos V2.0.4",
-  "installerFilename": "Melos-Setup-V2.0.4.exe",
-  "portableFilename": "Melos-V2.0.4-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.4-source.zip",
+  "version": "V2.0.5",
+  "title": "Melos V2.0.5",
+  "installerFilename": "Melos-Setup-V2.0.5.exe",
+  "portableFilename": "Melos-V2.0.5-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.5-source.zip",
   "changelog": [
-    "深色封面保留更多原本的色彩，深蓝背景不再容易发灰。",
-    "逐字歌词和进度条取自同一张封面。已唱、未唱、译文和上下句更容易分辨。",
-    "展开卡片和五种桌面卡片都支持这套配色。切歌时歌词颜色跟着封面更新，柔和配色中的播放键也更清晰。"
+    "MusicPlayer2 播放本地歌曲时，优先读取内嵌同步歌词和同目录的同名 LRC。只有纯文本时按估算时间显示，没有可用的本地歌词才联网匹配。",
+    "「优先中文」只影响任务栏胶囊。有译文时，展开卡片和桌面卡片仍可同时显示原文与译文。",
+    "改善慢网络下的歌词匹配，减少把长句误判为间奏的情况。暂停时收到歌词，卡片也会及时显示。",
+    "展开卡片可分别设置「长间奏」和「无歌词」时的动效，也可以关闭。专注模式的长间奏可选圆点提示或封面。"
   ],
   "englishChangelog": [
-    "Dark artwork retains more of its original color, especially on deep blue backgrounds.",
-    "Word highlights and the progress bar share an accent from the cover. Sung words, upcoming words, translations and nearby lines are easier to distinguish.",
-    "The expanded player and all five desktop card layouts update their lyric colors with each cover. The play button is clearer in the soft palette."
+    "MusicPlayer2 now checks embedded synced lyrics and a matching LRC beside the track first. Plain local text uses estimated timing. Online lyrics are requested only when no usable local lyrics are found.",
+    "Prefer Chinese now applies only to the taskbar capsule. The expanded player and desktop cards keep the original and translation together when available.",
+    "Lyrics are more likely to load on slow connections. Long lines stay visible when their end time is unknown, and late lyrics appear even while paused.",
+    "Set or turn off visuals separately for long breaks and songs without lyrics in the expanded player. Focus mode lets you choose between dots and cover art during long breaks."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.4/Melos-Setup-V2.0.4.exe",
-      "size": 123596949,
-      "sha256": "f3d53e4a8602e7c1b01ef3894358b82193c978122768611d2fa3aaa31d7efbe2"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.5/Melos-Setup-V2.0.5.exe",
+      "size": 123744764,
+      "sha256": "a117fd03353ca462853ea833f9a500b8be33580a6da46b323d330adfda2018c3"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.4/Melos-V2.0.4-win-x64.zip",
-      "size": 147766496,
-      "sha256": "259600fcfa84dd3b1af581e66a4ce0ab9c88939b778c621d5e0bec9c75518a6f"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.5/Melos-V2.0.5-win-x64.zip",
+      "size": 147971955,
+      "sha256": "805d9af0fb922379c63bfc5a62bceb155c70eda86787b9c1dbcb5274c0104857"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.4/Melos-V2.0.4-source.zip",
-      "size": 78336718,
-      "sha256": "2c509368b8244d2b37af250a622ae4cbd89480cd6b1fc6d68fce2270e1b7f9b0"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.5/Melos-V2.0.5-source.zip",
+      "size": 78353693,
+      "sha256": "bae1874e3c5a30cf4ede9785b8586727dd5c9a4a20270df6a02ba74dfddbac33"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.4/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.5/SHA256SUMS.txt"
   }
 }
