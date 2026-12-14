@@ -21,6 +21,8 @@ public partial class TaskbarFullPanelWindow
     private FullPanelPresentationSettings _lastPanelPreferences;
     private bool _preferencesDisposed;
     private bool _restoreSettingsButtonFocus;
+    private readonly DispatcherTimer _gearIdle = new() { Interval = TimeSpan.FromMilliseconds(1350) };
+    private long _lastGearReveal;
     private bool _showSquareSleeve;
     private bool _qqLegacyNoticeDismissed;
 
@@ -58,6 +60,13 @@ public partial class TaskbarFullPanelWindow
         }
         _lastPanelPreferences = PanelPreferences.Normalize();
         _activePanelScale = _lastPanelPreferences.PanelScale;
+        _gearIdle.Tick += GearIdle_Tick;
+        PanelRoot.PreviewMouseMove += PanelRoot_GearActivity;
+        PanelRoot.MouseLeave += (_, _) => UpdateGearVisibility();
+        PanelMoreButton.MouseEnter += (_, _) => UpdateGearVisibility();
+        PanelMoreButton.MouseLeave += (_, _) => UpdateGearVisibility();
+        PanelMoreButton.IsKeyboardFocusedChanged += (_, _) => UpdateGearVisibility();
+        IsVisibleChanged += (_, _) => UpdateGearVisibility();
         SettingsManager.SettingsChanged += PanelPreferences_Changed;
         ApplicationThemeManager.Changed += PanelTheme_Changed;
         SystemParameters.StaticPropertyChanged += PanelSystemParameters_Changed;
@@ -361,6 +370,7 @@ public partial class TaskbarFullPanelWindow
         SetAudioDock(false, false);
         MelodyHoverHintButton.ContextMenu.IsOpen = false;
         settings.Show();
+        UpdateGearVisibility();
     }
 
     private void PreferencesWindow_NavigateToAboutUpdateRequested(object? sender, EventArgs e)
@@ -390,6 +400,7 @@ public partial class TaskbarFullPanelWindow
         settings.Closing -= PreferencesWindow_Closing;
         settings.Closed -= PreferencesWindow_Closed;
         settings.Close();
+        UpdateGearVisibility();
     }
 
     private void PreferencesWindow_Closing(object? sender, CancelEventArgs e) =>
@@ -405,6 +416,7 @@ public partial class TaskbarFullPanelWindow
         settings.Closing -= PreferencesWindow_Closing;
         settings.Closed -= PreferencesWindow_Closed;
         if (ReferenceEquals(_panelPreferencesWindow, settings)) _panelPreferencesWindow = null;
+        UpdateGearVisibility();
         bool restoreFocus = _restoreSettingsButtonFocus;
         _restoreSettingsButtonFocus = false;
         Dispatcher.InvokeAsync(() =>
@@ -420,15 +432,41 @@ public partial class TaskbarFullPanelWindow
     {
         if (PanelMoreButton is null) return;
         bool pinned = IsPanelPinned;
-        if (PanelMoreIcon is not null)
-        {
-            PanelMoreIcon.Filled = pinned;
-            PanelMoreIcon.Opacity = pinned ? 1.0 : 0.72;
-        }
-        if (PanelMorePinnedPill is not null)
-            PanelMorePinnedPill.Opacity = pinned ? 0.56 : 0.0;
+        UpdateGearVisibility();
         PanelMoreButton.SetResourceReference(ToolTipProperty, pinned
             ? "Loc.Panel.Utility.SettingsPinned" : "Loc.Panel.Utility.Settings");
+    }
+
+    private void PanelRoot_GearActivity(object sender, MouseEventArgs e)
+    {
+        if (!PanelRoot.IsMouseOver || PanelMoreButton.IsMouseOver || ReferenceEquals(_panelPreferencesWindow?.Owner, this)) return;
+        long now = Environment.TickCount64;
+        if (_gearIdle.IsEnabled && now - _lastGearReveal < 180) return;
+        _lastGearReveal = now;
+        if (!_gearIdle.IsEnabled) UpdateGearVisibility();
+        else
+        {
+            _gearIdle.Stop();
+            _gearIdle.Start();
+        }
+    }
+
+    private void GearIdle_Tick(object? sender, EventArgs e) => UpdateGearVisibility(idle: true);
+
+    private void UpdateGearVisibility(bool idle = false)
+    {
+        _gearIdle.Stop();
+        if (_preferencesDisposed) return;
+        bool open = ReferenceEquals(_panelPreferencesWindow?.Owner, this);
+        PanelMoreIcon.Tag = open ? "PreferencesOpen" : null;
+        bool keyboard = PanelMoreButton.IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+        bool active = open || PanelMoreButton.IsMouseOver || keyboard;
+        bool reveal = !idle && PanelRoot.IsMouseOver && IsVisible;
+        if (reveal && !active) _gearIdle.Start();
+        double opacity = active || SystemParameters.HighContrast ? 1 : reveal ? .76 : 0;
+        GlassControlMotion.Animate(PanelMoreIcon, OpacityProperty, opacity,
+            TimeSpan.FromMilliseconds(opacity == 0 ? 360 : 125),
+            IsVisible && ResolvePanelMotion().UseTransitions && PanelMotionStrength > 0);
     }
 
     private void PanelMoreButton_Click(object sender, RoutedEventArgs e)
@@ -488,6 +526,8 @@ public partial class TaskbarFullPanelWindow
     private void DisposePanelPreferences()
     {
         _preferencesDisposed = true;
+        _gearIdle.Stop();
+        _gearIdle.Tick -= GearIdle_Tick;
         if (MelodyHoverHintButton?.ContextMenu is { } melodyMenu)
         {
             melodyMenu.IsOpen = false;

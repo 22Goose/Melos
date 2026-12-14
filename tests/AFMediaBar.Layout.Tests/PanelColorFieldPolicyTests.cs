@@ -10,6 +10,42 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class PanelColorFieldPolicyTests
 {
     [TestMethod]
+    public void Bug456_AlbumFinishPreservesBlueUnderYellowLightWithoutDyeingNeutralCovers()
+    {
+        var art = CreateArtwork(0x35426A, 0xFFD941, 0x60732A);
+        var raw = PanelColorFieldPolicy.Resolve(art, Colors.Gray);
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw);
+        var blue = OklchColor.FromColor(Rgb(0x35426A));
+        foreach (var stop in new[] { field.FieldStart, field.FieldMid, field.FieldEnd })
+        {
+            var tone = OklchColor.FromColor(stop);
+            Assert.IsTrue(tone.C > .050, $"Blue washed out at {stop}");
+            Assert.IsTrue(OklchColor.HueDistance(blue.H, tone.H) < 12);
+        }
+        foreach (int cover in new[] { 0x808080, 0x101010, 0xF9F6ED, 0x787E8A })
+        {
+            var neutral = PanelColorFieldPolicy.Resolve(CreateArtwork(cover), Colors.Gray);
+            Assert.AreEqual(0d, neutral.AlbumColorWeight);
+        }
+    }
+
+    [TestMethod]
+    public void Bug456_FinishedFieldsKeepSungAndUnsungContrast()
+    {
+        foreach (double lightness in new[] { .28, .40, .60 })
+        for (int hue = 0; hue < 360; hue += 30)
+        {
+            double chroma = OklchColor.MaxSrgbChroma(lightness, hue) * .8;
+            var seed = new OklchColor(lightness, chroma, hue).ToColor();
+            var field = PanelColorFieldPolicy.FinishAlbumSurface(
+                PanelColorFieldPolicy.Resolve(CreateArtwork((_, _) => seed), Colors.Gray));
+            var surface = field.FieldMid;
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, surface) >= 5.8);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, surface), surface) >= 4.5);
+        }
+    }
+
+    [TestMethod]
     public void ChromaticCrimsonCover_BuildsDeepRichColorFieldWithHighLyricContrast()
     {
         var crimson = Color.FromRgb(0xB8, 0x24, 0x3D);

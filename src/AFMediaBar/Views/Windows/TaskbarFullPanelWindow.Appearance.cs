@@ -360,6 +360,15 @@ public partial class TaskbarFullPanelWindow
             byte shadeAlpha = field.IsLightSurface ? (byte)0x8E : (tonal && !focus ? (byte)0xDE : (byte)0xC4);
             byte silkAlpha = field.IsLightSurface ? (byte)0x8C : (tonal && !focus ? (byte)0x84 : (byte)0x68);
             byte sheenAlpha = tonal ? (byte)0x26 : (byte)0x76;
+            // Opposite colors cancel to gray when two broad translucent lights overlap.
+            // Keep the smaller pigment as a local reflection over a dominant sleeve.
+            if (richAlbumLight && field.AlbumColorWeight > 0 && field.AccentHighlight is { } highlightColor)
+            {
+                double gap = OklchColor.HueDistance(OklchColor.FromColor(field.FieldMid).H, OklchColor.FromColor(highlightColor).H);
+                double separation = field.AlbumColorWeight * Math.Clamp((gap - 65) / 80, 0, 1);
+                orb1BaseOpacity *= 1 - .64 * separation;
+                silkBaseOpacity *= 1 - .72 * separation;
+            }
             bool broadWash = false;
             if (richAlbumLight)
             {

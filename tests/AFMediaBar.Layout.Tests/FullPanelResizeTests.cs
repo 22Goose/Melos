@@ -60,6 +60,22 @@ public sealed class FullPanelResizeTests
     }
 
     [TestMethod]
+    public void Bug457_GearUsesOnlyTheGlyphForPressedAndOpenFeedback()
+    {
+        string project = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        var panel = XDocument.Load(Path.Combine(project, "Views", "Windows", "TaskbarFullPanelWindow.xaml"));
+        var styles = XDocument.Load(Path.Combine(project, "Resources", "HiFiPanelResources.xaml"));
+        var button = panel.Descendants().Single(e => (string?)e.Attribute(WpfXNamespace + "Name") == "PanelMoreButton");
+        var template = styles.Descendants().Single(e => (string?)e.Attribute(WpfXNamespace + "Key") == "HiFiPanelMoreButton");
+        Assert.IsFalse(template.Descendants().Any(e => e.Attribute("CornerRadius") != null ||
+            (string?)e.Attribute("Property") == "BorderThickness"));
+        Assert.IsFalse(button.Descendants().Any(e => e.Name.LocalName == "Border"));
+        StringAssert.Contains(button.ToString(), "Binding IsPressed");
+        StringAssert.Contains(button.ToString(), "PreferencesOpen");
+        StringAssert.Contains(button.ToString(), "UpdateBadgeDot");
+    }
+
+    [TestMethod]
     public void PanelScale_Normalize_HandlesDefaultLegacyZeroNonFiniteClampingAndRounding()
     {
         Assert.AreEqual(1.0, FullPanelPresentationSettings.Default.PanelScale);

@@ -1191,17 +1191,52 @@
                             <Style TargetType="Button" BasedOn="{StaticResource HiFiPanelMoreButton}">
                                 <Style.Triggers>
                                     <Trigger Property="Tag" Value="SquareSleeve">
-                                        <Setter Property="Background" Value="#72000000" />
                                         <Setter Property="Foreground" Value="White" />
                                     </Trigger>
                                 </Style.Triggers>
                             </Style>
                         </Button.Style>
                         <Grid Width="24" Height="24" IsHitTestVisible="False">
-                            <Border x:Name="PanelMorePinnedPill" CornerRadius="12" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" />
+                            <!-- A fine glyph edge preserves the white teeth on paper and bright artwork. -->
+                            <ui:SymbolIcon Symbol="Settings20" FontSize="15" Foreground="#AD11131A"
+                                           RenderTransformOrigin="0.5,0.5"
+                                           Opacity="{Binding Opacity, ElementName=PanelMoreIcon}"
+                                           Filled="{Binding Filled, ElementName=PanelMoreIcon}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ui:SymbolIcon.RenderTransform>
+                                    <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
+                                </ui:SymbolIcon.RenderTransform>
+                                <ui:SymbolIcon.Style>
+                                    <Style TargetType="ui:SymbolIcon">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <Trigger Property="Filled" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding Tag, ElementName=PanelMoreButton}" Value="SquareSleeve">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:SymbolIcon.Style>
+                            </ui:SymbolIcon>
                             <ui:SymbolIcon x:Name="PanelMoreIcon" Symbol="Settings20" FontSize="15"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           Foreground="{Binding Foreground, ElementName=PanelMoreButton}" />
+                                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ui:SymbolIcon.Style>
+                                    <Style TargetType="ui:SymbolIcon">
+                                        <Setter Property="Foreground" Value="{Binding Foreground, ElementName=PanelMoreButton}" />
+                                        <Setter Property="Filled" Value="{Binding IsPressed, ElementName=PanelMoreButton}" />
+                                        <Style.Triggers>
+                                            <Trigger Property="Tag" Value="PreferencesOpen">
+                                                <Setter Property="Filled" Value="True" />
+                                            </Trigger>
+                                            <Trigger Property="Filled" Value="True">
+                                                <Setter Property="Foreground" Value="White" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:SymbolIcon.Style>
+                            </ui:SymbolIcon>
                             <Ellipse x:Name="UpdateBadgeDot" Width="6" Height="6"
                                      HorizontalAlignment="Right" VerticalAlignment="Top"
                                      Margin="0,2,2,0"

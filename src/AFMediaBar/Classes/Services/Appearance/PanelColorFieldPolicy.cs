@@ -57,6 +57,8 @@ public static partial class PanelColorFieldPolicy
         public Color? AccentHighlight { get; init; }
         /// <summary>从封面提取的深部暗影底色，用于暗部景深与冷暖反差。 / Genuine deep shadow undertone extracted from the artwork for atmospheric depth.</summary>
         public Color? ShadowUndertone { get; init; }
+        // Confidence that one pigment covers the sleeve, rather than a small logo on neutral paper.
+        internal double AlbumColorWeight { get; init; }
         // Manual gray and the default empty sleeve share neutral overlays. Album-derived gray keeps its accent.
         internal bool UsesNeutralSolidInk { get; init; }
 
@@ -262,7 +264,8 @@ public static partial class PanelColorFieldPolicy
         var source = OklchColor.FromColor(main);
         var overallOk = OklchColor.FromColor(neutral);
         var seamOk = OklchColor.FromColor(rightEdge);
-        double coverage = pigments.Count > 0 ? Math.Clamp(pigments[0].Coverage / 0.13, 0, 1) : 0;
+        double mainArea = pigments.Count > 0 ? pigments[0].Coverage : 0;
+        double coverage = Math.Clamp(mainArea / 0.13, 0, 1);
         // A little colored type on a gray sleeve can tint the ink without dyeing the whole panel.
         double presence = Math.Clamp((source.C - 0.012) / 0.050, 0, 1);
         double sourceMaxC = OklchColor.MaxSrgbChroma(source.L, source.H);
@@ -499,6 +502,8 @@ public static partial class PanelColorFieldPolicy
             isChromatic: pigments.Count > 0, reflected?.Color);
         return palette with
         {
+            AlbumColorWeight = presence * Math.Clamp((source.C - .030) / .050, 0, 1)
+                * Math.Clamp((mainArea - .12) / .34, 0, 1),
             FieldStart = fieldStart,
             FieldMid = fieldMid,
             FieldEnd = fieldEnd,
@@ -1208,20 +1213,43 @@ public static partial class PanelColorFieldPolicy
 
     internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field)
     {
-        // Keep the artwork hue. High-key covers carry their paper through to the
-        // far edge, while deep covers lose excess pigment away from the sleeve.
+        // Only a broad patch of color should carry through the shadows. Paper and
+        // low-chroma covers keep their gentle falloff and original foreground inks.
         bool paper = field.IsLightSurface;
         var baseInk = paper ? Color.FromRgb(35, 32, 29) : Color.FromRgb(246, 246, 244);
         var ground = paper ? Color.FromRgb(255, 254, 251) : Color.FromRgb(22, 22, 24);
         var face = Mix(baseInk, field.LyricSung, .18);
+        Color Finish(Color color, double fade, double minContrast = 5.8)
+        {
+            var soft = Mix(color, ground, fade);
+            if (paper || field.AlbumColorWeight <= 0) return soft;
+            var tone = OklchColor.FromColor(color);
+            double lift = Math.Clamp((.43 - tone.L) * .52, 0, .074);
+            double ratio = SampleStageChromaRatio(tone.H) * .94;
+            // Back off the lightness before sacrificing hue or saturating the lyric ink.
+            for (int step = 4; step >= 0; step--)
+            {
+                double lightness = tone.L + lift * step / 4;
+                double chroma = Math.Min(OklchColor.MaxSrgbChroma(lightness, tone.H) * .82, lightness * ratio);
+                var clean = new OklchColor(lightness, chroma, tone.H).ToColor();
+                var surface = Mix(soft, clean, field.AlbumColorWeight);
+                var unsung = Mix(surface, field.LyricUnsung, field.LyricUnsung.A / 255d);
+                if (PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, surface) >= minContrast &&
+                    PanelArtworkPalettePolicy.ContrastRatio(unsung, surface) >= 4.5)
+                    return surface;
+                if (lift == 0) break;
+            }
+            return soft;
+        }
+
         return field with
         {
-            FieldStart = Mix(field.FieldStart, ground, paper ? .35 : .10),
-            FieldMid = Mix(field.FieldMid, ground, paper ? .48 : .29),
-            FieldEnd = Mix(field.FieldEnd, ground, paper ? .57 : .40),
-            Orb1Core = Mix(field.Orb1Core, ground, paper ? .30 : .15),
-            Orb2Core = Mix(field.Orb2Core, ground, paper ? .34 : .16),
-            Orb3Core = Mix(field.Orb3Core, ground, paper ? .38 : .22),
+            FieldStart = Finish(field.FieldStart, paper ? .35 : .10),
+            FieldMid = Finish(field.FieldMid, paper ? .48 : .29),
+            FieldEnd = Finish(field.FieldEnd, paper ? .57 : .40),
+            Orb1Core = Finish(field.Orb1Core, paper ? .30 : .15),
+            Orb2Core = Finish(field.Orb2Core, paper ? .34 : .16, 5.0),
+            Orb3Core = Finish(field.Orb3Core, paper ? .38 : .22),
             LyricContext = Mix(field.LyricContext, baseInk, .62),
             OrbButtonStart = face,
             OrbButtonEnd = Mix(face, field.LyricSung, .18),
