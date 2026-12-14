@@ -1,21 +1,20 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "mandatory": false,
-  "title": "Melos V2.0.3",
+  "title": "Melos V2.0.4",
   "changelog": [
-    "听歌时，频谱改在后台采集。切歌换色和胶囊伸缩时，减少对任务栏的重复刷新。",
-    "播放卡片的双语歌词在开头和结尾也能看到上下句，点哪一行就跳到哪一句。",
-    "卡片更好地保留封面主色，加入全景封面，设置图标闲置时渐隐。胶囊的播放反馈也更清晰。",
-    "打开卡片或从设置返回时，会先检查焦点能否安全切换。后台检查更新时也减少了等待。"
+    "深色封面保留更多原本的色彩，深蓝背景不再容易发灰。",
+    "逐字歌词和进度条取自同一张封面。已唱、未唱、译文和上下句更容易分辨。",
+    "展开卡片和五种桌面卡片都支持这套配色。切歌时歌词颜色跟着封面更新，柔和配色中的播放键也更清晰。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.3",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.4",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.3/Melos-Setup-V2.0.3.exe",
-      "size": 123585339,
-      "sha256": "a758f9cf7b430ae6dfc1d094ba71163cac54d94811a1454ec007d7a669fe7e67"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.4/Melos-Setup-V2.0.4.exe",
+      "size": 123596949,
+      "sha256": "f3d53e4a8602e7c1b01ef3894358b82193c978122768611d2fa3aaa31d7efbe2"
     }
   ]
 }
