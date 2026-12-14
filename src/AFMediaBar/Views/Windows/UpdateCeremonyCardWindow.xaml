@@ -13,7 +13,7 @@
         ExtendsContentIntoTitleBar="True" AllowsTransparency="True"
         Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
         FontFamily="{DynamicResource AppPlayerTextFontFamily}"
-        FontWeight="Normal" Foreground="#F6F4EF"
+        FontWeight="Normal" Foreground="#22211F"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
@@ -24,190 +24,69 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate>
-                        <Border Margin="-2.5" BorderBrush="#C8EADCC4" BorderThickness="1.2" CornerRadius="19" />
+                        <Border Margin="-2.5" BorderBrush="#CF441D" BorderThickness="1.2" CornerRadius="10" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
-        <!-- Warm porcelain primary CTA button -->
-        <Style x:Key="UpdatePrimaryButtonStyle" TargetType="Button">
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="36" />
-            <Setter Property="Padding" Value="18,0,20,0" />
-            <Setter Property="Foreground" Value="#101216" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.97" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface"
-                                CornerRadius="18"
-                                BorderThickness="0.9"
-                                ClipToBounds="True"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform />
-                            </Border.RenderTransform>
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                    <GradientStop Color="#FFFAF6F0" Offset="0.0" />
-                                    <GradientStop Color="#FFF0E8DC" Offset="0.55" />
-                                    <GradientStop Color="#FFE4D9C8" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                            <Border.BorderBrush>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#D8FFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#5CE2D2B8" Offset="1.0" />
-                                </LinearGradientBrush>
-                            </Border.BorderBrush>
-                            <Grid ClipToBounds="True">
-                                <Border x:Name="HoverSheen" Background="#20FFFFFF" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#1A000000" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
-                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.46" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Smoked matte secondary pill button -->
+        <!-- Sleeve controls -->
         <Style x:Key="UpdateSecondaryButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="36" />
-            <Setter Property="Padding" Value="15,0" />
-            <Setter Property="Foreground" Value="#E4E1DA" />
-            <Setter Property="Background" Value="#12FFFFFF" />
-            <Setter Property="BorderBrush" Value="#24FFFFFF" />
-            <Setter Property="BorderThickness" Value="0.9" />
+            <Setter Property="Height" Value="35" />
+            <Setter Property="Padding" Value="13,0" />
+            <Setter Property="Foreground" Value="#282620" />
+            <Setter Property="Background" Value="#110F0D09" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
+            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.01" />
             <Setter Property="components:GlassControlMotion.PressedScale" Value="0.97" />
             <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="18"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform />
-                            </Border.RenderTransform>
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                                CornerRadius="9" RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                             <Grid>
-                                <Border x:Name="HoverSheen" Background="#16FFFFFF" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#20000000" CornerRadius="17" Opacity="0" IsHitTestVisible="False" />
-                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Border x:Name="HoverSheen" Background="#17000000" CornerRadius="9" Opacity="0" />
+                                <Border x:Name="PressedShade" Background="#29000000" CornerRadius="9" Opacity="0" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#FAF8F4" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.42" />
+                                <Setter Property="Opacity" Value="0.46" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <!-- Quiet ghost action for Skip / Release notes link -->
-        <Style x:Key="UpdateGhostButtonStyle" TargetType="Button">
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Padding" Value="10,0" />
-            <Setter Property="Foreground" Value="#A4A7B0" />
+        <Style x:Key="UpdatePrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource UpdateSecondaryButtonStyle}">
+            <Setter Property="Background" Value="#22221F" />
+            <Setter Property="Foreground" Value="#FAF8EF" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="15,0,16,0" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#424039" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="UpdateGhostButtonStyle" TargetType="Button" BasedOn="{StaticResource UpdateSecondaryButtonStyle}">
+            <Setter Property="Foreground" Value="#59564F" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.02" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.96" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="14"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform />
-                            </Border.RenderTransform>
-                            <Grid>
-                                <Border x:Name="HoverSheen" Background="#14FFFFFF" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#1C000000" CornerRadius="14" Opacity="0" IsHitTestVisible="False" />
-                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#F2EFE8" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.40" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 32x32 circular header button for Minimize & Close -->
-        <Style x:Key="UpdateHeaderIconButtonStyle" TargetType="Button">
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
-            <Setter Property="Foreground" Value="#B0B3BC" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.06" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.93" />
-            <Setter Property="FocusVisualStyle" Value="{StaticResource UpdateFocusVisual}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="16"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform />
-                            </Border.RenderTransform>
-                            <Grid>
-                                <Border x:Name="HoverSheen" Background="#18FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="0.8" CornerRadius="16" Opacity="0" IsHitTestVisible="False" />
-                                <Border x:Name="PressedShade" Background="#24000000" CornerRadius="16" Opacity="0" IsHitTestVisible="False" />
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#FAF8F4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+        <Style x:Key="UpdateHeaderIconButtonStyle" TargetType="Button" BasedOn="{StaticResource UpdateGhostButtonStyle}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="0" />
         </Style>
     </windows:LayeredGlassWindow.Resources>
 
@@ -262,26 +141,24 @@
                 </Border.Effect>
             </Border>
 
-            <!-- Refined dark matte standalone vessel -->
+            <!-- Warm paper sleeve -->
             <Border x:Name="CardVessel"
                     CornerRadius="20"
                     ClipToBounds="True"
                     MouseLeftButtonDown="CardVessel_MouseLeftButtonDown">
                 <Border.Background>
-                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1" ColorInterpolationMode="ScRgbLinearInterpolation">
-                        <GradientStop Color="#F816181D" Offset="0.0" />
-                        <GradientStop Color="#FA121418" Offset="0.54" />
-                        <GradientStop Color="#FC0F1115" Offset="1.0" />
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
+                        <GradientStop Color="#F7F5ED" Offset="0" />
+                        <GradientStop Color="#ECE9DF" Offset="1" />
                     </LinearGradientBrush>
                 </Border.Background>
-
                 <Grid x:Name="CardClipGrid" ClipToBounds="True" SizeChanged="CardClipGrid_SizeChanged">
                     <Grid.Clip>
                         <RectangleGeometry x:Name="CardClipGeometry" Rect="0,0,500,260" RadiusX="20" RadiusY="20" />
                     </Grid.Clip>
 
                     <!-- Procedural blue-noise anti-banding veil (zero 8-bit gradient rings) -->
-                    <Rectangle x:Name="CardDitherVeil" Panel.ZIndex="0" Opacity="0.022" IsHitTestVisible="False" />
+                    <Rectangle x:Name="CardDitherVeil" Panel.ZIndex="0" Opacity="0.09" IsHitTestVisible="False" />
 
                     <!-- =========================================================================
                          STAGE A: RELEASE INVITATION VIEW
@@ -317,37 +194,30 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
-                                <Ellipse Grid.Column="0"
-                                         Width="6.5"
-                                         Height="6.5"
-                                         Margin="0,0,9,0"
-                                         VerticalAlignment="Center"
-                                         Fill="#E8D6B5"
-                                         IsHitTestVisible="False" />
-
-                                <Border Grid.Column="1"
-                                        CornerRadius="11"
-                                        Padding="10,3.5"
-                                        Background="#10FFFFFF"
-                                        BorderBrush="#1EFFFFFF"
-                                        BorderThickness="0.8"
-                                        VerticalAlignment="Center">
+                                <Grid Grid.Column="0" Width="30" Height="30" Margin="0,0,9,0" IsHitTestVisible="False">
+                                    <Ellipse Fill="#232321" />
+                                    <Ellipse Width="24" Height="24" Stroke="#575550" />
+                                    <Ellipse Width="18" Height="18" Stroke="#44433F" />
+                                    <Ellipse Width="12" Height="12" Fill="#EB4C25" />
+                                    <Ellipse Width="3" Height="3" Fill="#FAF6E9" />
+                                </Grid>
+                                <Border Grid.Column="1" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock x:Name="CurrentVersionText"
                                                    FontSize="11.5"
                                                    FontWeight="Medium"
-                                                   Foreground="#A8ACB5"
+                                                   Foreground="#5E5B55"
                                                    VerticalAlignment="Center" />
                                         <TextBlock Margin="5,0"
                                                    FontSize="11.5"
                                                    FontWeight="SemiBold"
-                                                   Foreground="#E5D3B3"
+                                                   Foreground="#BE391B"
                                                    Text="→"
                                                    VerticalAlignment="Center" />
                                         <TextBlock x:Name="TargetVersionText"
                                                    FontSize="11.5"
                                                    FontWeight="SemiBold"
-                                                   Foreground="#FAF8F4"
+                                                   Foreground="#22211F"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
@@ -356,9 +226,9 @@
                                            Grid.Column="2"
                                            Margin="10,0,0,0"
                                            FontSize="11.5"
-                                           Foreground="#9A9DA6"
+                                           Foreground="#68645D"
                                            VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" />
+                                           TextWrapping="Wrap" />
                             </Grid>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
@@ -385,13 +255,13 @@
                             <TextBlock x:Name="HeadlineText"
                                        FontSize="19"
                                        FontWeight="SemiBold"
-                                       Foreground="#FAF8F4"
+                                       Foreground="#22211F"
                                        TextWrapping="Wrap" />
                             <TextBlock x:Name="SubtitleText"
                                        Margin="0,5,0,0"
                                        FontSize="12.5"
                                        LineHeight="18.5"
-                                       Foreground="#B2B5BE"
+                                       Foreground="#55534D"
                                        TextWrapping="Wrap"
                                        Visibility="Collapsed" />
                         </StackPanel>
@@ -400,11 +270,11 @@
                         <Border x:Name="ChangelogCard"
                                 Grid.Row="2"
                                 Margin="0,14,4,0"
-                                Padding="15,12"
-                                CornerRadius="14"
-                                Background="#0AFFFFFF"
-                                BorderBrush="#18FFFFFF"
-                                BorderThickness="0.8">
+                                Padding="0,8,0,0"
+                                CornerRadius="0"
+                                Background="Transparent"
+                                BorderBrush="#29211B13"
+                                BorderThickness="0,1,0,0">
                             <StackPanel>
                                 <ScrollViewer MaxHeight="168"
                                               VerticalScrollBarVisibility="Auto"
@@ -421,7 +291,7 @@
                                                Grid.Column="0"
                                                VerticalAlignment="Center"
                                                FontSize="11.5"
-                                               Foreground="#9A9DA6" />
+                                               Foreground="#68645D" />
                                     <Button x:Name="ViewFullChangelogButton"
                                             Grid.Column="1"
                                             Height="26"
@@ -467,7 +337,7 @@
                                 </Button>
                             </StackPanel>
 
-                            <Button x:Name="SkipVersionButton"
+                            <Button x:Name="SkipVersionButton" Padding="5,0"
                                     Grid.Column="1"
                                     HorizontalAlignment="Right"
                                     VerticalAlignment="Center"
@@ -483,7 +353,7 @@
                          ========================================================================= -->
                     <Grid x:Name="CeremonyLayer"
                           Panel.ZIndex="15"
-                          Margin="24,20,20,22"
+                          Margin="0,0,0,18"
                           Opacity="0"
                           Visibility="Collapsed"
                           IsHitTestVisible="False"
@@ -495,151 +365,74 @@
                             </TransformGroup>
                         </Grid.RenderTransform>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" MinHeight="228" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-
-                        <!-- Progress Header: Version Tag + Minimize & Close -->
-                        <Grid Grid.Row="0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="CeremonyBadgeHost"
-                                        Width="34"
-                                        Height="34"
-                                        Margin="0,0,12,0"
-                                        CornerRadius="17"
-                                        Background="#12FFFFFF"
-                                        BorderBrush="#24FFFFFF"
-                                        BorderThickness="0.8"
-                                        RenderTransformOrigin="0.5,0.5">
-                                    <Border.RenderTransform>
-                                        <ScaleTransform x:Name="CeremonyBadgeScale" ScaleX="1" ScaleY="1" />
-                                    </Border.RenderTransform>
-                                    <ui:SymbolIcon x:Name="CeremonyBadgeIcon"
-                                                   Symbol="ArrowDownload16"
-                                                   FontSize="15"
-                                                   Foreground="#F2E4C8"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                </Border>
-
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock x:Name="CeremonyVersionTag"
-                                               FontSize="12.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="#F6F4EF" />
-                                    <TextBlock x:Name="CeremonyModeTag"
-                                               Margin="0,1,0,0"
-                                               FontSize="11.5"
-                                               Foreground="#9A9DA6" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                                <Button x:Name="CeremonyMinimizeButton"
-                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
-                                        AutomationProperties.Name="{DynamicResource Loc.Update.Card.Action.Minimize}"
-                                        ToolTip="{DynamicResource Loc.Update.Card.Action.Minimize}"
-                                        Click="MinimizeButton_Click">
-                                    <ui:SymbolIcon Symbol="Subtract16" FontSize="12" />
-                                </Button>
-                                <Button x:Name="CeremonyCloseButton"
-                                        Margin="4,0,0,0"
-                                        Style="{StaticResource UpdateHeaderIconButtonStyle}"
-                                        AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
-                                        ToolTip="{DynamicResource Loc.Common.Close}"
-                                        Click="CeremonyCloseButton_Click">
-                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
-                                </Button>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- Status + Telemetry + Clean Optical Progress Rail -->
-                        <StackPanel Grid.Row="1" Margin="0,20,4,14">
+                        <components:UpdateTurntable x:Name="Turntable" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        <StackPanel Margin="208,16,20,14" VerticalAlignment="Center">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="CeremonyPhaseText"
-                                               AutomationProperties.LiveSetting="Polite"
-                                               FontSize="16.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="#FAF8F4"
-                                               TextWrapping="Wrap" />
-                                    <TextBlock x:Name="CeremonyDetailText"
-                                               Margin="0,5,0,0"
-                                               FontSize="12.5"
-                                               LineHeight="18.5"
-                                               Foreground="#B2B5BE"
-                                               TextWrapping="Wrap" />
+                                <WrapPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="CeremonyVersionTag" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="#292823" Margin="0,0,10,0" />
+                                    <TextBlock x:Name="CeremonyModeTag" FontSize="11.5" Foreground="#66635D" VerticalAlignment="Center" />
+                                </WrapPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                    <Button x:Name="CeremonyMinimizeButton"
+                                            Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                            AutomationProperties.Name="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                            ToolTip="{DynamicResource Loc.Update.Card.Action.Minimize}"
+                                            Click="MinimizeButton_Click">
+                                        <ui:SymbolIcon Symbol="Subtract16" FontSize="12" />
+                                    </Button>
+                                    <Button x:Name="CeremonyCloseButton"
+                                            Margin="4,0,0,0"
+                                            Style="{StaticResource UpdateHeaderIconButtonStyle}"
+                                            AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
+                                            ToolTip="{DynamicResource Loc.Common.Close}"
+                                            Click="CeremonyCloseButton_Click">
+                                        <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
+                                    </Button>
                                 </StackPanel>
-
-                                <TextBlock x:Name="CeremonyPercentText"
-                                           Grid.Column="1"
-                                           AutomationProperties.LiveSetting="Polite"
-                                           Margin="16,0,0,0"
-                                           VerticalAlignment="Center"
-                                           FontSize="30"
-                                           FontWeight="Medium"
-                                           Foreground="#FAF8F4"
-                                           Typography.NumeralAlignment="Tabular"
-                                           Text="0%" />
                             </Grid>
 
-                            <Grid x:Name="EnergySlitHost"
-                                  Margin="0,20,0,0"
-                                  Height="8"
-                                  ClipToBounds="True"
-                                  SizeChanged="EnergySlitHost_SizeChanged">
-                                <Border Height="6"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="3"
-                                        Background="#1AFFFFFF" />
-
-                                <Border x:Name="EnergySlitFill"
-                                        Width="0"
-                                        Height="6"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="3"
-                                        ClipToBounds="True">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
-                                            <GradientStop Color="#FFB0BCCB" Offset="0.0" />
-                                            <GradientStop Color="#FFE3D2B6" Offset="0.62" />
-                                            <GradientStop Color="#FFFFF7EA" Offset="1.0" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                    <Border x:Name="EnergySlitShimmer"
-                                            Width="78"
-                                            HorizontalAlignment="Left"
-                                            Opacity="0"
-                                            IsHitTestVisible="False">
-                                        <Border.RenderTransform>
-                                            <TranslateTransform x:Name="EnergySlitShimmerShift" X="-84" />
-                                        </Border.RenderTransform>
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                                <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#9EFFFFFF" Offset="0.5" />
-                                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                </Border>
-                            </Grid>
+                            <StackPanel MinHeight="114" VerticalAlignment="Center" Margin="0,12,4,6">
+                                <TextBlock x:Name="CeremonyPhaseText" AutomationProperties.LiveSetting="Polite"
+                                           FontSize="21" FontWeight="SemiBold" Foreground="#1C1B18"
+                                           TextWrapping="Wrap" />
+                                <Grid Margin="0,7,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="CeremonyPercentText" AutomationProperties.LiveSetting="Polite"
+                                               FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="54"
+                                               FontWeight="SemiBold" Foreground="#1C1B18" Margin="-2,0,12,0"
+                                               Typography.NumeralAlignment="Tabular"><Run x:Name="PercentDigits"
+                                               Text="0" /><Run Text="%" FontSize="23" FontWeight="Medium" /></TextBlock>
+                                    <TextBlock x:Name="CeremonyDetailText" Grid.Column="1" FontSize="12.5" LineHeight="19"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#57544D">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Visibility, ElementName=CeremonyPercentText}" Value="Visible">
+                                                        <Setter Property="TextAlignment" Value="Right" />
+                                                        <Setter Property="Margin" Value="0,12,0,0" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+                            <components:UpdateWaveform x:Name="Waveform" Height="39" Margin="0,0,4,0"
+                                                       IsHitTestVisible="False" SnapsToDevicePixels="False" />
                         </StackPanel>
 
-                        <!-- Action Footer -->
-                        <Grid x:Name="CeremonyFooter" Grid.Row="2" Margin="0,8,4,0">
+                        <Grid x:Name="CeremonyFooter" Grid.Row="1" Margin="23,9,23,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -650,8 +443,8 @@
                                        Margin="0,0,12,0"
                                        VerticalAlignment="Center"
                                        FontSize="11.5"
-                                       Foreground="#9A9DA6"
-                                       TextTrimming="CharacterEllipsis" />
+                                       Foreground="#68645D"
+                                       TextWrapping="Wrap" />
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="CeremonyPrimaryActionButton"
@@ -695,13 +488,7 @@
                     BorderThickness="1.0"
                     Background="Transparent"
                     IsHitTestVisible="False">
-                <Border.BorderBrush>
-                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                        <GradientStop Color="#2BFFFFFF" Offset="0.0" />
-                        <GradientStop Color="#19FFFFFF" Offset="0.5" />
-                        <GradientStop Color="#12FFFFFF" Offset="1.0" />
-                    </LinearGradientBrush>
-                </Border.BorderBrush>
+                <Border.BorderBrush><SolidColorBrush Color="#190E0A07" /></Border.BorderBrush>
             </Border>
         </Grid>
     </Grid>

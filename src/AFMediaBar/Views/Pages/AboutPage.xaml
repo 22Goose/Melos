@@ -11,49 +11,60 @@
 
     <Page.Resources>
         <Style x:Key="AboutUpdateProgressBarStyle" BasedOn="{StaticResource AfAccentProgressBarStyle}" TargetType="{x:Type ProgressBar}">
+            <Setter Property="Foreground" Value="#E25731" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ProgressBar}">
-                        <Grid Background="Transparent" ClipToBounds="True">
-                            <Border x:Name="PART_Track" CornerRadius="2"
+                        <Grid Background="Transparent">
+                            <Border x:Name="PART_Track" Height="4" CornerRadius="2"
                                     Background="{DynamicResource AfSettingsSliderTrackBrush}" />
-                            <Border x:Name="PART_Indicator" CornerRadius="2" HorizontalAlignment="Left"
-                                    Background="{DynamicResource AfAccentBrush}" />
-                            <Border x:Name="IndeterminateBar"
-                                    Width="120"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    Background="{DynamicResource AfAccentBrush}"
-                                    Visibility="Collapsed">
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="IndeterminateOffset" X="-120" />
-                                </Border.RenderTransform>
+                            <Grid x:Name="PART_Indicator" HorizontalAlignment="Left" ClipToBounds="True">
+                                <Border Background="{TemplateBinding Foreground}" CornerRadius="4" Opacity="0.15" />
+                                <Border Background="{TemplateBinding Foreground}" Height="4" CornerRadius="2" />
+                            </Grid>
+                            <Border x:Name="IndeterminateBar" Height="4" CornerRadius="2"
+                                    Background="{TemplateBinding Foreground}" Visibility="Collapsed">
+                                <Border.OpacityMask>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <GradientStop Color="#22FFFFFF" Offset="0" />
+                                        <GradientStop Color="#FFFFFFFF" Offset="0.5" />
+                                        <GradientStop Color="#22FFFFFF" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.OpacityMask>
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsIndeterminate" Value="True">
                                 <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
                                 <Setter TargetName="IndeterminateBar" Property="Visibility" Value="Visible" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard x:Name="IndeterminateSweep">
-                                        <Storyboard RepeatBehavior="Forever">
-                                            <DoubleAnimation
-                                                Storyboard.TargetName="IndeterminateOffset"
-                                                Storyboard.TargetProperty="X"
-                                                From="-120"
-                                                To="860"
-                                                Duration="0:0:1.4">
+                            </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsIndeterminate, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                    <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                    <Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True" />
+                                    <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="IndeterminatePulse">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="IndeterminateBar"
+                                                Storyboard.TargetProperty="Opacity" From="1" To="0.46"
+                                                Duration="0:0:1.1" AutoReverse="True" RepeatBehavior="Forever">
                                                 <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseInOut" />
+                                                    <SineEase EasingMode="EaseInOut" />
                                                 </DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <StopStoryboard BeginStoryboardName="IndeterminateSweep" />
-                                </Trigger.ExitActions>
-                            </Trigger>
+                                </MultiDataTrigger.EnterActions>
+                                <MultiDataTrigger.ExitActions>
+                                    <RemoveStoryboard BeginStoryboardName="IndeterminatePulse" />
+                                </MultiDataTrigger.ExitActions>
+                            </MultiDataTrigger>
+                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -233,8 +244,8 @@
                             </StackPanel>
                         </components:SettingsRow>
                         <ProgressBar
-                            Margin="0,4,0,8"
-                            Height="4"
+                            Margin="0,2,0,6"
+                            Height="8"
                             AutomationProperties.Name="{DynamicResource Loc.Update.Status.Title}"
                             IsIndeterminate="{Binding ViewModel.IsUpdateProgressIndeterminate, Mode=OneWay}"
                             Minimum="0"
