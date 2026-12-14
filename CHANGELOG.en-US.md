@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.5
+
+- MusicPlayer2 now checks embedded synced lyrics and a matching LRC beside the track first. Plain local text uses estimated timing. Online lyrics are requested only when no usable local lyrics are found.
+- Prefer Chinese now applies only to the taskbar capsule. The expanded player and desktop cards keep the original and translation together when available.
+- Lyrics are more likely to load on slow connections. Long lines stay visible when their end time is unknown, and late lyrics appear even while paused.
+- Set or turn off visuals separately for long breaks and songs without lyrics in the expanded player. Focus mode lets you choose between dots and cover art during long breaks.
+
 ## V2.0.4
 
 - Dark artwork retains more of its original color, especially on deep blue backgrounds.
