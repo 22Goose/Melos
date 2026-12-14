@@ -463,7 +463,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
     }
 
-    private void PopulateInvitationContent()
+    private void PopulateInvitationContent(bool animateReturn = false)
     {
         var manifest = _currentState.Manifest;
         var currentDisplay = _isPreviewMode
@@ -474,19 +474,22 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         CurrentVersionText.Text = currentDisplay;
         TargetVersionText.Text = targetDisplay;
 
-        var metaParts = new List<string>(2);
-        if (_isPreviewMode)
-            metaParts.Add(ResolveText("Update.Card.PreviewBadge", "演示预览"));
-        if (manifest?.ReleaseDate is { } releaseDate)
-            metaParts.Add(releaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        ReleaseMetaText.Text = _isPreviewMode
+            ? ResolveText("Update.Card.PreviewBadge", "演示预览")
+            : manifest?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+        ReleaseMetaText.Visibility = ReleaseMetaText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        ReleaseMetaText.Text = string.Join(" · ", metaParts);
-        ReleaseMetaText.Visibility = metaParts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var title = manifest?.Title?.Trim();
+        HeadlineText.Text = _currentState.IsReady
+            ? ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪")
+            : string.IsNullOrWhiteSpace(title) || string.Equals(title, $"Melos {targetDisplay}", StringComparison.OrdinalIgnoreCase)
+                ? ResolveFormat("Update.Card.HeadlineDefault", "Melos {0} 已可更新", targetDisplay)
+                : title;
 
-        HeadlineText.Text = !string.IsNullOrWhiteSpace(manifest?.Title)
-            ? manifest.Title.Trim()
-            : ResolveFormat("Update.Card.HeadlineDefault", "Melos {0} 已可更新", targetDisplay);
-
+        if (_stage == CardStage.Invitation)
+            Turntable.SetSleeve(false, _currentState.IsReady, animateReturn, waitForArm: animateReturn);
+        PreviewNotice.Visibility = _isPreviewMode ? Visibility.Visible : Visibility.Collapsed;
+        PreviewNotice.Text = ResolveText("Update.Card.Detail.PreviewDownloading", "仅演示，不会下载或安装新版本。");
         var subtitle = ResolveInvitationSubtitle();
         SubtitleText.Text = subtitle;
         SubtitleText.Visibility = string.IsNullOrWhiteSpace(subtitle) ? Visibility.Collapsed : Visibility.Visible;
@@ -522,7 +525,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         var showSkip = !_isPreviewMode && UpdatePresentationPolicy.CanSkipVersion(_currentState);
         SkipVersionButton.Visibility = showSkip ? Visibility.Visible : Visibility.Collapsed;
 
-        CeremonyVersionTag.Text = $"Melos  {targetDisplay}";
+        CeremonyVersionTag.Text = _stage is CardStage.Ready or CardStage.PreviewFinale ? "Melos" : $"Melos  {targetDisplay}";
         CeremonyModeTag.Text = _isPreviewMode
             ? ResolveText("Update.Card.PreviewBadge", "演示预览")
             : ResolveText("Update.Group", "软件更新");
@@ -531,7 +534,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private string ResolveInvitationSubtitle()
     {
         if (_isPreviewMode)
-            return ResolveText("Update.Card.Detail.PreviewDownloading", "这里仅演示更新过程，不会下载或安装新版本。");
+            return string.Empty;
         if (_currentState.IsInstallPaused)
             return NonAutomaticInstallHint;
         if (_currentState.Phase == UpdatePhase.Ready)
@@ -541,6 +544,13 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         if (_currentState.IsMandatory)
             return ResolveText("Update.Card.MandatoryHint", "该版本包含重要修复与兼容性改进，建议尽快更新。");
         return string.Empty;
+    }
+
+    private void NotesScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        var notes = (ScrollViewer)sender;
+        notes.OpacityMask = notes.ScrollableHeight - notes.VerticalOffset > 1
+            ? (Brush)FindResource("NotesFade") : null;
     }
 
     private void RebuildChangelogRows(IReadOnlyList<string>? changelog, string? releaseNotesUrl)
@@ -560,6 +570,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
         if (cleaned.Count == 0)
         {
+            ChangelogFooterRow.Visibility = Visibility.Collapsed;
             ChangelogCard.Visibility = Visibility.Collapsed;
             return;
         }
@@ -572,7 +583,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             var shift = new TranslateTransform(0, IsReducedMotion ? 0 : 8);
             var row = new Grid
             {
-                Margin = i == 0 ? new Thickness(0) : new Thickness(0, 8, 0, 0),
+                Margin = i == 0 ? new Thickness(0) : new Thickness(0, 7, 0, 0),
                 Opacity = IsReducedMotion ? 1 : 0,
                 RenderTransform = shift
             };
@@ -623,6 +634,63 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         ChangelogCard.Visibility = Visibility.Visible;
     }
 
+    private bool CanMove => IsVisible && !IsReducedMotion && !_isMinimizedToCapsule && !_isClosing;
+
+    private void SwitchPanel(bool invitation, bool animate)
+    {
+        var incoming = invitation ? InvitationLayer : CeremonyLayer;
+        var outgoing = invitation ? CeremonyLayer : InvitationLayer;
+        var shift = invitation ? InvitationTranslate : CeremonyTranslate;
+        var exitShift = invitation ? CeremonyTranslate : InvitationTranslate;
+        bool changed = incoming.Visibility != Visibility.Visible || !incoming.IsHitTestVisible;
+        outgoing.IsEnabled = false;
+        outgoing.IsHitTestVisible = false;
+        incoming.IsEnabled = true;
+        incoming.Visibility = Visibility.Visible;
+        incoming.IsHitTestVisible = true;
+        UpdateNowButton.IsDefault = invitation;
+
+        // Cancelled fades cannot collapse a layer that has already come back into use.
+        GlassControlMotion.Animate(outgoing, OpacityProperty, 0, TimeSpan.FromMilliseconds(115), animate,
+            completed: () => outgoing.Visibility = Visibility.Collapsed);
+        GlassControlMotion.Animate(exitShift, TranslateTransform.YProperty, -6, TimeSpan.FromMilliseconds(125), animate);
+        if (changed && animate && incoming.Opacity < .01)
+            GlassControlMotion.Animate(shift, TranslateTransform.YProperty, 9, TimeSpan.Zero, false);
+
+        var delay = TimeSpan.FromMilliseconds(changed ? 100 : 0);
+        GlassControlMotion.Animate(incoming, OpacityProperty, 1, TimeSpan.FromMilliseconds(190), animate, delay);
+        GlassControlMotion.Animate(shift, TranslateTransform.YProperty, 0, TimeSpan.FromMilliseconds(280), animate, delay);
+    }
+
+    private void ShowEditionMark(bool complete, bool animate)
+    {
+        CeremonyVersionTag.Text = complete ? "Melos" : $"Melos  {TargetVersionText.Text}";
+        var fold = TimeSpan.FromMilliseconds(210);
+        GlassControlMotion.Animate(WaveScale, ScaleTransform.ScaleYProperty, complete ? .06 : 1, fold, animate);
+        GlassControlMotion.Animate(Waveform, OpacityProperty, complete ? 0 : 1, fold, animate);
+        GlassControlMotion.Animate(EditionMark, OpacityProperty, complete ? 1 : 0,
+            TimeSpan.FromMilliseconds(250), animate, TimeSpan.FromMilliseconds(180));
+    }
+
+    private void FinishRecord(CardStage stage)
+    {
+        bool animate = _stage == CardStage.ActiveProgress && CanMove;
+        StopRenderLoop();
+        _stage = stage;
+        _displayedProgress = _targetProgress = 100;
+        CeremonyPercentText.Visibility = Visibility.Collapsed;
+        UpdateProgressVisuals(100);
+        Turntable.SetSleeve(false, true, animate, waitForArm: true);
+        ShowEditionMark(true, animate);
+        if (animate)
+        {
+            GlassControlMotion.Animate(PhaseCopy, OpacityProperty, 0, TimeSpan.Zero, false);
+            GlassControlMotion.Animate(PhaseShift, TranslateTransform.YProperty, 7, TimeSpan.Zero, false);
+            GlassControlMotion.Animate(PhaseCopy, OpacityProperty, 1, TimeSpan.FromMilliseconds(235), true);
+            GlassControlMotion.Animate(PhaseShift, TranslateTransform.YProperty, 0, TimeSpan.FromMilliseconds(310), true);
+        }
+    }
+
     private void EnterProgressStage(bool animateTransition)
     {
         StopPreviewTimer();
@@ -651,28 +719,11 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             : ResolveText("Update.Card.Phase.Igniting", "正在准备下载");
         CeremonyFooterHintText.Text = ResolveText("Update.Card.Detail.BackgroundHint", "最小化后，可在任务栏胶囊查看进度");
 
-        // Collapse InvitationLayer so window height compacts cleanly without dead vertical void (F4).
-        InvitationLayer.IsHitTestVisible = false;
-        InvitationLayer.Visibility = Visibility.Collapsed;
-        InvitationLayer.Opacity = 0;
-
-        CeremonyLayer.Visibility = Visibility.Visible;
+        bool animate = animateTransition && CanMove;
+        SwitchPanel(invitation: false, animate);
+        Turntable.SetSleeve(!_liveInstallTriggered, _liveInstallTriggered, animate);
+        ShowEditionMark(complete: false, animate: false);
         UpdateProgressVisuals(0.0);
-        CeremonyLayer.IsHitTestVisible = true;
-        CeremonyLayer.Opacity = 1;
-        CeremonyScale.ScaleX = 1;
-        CeremonyScale.ScaleY = 1;
-        CeremonyTranslate.Y = 0;
-
-        if (animateTransition && !IsReducedMotion && IsVisible)
-        {
-            CeremonyLayer.Opacity = 0;
-            CeremonyTranslate.Y = 8;
-            var duration = TimeSpan.FromMilliseconds(210);
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            GlassControlMotion.Animate(CeremonyLayer, OpacityProperty, 1, duration, animate: true, easing: ease);
-            GlassControlMotion.Animate(CeremonyTranslate, TranslateTransform.YProperty, 0, duration, animate: true, easing: ease);
-        }
 
         EnsureContentSizedWindow();
         RepositionAfterSizeChange();
@@ -735,21 +786,15 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private string NonAutomaticInstallHint => _currentState.IsInstallPaused || _currentState.IsAutomaticInstall
         ? UpdatePresentationPolicy.ResolveReadyText(_currentState)
-        : ResolveText("Update.Card.Detail.ReadyManual", "需要手动安装。稍后可在“关于与更新”中继续。");
+        : ResolveText("Update.Card.Detail.ReadyManual", "安装包已核对。现在可以重启安装，也可以稍后在“关于与更新”中继续。");
 
     private void EnterReadyStage()
     {
-        StopRenderLoop();
         _liveInstallTriggered = false;
-        _stage = CardStage.Ready;
-        _targetProgress = 100.0;
-        _displayedProgress = 100.0;
-        CeremonyPercentText.Visibility = Visibility.Collapsed;
-        UpdateProgressVisuals(100.0);
-
+        FinishRecord(CardStage.Ready);
         CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪");
         CeremonyDetailText.Text = _currentState.CanInstallOnStartup
-            ? ResolveText("Update.Card.Detail.Ready", "安装包已核对完成，点击即可重启升级，也可留到下次启动自动安装。")
+            ? ResolveText("Update.Card.Detail.Ready", "安装包已核对。现在重启即可安装，也可以等下次打开 Melos 时自动安装。")
             : NonAutomaticInstallHint;
         CeremonyFooterHintText.Text = string.Empty;
 
@@ -774,15 +819,9 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private void EnterPreviewFinaleStage()
     {
-        StopRenderLoop();
-        _stage = CardStage.PreviewFinale;
-        _targetProgress = 100.0;
-        _displayedProgress = 100.0;
-        CeremonyPercentText.Visibility = Visibility.Collapsed;
-        UpdateProgressVisuals(100.0);
-
+        FinishRecord(CardStage.PreviewFinale);
         CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.PreviewFinale", "演示已完成");
-        CeremonyDetailText.Text = ResolveText("Update.Card.Detail.PreviewFinale", "演示结束，当前版本没有变化。");
+        CeremonyDetailText.Text = ResolveText("Update.Card.Detail.PreviewFinale", "你仍在使用原来的版本。\n需要时，可以再看一次更新过程。");
         CeremonyFooterHintText.Text = string.Empty;
 
         CeremonyPrimaryActionButton.IsEnabled = true;
@@ -809,7 +848,9 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         _stage = CardStage.FailedOrBlocked;
 
         CeremonyPercentText.Visibility = Visibility.Collapsed;
+        ShowEditionMark(false, false);
         Waveform.Visibility = Visibility.Collapsed;
+        Turntable.SetSleeve(true, false, CanMove);
         Turntable.SetProgress(_displayedProgress / 100, false, true, IsReducedMotion);
 
         CeremonyPhaseText.Text = UpdateCardWindowPolicy.ResolveFailureHeadline(state);
@@ -860,19 +901,12 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         _liveInstallRequested = false;
         _liveInstallTriggered = false;
 
-        CeremonyLayer.IsHitTestVisible = false;
-        CeremonyLayer.Visibility = Visibility.Collapsed;
-        CeremonyLayer.Opacity = 0;
         CeremonyPrimaryActionButton.IsDefault = false;
-
-        PopulateInvitationContent();
-        InvitationLayer.Visibility = Visibility.Visible;
-        InvitationLayer.IsHitTestVisible = true;
-        InvitationLayer.Opacity = 1;
-        InvitationScale.ScaleX = 1;
-        InvitationScale.ScaleY = 1;
+        Turntable.SetProgress(_displayedProgress / 100, false, true, IsReducedMotion);
+        PopulateInvitationContent(animateReturn: CanMove);
+        SwitchPanel(invitation: true, CanMove);
         RevealChangelogRowsInstant();
-
+        NotesScroll.ScrollToTop();
         EnsureContentSizedWindow();
         RepositionAfterSizeChange();
 
@@ -1254,6 +1288,13 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private void ApplyMotionCapability()
     {
         var decorative = !IsReducedMotion;
+        if (!decorative)
+        {
+            bool finished = _stage is CardStage.Ready or CardStage.PreviewFinale || _liveInstallTriggered;
+            SwitchPanel(_stage == CardStage.Invitation, false);
+            ShowEditionMark(finished, false);
+            Turntable.SetSleeve(!finished && _stage != CardStage.Invitation, finished || _currentState.IsReady, false);
+        }
         if (!decorative && _stage != CardStage.ActiveProgress)
             Turntable.SetProgress(_displayedProgress / 100, false, true, true);
         AmbientShadow.Effect = decorative ? AmbientShadowBlur : null;
@@ -1305,6 +1346,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         _displayedProgress = _targetProgress = 100;
         CeremonyPercentText.Visibility = Visibility.Collapsed;
         UpdateProgressVisuals(100.0);
+        ShowEditionMark(true, false);
         CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪");
         CeremonyDetailText.Text = ResolveText("Update.Card.Detail.LaunchingInstaller", "正在启动安装程序，完成后将自动回到 Melos");
         CeremonyFooterHintText.Text = string.Empty;
@@ -1656,10 +1698,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             Title: ResolveText("Update.PreviewCard.Title", "更新窗口预览"),
             Changelog:
             [
-                ResolveText("Update.Card.Demo.Highlight1", "唱针随下载进度从唱片外圈走向内圈"),
-                ResolveText("Update.Card.Demo.Highlight2", "波形上的红线标出已经下载的部分"),
-                ResolveText("Update.Card.Demo.Highlight3", "最小化到任务栏胶囊，下载会在后台继续"),
-                ResolveText("Update.Card.Demo.Highlight4", "点一下胶囊，随时回到更新窗口")
+                ResolveText("Update.Card.Demo.Highlight1", "唱针跟着下载进度向内移动"),
+                ResolveText("Update.Card.Demo.Highlight2", "红线标出波形已走过的位置"),
+                ResolveText("Update.Card.Demo.Highlight3", "最小化后，下载会在后台继续"),
+                ResolveText("Update.Card.Demo.Highlight4", "点一下任务栏胶囊就能回来")
             ],
             ReleaseNotesUrl: null,
             ReleasePageUrl: "https://github.com/Yourkaikai/Melos/releases/latest",

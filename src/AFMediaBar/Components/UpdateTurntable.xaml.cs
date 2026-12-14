@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Utils;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,6 +12,9 @@ namespace AFMediaBar.Components;
 /// </summary>
 public partial class UpdateTurntable : UserControl
 {
+    private static readonly Brush Vermilion = PrintInk(233, 72, 34);
+    private static readonly Brush Charcoal = PrintInk(36, 35, 32);
+    private static readonly Geometry PrintedGrooves = DrawGrooves();
     private bool _onRecord;
     private bool _stopped;
     private double _speed;
@@ -18,7 +22,67 @@ public partial class UpdateTurntable : UserControl
     public UpdateTurntable()
     {
         InitializeComponent();
+        Paper.Fill = BlueNoiseDitherBrush.LightSurface;
+        Grooves.Data = PrintedGrooves;
+        SetSleeve(false, false, false);
+        PositionRecord(0);
     }
+
+    private static readonly DependencyProperty ExposureProperty = DependencyProperty.Register(
+        "Exposure", typeof(double), typeof(UpdateTurntable),
+        new PropertyMetadata(0d, (d, e) => ((UpdateTurntable)d).PositionRecord((double)e.NewValue)));
+
+    internal void SetSleeve(bool open, bool back, bool animate, bool waitForArm = false)
+    {
+        if (!open)
+        {
+            SideLetter.Text = back ? "B" : "A";
+            Cover.Background = back ? Charcoal : Vermilion;
+            Grooves.Stroke = back ? Vermilion : Charcoal;
+        }
+
+        GlassControlMotion.Animate(this, ExposureProperty, open ? 1 : 0,
+            TimeSpan.FromMilliseconds(open ? 540 : 610), animate,
+            delay: TimeSpan.FromMilliseconds(waitForArm ? 530 : 0),
+            easing: new CubicEase { EasingMode = EasingMode.EaseInOut });
+    }
+
+    private void PositionRecord(double exposure)
+    {
+        // First clear the jacket's lip, then settle the same record onto the spindle.
+        double pull = Math.Clamp(exposure / .8, 0, 1);
+        double mount = Math.Clamp((exposure - .25) / .75, 0, 1);
+        JacketShift.X = -182 * pull;
+        Jacket.Visibility = pull == 1 ? Visibility.Hidden : Visibility.Visible;
+        PlatterShift.X = 55 * (1 - mount);
+        PlatterScale.ScaleX = PlatterScale.ScaleY = .68 + .32 * mount;
+        Pickup.Opacity = Math.Clamp((mount - .58) / .42, 0, 1);
+    }
+
+    private static SolidColorBrush PrintInk(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static StreamGeometry DrawGrooves()
+    {
+        var grooves = new StreamGeometry();
+        using (var pen = grooves.Open())
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                double y = 69 + i * 4.5;
+                pen.BeginFigure(new Point(-2, y), false, false);
+                pen.BezierTo(new Point(45, y - 41), new Point(67, y + 67),
+                    new Point(154, y + 6 - i * .55), true, true);
+            }
+        }
+        grooves.Freeze();
+        return grooves;
+    }
+
 
     // Pivot (175,36), spindle (66,114). Groove spacing stays even as the needle moves inward.
     internal static double TrackingAngle(double fraction)
@@ -32,7 +96,7 @@ public partial class UpdateTurntable : UserControl
 
     internal void SetProgress(double fraction, bool waiting, bool stopped, bool reducedMotion)
     {
-        bool onRecord = !waiting && !stopped;
+        bool onRecord = !waiting && !stopped && (double)GetValue(ExposureProperty) >= .96;
         if (reducedMotion || (_stopped && !stopped))
         {
             LabelRotation.BeginAnimation(RotateTransform.AngleProperty, null);

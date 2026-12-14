@@ -170,6 +170,36 @@ public sealed class UpdateWindowAndCapsuleTests
     }
 
     [STATestMethod]
+    public void UpdateSleeveParksTheArmAndReopensForReplayWithoutMotion()
+    {
+        var deck = new UpdateTurntable();
+        var side = (System.Windows.Controls.TextBlock)deck.FindName("SideLetter");
+        var jacket = (FrameworkElement)deck.FindName("Jacket");
+        var arm = (RotateTransform)deck.FindName("ArmRotation");
+
+        Assert.AreEqual("A", side.Text);
+        Assert.AreEqual(Visibility.Visible, jacket.Visibility);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            deck.SetSleeve(open: true, back: false, animate: false);
+            Assert.AreEqual(Visibility.Hidden, jacket.Visibility);
+            deck.SetProgress(.6, waiting: true, stopped: false, reducedMotion: true);
+            Assert.AreEqual(0d, arm.Angle);
+            deck.SetProgress(.6, waiting: false, stopped: false, reducedMotion: true);
+            Assert.AreEqual(UpdateTurntable.TrackingAngle(.6), arm.Angle, .001);
+
+            deck.SetProgress(1, waiting: false, stopped: true, reducedMotion: true);
+            deck.SetSleeve(open: false, back: true, animate: false, waitForArm: true);
+            Assert.AreEqual(0d, arm.Angle);
+            Assert.AreEqual(Visibility.Visible, jacket.Visibility);
+            Assert.AreEqual("B", side.Text);
+        }
+
+        deck.SetSleeve(open: false, back: false, animate: false);
+        Assert.AreEqual("A", side.Text);
+    }
+
+    [STATestMethod]
     public void UpdateWaveformShowsNeedleOnlyAfterAChannelIsSelected()
     {
         var waveform = new UpdateWaveform { Width = 268, Height = 40 };
