@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "mandatory": false,
-  "title": "Melos V2.0.1",
+  "title": "Melos V2.0.2",
   "changelog": [
-    "面板设置和播放卡片对齐了。双屏选项、紧凑布局和歌词校准更容易找到，展开更多设置时面板不会跳动。",
-    "调整胶囊右键菜单的开关和分组，拉开双语歌词间距，放慢封面背景的光影变化。",
-    "修正不同缩放的屏幕间拖动胶囊时起点偏移的问题。「检查遮挡」现在也会检查胶囊两端和上下区域。",
-    "开启自动避让时，如果汽水音乐的小窗挡住任务栏点击，胶囊会在可用空间内避开它。"
+    "更新卡片换上唱片和唱臂。下载时可以看到进度，准备好后可选择立即安装或下次启动时安装。",
+    "下载更新时会先测速，优先选择较快的线路，持续过慢时可切换备用线路。测速和安装包下载不走应用代理，下载后仍会校验整个安装包。",
+    "播放器连接诊断会区分尚未连接、已经连接但没有歌名和来源被拦截。Spotify 重新检测后会给出相应的排查步骤。",
+    "「切换媒体源」现在显示歌名，多个播放器同时打开时更容易选对。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.1",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.2",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.1/Melos-Setup-V2.0.1.exe",
-      "size": 123576301,
-      "sha256": "ae57f732cf05d883028deb3cce028b25d6171038d1a1b13971c201a07c19ac23"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.2/Melos-Setup-V2.0.2.exe",
+      "size": 123590119,
+      "sha256": "3cc8e57ef809b7b9dc397a45503d493fd1746aaaf78895cf0ba718352576029a"
     }
   ]
 }
