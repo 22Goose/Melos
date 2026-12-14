@@ -138,3 +138,12 @@
 - **根因**　已确认频谱读取和设备重连在界面线程执行。主题通知即使只改变强调色，也会重设图标和胶囊表面。尺寸动画在不同像素宽度重复提交裁剪区域。以上为可达的阻塞或重复调用路径，现场整条任务栏卡死的直接触发条件待确认。
 - **修复**　按需在同一后台线程采集、计算和释放音频设备，界面读取最近结果。按实际变化刷新图标和表面，伸缩期间复用安全范围内的绘制区域，保留精确点击和读屏支持。保护卡片激活，异步等待更新设置写入。卡顿时仅在本机原有日志中附当前操作名。
 - **回归锚点**　TaskbarStallTests.Bug459、TaskbarInputBoundaryTests.Bug449、UpdateThreadingTests、SettingsActivationGuardTests。覆盖采集阻塞、息屏与重置、首尾对齐、五档缩放、焦点变化和退出取消。
+
+### BUG-460｜暗色封面卡片发灰，逐字高亮与进度条取色不一致
+
+- **版本 / 提交**　V2.0.3 后续 · P3
+- **来源**　《Broken String》双语卡片截图，深蓝暗纹配橙红花，进度条偏珊瑚，已唱歌词接近灰白。
+- **涉及文件**　PanelColorFieldPolicy.cs、PanelColorFieldPolicy.Focus.cs、TaskbarFullPanelWindow.Appearance.cs。
+- **根因**　按绝对彩度判断暗色封面时低估了深蓝的饱和度，互补色大面积叠加使底色发灰。歌词取自背景色，进度条则独立取色。柔和配色还把不透明播放键当作背景光斑压暗。
+- **修复**　按暗部可用色域和覆盖面积保留底色，互补色保留在局部反光。默认卡片的逐字高亮、未唱文字、译文和上下句沿用进度条取到的封面色，按背景和光斑亮度校正对比度。柔和配色单独处理实心播放键。
+- **回归锚点**　PanelColorFieldPolicyTests.Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField、Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays。

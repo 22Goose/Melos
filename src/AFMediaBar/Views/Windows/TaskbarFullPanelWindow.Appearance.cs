@@ -150,8 +150,12 @@ public partial class TaskbarFullPanelWindow
                 ? ResolveMelodyColorField(default)
                 : PanelColorFieldPolicy.ResolveCardStage(_snapshot.Artwork, _coverAccent, _coverSecondary,
                     PanelPreferences.VisualTheme, SystemParameters.HighContrast);
+            Color? artworkInk = null;
             if (_snapshot.Artwork is not null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
-                field = PanelColorFieldPolicy.FinishAlbumSurface(field);
+            {
+                artworkInk = extractedRail is { IsChromatic: true } ? primaryForRail : null;
+                field = PanelColorFieldPolicy.FinishAlbumSurface(field, artworkInk);
+            }
             if (focus)
                 field = PanelColorFieldPolicy.Soften(field);
             polarityFlip = hadPalette && field.IsLightSurface != previousLightSurface;
@@ -171,12 +175,12 @@ public partial class TaskbarFullPanelWindow
             if (MediaControlsSection.Width > 0 && HeroDeck.Height > 0)
                 PositionAlbumAccents(MediaControlsSection.Width, HeroDeck.Height, animate);
 
-            // Keep the bottom progress slit and control accents in the same album family as the
-            // color field whenever both samplers disagree sharply on a multi-hue cover.
+            // With shared album ink the rail already has the chosen hue. Only reconcile
+            // fallback colors when no chromatic artwork sample reached the lyrics.
             Color alignedRailPrimary = primaryForRail;
             Color? alignedRailSecondary = secondary;
             bool alignedChromatic = isChromatic;
-            if (PanelPreferences.VisualTheme == PlayerVisualTheme.Default && followArtwork && _snapshot.Artwork is not null)
+            if (artworkInk is null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && followArtwork && _snapshot.Artwork is not null)
             {
                 if (!field.IsLightSurface)
                 {
@@ -784,12 +788,15 @@ public partial class TaskbarFullPanelWindow
                 ? Math.Min(Math.Max(orb1Tone.C, baseTone.C * 0.88), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * (coolBlueViolet || mossOliveZone ? 0.80 : 0.86))
                 : 0;
 
-        double silkHue = hasAccentHighlight
+        // A broad complementary wash would turn the sleeve gray under the words.
+        // Leave that pigment in the localized reflection and keep the silk on the body hue.
+        bool accentSilk = hasAccentHighlight && OklchColor.HueDistance(primaryHue, accentTone.H) < 75;
+        double silkHue = accentSilk
             ? OklchColor.LerpHue(primaryHue, accentTone.H, 0.94)
-            : chromatic
+            : chromatic && !hasAccentHighlight
                 ? OklchColor.LerpHue(primaryHue, secondaryHue, 0.65)
                 : baseTone.H;
-        double silkChroma = hasAccentHighlight
+        double silkChroma = accentSilk
             ? Math.Min(Math.Min(accentTone.C * 0.66, 0.052), OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.62)
             : chromatic
                 ? Math.Min(baseTone.C * 0.82, OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.60)

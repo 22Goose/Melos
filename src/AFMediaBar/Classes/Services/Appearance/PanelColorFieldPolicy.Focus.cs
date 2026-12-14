@@ -19,6 +19,10 @@ public static partial class PanelColorFieldPolicy
             return SoftenColor(color, 0.58, paper ? 0.042 : 0.067, minLightness, maxLightness);
         }
 
+        // The album play button is opaque. The low lightness cap on translucent
+        // background washes would put its dark glyph on a dark gray disc.
+        Color ButtonFace(Color color) => color.A == 255 ? Ink(color, maxLightness: .86) : Wash(color);
+
         var start = Ground(field.FieldStart);
         var mid = Ground(field.FieldMid);
         var end = Ground(field.FieldEnd);
@@ -78,8 +82,8 @@ public static partial class PanelColorFieldPolicy
             LyricHalo = Alpha(SoftenColor(paper ? peak : sung, 0.70, 0.046,
                 maxLightness: paper ? 1 : 0.74), 0x26),
             DockInk = KeepReadable(Ink(field.DockInk)),
-            OrbButtonStart = Wash(field.OrbButtonStart),
-            OrbButtonEnd = Wash(field.OrbButtonEnd)
+            OrbButtonStart = ButtonFace(field.OrbButtonStart),
+            OrbButtonEnd = ButtonFace(field.OrbButtonEnd)
         };
     }
 
