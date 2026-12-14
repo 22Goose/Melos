@@ -122,3 +122,11 @@
 - **根因**　按钮将键盘焦点、方形封面背景和固定状态分别画成圆形，实心图标跟随固定状态。
 - **修复**　移除圆底和环，悬停显示线框，按下和本卡片设置打开时填白，静置渐隐。键盘焦点保留下划线，更新角标独立显示。
 - **回归锚点**　FullPanelResizeTests.Bug457，另用离屏卡片核对图标各状态。
+
+### BUG-458｜展开卡片首句上方留空，末句下方缺少上下文
+- **版本 / 提交**　V2.0.2 后续 · P3
+- **来源**　《CHIHIRO》开头及中段的双语卡片截图，与 Melos Suite 三行原稿对照。
+- **涉及文件**　TaskbarFullPanelWindow.Lyrics.cs、LyricMotion.cs、Preferences.cs、TaskbarFullPanelWindow.xaml。
+- **根因**　缺少前一句时仍保留行高。第三行限定为滚轮模式的后续行，双语和平面模式均隐藏它，末句也没有前两句的数据。
+- **修复**　按有效歌词选择三行，首尾复用第三个槽位，统一译文、定位和切句几何。间奏保留专用光丝空间。
+- **回归锚点**　MelosSuiteTests.Bug458_BilingualEdgeRowsStayInOrderAndSeekToTheVisibleLine、Bug458_ShortSongsHaveNoDuplicateEdgeRow。

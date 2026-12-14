@@ -46,7 +46,7 @@ public sealed class KineticLyricPresenter : Grid
     private LyricLine? _currentTiming;
     private bool _isPlaceholder;
     private double _currentLineWidth;
-    private double _currentFontSize = 20.5;
+    private double _currentFontSize = 19.5;
     private int _visualCharCount = 1;
 
     // Adaptive palette colors
@@ -333,7 +333,7 @@ public sealed class KineticLyricPresenter : Grid
         slots.Clear();
         _inkLight.SetLine([], 0);
         totalWidth = 0;
-        chosenFontSize = 20.5;
+        chosenFontSize = 19.5;
         visualCharCount = 1;
 
         if (string.IsNullOrEmpty(text))
@@ -344,11 +344,11 @@ public sealed class KineticLyricPresenter : Grid
         UpdateViewportClip(stageWidth, ActualHeight > 0 ? ActualHeight : 32);
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var typeface = new Typeface(LyricFontFamily, FontStyles.Normal, _isPlaceholder ? FontWeights.Medium : FontWeights.SemiBold, FontStretches.Normal);
+        var typeface = new Typeface(LyricFontFamily, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
         var culture = Translations.ActiveCulture;
 
-        // Adaptive editorial sizing: 22.7 DIP for concise lines, smoothly scaling for longer English/CJK lines
-        double[] candidateSizes = _isPlaceholder ? [16.5, 15.0] : [22.7, 20.5, 18.8, 17.4, 16.0];
+        // Adaptive editorial sizing: 19.5 DIP for concise lines, smoothly scaling for longer English/CJK lines
+        double[] candidateSizes = _isPlaceholder ? [16.5, 15.0] : [19.5, 18.3, 17.0, 15.8, 14.7];
         chosenFontSize = candidateSizes[^1];
         foreach (double size in candidateSizes)
         {
@@ -422,7 +422,7 @@ public sealed class KineticLyricPresenter : Grid
                 Text = tokens[i].IsWhitespace ? "\u00A0" : tokens[i].Text,
                 FontFamily = LyricFontFamily,
                 FontSize = chosenFontSize,
-                FontWeight = _isPlaceholder ? FontWeights.Medium : FontWeights.SemiBold,
+                FontWeight = FontWeights.Medium,
                 Foreground = brush,
                 VerticalAlignment = VerticalAlignment.Center,
                 RenderTransformOrigin = new Point(0.5, 0.78),

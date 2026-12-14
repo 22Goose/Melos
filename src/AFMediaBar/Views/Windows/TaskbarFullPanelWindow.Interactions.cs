@@ -36,7 +36,7 @@ public partial class TaskbarFullPanelWindow
     private bool _seekFeedbackActive;
     private long _lastPositionDisplaySeconds = long.MinValue;
     private long _lastHoverTimeSeconds = long.MinValue;
-    private double _lastProgressTooltipOffset = double.NaN;
+    private FrameworkElement? _cueOwner;
     private long _lastScrubLyricPreviewTicks;
     private Track? _cachedProgressTrack;
     private MouseButtonEventHandler? _progressPointerDownHandler;
@@ -187,25 +187,52 @@ public partial class TaskbarFullPanelWindow
                 UpdateLyrics();
             }
         }
-        long hoverSeconds = (long)Math.Max(0, Math.Floor(target));
-        if (hoverSeconds != _lastHoverTimeSeconds)
+        ShowCue(ProgressSlider, target);
+    }
+
+    private void SetPlaybackWait(bool waiting)
+    {
+        // The player's Changing signal owns the wait state. Never simulate playback or a timeout.
+        if (_cueOwner is { } owner) HideCue(owner);
+        bool animate = ResolvePanelMotion().UseTransitions && !SystemParameters.HighContrast;
+        var duration = TimeSpan.FromMilliseconds(waiting ? 190 : 240);
+        Components.GlassControlMotion.Animate(PlaybackWaitBars, OpacityProperty, waiting ? 1 : 0, duration, animate);
+        Components.GlassControlMotion.Animate(TimeReadoutStrip, OpacityProperty, waiting ? 0 : 1, duration, animate);
+    }
+
+    private void ShowCue(FrameworkElement owner, double target)
+    {
+        if (_snapshot.IsPlaybackChanging || !_snapshot.CanSeek || _snapshot.Duration <= 0 || !double.IsFinite(target)) return;
+        SeekCue.Fraction = target / _snapshot.Duration;
+        long seconds = (long)Math.Max(0, Math.Floor(target));
+        if (seconds != _lastHoverTimeSeconds)
         {
-            _lastHoverTimeSeconds = hoverSeconds;
-            ProgressHoverTime.Text = FormatTime(hoverSeconds);
+            _lastHoverTimeSeconds = seconds;
+            ProgressHoverTime.Text = FormatTime(seconds);
         }
-        if (ProgressSlider.ToolTip is ToolTip tooltip)
-        {
-            if (!ReferenceEquals(tooltip.PlacementTarget, ProgressSlider))
-                tooltip.PlacementTarget = ProgressSlider;
-            double width = tooltip.ActualWidth > 0 ? tooltip.ActualWidth : 48;
-            double nextOffset = Math.Clamp(pointer.X - width / 2,
-                0, Math.Max(0, ProgressSlider.ActualWidth - width));
-            if (double.IsNaN(_lastProgressTooltipOffset) || Math.Abs(nextOffset - _lastProgressTooltipOffset) >= 1.5)
-            {
-                _lastProgressTooltipOffset = nextOffset;
-                tooltip.HorizontalOffset = nextOffset;
-            }
-        }
+        if (_cueOwner is null) SetCueVisible(true);
+        _cueOwner = owner;
+    }
+
+    private void HideCue(FrameworkElement owner)
+    {
+        if (_cueOwner != owner) return;
+        _cueOwner = null;
+        SetCueVisible(false);
+    }
+
+    private void SetCueVisible(bool visible)
+    {
+        bool animate = ResolvePanelMotion().UseTransitions && !SystemParameters.HighContrast;
+        var duration = TimeSpan.FromMilliseconds(visible ? 135 : 185);
+        Components.GlassControlMotion.Animate(SeekCue, OpacityProperty, visible ? 1 : 0, duration, animate);
+        Components.GlassControlMotion.Animate(TimeReadoutStrip, OpacityProperty, visible ? 0 : 1, duration, animate);
+        Components.GlassControlMotion.Animate(ProgressHoverTime, OpacityProperty, visible ? 1 : 0, duration, animate);
+    }
+
+    private void ProgressSlider_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (!_isSeeking) HideCue(ProgressSlider);
     }
 
     private void EndPointerSeek()
@@ -215,6 +242,7 @@ public partial class TaskbarFullPanelWindow
         _seekGrabOffset = 0;
         _lastScrubLyricPreviewTicks = 0;
         if (ProgressSlider.IsMouseCaptured) ProgressSlider.ReleaseMouseCapture();
+        if (!ProgressSlider.IsMouseOver) HideCue(ProgressSlider);
     }
 
     private async void ProgressSlider_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -743,11 +771,14 @@ public partial class TaskbarFullPanelWindow
             feedback.SetResourceReference(TextBlock.ForegroundProperty, error ? "HiFiDockInkStrongBrush" : "HiFiDockInkBrush");
             feedback.BeginAnimation(OpacityProperty, null);
             feedback.Opacity = 1;
-            feedback.Visibility = Visibility.Visible;
+            // With a clock present the seven-bar wait indicator owns this state. A fourth
+            // line here would push the lyrics up and clip their translations.
+            feedback.Visibility = _showingPlaybackChange && _snapshot.Duration > 0 &&
+                PlaybackTimeHost?.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            if (_showingPlaybackChange && PlaybackWaitBars is not null)
+                System.Windows.Automation.AutomationProperties.SetName(PlaybackWaitBars, text);
         }
-        // Keep ProgressSlider.ToolTip intact as its XAML <ToolTip> instance: replacing a ToolTip control
-        // with a string and later restoring it throws WPF's "ToolTip cannot have a logical or visual parent"
-        // and duplicates the inline AudioFeedbackText banner over the track title.
+        // Seek feedback and pointer time both live inside the card.
         _seekFeedbackActive = key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal);
         if (!_showingPlaybackChange) _ = ExpireAudioFeedbackAsync(version, error ? 4200 : 2300);
     }

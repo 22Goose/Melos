@@ -17,6 +17,10 @@ public partial class TaskBarMediaControl
         var resolvedWeight = TryFindResource("AppPlayerTextFontWeight") is FontWeight resourceWeight
             ? resourceWeight
             : FontWeight.FromOpenTypeWeight(AppearanceSettings.ResolvePlayerTextFontWeight(SettingsManager.Current.Appearance.FontWeight));
+        // Keep the compact reading line light at the default weight. Honour explicit heavy faces.
+        if (_currentMode == WindowMode.Taskbar && SettingsManager.Current.Appearance.FontWeight < 600)
+            resolvedWeight = FontWeights.Medium;
+
         // Anonymous FontFamilyMap containers drop BaseUri and silently break pack:// bundled fonts.
         // The player stack uses Inter at its native metrics. Pure system stacks retain the Latin optical adjustment.
         bool enlargeLatin = _currentMode == WindowMode.Taskbar && !_isVertical

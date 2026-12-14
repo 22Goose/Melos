@@ -816,7 +816,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double primaryFadeRadius = Math.Max(4.0, Math.Min(primarySpan * 0.98, Math.Max(12.0, tailChord * 0.96)));
 
         Color tintColor = _tint.Color;
-        _primaryComet.Update(headPoint, primaryFadeRadius, tintColor);
+        _primaryComet.Update(headPoint, primaryFadeRadius, tintColor, kinetic || Rhythmic ? .46 : .42);
         if (IsDarkTheme)
             _primarySpecComet.Update(headPoint, Math.Max(8.0, primaryFadeRadius * 0.42), Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
 
@@ -826,7 +826,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             // Feathered outer atmospheric mist + mid body + crisp laser core along ONE seamless stroke,
             // mutating persistent DrawingGroup/GeometryDrawing slots directly (zero per-frame DrawingGroup.Open teardown).
             _primaryOuterLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryOuterPen, _primaryComet.Brush, maxOuterWidth), primaryAlpha * 0.16);
-            _primaryMidLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryMidPen, _primaryComet.Brush, Math.Max(1.0, 2.35 * strokeScale)), primaryAlpha * 0.38);
+            _primaryMidLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryMidPen, _primaryComet.Brush, Math.Max(1.0, (kinetic || Rhythmic ? 1.65 : 1.40) * strokeScale)), primaryAlpha * 0.38);
             _primaryCoreLayer.Update(primaryGeo, EnsureRoundPen(ref _primaryCorePen, _primaryComet.Brush, Math.Max(0.60, (kinetic || Rhythmic ? 1 : .85) * strokeScale)), primaryAlpha * 0.88);
             if (IsDarkTheme)
                 _primarySpecLayer.Update(primaryGeo, EnsureRoundPen(ref _primarySpecPen, _primarySpecComet.Brush, Math.Max(0.45, 0.70 * strokeScale)), primaryAlpha * 0.52);
@@ -986,18 +986,21 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             };
         }
 
-        public void Update(Point headPoint, double radius, Color baseColor)
+        private double _halfLight = double.NaN;
+
+        public void Update(Point headPoint, double radius, Color baseColor, double halfLight = .34)
         {
-            if (_lastColor != baseColor)
+            if (_lastColor != baseColor || _halfLight != halfLight)
             {
+                _halfLight = halfLight;
                 _lastColor = baseColor;
                 double a = baseColor.A / 255.0;
                 var stops = new GradientStopCollection(6)
                 {
                     new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 255.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.00),
                     new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 218.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.14),
-                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 136.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.34),
-                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 56.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.58),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 128.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), halfLight),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 56.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), halfLight + (1 - halfLight) * .4),
                     new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 14.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.80),
                     new(Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B), 1.00)
                 };

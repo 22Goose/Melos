@@ -104,4 +104,26 @@ public sealed class CapsuleCoverTransitionTests
         Assert.IsTrue(solid > 0 && album > 0 && rim > update.LastIndexOf("lightText =", StringComparison.Ordinal)
             && rim > Math.Max(solid, album), "The artwork rim must use the final capsule foreground.");
     }
+
+    [STATestMethod]
+    public void CapsuleReservesTheReadingColumnForTheSongBeforeTheArtist()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.ApplyPrimaryLength(304);
+            var track = Track(0xFF404040) with { Title = "Echo", Artist = "Mira" };
+            var title = (TextBlock)bar.FindName("SongTitle");
+            bar.UpdateSongInfo(track);
+            Assert.AreEqual("Echo · Mira", title.Text);
+            bar.UpdateSongInfo(track with { Artist = "The Northern Lights Orchestra" });
+            Assert.AreEqual("Echo", title.Text);
+            bar.UpdateSongInfo(track);
+            Assert.AreEqual("Echo · Mira", title.Text);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
 }

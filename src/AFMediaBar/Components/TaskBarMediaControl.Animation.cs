@@ -30,14 +30,14 @@ public partial class TaskBarMediaControl
 
     private static PowerEase CreateEaseInOut() => new() { Power = 3, EasingMode = EasingMode.EaseInOut };
 
-    /// <summary>按压缩放的目标比例：克制在 0.95–0.98 区间内，只做状态确认不做表演。/ Press scale target, kept inside the subtle 0.95–0.98 band: confirmation, not performance.</summary>
-    private const double TransportPressScale = 0.96;
+    // Press the glyph itself. Keep the button and the capsule hit area stationary.
+    private const double TransportPressScale = 0.909;
 
     /// <summary>按下时长：系统对输入的反应要快于释放的回弹。/ Press-down duration: the system's answer to input lands faster than the release.</summary>
-    private static readonly TimeSpan TransportPressDownDuration = TimeSpan.FromMilliseconds(90);
+    private static readonly TimeSpan TransportPressDownDuration = TimeSpan.FromMilliseconds(98);
 
     /// <summary>释放时长：回弹比按下慢一拍，手指离开后按钮自己站稳。/ Release duration: the settle is a beat slower than the press, so the button stands back up on its own.</summary>
-    private static readonly TimeSpan TransportPressReleaseDuration = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan TransportPressReleaseDuration = TimeSpan.FromMilliseconds(185);
 
     private void WireTransportPressFeedback()
     {
@@ -1807,7 +1807,7 @@ public partial class TaskBarMediaControl
             double rimOpacity = SystemParameters.HighContrast ? 0 :
                 CapsuleGlowPolicy.ResolveRimOpacity(_isConnected, isPlaying, lightEngaged, _isDarkAppearance);
             GlassControlMotion.Animate(CapsuleRimGlow, OpacityProperty, rimOpacity,
-                TimeSpan.FromMilliseconds(isHovered ? 240 : 180), !immediate && animateRim);
+                TimeSpan.FromMilliseconds(lightEngaged ? 180 : 240), !immediate && animateRim);
         }
 
         SyncCapsuleShellGeometry();
@@ -1825,13 +1825,13 @@ public partial class TaskBarMediaControl
             : CapsuleGlowPolicy.ResolveStrokeOpacity(_isDarkAppearance, isPlaying, lightEngaged);
         GlassControlMotion.Animate(CapsuleBorderBrush, Brush.OpacityProperty,
             targetStrokeOpacity,
-            TimeSpan.FromMilliseconds(lightEngaged ? 240 : 180), !immediate && animateRim);
+            TimeSpan.FromMilliseconds(lightEngaged ? 180 : 240), !immediate && animateRim);
 
         double progressOpacity = SystemParameters.HighContrast || _isProgressRailHovered || _isProgressScrubbing
             ? 1.0
             : CapsuleGlowPolicy.ResolveProgressRailOpacity(isPlaying, lightEngaged);
         GlassControlMotion.Animate(TaskbarRestProgress, OpacityProperty, progressOpacity,
-            TimeSpan.FromMilliseconds(lightEngaged ? 220 : 180), !immediate && animateRim);
+            TimeSpan.FromMilliseconds(lightEngaged ? 180 : 240), !immediate && animateRim);
 
         if (Resources["TaskbarRestProgressGlowBrush"] is Brush progressGlowBrush && !progressGlowBrush.IsFrozen)
         {
@@ -1839,7 +1839,7 @@ public partial class TaskBarMediaControl
                 ? 0.0
                 : CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(isPlaying, lightEngaged || _isProgressRailHovered || _isProgressScrubbing, _isDarkAppearance);
             GlassControlMotion.Animate(progressGlowBrush, Brush.OpacityProperty, targetRailGlow,
-                TimeSpan.FromMilliseconds(lightEngaged ? 240 : 180), !immediate && animateRim);
+                TimeSpan.FromMilliseconds(lightEngaged ? 180 : 240), !immediate && animateRim);
         }
 
         var motion = CurrentMotion;

@@ -607,6 +607,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (trackChanged)
             _sourceFollowDismissed = false;
         if (sourceChanged) UpdatePlaybackModePolling();
+        if (previous.IsPlaybackChanging != snapshot.IsPlaybackChanging)
+            SetPlaybackWait(snapshot.IsPlaybackChanging);
         if (_showingPlaybackChange && !snapshot.IsPlaybackChanging) HideAudioFeedback();
         if (snapshot.IsPlaybackChanging && (!previous.IsPlaybackChanging || trackChanged))
             ShowAudioFeedback(snapshot.Position > 0 && !trackChanged ? "Panel.Feedback.Buffering" : "Panel.Feedback.Loading");
@@ -639,6 +641,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ShowPlaybackAction(displayedPlaying);
         UpdatePanelGlowFlow();
         ProgressSlider.IsEnabled = snapshot.CanSeek && snapshot.Duration > 0;
+        if (!ProgressSlider.IsEnabled && _cueOwner is { } owner) HideCue(owner);
         TimelineAvailable.Visibility = snapshot.Duration > 0 ? Visibility.Visible : Visibility.Collapsed;
         TimelineUnavailableText.Visibility = snapshot.Duration > 0 ? Visibility.Collapsed : Visibility.Visible;
         _isWritingProgress = true;

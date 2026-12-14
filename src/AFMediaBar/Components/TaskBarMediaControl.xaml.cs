@@ -1502,12 +1502,25 @@ namespace AFMediaBar.Components
             return null;
         }
 
-        /// <summary>
-        /// 根据当前显示模式与内容布局设置解析媒体标题显示文本（紧凑单行合并标题与歌手）。
-        /// Resolves the media title display text based on current mode and content layout (compact inline merges title and artist).
-        /// </summary>
-        private string ResolveCurrentTitleText() => _currentMode == WindowMode.Taskbar && !_isVertical
-            ? ResolveHorizontalTitleText(_actualTitle, _actualArtist) : _actualTitle;
+        private (string Title, string Artist, FontFamily Family, FontWeight Weight, double Size, double Dpi) _inlineTitleKey;
+        private string _inlineTitle = string.Empty;
+
+        private string ResolveCurrentTitleText()
+        {
+            if (_currentMode != WindowMode.Taskbar || _isVertical || string.IsNullOrEmpty(_actualArtist)) return _actualTitle;
+            if (string.IsNullOrEmpty(_actualTitle)) return _actualArtist;
+
+            // Measure against the design column, never against a spring's intermediate width.
+            var key = (_actualTitle, _actualArtist, SongTitle.FontFamily, SongTitle.FontWeight,
+                SongTitle.FontSize, VisualTreeHelper.GetDpi(SongTitle).PixelsPerDip);
+            if (key != _inlineTitleKey)
+            {
+                string pair = ResolveHorizontalTitleText(_actualTitle, _actualArtist);
+                _inlineTitle = MeasureTextWidth(pair, SongTitle) <= 140 ? pair : _actualTitle;
+                _inlineTitleKey = key;
+            }
+            return _inlineTitle;
+        }
 
         internal static string ResolveHorizontalTitleText(string title, string? artist) =>
             string.IsNullOrEmpty(artist) ? title : string.IsNullOrEmpty(title) ? artist : $"{title} · {artist}";

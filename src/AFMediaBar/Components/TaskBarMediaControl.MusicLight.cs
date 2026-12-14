@@ -32,12 +32,17 @@ public partial class TaskBarMediaControl
         if (tint.A == 0) tint = CapsuleRimGlow.IsDarkTheme ? Colors.White : Colors.Black;
         var color = Color.FromRgb(tint.R, tint.G, tint.B);
         bool vertical = CapsuleRimGlow.ActualHeight > CapsuleRimGlow.ActualWidth;
+        double length = Math.Max(CapsuleRimGlow.ActualHeight, CapsuleRimGlow.ActualWidth);
+        double thickness = Math.Min(CapsuleRimGlow.ActualHeight, CapsuleRimGlow.ActualWidth);
+        if (length < 1 || thickness < 1) return;
+        double cross = Math.Max(24, thickness * 1.25);
         void Scatter(System.Windows.Shapes.Path line, double radius, double peak, double delay, double release)
         {
             var brush = new RadialGradientBrush
             {
                 MappingMode = BrushMappingMode.Absolute, Center = point, GradientOrigin = point,
-                RadiusX = vertical ? 45 : radius, RadiusY = vertical ? radius : 45,
+                RadiusX = vertical ? cross : Math.Min(radius, length * 0.72),
+                RadiusY = vertical ? Math.Min(radius, length * 0.72) : cross,
                 GradientStops = new GradientStopCollection
                 {
                     new(color, 0), new(Color.FromArgb(136, color.R, color.G, color.B), 0.42),
@@ -53,9 +58,9 @@ public partial class TaskBarMediaControl
             pulse.Freeze();
             line.BeginAnimation(OpacityProperty, pulse, HandoffBehavior.SnapshotAndReplace);
         }
-        Scatter(ContactRim, 74, .72, 105, 490);
-        Scatter(ContactVeil, 112, .27, 166, 580);
-        Scatter(ContactMist, 150, .105, 218, 680);
+        Scatter(ContactRim, 74, .72, 105, 479);
+        Scatter(ContactVeil, 112, .27, 180, 554);
+        Scatter(ContactMist, 150, .105, 318, 878);
     }
 
     private readonly CapsuleLightPulse _capsuleLightPulse = new();
@@ -142,7 +147,7 @@ public partial class TaskBarMediaControl
         UpdateCapsuleVisualTheme();
         bool transitions = !immediate && CurrentMotion.UseTransitions && !IsAdvancePruned && IsVisible;
         GlassControlMotion.Animate(ArtworkAuroraGlow, OpacityProperty, targetGlow,
-            TimeSpan.FromMilliseconds(isHovered ? 240 : 180), transitions);
+            TimeSpan.FromMilliseconds(isHovered ? 318 : 240), transitions);
         if (ShouldRunCapsuleLight)
         {
             if (!_auroraPulsing)
@@ -250,12 +255,12 @@ public partial class TaskBarMediaControl
         CapsuleRimGlow.CompanionDepth = _companionEase;
         CapsuleRimGlow.Rhythmic = !quiet;
         double intensity = kinetic ? experience.CapsuleMotionIntensityPercent / 100d : 1;
-        bool responsiveRim = (kinetic || experience.RhythmModeEnabled) && !IsVolumeWaterActive;
-        double beat = responsiveRim ? _capsuleLightPulse.OutlineBeat * blend : 0;
+        double musicGain = quiet ? .32 : .84;
+        double beat = IsVolumeWaterActive ? 0 : _capsuleLightPulse.OutlineBeat * blend * musicGain;
         // The near tail catches the light a few frames after the head. Both use
         // the existing audio clock, including during pause and mode release.
         _rimTailLight += (beat - _rimTailLight) * (1 - Math.Exp(-seconds / 0.085));
-        if (!responsiveRim || (beat == 0 && _rimTailLight < 0.002)) _rimTailLight = 0;
+        if (IsVolumeWaterActive || (beat == 0 && _rimTailLight < 0.002)) _rimTailLight = 0;
 
         double instrumentalBreath = 0;
         if (!IsVolumeWaterActive)

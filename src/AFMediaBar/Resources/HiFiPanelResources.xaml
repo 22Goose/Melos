@@ -301,14 +301,19 @@
         <Setter Property="Focusable" Value="False" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
             <Border x:Name="LineHit" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
-                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                        <ContentPresenter />
+                        <Border x:Name="CueUnderline" Background="{DynamicResource HiFiDockInkStrongBrush}"
+                                Height="0.75" VerticalAlignment="Bottom" Opacity="0" />
+                    </Grid>
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Opacity" Value="0.90" />
+                    <Setter TargetName="CueUnderline" Property="Opacity" Value="0.52" />
                 </Trigger>
                 <Trigger Property="IsEnabled" Value="False">
                     <Setter Property="Cursor" Value="Arrow" />
+                    <Setter TargetName="CueUnderline" Property="Opacity" Value="0" />
                 </Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
@@ -498,41 +503,27 @@
             <Border x:Name="Surface" CornerRadius="14" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Viewbox x:Name="LyricsIconHost" Width="13.5" Height="13.5" Margin="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Viewbox x:Name="LyricsIconHost" Width="16" Height="16" Margin="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                         <Canvas Width="24" Height="24">
-                            <!-- Unchecked quiet outline state -->
-                            <Path x:Name="LyricsBubble"
-                                  Data="M 6,4.2 H 18 A 3,3 0 0 1 21,7.2 V 14.2 A 3,3 0 0 1 18,17.2 H 10.6 L 6.9,20.0 C 6.4,20.38 5.7,20.02 5.7,19.4 V 17.2 C 4.15,17.08 3,15.78 3,14.2 V 7.2 A 3,3 0 0 1 6,4.2 Z"
-                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.7"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="0.54" />
-                            <Path x:Name="LyricsLines"
-                                  Data="M 7.8,9.2 H 16.2 M 7.8,12.8 H 13.4"
-                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.7"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.54" />
-                            <!-- Checked luminous filled speech-lyric silhouette (EvenOdd cutouts let album color field shine through) -->
-                            <Path x:Name="LyricsFilledGlyph"
-                                  Visibility="Collapsed"
-                                  Fill="{DynamicResource HiFiDockInkStrongBrush}"
-                                  Opacity="0.96"
-                                  Data="F0 M 6,3.8 H 18 A 3.4,3.4 0 0 1 21.4,7.2 V 14.2 A 3.4,3.4 0 0 1 18,17.6 H 10.8 L 6.8,20.6 C 6.18,21.05 5.3,20.62 5.3,19.85 V 17.5 C 3.72,17.22 2.6,15.84 2.6,14.2 V 7.2 A 3.4,3.4 0 0 1 6,3.8 Z M 8.1,8.2 H 15.9 A 0.9,0.9 0 0 1 15.9,10.0 H 8.1 A 0.9,0.9 0 0 1 8.1,8.2 Z M 8.1,11.9 H 12.9 A 0.9,0.9 0 0 1 12.9,13.7 H 8.1 A 0.9,0.9 0 0 1 8.1,11.9 Z" />
-                        </Canvas>
+                            <Path x:Name="LyricsFrame" Data="M 3,5 H 21 V 19 H 3 Z M 10,5 V 19"
+                                      Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.5" StrokeLineJoin="Round" />
+                                <Path x:Name="LyricsPane" Data="M 3,5 H 10 V 19 H 3 Z"
+                                      Fill="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0" />
+                            </Canvas>
                     </Viewbox>
                 </Grid>
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsChecked" Value="True">
-                    <Setter TargetName="LyricsBubble" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="LyricsLines" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="LyricsFilledGlyph" Property="Visibility" Value="Visible" />
-                </Trigger>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="LyricsBubble" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="0.96" />
-                    <Setter TargetName="LyricsLines" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsLines" Property="Opacity" Value="0.96" />
-                    <Setter TargetName="LyricsFilledGlyph" Property="Opacity" Value="1.0" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                    <Setter TargetName="LyricsPane" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="LyricsFrame" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="LyricsPane" Property="Opacity" Value="1" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
     </Style>

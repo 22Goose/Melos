@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -76,5 +77,32 @@ public sealed class MelosSuiteTests
             foreach (var stop in new[] { surface.OrbButtonStart, surface.OrbButtonEnd })
                 Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(stop, surface.OrbButtonInk) >= 7);
         }
+    }
+
+    [TestMethod]
+    public void Bug458_BilingualEdgeRowsStayInOrderAndSeekToTheVisibleLine()
+    {
+        var document = LyricsTextParser.Parse("[00:01]First\n[00:04]Second\n[00:07]Third\n[00:10]Last",
+            "[00:01]第一句\n[00:04]第二句\n[00:07]第三句\n[00:10]最后一句");
+        var lines = document.Lines;
+        Assert.AreEqual(4, lines.Count);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var rows = TaskbarFullPanelWindow.ResolveContextLyricLines(document, lines[i], lines[i].Start);
+            Assert.AreSame(i == 0 ? null : lines[i - 1], rows.Previous);
+            Assert.AreSame(i == 3 ? null : lines[i + 1], rows.Next);
+            Assert.AreSame(i == 0 ? lines[2] : i == 3 ? lines[1] : null, rows.Edge);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("[00:01]Single")]
+    [DataRow("[00:01]First\n[00:02]Second")]
+    public void Bug458_ShortSongsHaveNoDuplicateEdgeRow(string lyrics)
+    {
+        var document = LyricsTextParser.Parse(lyrics, null);
+        Assert.IsTrue(document.Lines.Count > 0);
+        foreach (var line in document.Lines)
+            Assert.IsNull(TaskbarFullPanelWindow.ResolveContextLyricLines(document, line, line.Start).Edge);
     }
 }

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
@@ -176,9 +177,11 @@ public partial class TaskbarFullPanelWindow
         RefreshPanelLyricRendering();
     }
 
-    private readonly record struct PanelLyricRows(LyricLine? Previous, LyricLine? Next, LyricLine? Next2);
+    // The third slot moves to the leading edge at the end of a song.
+    internal readonly record struct PanelLyricRows(LyricLine? Previous, LyricLine? Next, LyricLine? Edge);
+    private bool _reserveMelodyRows;
 
-    private static PanelLyricRows ResolveContextLyricLines(LyricDocument? document, LyricLine? currentLine, double position)
+    internal static PanelLyricRows ResolveContextLyricLines(LyricDocument? document, LyricLine? currentLine, double position)
     {
         if (document is null) return default;
         var lines = document.Lines;
@@ -213,6 +216,7 @@ public partial class TaskbarFullPanelWindow
         }
 
         LyricLine? prev = null;
+        LyricLine? prev2 = null;
         LyricLine? next = null;
         LyricLine? next2 = null;
 
@@ -220,7 +224,9 @@ public partial class TaskbarFullPanelWindow
         {
             for (int i = currentIndex - 1; i >= 0; i--)
             {
-                if (!string.IsNullOrWhiteSpace(lines[i].Text)) { prev = lines[i]; break; }
+                if (string.IsNullOrWhiteSpace(lines[i].Text)) continue;
+                if (prev is null) prev = lines[i];
+                else { prev2 = lines[i]; break; }
             }
             for (int i = currentIndex + 1; i < lineCount; i++)
             {
@@ -252,12 +258,13 @@ public partial class TaskbarFullPanelWindow
             }
         }
 
-        return new PanelLyricRows(prev, next, next2);
+        return new PanelLyricRows(prev, next, prev is null ? next2 : next is null ? prev2 : null);
     }
 
     private void ApplyContextLyricLines(PanelLyricRows rows, LyricLine? currentLine)
     {
         _panelLyricRows = rows;
+        _reserveMelodyRows = currentLine is null || ReferenceEquals(currentLine, rows.Next);
         var languageMode = SettingsManager.Current.LyricsLanguageMode;
 
         var prevContent = LyricLanguagePresentationPolicy.ResolveLine(rows.Previous, languageMode);
@@ -282,9 +289,11 @@ public partial class TaskbarFullPanelWindow
             ? Visibility.Visible
             : Visibility.Hidden;
 
-        var next2Content = LyricLanguagePresentationPolicy.ResolveLine(rows.Next2, languageMode);
+        var next2Content = LyricLanguagePresentationPolicy.ResolveLine(rows.Edge, languageMode);
         PanelNext2Lyric.Text = next2Content.PrimaryText;
-        PanelNext2LyricButton.Visibility = rows.Next2 is not null && next2Content.PrimaryText.Length > 0
+        PanelNext2SubLyric.Text = next2Content.SecondaryText;
+        PanelNext2SubLyric.Visibility = next2Content.SecondaryText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PanelNext2LyricButton.Visibility = rows.Edge is not null && next2Content.PrimaryText.Length > 0
             ? Visibility.Visible
             : Visibility.Hidden;
 
@@ -299,7 +308,8 @@ public partial class TaskbarFullPanelWindow
     private bool HasBilingualRows =>
         PanelTranslationLyric?.Visibility == Visibility.Visible ||
         PanelPrevSubLyric?.Visibility == Visibility.Visible ||
-        PanelNextSubLyric?.Visibility == Visibility.Visible;
+        PanelNextSubLyric?.Visibility == Visibility.Visible ||
+        PanelNext2SubLyric?.Visibility == Visibility.Visible;
 
     private void ApplyAdaptiveLyricDrumSpacing()
     {
@@ -308,25 +318,43 @@ public partial class TaskbarFullPanelWindow
 
         bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width <= 592);
         bool bilingual = HasBilingualRows;
-        bool drum = PanelPreferences.LyricDrumEnabled;
-        // Spend the distant fourth row on separation between pairs. Reserve the same space
-        // for each context row when only one has a translation, so the active baseline stays put.
-        double gap = !bilingual && !drum ? 10 : compact ? 6 : 8;
-        double contextSize = bilingual ? (compact ? 13 : 14) : 15.75;
-        double contextHeight = bilingual ? (compact ? 32 : 35) : 20;
-        PanelLyricViewport.Height = bilingual ? 30 : 32;
-        PanelPrevLyric.FontSize = PanelNextLyric.FontSize = contextSize;
+        bool tail = !_reserveMelodyRows && _panelLyricRows.Next is null && _panelLyricRows.Edge is not null;
+        bool head = !_reserveMelodyRows && _panelLyricRows.Previous is null;
+        if (LyricRowsHost.Children.Count > 0 && tail != ReferenceEquals(LyricRowsHost.Children[0], Next2LyricHost))
+        {
+            LyricRowsHost.Children.Remove(Next2LyricHost);
+            LyricRowsHost.Children.Insert(tail ? 0 : LyricRowsHost.Children.Count, Next2LyricHost);
+        }
+
+        PrevLyricHost.Visibility = head ? Visibility.Collapsed : Visibility.Visible;
+        NextLyricHost.Visibility = _reserveMelodyRows || _panelLyricRows.Next is not null ? Visibility.Visible : Visibility.Collapsed;
+        Next2LyricHost.Visibility = !_reserveMelodyRows && _panelLyricRows.Edge is not null ? Visibility.Visible : Visibility.Collapsed;
+
+        // Keep the paired lines together, even if one neighbouring translation is missing.
+        double gap = bilingual ? (compact ? 6 : 9) : (compact ? 12 : 16);
+        double contextHeight = bilingual ? (compact ? 29 : 31) : 20;
+        PanelLyricViewport.Height = compact ? 25 : 27;
+        PanelPrevLyric.FontSize = PanelNextLyric.FontSize = PanelNext2Lyric.FontSize =
+            bilingual ? (compact ? 12.5 : 13) : 14.5;
         PanelPrevLyric.LineStackingStrategy = PanelNextLyric.LineStackingStrategy =
-            bilingual ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
-        PanelPrevLyric.LineHeight = PanelNextLyric.LineHeight = bilingual ? (compact ? 17 : 19) : double.NaN;
-        PanelPrevSubLyric.LineHeight = PanelNextSubLyric.LineHeight = 14;
-        PrevLyricHost.MinHeight = NextLyricHost.MinHeight = contextHeight;
-        PrevLyricHost.Margin = new Thickness(0, 0, 32, gap);
+            PanelNext2Lyric.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        PanelPrevLyric.LineHeight = PanelNextLyric.LineHeight = PanelNext2Lyric.LineHeight =
+            bilingual ? (compact ? 16 : 17) : 20;
+        PanelPrevSubLyric.LineHeight = PanelNextSubLyric.LineHeight = PanelNext2SubLyric.LineHeight = compact ? 12 : 13;
+        PrevLyricHost.MinHeight = NextLyricHost.MinHeight = Next2LyricHost.MinHeight = contextHeight;
+        PrevLyricHost.Margin = new Thickness(0, 0, tail ? 0 : 32, gap);
+        LiveLyricsCard.Margin = new Thickness(0, 0, head ? 32 : 0, 0);
         NextLyricHost.Margin = new Thickness(0, gap, 0, 0);
-        if (Next2LyricHost is not null)
-            Next2LyricHost.Margin = new Thickness(0, compact ? 4 : 5, 0, 0);
-        if (PanelTranslationLyric is not null)
-            PanelTranslationLyric.Margin = new Thickness(0, bilingual && !compact ? 3.5 : 2.5, 0, 0);
+        Next2LyricHost.Margin = tail ? new Thickness(0, 0, 32, gap) : new Thickness(0, gap, 0, 0);
+        PanelTranslationLyric.Margin = new Thickness(0, compact ? 1 : 2, 0, 0);
+    }
+
+    private void RefreshLyricCue(Button button)
+    {
+        var seconds = button == PanelPrevLyricButton ? _prevLyricSeekSeconds :
+            button == PanelNextLyricButton ? _nextLyricSeekSeconds : _next2LyricSeekSeconds;
+        if (seconds is double time && !EmphasizesNextLyric) ShowCue(button, time);
+        else HideCue(button);
     }
 
     private void UpdateContextLyricSeek()
@@ -334,11 +362,12 @@ public partial class TaskbarFullPanelWindow
         _lastContextCanSeek = _snapshot.CanSeek;
         _prevLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Previous?.Start : null;
         _nextLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Next?.Start : null;
-        _next2LyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Next2?.Start : null;
+        _next2LyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Edge?.Start : null;
         PanelPrevLyricButton.IsEnabled = _prevLyricSeekSeconds.HasValue;
         PanelNextLyricButton.IsEnabled = _nextLyricSeekSeconds.HasValue;
         PreviewLyricSeekButton.IsEnabled = _nextLyricSeekSeconds.HasValue;
         PanelNext2LyricButton.IsEnabled = _next2LyricSeekSeconds.HasValue;
+        if (_cueOwner is Button row) RefreshLyricCue(row);
     }
 
     private void ClearContextLyricLines()
@@ -357,6 +386,9 @@ public partial class TaskbarFullPanelWindow
             PanelNextSubLyric.Visibility = Visibility.Collapsed;
         }
         if (PanelNext2Lyric is not null) PanelNext2Lyric.Text = string.Empty;
+        PanelNext2SubLyric.Text = string.Empty;
+        PanelNext2SubLyric.Visibility = Visibility.Collapsed;
+        _reserveMelodyRows = true;
         if (PanelTranslationLyric is not null)
         {
             PanelTranslationLyric.Text = string.Empty;
