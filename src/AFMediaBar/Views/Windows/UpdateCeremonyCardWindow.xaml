@@ -214,7 +214,7 @@
                                 </StackPanel>
                             </Grid>
 
-                            <ScrollViewer x:Name="NotesScroll" Grid.Row="1" Margin="0,8,2,0" ScrollChanged="NotesScroll_OnScrollChanged"
+                            <ScrollViewer x:Name="NotesScroll" Grid.Row="1" Margin="0,8,4,0" ScrollChanged="NotesScroll_OnScrollChanged"
                                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel Margin="0,0,10,0">
                                     <TextBlock x:Name="HeadlineText" FontSize="20" FontWeight="SemiBold"
@@ -249,15 +249,29 @@
                                 </Button>
                             </Grid>
                         </Grid>
-                        <Grid Grid.Row="1" Margin="23,9,23,0">
+                        <Grid Grid.Row="1" Margin="24,9,24,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PreviewNotice" Visibility="Collapsed" Margin="0,0,10,0" FontSize="11.5"
                                        VerticalAlignment="Center" Foreground="#68645D" TextWrapping="Wrap" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="UpdateNowButton"
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Setter Property="MinWidth" Value="{Binding ActualWidth, ElementName=NotesScroll}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Visibility, ElementName=SnoozeButton}" Value="Collapsed">
+                                                <Setter Property="MinWidth" Value="0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="UpdateNowButton" MinWidth="98" Padding="10,0,11,0"
                                         IsDefault="True"
                                         Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Click="UpdateNowButton_Click">
@@ -265,19 +279,19 @@
                                         <ui:SymbolIcon x:Name="UpdateNowIcon"
                                                        Symbol="ArrowDownload16"
                                                        FontSize="13.5"
-                                                       Margin="0,0,7,0"
+                                                       Margin="0,1,7,0"
                                                        VerticalAlignment="Center" />
-                                        <TextBlock x:Name="UpdateNowLabel" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="UpdateNowLabel" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
 
-                                <Button x:Name="SnoozeButton"
+                                <Button x:Name="SnoozeButton" Grid.Column="1" MinWidth="98" Padding="10,0"
                                         Margin="10,0,0,0"
                                         Style="{StaticResource UpdateSecondaryButtonStyle}"
                                         Click="SnoozeButton_Click">
-                                    <TextBlock x:Name="SnoozeLabel" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SnoozeLabel" FontSize="13" VerticalAlignment="Center" />
                                 </Button>
-                            </StackPanel>
+                            </Grid>
 
                             <Button x:Name="SkipVersionButton" Padding="4,0"
                                     Grid.Column="0"
@@ -391,7 +405,7 @@
                             </Grid>
                         </StackPanel>
 
-                        <Grid x:Name="CeremonyFooter" Grid.Row="1" Margin="23,9,23,0">
+                        <Grid x:Name="CeremonyFooter" Grid.Row="1" Margin="24,9,24,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -405,8 +419,22 @@
                                        Foreground="#68645D"
                                        TextWrapping="Wrap" />
 
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="CeremonyPrimaryActionButton"
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Setter Property="MinWidth" Value="{Binding ActualWidth, ElementName=PhaseCopy}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Visibility, ElementName=CeremonyPrimaryActionButton}" Value="Collapsed">
+                                                <Setter Property="MinWidth" Value="0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="CeremonyPrimaryActionButton" Padding="10,0,11,0"
                                         Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Visibility="Collapsed"
                                         Click="CeremonyPrimaryActionButton_Click">
@@ -414,28 +442,31 @@
                                         <ui:SymbolIcon x:Name="CeremonyPrimaryActionIcon"
                                                        Symbol="ArrowClockwise16"
                                                        FontSize="13.5"
-                                                       Margin="0,0,7,0"
+                                                       Margin="0,1,7,0"
                                                        VerticalAlignment="Center" />
-                                        <TextBlock x:Name="CeremonyPrimaryActionLabel" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="CeremonyPrimaryActionLabel" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
 
-                                <Button x:Name="CeremonyManualDownloadButton"
-                                        Margin="10,0,0,0"
-                                        Style="{StaticResource UpdateSecondaryButtonStyle}"
-                                        Visibility="Collapsed"
-                                        Click="CeremonyManualDownloadButton_Click">
-                                    <TextBlock x:Name="CeremonyManualDownloadLabel" VerticalAlignment="Center" />
-                                </Button>
-
-                                <Button x:Name="CeremonySecondaryActionButton"
+                                <Button x:Name="CeremonySecondaryActionButton" Grid.Column="1" MinWidth="98" Padding="10,0"
                                         Margin="10,0,0,0"
                                         Style="{StaticResource UpdateSecondaryButtonStyle}"
                                         Visibility="Collapsed"
                                         Click="CeremonySecondaryActionButton_Click">
-                                    <TextBlock x:Name="CeremonySecondaryActionLabel" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="CeremonySecondaryActionLabel" FontSize="13" VerticalAlignment="Center" />
                                 </Button>
-                            </StackPanel>
+                            </Grid>
+
+                            <Button x:Name="CeremonyManualDownloadButton" Padding="4,0"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Style="{StaticResource UpdateGhostButtonStyle}"
+                                    Visibility="Collapsed"
+                                    Click="CeremonyManualDownloadButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="CeremonyManualDownloadLabel" FontSize="13" VerticalAlignment="Center" />
+                                    <ui:SymbolIcon Symbol="Open16" FontSize="11" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                     </Grid>
                 </Grid>

@@ -279,6 +279,25 @@ public sealed class UpdateWindowAndCapsuleTests
     }
 
     [TestMethod]
+    public void Bug454_UpdateButtonPairsFollowTheirContentColumn()
+    {
+        var path = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Views", "Windows", "UpdateCeremonyCardWindow.xaml");
+        var card = System.Xml.Linq.XDocument.Load(path);
+        var name = System.Xml.Linq.XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
+        foreach (var (button, anchor) in new[] { ("UpdateNowButton", "NotesScroll"), ("CeremonyPrimaryActionButton", "PhaseCopy") })
+        {
+            var row = card.Descendants().Single(node => node.Attribute(name)?.Value == button).Parent!;
+            var ns = row.Name.Namespace;
+            Assert.AreEqual("Grid", row.Name.LocalName);
+            var columns = row.Element(ns + "Grid.ColumnDefinitions")!.Elements().ToArray();
+            Assert.AreEqual("*", columns[0].Attribute("Width")?.Value);
+            Assert.IsTrue(row.Descendants(ns + "Setter").Any(setter =>
+                setter.Attribute("Property")?.Value == "MinWidth" &&
+                setter.Attribute("Value")?.Value == $"{{Binding ActualWidth, ElementName={anchor}}}"));
+        }
+    }
+
+    [TestMethod]
     public void UpdateCeremonyCardWindow_SourceInvariants_EliminateBackdropLeakAndEnforceMinimizeAndRestraint()
     {
         var repoRoot = FindRepoRoot();

@@ -1441,7 +1441,7 @@ internal static class StringsEn
         table.Add("Update.Action.PreviewCard", "Preview update window");
         table.Add("Update.Card.Action.CancelDownload", "Cancel download");
         table.Add("Update.Card.Action.InstallLater", "Install later");
-        table.Add("Update.Card.Action.InstallNextLaunch", "Install at next launch");
+        table.Add("Update.Card.Action.InstallNextLaunch", "Next launch");
         table.Add("Update.Card.Action.InstallNow", "Restart & install");
         table.Add("Update.Card.Action.Minimize", "Minimize to taskbar capsule");
         table.Add("Update.Card.Action.OpenDownloadPage", "Download page");
