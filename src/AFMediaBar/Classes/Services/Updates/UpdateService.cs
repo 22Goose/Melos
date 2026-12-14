@@ -130,7 +130,7 @@ public sealed class UpdateService : IDisposable
         }
 
         if (reviewed)
-            ClearPendingReview();
+            _ = ClearPendingReviewAsync();
         SettingsManager.SettingsChanged += OnSettingsChanged;
         // An isolated profile can manually read release information. Setup would modify the shared installation.
         if (IsIsolated) return;
@@ -212,11 +212,12 @@ public sealed class UpdateService : IDisposable
 
         if (!fetch.Succeeded)
         {
-            WriteUpdateSettings(current => current with
+            await WriteUpdateSettingsAsync(current => current with
             {
                 LastCheckUtc = DateTimeOffset.UtcNow,
                 LastCheckSucceeded = false
-            });
+            }).ConfigureAwait(false);
+            if (_disposed || token.IsCancellationRequested) return;
             PublishState(previous.IsReady ? previous : previous with
             {
                 Phase = UpdatePhase.Failed,
@@ -228,11 +229,12 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        WriteUpdateSettings(current => current with
+        await WriteUpdateSettingsAsync(current => current with
         {
             LastCheckUtc = DateTimeOffset.UtcNow,
             LastCheckSucceeded = true
-        });
+        }).ConfigureAwait(false);
+        if (_disposed || token.IsCancellationRequested) return;
         ApplyManifest(fetch.Manifest!, manual);
     }
 
@@ -262,7 +264,7 @@ public sealed class UpdateService : IDisposable
     /// toggle on the settings page, and writing the earlier copy back would silently discard the change.
     /// </summary>
     /// <param name="mutate">按当前值算出新值的函数。/ Function computing the new value from the current one.</param>
-    private void WriteUpdateSettings(Func<UpdateSettings, UpdateSettings> mutate)
+    private async Task WriteUpdateSettingsAsync(Func<UpdateSettings, UpdateSettings> mutate)
     {
         void Apply() => SettingsManager.Current.Update = mutate(SettingsManager.Current.Update);
 
@@ -277,13 +279,11 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        // 这里用同步 Invoke 而不是 BeginInvoke：调用方紧接着就要读设置（ApplyManifest、跳过版本），
-        // 排队会让"刚写的值"和"马上读到的值"不一致。
-        // A synchronous Invoke rather than BeginInvoke: the caller reads the settings immediately afterwards (ApplyManifest,
-        // skipping a version), and queueing would make "the value just written" differ from "the value read next".
+        // 后台检查与下载要等写入完成才读取新设置，等待期间释放工作线程。
+        // Check and download await the UI write before reading settings again, without blocking a worker.
         try
         {
-            _dispatcher.Invoke(Apply, DispatcherPriority.Normal);
+            await _dispatcher.InvokeAsync(Apply, DispatcherPriority.Normal).Task.ConfigureAwait(false);
         }
         catch (TaskCanceledException)
         {
@@ -326,7 +326,7 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        WriteUpdateSettings(current => current with { SkippedVersion = version });
+        _ = WriteUpdateSettingsAsync(current => current with { SkippedVersion = version });
         PublishState(state with { Phase = UpdatePhase.Skipped, IsSkipped = true });
     }
 
@@ -808,11 +808,11 @@ public sealed class UpdateService : IDisposable
         if (SettingsManager.Current.Update.PendingInstallNeedsReview && !unavailable &&
             (pending is null || !UpdateVersionPolicy.IsSameVersion(pending.Version, manifest.Version) ||
              !string.Equals(pending.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase)))
-            ClearPendingReview();
+            await ClearPendingReviewAsync().ConfigureAwait(false);
 
         if (SettingsManager.Current.Update.PendingInstallDeferral is { } deferred &&
             !UpdateVersionPolicy.IsSameVersion(deferred.Version, manifest.Version))
-            WriteUpdateSettings(settings => settings with { PendingInstallDeferral = null });
+            await WriteUpdateSettingsAsync(settings => settings with { PendingInstallDeferral = null }).ConfigureAwait(false);
 
         RefreshInstallInfo();
         PublishState(WithInstallOptions(CurrentState with
@@ -865,8 +865,8 @@ public sealed class UpdateService : IDisposable
         };
     }
 
-    private void ClearPendingReview() =>
-        WriteUpdateSettings(settings => settings with { PendingInstallNeedsReview = false });
+    private Task ClearPendingReviewAsync() =>
+        WriteUpdateSettingsAsync(settings => settings with { PendingInstallNeedsReview = false });
 
     private void ReportProgress(double percent)
     {

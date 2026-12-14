@@ -31,9 +31,9 @@ public sealed class UpdateThreadingTests
         var store = new UpdatePackageStore(Path.GetTempPath());
         using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
             store, new InstalledApplicationProbe(), new InstallCoordinatorMutex());
-        var write = typeof(UpdateService).GetMethod("WriteUpdateSettings",
+        var write = typeof(UpdateService).GetMethod("WriteUpdateSettingsAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .CreateDelegate<Action<Func<UpdateSettings, UpdateSettings>>>(service);
+            .CreateDelegate<Func<Func<UpdateSettings, UpdateSettings>, Task>>(service);
         var dispatcher = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         int caller = -1;
         bool aborted = false;
@@ -47,14 +47,14 @@ public sealed class UpdateThreadingTests
         dispatcher.Hooks.OperationPosted += Cancel;
         try
         {
-            Task.Run(() =>
+            Task.Run(async () =>
             {
                 caller = Environment.CurrentManagedThreadId;
                 Assert.ThrowsException<TaskCanceledException>(() =>
                     dispatcher.Invoke(() => { }, DispatcherPriority.Normal));
                 Assert.IsTrue(aborted);
                 aborted = false;
-                write(_ => throw new AssertFailedException("An aborted update must not edit settings."));
+                await write(_ => throw new AssertFailedException("An aborted update must not edit settings."));
             }).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             Assert.IsTrue(aborted);
         }

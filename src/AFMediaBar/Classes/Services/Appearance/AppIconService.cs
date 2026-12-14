@@ -27,6 +27,7 @@ public sealed class AppIconService : IDisposable
 {
     private readonly Dictionary<string, ImageSource> _imageCache = new(StringComparer.Ordinal);
     private string? _publishedTrayArtwork;
+    private string _windowArtwork = AppIconPolicy.ResolveArtworkUri(ApplicationThemeManager.GetAppTheme(), SystemColors.WindowColor);
     private bool _disposed;
 
     /// <summary>创建图标服务并订阅主题变化与系统偏好变化。/ Creates the icon service and subscribes to theme and system preference changes.</summary>
@@ -155,6 +156,10 @@ public sealed class AppIconService : IDisposable
             return;
         }
 
+        // Album accents do not change the monochrome artwork. The tray handles DPI separately.
+        var artwork = AppIconPolicy.ResolveArtworkUri(theme, SystemColors.WindowColor);
+        if (artwork == _windowArtwork) return;
+        _windowArtwork = artwork;
         IconChanged?.Invoke();
     }
 

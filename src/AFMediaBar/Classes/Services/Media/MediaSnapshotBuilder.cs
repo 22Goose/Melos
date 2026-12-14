@@ -209,8 +209,10 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         GlobalSystemMediaTransportControlsSessionTimelineProperties? timelineProperties;
         try
         {
-            playbackInfo = controlSession.GetPlaybackInfo();
-            timelineProperties = controlSession.GetTimelineProperties();
+            using (new UiFreezeWatchdog.Operation("Media.PlaybackInfo"))
+                playbackInfo = controlSession.GetPlaybackInfo();
+            using (new UiFreezeWatchdog.Operation("Media.Timeline"))
+                timelineProperties = controlSession.GetTimelineProperties();
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {

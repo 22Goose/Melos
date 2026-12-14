@@ -474,12 +474,16 @@ public partial class TaskbarWindow : Window
     protected override Size ArrangeOverride(Size arrangeBounds) =>
         HasLiveLayoutTarget ? base.ArrangeOverride(arrangeBounds) : arrangeBounds;
 
+    private bool? _alphaSurfaceDark;
+
     private void ApplyCapsuleAlphaSurface()
     {
         if (_isClosing || _windowHandle == IntPtr.Zero) return;
         // Share the expanded card's corner fix. Only WPF owns the capsule and light;
         // an Accent/DWM backing must not fill its rectangular paint margin.
-        _appearanceService.ApplyPerPixelSurface(this);
+        using (new UiFreezeWatchdog.Operation("Taskbar.Surface"))
+            _appearanceService.ApplyPerPixelSurface(this);
+        _alphaSurfaceDark = Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Dark;
         // DWM/主题重设后强制失效区域缓存并重申 SetWindowRgn，防止整条任务栏宽度的透明子窗残留拦截点击。
         // Invalidate the region cache and re-assert SetWindowRgn after DWM/theme updates so the full-taskbar child HWND never blocks taskbar clicks.
         _lastAppliedPaintRegion = null;
@@ -1385,6 +1389,19 @@ public partial class TaskbarWindow : Window
         // A safe range counts as applied only after the actual canvas coordinates and size have landed; a maximum-length query must not reveal the window early.
         SetSafePlacement(true);
 
+        // Only the native clip uses the larger size. Canvas geometry and WM_NCHITTEST stay exact.
+        if (_capsuleResize.IsAnimating && !_isDragging)
+        {
+            int extent = Math.Min(preferredRange.Length, (int)Math.Round(_capsuleResize.PaintLength * dpiScale));
+            if (extent > primarySize)
+            {
+                primaryPos = TaskbarBarPlacementCalculator.Calculate(
+                    primaryLength, extent, crossLength, crossSize, preferredRange, _resolvedPosition,
+                    manualPadding, SettingsManager.Current.TaskbarBarCrossAxisOffsetDip, dpiScale, edgePadding).Primary;
+                if (isVertical) physicalHeight = extent;
+                else physicalWidth = extent;
+            }
+        }
         return new RECT
         {
             Left = isVertical ? crossPos : primaryPos,
@@ -1752,7 +1769,10 @@ public partial class TaskbarWindow : Window
     /// <summary>立即应用播放器与右键菜单外观。 / Immediately applies player and context-menu appearance.</summary>
     public void ApplyAppearanceSettings()
     {
-        ApplyCapsuleAlphaSurface();
+        // A new album accent only changes brushes. Re-dock and DWM messages still force a native refresh.
+        bool dark = Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Dark;
+        if (_alphaSurfaceDark != dark)
+            ApplyCapsuleAlphaSurface();
         MediaControl.ApplyAppearanceSettings();
         if (SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic)
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);

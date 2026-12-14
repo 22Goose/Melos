@@ -419,13 +419,19 @@ public partial class TaskbarFullPanelWindow
         UpdateGearVisibility();
         bool restoreFocus = _restoreSettingsButtonFocus;
         _restoreSettingsButtonFocus = false;
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (_preferencesDisposed || _isClosing || !IsVisible || _panelPreferencesWindow is not null) return;
+        Dispatcher.InvokeAsync(() => RestorePanelFocusAsync(restoreFocus), DispatcherPriority.Background);
+    }
 
-            if (IsActive || (restoreFocus && Activate())) PanelMoreButton.Focus();
-            else if (!IsMouseOver && !KeepsPanelOpen) RequestClose();
-        }, DispatcherPriority.Background);
+    private async Task RestorePanelFocusAsync(bool restoreFocus)
+    {
+        long exit = _panelExitVersion;
+        bool Current() => !_preferencesDisposed && !_isClosing && IsVisible &&
+            exit == _panelExitVersion && _panelPreferencesWindow is null;
+        if (!Current()) return;
+        bool active = IsActive || (restoreFocus && await ActivatePanelAsync());
+        if (!Current()) return;
+        if (active && IsActive) PanelMoreButton.Focus();
+        else if (!IsActive && !IsMouseOver && !KeepsPanelOpen) RequestClose();
     }
 
     private void UpdatePanelPreferenceButtons()

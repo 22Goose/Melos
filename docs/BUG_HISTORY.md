@@ -130,3 +130,11 @@
 - **根因**　缺少前一句时仍保留行高。第三行限定为滚轮模式的后续行，双语和平面模式均隐藏它，末句也没有前两句的数据。
 - **修复**　按有效歌词选择三行，首尾复用第三个槽位，统一译文、定位和切句几何。间奏保留专用光丝空间。
 - **回归锚点**　MelosSuiteTests.Bug458_BilingualEdgeRowsStayInOrderAndSeekToTheVisibleLine、Bug458_ShortSongsHaveNoDuplicateEdgeRow。
+
+### BUG-459｜切歌或频谱采集时任务栏可能失去响应
+- **版本 / 提交**　V2.0.3 · P1
+- **来源**　在同时使用播放器和任务栏美化工具的环境中收到多次反馈。未获得故障时的线程栈，未证实特定播放器或第三方工具导致死锁。
+- **涉及文件**　AudioMonitorService、AudioCapturePump、AppIconService、CapsuleResizeCoordinator、TaskbarWindow、TaskbarFullPanelWindow、UpdateService、UiFreezeWatchdog。
+- **根因**　已确认频谱读取和设备重连在界面线程执行。主题通知即使只改变强调色，也会重设图标和胶囊表面。尺寸动画在不同像素宽度重复提交裁剪区域。以上为可达的阻塞或重复调用路径，现场整条任务栏卡死的直接触发条件待确认。
+- **修复**　按需在同一后台线程采集、计算和释放音频设备，界面读取最近结果。按实际变化刷新图标和表面，伸缩期间复用安全范围内的绘制区域，保留精确点击和读屏支持。保护卡片激活，异步等待更新设置写入。卡顿时仅在本机原有日志中附当前操作名。
+- **回归锚点**　TaskbarStallTests.Bug459、TaskbarInputBoundaryTests.Bug449、UpdateThreadingTests、SettingsActivationGuardTests。覆盖采集阻塞、息屏与重置、首尾对齐、五档缩放、焦点变化和退出取消。

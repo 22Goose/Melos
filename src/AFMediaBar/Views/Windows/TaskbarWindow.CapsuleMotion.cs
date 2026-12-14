@@ -188,7 +188,11 @@ public partial class TaskbarWindow
         if (_capsuleResize.IsAnimating)
             StartSizeAnimation();
         else
+        {
+            bool interrupted = _sizeAnimationFrameCallbackActive;
             DetachSizeAnimationFrames();
+            if (interrupted) UpdatePosition();
+        }
 
         // Hover intent and stabilizing text share one wake-up. A parked pointer needs none.
         double now = CapsuleMotionNow;
@@ -249,10 +253,7 @@ public partial class TaskbarWindow
         _capsuleResize.Advance(elapsed);
         ApplyAnimatedBarFrame(_capsuleResize.Value);
         if (!_capsuleResize.IsAnimating)
-        {
             ScheduleCapsuleMotion();
-            UpdatePosition();
-        }
     }
 
     private void ApplyAnimatedBarFrame(double primaryLength)

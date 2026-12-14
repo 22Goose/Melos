@@ -57,6 +57,30 @@ public static class UiFreezeWatchdogPolicy
 /// </summary>
 public sealed class UiFreezeWatchdog : IDisposable
 {
+    // The monitored dispatcher is the only writer. No titles, device IDs or window text.
+    private static volatile int _uiThread;
+    private static volatile string? _operation;
+    internal static string? CurrentOperation => _operation;
+
+    internal readonly struct Operation : IDisposable
+    {
+        private readonly string? _previous;
+        private readonly bool _tracking;
+
+        internal Operation(string name)
+        {
+            _tracking = Environment.CurrentManagedThreadId == _uiThread;
+            if (!_tracking) return;
+            _previous = _operation;
+            _operation = name;
+        }
+
+        public void Dispose()
+        {
+            if (_tracking) _operation = _previous;
+        }
+    }
+
     private readonly AppLogService _log;
     private readonly ProcessMemoryTrimmer _trimmer;
     private readonly object _gate = new();
@@ -86,6 +110,7 @@ public sealed class UiFreezeWatchdog : IDisposable
                 return;
 
             _dispatcher = dispatcher;
+            _uiThread = dispatcher.Thread.ManagedThreadId;
             _lastTimerTicks = Stopwatch.GetTimestamp();
             _timer = new Timer(OnProbeTick, null,
                 UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds,
@@ -153,10 +178,11 @@ public sealed class UiFreezeWatchdog : IDisposable
 
         if (warnStage > 0)
         {
+            string? operation = CurrentOperation;
             string counters = _trimmer.Capture().Describe();
             _log.WarnImmediate(
                 "Watchdog",
-                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}): {counters}");
+                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, operation={operation ?? "unknown"}): {counters}");
         }
     }
 
@@ -189,6 +215,8 @@ public sealed class UiFreezeWatchdog : IDisposable
             _disposed = true;
             timer = _timer;
             _timer = null;
+            if (_dispatcher?.Thread.ManagedThreadId == _uiThread)
+                _uiThread = 0;
             _dispatcher = null;
         }
         timer?.Dispose();

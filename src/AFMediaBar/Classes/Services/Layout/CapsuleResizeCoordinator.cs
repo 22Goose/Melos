@@ -16,6 +16,10 @@ public sealed class CapsuleResizeCoordinator
     private double _pendingReadyAt;
     private double _duration;
     private bool _interacting;
+    private double _paintLength;
+
+    // Keep the host region stable during one spring. Hit testing still follows the visible control.
+    internal double PaintLength => IsAnimating ? Math.Max(_paintLength, Value) : Value;
 
     public bool IsInitialized { get; private set; }
     public double Value { get; private set; }
@@ -118,6 +122,7 @@ public sealed class CapsuleResizeCoordinator
         var frame = MediaBarSizeAnimationCalculator.AdvanceSpring(Value, Velocity, Target, elapsedMilliseconds, _duration);
         Value = frame.Value;
         Velocity = frame.Velocity;
+        _paintLength = Math.Max(_paintLength, Value);
         IsAnimating = !frame.IsCompleted;
     }
 
@@ -125,6 +130,7 @@ public sealed class CapsuleResizeCoordinator
     public void RestrictMaximum(double maximum)
     {
         if (!IsInitialized || !double.IsFinite(maximum) || maximum <= 0) return;
+        _paintLength = Math.Min(_paintLength, maximum);
         RequestedLength = Math.Min(RequestedLength, maximum);
         if (_pendingTarget.HasValue) _pendingTarget = Math.Min(_pendingTarget.Value, maximum);
         if (Value > maximum)
@@ -139,6 +145,7 @@ public sealed class CapsuleResizeCoordinator
 
     private void Begin(double target)
     {
+        _paintLength = Math.Max(Value, target);
         Target = target;
         double distance = Math.Abs(target - Value);
         _duration = MediaBarSizeAnimationCalculator.ResolveDuration(distance, target < Value);

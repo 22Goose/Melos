@@ -534,6 +534,7 @@ public class TaskbarDockService : ITaskbarDockService
     /// </summary>
     public bool ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Region");
         return ApplyInputRegionCore(
             windowHandle,
             rects,

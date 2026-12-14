@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.3
+
+- Audio visualization now runs in the background. Track changes and capsule resizing trigger fewer taskbar updates.
+- Bilingual lyrics show more context at the start and end of a song. Select a visible line to seek to it.
+- The player card preserves the dominant artwork color and adds a panoramic cover layout. The settings icon fades when idle, and capsule playback feedback is clearer.
+- The player card checks for a responsive window before switching focus. Background update checks now save settings asynchronously.
+
 ## V2.0.2
 
 - The update card now uses a record and tonearm to show download progress. Install when ready or wait until the next launch.

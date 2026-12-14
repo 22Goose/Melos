@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Settings;
 using Windows.Media.Devices;
@@ -75,7 +74,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private bool _shortFftReady;
     private bool _melodyFftReady;
     private int _consecutiveSilentFrames;
-    private bool _isStreamSilent;
+    private volatile bool _isStreamSilent;
     private long _lastDrainTick = long.MinValue;
     internal bool IsStreamSilent => _isStreamSilent;
     private double _melodyFrameRms;
@@ -95,12 +94,11 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private int _bitsPerSample;
     private ushort _formatTag;
     private long _lastPacketTick;
-    private long _lastConsumerTick;
-    private DispatcherTimer? _captureIdleTimer;
+    private readonly AudioCapturePump _pump;
     private long _nextCaptureAttemptTick;
     private int _captureFailureCount;
     private int _defaultRenderDeviceChanged;
-    private bool _watchingDefaultRenderDevice;
+    private int _watchingDefaultRenderDevice;
     private readonly object _outputGate = new();
     private string? _defaultOutputId;
     private int _defaultOutputVersion;
@@ -120,8 +118,70 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private float[] _bandMaxima = Array.Empty<float>();
     private float[] _kineticBandMaxima = new float[12];
     private readonly float[] _melodyBandMaxima = new float[PanelMelodyPolicy.MelodyBandCount];
-    private bool _disposed;
-    private bool _displaySuspended;
+    private volatile bool _disposed;
+    private volatile bool _displaySuspended;
+
+    /// <summary>按需启动采集线程。/ Starts the capture thread on first demand.</summary>
+    public AudioMonitorService() => _pump = new AudioCapturePump(Sample, ResetDevice, CaptureIdleMilliseconds);
+
+    private bool Read(int slot, Span<float> bands, out MusicBandSample value)
+    {
+        if (!_disposed && !_displaySuspended)
+            return _pump.Read(slot, bands, out value);
+        bands.Clear();
+        value = default;
+        return false;
+    }
+
+    private void Sample(int slot, AudioCapturePump.Frame frame)
+    {
+        try
+        {
+            if (_disposed || !EnsureCapture()) return;
+            DrainCapturePackets();
+            frame.Available = true;
+            int minimum = slot == AudioCapturePump.Melody ? MelodyFftSize : FftSize;
+            if (_isStreamSilent || _sampleCount < minimum || Environment.TickCount64 - _lastPacketTick > 180)
+            {
+                Array.Clear(frame.Bands);
+                if (slot == AudioCapturePump.Melody)
+                {
+                    _melodyPeakHold = 0;
+                    _melodyRmsSmooth = 0;
+                }
+                else if (slot == AudioCapturePump.Kinetic) _kineticPeakHold = 0;
+                else if (slot <= SpectrumComponentSettings.MaximumBandCount) _spectrumPeakHold = 0;
+                return;
+            }
+
+            switch (slot)
+            {
+                case AudioCapturePump.Energy:
+                    MeasureMusicEnergy(out double rms, out double bass);
+                    frame.Sample = new MusicBandSample(rms, bass, 0, 0);
+                    break;
+                case AudioCapturePump.Music:
+                    frame.Sample = MeasureMusicBands();
+                    break;
+                case AudioCapturePump.Kinetic:
+                    ComputeFftBands(frame.Bands.AsSpan(0, 12), 12, _kineticBandEdges,
+                        ref _kineticBandMaxima, ref _kineticPeakHold);
+                    break;
+                case AudioCapturePump.Melody:
+                    ComputeMelodyFftBands(frame.Bands.AsSpan(0, PanelMelodyPolicy.MelodyBandCount));
+                    break;
+                default:
+                    CalculateSpectrum(frame.Bands, slot);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[AudioMonitorService] Capture failed: {ex.Message}");
+            frame.Available = false;
+            ReleaseCaptureAndScheduleRetry();
+        }
+    }
 
     /// <summary>
     /// 按请求的柱数填充频谱。缓冲区必须容得下全部请求的频段，因为调用方持有它并在两次采样之间复用。
@@ -139,33 +199,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             throw new ArgumentException($"At least {count} bands are required.", nameof(bands));
         }
 
-        if (_disposed || !EnsureCapture())
-        {
-            Array.Clear(bands, 0, count);
-            return false;
-        }
-
-        try
-        {
-            DrainCapturePackets();
-            if (_isStreamSilent ||
-                _sampleCount < FftSize ||
-                Environment.TickCount64 - _lastPacketTick > 180)
-            {
-                _spectrumPeakHold = 0f;
-                Array.Clear(bands, 0, count);
-                return true;
-            }
-
-            CalculateSpectrum(bands, count);
-            return true;
-        }
-        catch
-        {
-            ReleaseCaptureAndScheduleRetry();
-            Array.Clear(bands, 0, count);
-            return false;
-        }
+        return Read(count, bands.AsSpan(0, count), out _);
     }
 
     public void ResetAfterEnvironmentChange()
@@ -175,6 +209,11 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             return;
         }
 
+        _pump.Reset();
+    }
+
+    private void ResetDevice()
+    {
         Interlocked.Exchange(ref _defaultRenderDeviceChanged, 0);
         ReleaseCapture();
         UnregisterEndpointNotificationClient();
@@ -187,21 +226,10 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     /// Called on the same dispatcher as GetSpectrum; no additional device or capture is opened.</summary>
     public bool GetMusicEnergy(out double rms, out double bass)
     {
-        rms = bass = 0;
-        if (_disposed || !EnsureCapture()) return false;
-        try
-        {
-            DrainCapturePackets();
-            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
-                return true;
-            MeasureMusicEnergy(out rms, out bass);
-            return true;
-        }
-        catch
-        {
-            ReleaseCaptureAndScheduleRetry();
-            return false;
-        }
+        bool available = Read(AudioCapturePump.Energy, [], out var value);
+        rms = value.Rms;
+        bass = value.Bass;
+        return available;
     }
 
     /// <summary>
@@ -210,22 +238,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     /// </summary>
     public bool GetMusicBands(out MusicBandSample sample)
     {
-        sample = default;
-        if (_disposed || !EnsureCapture()) return false;
-        try
-        {
-            DrainCapturePackets();
-            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
-                return true;
-
-            sample = MeasureMusicBands();
-            return true;
-        }
-        catch
-        {
-            ReleaseCaptureAndScheduleRetry();
-            return false;
-        }
+        return Read(AudioCapturePump.Music, [], out sample);
     }
 
     internal void MeasureMusicEnergy(out double rms, out double bass)
@@ -297,31 +310,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             throw new ArgumentException("At least 12 bands are required.", nameof(bands));
         }
 
-        if (_disposed || !EnsureCapture())
-        {
-            bands[..count].Clear();
-            return false;
-        }
-
-        try
-        {
-            DrainCapturePackets();
-            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
-            {
-                _kineticPeakHold = 0f;
-                bands[..count].Clear();
-                return true;
-            }
-
-            ComputeFftBands(bands[..count], count, _kineticBandEdges, ref _kineticBandMaxima, ref _kineticPeakHold);
-            return true;
-        }
-        catch
-        {
-            ReleaseCaptureAndScheduleRetry();
-            bands[..count].Clear();
-            return false;
-        }
+        return Read(AudioCapturePump.Kinetic, bands[..count], out _);
     }
 
     /// <summary>
@@ -338,32 +327,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             throw new ArgumentException($"At least {count} melody bands are required.", nameof(bands));
         }
 
-        if (_disposed || !EnsureCapture())
-        {
-            bands[..count].Clear();
-            return false;
-        }
-
-        try
-        {
-            DrainCapturePackets();
-            if (_isStreamSilent || _sampleCount < MelodyFftSize || Environment.TickCount64 - _lastPacketTick > 180)
-            {
-                _melodyPeakHold = 0f;
-                _melodyRmsSmooth = 0;
-                bands[..count].Clear();
-                return true;
-            }
-
-            ComputeMelodyFftBands(bands[..count]);
-            return true;
-        }
-        catch
-        {
-            ReleaseCaptureAndScheduleRetry();
-            bands[..count].Clear();
-            return false;
-        }
+        return Read(AudioCapturePump.Melody, bands[..count], out _);
     }
 
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
@@ -385,7 +349,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         _displaySuspended = level >= MemoryPruneLevel.DisplayOff;
         if (!_disposed && _displaySuspended)
-            ReleaseCapture();
+            _pump.Reset();
     }
 
     public void Dispose()
@@ -398,13 +362,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         // Stop 必须先于 COM 释放，否则音频引擎仍可能访问 capture client。
         // Stop before releasing COM so the audio engine no longer uses the capture client.
         _disposed = true;
-        if (_watchingDefaultRenderDevice)
-        {
-            MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultAudioRenderDeviceChanged;
-        }
-        ReleaseCapture();
-        UnregisterEndpointNotificationClient();
-        ReleaseComObject(ref _deviceEnumerator);
+        _pump.Dispose();
+        StopWatchingDefaultRenderDevice();
         GC.SuppressFinalize(this);
     }
 
@@ -412,19 +371,25 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     // Observe the same endpoint when the spectrum is off, without opening a capture.
     internal void WatchDefaultRenderDevice()
     {
-        lock (_outputGate)
+        // Never hold the UI-facing output lock across a system event subscription.
+        if (_disposed || Interlocked.CompareExchange(ref _watchingDefaultRenderDevice, 1, 0) != 0) return;
+        try
         {
-            if (_disposed || _watchingDefaultRenderDevice) return;
-            try
-            {
-                MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultAudioRenderDeviceChanged;
-                _watchingDefaultRenderDevice = true;
-            }
-            catch (Exception exception)
-            {
-                System.Diagnostics.Debug.WriteLine($"[AudioMonitorService] Output notifications unavailable: {exception}");
-            }
+            MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultAudioRenderDeviceChanged;
+            Volatile.Write(ref _watchingDefaultRenderDevice, 2);
+            if (_disposed) StopWatchingDefaultRenderDevice();
         }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref _watchingDefaultRenderDevice, 0);
+            Debug.WriteLine($"[AudioMonitorService] Output notifications unavailable: {exception}");
+        }
+    }
+
+    private void StopWatchingDefaultRenderDevice()
+    {
+        if (Interlocked.CompareExchange(ref _watchingDefaultRenderDevice, 0, 2) == 2)
+            MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultAudioRenderDeviceChanged;
     }
 
     internal void ReportDefaultOutput(string? deviceId, int? versionBeforeSwitch = null)
@@ -480,9 +445,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private bool EnsureCapture()
     {
         if (_displaySuspended) return false;
-        _lastConsumerTick = Environment.TickCount64;
         if (Volatile.Read(ref _defaultRenderDeviceChanged) != 0)
-            ResetAfterEnvironmentChange();
+            ResetDevice();
 
         if (_captureClient is not null)
         {
@@ -600,13 +564,6 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             _nextCaptureAttemptTick = 0;
             // All visualizers sample on this dispatcher. A quiet interval across
             // every consumer lets the shared WASAPI stream and its buffers go.
-            if (_captureIdleTimer is null)
-            {
-                _captureIdleTimer = new DispatcherTimer(DispatcherPriority.Background)
-                    { Interval = TimeSpan.FromMilliseconds(CaptureIdleMilliseconds) };
-                _captureIdleTimer.Tick += ReleaseUnusedCapture;
-            }
-            _captureIdleTimer.Start();
             return true;
         }
         catch
@@ -1295,15 +1252,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         }
     }
 
-    private void ReleaseUnusedCapture(object? sender, EventArgs e)
-    {
-        if (Environment.TickCount64 - _lastConsumerTick >= CaptureIdleMilliseconds)
-            ReleaseCapture();
-    }
-
     private void ReleaseCapture()
     {
-        _captureIdleTimer?.Stop();
         if (_audioClient is not null)
         {
             try
@@ -1365,7 +1315,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         if (value is not null && Marshal.IsComObject(value))
         {
-            Marshal.ReleaseComObject(value);
+            try { Marshal.ReleaseComObject(value); }
+            catch (InvalidComObjectException) { }
         }
 
         value = null;

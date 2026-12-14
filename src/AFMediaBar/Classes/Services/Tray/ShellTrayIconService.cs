@@ -300,6 +300,7 @@ public sealed class ShellTrayIconService : IDisposable
             // tray icon never moves.
             var data = CreateData();
             data.uFlags = NativeMethods.NIF_ICON;
+            using var operation = new UiFreezeWatchdog.Operation("Tray.Icon");
             NativeMethods.ShellNotifyIcon(NativeMethods.NIM_MODIFY, ref data);
         }
 

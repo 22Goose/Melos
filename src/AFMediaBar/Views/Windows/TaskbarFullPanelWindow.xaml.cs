@@ -166,7 +166,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 _targetMonitorDeviceId = targetMonitorDeviceId;
                 UpdateLayout();
                 PositionNear(anchor, targetMonitorDeviceId);
-                Activate();
+                _ = ActivatePanelAsync();
                 ScheduleDeferredOpenRefresh();
             }
             else RequestClose();
@@ -178,6 +178,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ApplyMotionEffects();
         SyncPanelGlowColor();
         PreparePanelEntrance();
+        ShowActivated = false;
         Show();
         UpdateLayout();
         PositionNear(anchor, targetMonitorDeviceId);
@@ -185,8 +186,24 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         // frame participates in the reveal instead of painting a transparent frame.
         BeginOpenAnimation();
         _ = RefreshAudioAsync();
-        Activate();
+        _ = ActivatePanelAsync();
         ScheduleDeferredOpenRefresh();
+    }
+
+    private async Task<bool> ActivatePanelAsync()
+    {
+        long exit = _panelExitVersion;
+        bool Current() => exit == _panelExitVersion && !_isClosing && !_surfaceDisposed &&
+            IsVisible && _panelPreferencesWindow is null && !Dispatcher.HasShutdownStarted;
+        if (!Current()) return false;
+        if (IsActive) return true;
+
+        if (SettingsActivationGuard.Capture() is { } queue &&
+            (queue.IsHung || !await SettingsActivationGuard.CanActivateAsync(
+                () => Current() && SettingsActivationGuard.Capture() == queue, queue.Responsive)))
+            return false;
+        using var operation = new UiFreezeWatchdog.Operation("Panel.Activate");
+        return Current() && (IsActive || Activate());
     }
 
     /// <summary>
@@ -349,7 +366,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? _snapshot);
         ConfigureProgressTimer();
         _ = RefreshAudioCoreAsync(force: true);
-        Activate();
+        _ = ActivatePanelAsync();
     }
 
     private void PreparePanelEntrance()
