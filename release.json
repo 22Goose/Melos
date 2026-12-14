@@ -1,37 +1,37 @@
 {
-  "version": "V2.0.1",
-  "title": "Melos V2.0.1",
-  "installerFilename": "Melos-Setup-V2.0.1.exe",
-  "portableFilename": "Melos-V2.0.1-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.1-source.zip",
+  "version": "V2.0.2",
+  "title": "Melos V2.0.2",
+  "installerFilename": "Melos-Setup-V2.0.2.exe",
+  "portableFilename": "Melos-V2.0.2-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.2-source.zip",
   "changelog": [
-    "面板设置和播放卡片对齐了。双屏选项、紧凑布局和歌词校准更容易找到，展开更多设置时面板不会跳动。",
-    "调整胶囊右键菜单的开关和分组，拉开双语歌词间距，放慢封面背景的光影变化。",
-    "修正不同缩放的屏幕间拖动胶囊时起点偏移的问题。「检查遮挡」现在也会检查胶囊两端和上下区域。",
-    "开启自动避让时，如果汽水音乐的小窗挡住任务栏点击，胶囊会在可用空间内避开它。"
+    "更新卡片换上唱片和唱臂。下载时可以看到进度，准备好后可选择立即安装或下次启动时安装。",
+    "下载更新时会先测速，优先选择较快的线路，持续过慢时可切换备用线路。测速和安装包下载不走应用代理，下载后仍会校验整个安装包。",
+    "播放器连接诊断会区分尚未连接、已经连接但没有歌名和来源被拦截。Spotify 重新检测后会给出相应的排查步骤。",
+    "「切换媒体源」现在显示歌名，多个播放器同时打开时更容易选对。"
   ],
   "englishChangelog": [
-    "Panel settings align with the player card. Find display options, compact layout and lyric timing more easily. Expanding more settings keeps the panel anchored.",
-    "The capsule menu has clearer switches and groups. Bilingual lyrics have more space, and album lighting moves more gently.",
-    "Corrected the capsule drag origin on displays with different scaling. The obstruction check now samples the ends and both sides of the capsule.",
-    "With automatic avoidance enabled, the capsule can move into available space when the Soda Music taskbar widget intercepts clicks."
+    "The update card now uses a record and tonearm to show download progress. Install when ready or wait until the next launch.",
+    "Melos tests download routes and can switch if the initial transfer stays slow. Route checks and installer downloads bypass the application proxy. Melos still verifies the complete installer.",
+    "Connection diagnostics distinguish a missing connection, a connected player without a title and a blocked source. Spotify gets specific guidance after a re-scan.",
+    "The media source menu shows track titles to help you choose between players."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.1/Melos-Setup-V2.0.1.exe",
-      "size": 123576301,
-      "sha256": "ae57f732cf05d883028deb3cce028b25d6171038d1a1b13971c201a07c19ac23"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.2/Melos-Setup-V2.0.2.exe",
+      "size": 123590119,
+      "sha256": "3cc8e57ef809b7b9dc397a45503d493fd1746aaaf78895cf0ba718352576029a"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.1/Melos-V2.0.1-win-x64.zip",
-      "size": 147742043,
-      "sha256": "61ff81980d523680573345fe59dbe26083e00ba978072a270b987ddd80b35cf2"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.2/Melos-V2.0.2-win-x64.zip",
+      "size": 147772819,
+      "sha256": "464f5df4826df6989e36cab5f9693138b868010065c3d1e357de00e7585b8280"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.1/Melos-V2.0.1-source.zip",
-      "size": 78305539,
-      "sha256": "8a74a68df25d4a465c776f218325e5ba305bee0fe03bcfbb081af8654c5041e6"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.2/Melos-V2.0.2-source.zip",
+      "size": 78324067,
+      "sha256": "0dfba5509f4e349577f2be7ec90d4c0617643ba7e4a580479a4400ca82b7fb49"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.1/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.2/SHA256SUMS.txt"
   }
 }
