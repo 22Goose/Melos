@@ -56,7 +56,8 @@ public sealed class LyricSettingsJourneyTests
                 vm.LanguageMode = mode;
                 vm.CapsuleNextLinePreviewEnabled = true;
                 vm.LyricsEnabled = true;
-                Assert.AreEqual(vm.Example.Primary, vm.Example.Capsule);
+                var expected = mode == LyricsLanguageMode.TranslationFirst ? vm.Example.Translation : vm.Example.Primary;
+                Assert.AreEqual(expected, vm.Example.Capsule);
                 Assert.AreEqual("Right", vm.CapsulePreviewAlignment);
                 Assert.IsTrue(vm.Example.InlinePreview.EndsWith(vm.Example.Next, StringComparison.Ordinal));
                 var lyric = vm.Example.Primary;

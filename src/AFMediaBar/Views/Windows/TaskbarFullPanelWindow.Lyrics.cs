@@ -69,7 +69,7 @@ public partial class TaskbarFullPanelWindow
         var document = _snapshot.Lyrics?.Document;
         var update = _lyricPresenter.Update(_snapshot.Lyrics, position);
         var line = string.IsNullOrWhiteSpace(update.Text) ? null : update.CurrentLine;
-        var languageMode = SettingsManager.Current.LyricsLanguageMode;
+        var languageMode = LyricLanguagePresentationPolicy.OutsideCapsule(SettingsManager.Current.LyricsLanguageMode);
         var melodyMode = PanelMelodyPolicy.ResolveMode(
             _snapshot.IsConnected, PanelPreferences.LyricsVisible, document, line, position, _snapshot.Duration, out _melodyInterval);
         bool preview = melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
@@ -273,7 +273,7 @@ public partial class TaskbarFullPanelWindow
     {
         _panelLyricRows = rows;
         _reserveMelodyRows = currentLine is null || ReferenceEquals(currentLine, rows.Next);
-        var languageMode = SettingsManager.Current.LyricsLanguageMode;
+        var languageMode = LyricLanguagePresentationPolicy.OutsideCapsule(SettingsManager.Current.LyricsLanguageMode);
 
         var prevContent = LyricLanguagePresentationPolicy.ResolveLine(rows.Previous, languageMode);
         PanelPrevLyric.Text = prevContent.PrimaryText;
@@ -368,9 +368,10 @@ public partial class TaskbarFullPanelWindow
     private void UpdateContextLyricSeek()
     {
         _lastContextCanSeek = _snapshot.CanSeek;
-        _prevLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Previous?.Start : null;
-        _nextLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Next?.Start : null;
-        _next2LyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Edge?.Start : null;
+        bool canSeekLyric = _snapshot.CanSeek && _snapshot.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced;
+        _prevLyricSeekSeconds = canSeekLyric ? _panelLyricRows.Previous?.Start : null;
+        _nextLyricSeekSeconds = canSeekLyric ? _panelLyricRows.Next?.Start : null;
+        _next2LyricSeekSeconds = canSeekLyric ? _panelLyricRows.Edge?.Start : null;
         PanelPrevLyricButton.IsEnabled = _prevLyricSeekSeconds.HasValue;
         PanelNextLyricButton.IsEnabled = _nextLyricSeekSeconds.HasValue;
         PreviewLyricSeekButton.IsEnabled = _nextLyricSeekSeconds.HasValue;
@@ -448,7 +449,8 @@ public partial class TaskbarFullPanelWindow
     private void UpdatePanelLyricHighlight(double position)
     {
         bool continuous = ResolvePanelMotion().UseContinuousMotion && !SystemParameters.HighContrast;
-        bool highlight = SettingsManager.Current.LyricsSyllableHighlightEnabled;
+        bool highlight = SettingsManager.Current.LyricsSyllableHighlightEnabled &&
+            _snapshot.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced;
         if (EmphasizesNextLyric)
         {
             bool showUnsungInk = highlight && continuous && _panelLyricRows.Next is { } next &&

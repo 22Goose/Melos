@@ -72,20 +72,24 @@ public sealed class DesktopLyricsDisplayTests
         try
         {
             SettingsManager.Replace(new AppSettings { LyricsLanguageMode = mode });
-            var first = mode == LyricsLanguageMode.TranslationFirst ? "第一句" : "First";
-            var next = mode == LyricsLanguageMode.TranslationFirst ? "第二句" : "Next";
+            const string first = "First", next = "Next";
+            var translation = mode == LyricsLanguageMode.OriginalOnly ? "" : "第一句";
             Drag(0);
             CheckNext(first, 5);
             Assert.AreNotEqual(first, Get<TextBlock>("CurrentLyricText").Text);
             Assert.AreNotEqual(first, Get<TextBlock>("WideCurrentLyricText").Text);
-            Assert.AreEqual(mode == LyricsLanguageMode.Bilingual ? "第一句" : "", Get<TextBlock>("WideNextSubText").Text);
+            Assert.AreEqual(translation, Get<TextBlock>("WideNextSubText").Text);
 
             Assert.IsTrue(Get<TextBlock>("WideNextLyricText").Opacity > Get<TextBlock>("WideCurrentLyricText").Opacity);
             Assert.IsTrue(Get<TextBlock>("WideNextSubText").Opacity > Get<TextBlock>("WideCurrentLyricText").Opacity);
             Drag(6);
             Assert.IsTrue(Get<TextBlock>("WideNextLyricText").Opacity < Get<TextBlock>("WideCurrentLyricText").Opacity);
             Assert.AreEqual(first, Get<TextBlock>("CurrentLyricText").Text);
-            Assert.AreEqual(mode == LyricsLanguageMode.Bilingual ? "第一句" : "", Get<TextBlock>("CurrentSubLyricText").Text);
+            Assert.AreEqual(translation, Get<TextBlock>("CurrentSubLyricText").Text);
+            Assert.AreEqual(translation, Get<TextBlock>("WideCurrentSubText").Text);
+            Assert.AreEqual(first, Get<TextBlock>("BarPrimaryText").Text);
+            Assert.AreEqual(translation.Length > 0 ? translation : next, Get<TextBlock>("BarSecondaryText").Text);
+            Assert.AreEqual(first, Get<TextBlock>("SquareLyricText").Text);
             CheckNext(next, 10);
             Drag(9);
             CheckNext(next, 10);

@@ -23,6 +23,7 @@ public static class OpenSourceLicenseCatalog
         new("Dubya.WindowsMediaController", "2.5.6", "MIT", "https://github.com/DubyaDude/WindowsMediaController"),
         new("Lyricify.Lyrics.Helper", "0.2.1", "Apache-2.0", "https://github.com/WXRIW/Lyricify-Lyrics-Helper"),
         new("Microsoft.Extensions.Hosting", "10.0.1", "MIT", "https://github.com/dotnet/runtime"),
+        new("TagLibSharp", "2.3.0", "LGPL-2.1-only", "https://github.com/mono/taglib-sharp"),
         new("WPF-UI", "4.2.0", "MIT", "https://github.com/lepoco/wpfui"),
         new("WPF-UI.DependencyInjection", "4.2.0", "MIT", "https://github.com/lepoco/wpfui")
     ];

@@ -14,6 +14,34 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class PanelMelodyPolicyTests
 {
     [TestMethod]
+    [DataRow(0d)]
+    [DataRow(70d)]
+    public void Bug461_FilledWindowsAreNotInstrumentalWithOrWithoutAPresenter(double duration)
+    {
+        var doc = LyricsTextParser.Parse("[00:10.00]First\n[00:33.00]Last", durationSeconds: duration);
+        doc = LyricTimingPolicy.WithDisplayOffset(new LyricsResult("fixture", doc), 10).Document;
+        foreach (double position in new[] { 25, 46 })
+        {
+            foreach (var hint in new LyricLine?[] { null, doc.Lines[0], doc.Lines[1] })
+                Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, doc, hint, position, duration));
+        }
+    }
+
+    [TestMethod]
+    public void Bug461_TimedBlankAndLastWordAreEvidenceButStaleLinesDoNotOverrideTheClock()
+    {
+        var doc = LyricsTextParser.Parse("[00:10.00]First\n[00:12.00]\n[00:23.00]Second", durationSeconds: 60);
+        Assert.AreEqual(2, doc.Lines.Count);
+        Assert.IsTrue(doc.Lines[0].HasExplicitEnd);
+        Assert.AreEqual(PanelMelodyStageMode.Interlude, PanelMelodyPolicy.ResolveMode(true, true, doc, doc.Lines[1], 15, 60, out var span));
+        Assert.AreEqual((12d, 23d), span);
+        Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, doc, doc.Lines[0], 27, 60));
+        var word = new LyricLine(10, 60, "Final") { HasExplicitEnd = false, Words = [new(10, 14, "Final"), new(14, 60, " ")] };
+        var timed = new LyricDocument([word], LyricsSyncType.SyllableSynced, "fixture");
+        Assert.AreEqual(PanelMelodyStageMode.Outro, PanelMelodyPolicy.ResolveMode(true, true, timed, null, 17, 60));
+    }
+
+    [TestMethod]
     public void NoLyricsConnectedTrackActivatesNoLyricsMode()
     {
         Assert.AreEqual(

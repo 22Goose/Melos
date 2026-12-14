@@ -1,10 +1,11 @@
+using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
-using Lyricify.Lyrics.Providers.Web;
 using Lyricify.Lyrics.Providers.Web.LRCLIB;
 using Lyricify.Lyrics.Searchers;
 
@@ -15,13 +16,20 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
 {
     // An exact database entry confirms metadata only. Community timestamps can differ
     // by seconds from the original release even when album and duration match exactly.
-    private const int TimelineScoreCeiling = 70;
+    internal const int TimelineScoreCeiling = 70;
 
-    private static readonly TimeSpan ExactLookupBudget = TimeSpan.FromMilliseconds(1700);
+    private static readonly TimeSpan ExactLookupBudget = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan SearchQueryBudget = TimeSpan.FromMilliseconds(1600);
+    // A search response includes plain and synced lyrics for every candidate. Compression
+    // reduces a typical 300 KB response to about 15 KB on a slow connection.
+    private static readonly HttpClient Shared = new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.All,
+        UseCookies = false
+    });
     private readonly HttpClient _client;
 
-    public LrclibLyricsProvider() : this(BaseApi.HttpClient) { }
+    public LrclibLyricsProvider() : this(Shared) { }
 
     internal LrclibLyricsProvider(HttpClient client) => _client = client;
 
@@ -44,6 +52,8 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             using var lookup = new HttpRequestMessage(HttpMethod.Get, url);
             lookup.Headers.UserAgent.ParseAdd("AFMediaBar");
             using var response = await _client.SendAsync(lookup, budget.Token);
+            if (StopOnRefusal(response.StatusCode))
+                return (null, true);
             if (!response.IsSuccessStatusCode)
                 return default;
 
@@ -73,6 +83,9 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
     private static bool ExactMetadata(string? actual, string expected) =>
         string.Equals(actual?.Trim().Normalize(NormalizationForm.FormKC), expected, StringComparison.OrdinalIgnoreCase);
 
+    private static bool StopOnRefusal(HttpStatusCode status) =>
+        status is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized;
+
     public string SourceName => LyricsSourceCatalog.Lrclib;
 
     public async Task<LyricsResult?> GetLyricsAsync(LyricsRequest request, CancellationToken cancellationToken)
@@ -83,6 +96,11 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         var title = request.Title.Trim().Normalize(NormalizationForm.FormKC);
         var artist = request.Artist.Trim().Normalize(NormalizationForm.FormKC);
         var album = request.Album?.Trim().Normalize(NormalizationForm.FormKC);
+        // Some stores append a release-type suffix to self-titled singles. Avoid two
+        // album-specific misses, but never strip an edition or change an unrelated album.
+        if (string.Equals(album, title + " - Single", StringComparison.OrdinalIgnoreCase))
+            album = title;
+        var started = Stopwatch.GetTimestamp();
         var (exact, stopExact) = await TryExactAsync(request, title, artist, album, cancellationToken);
         if (exact is not null || stopExact)
             return exact;
@@ -101,9 +119,11 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         if (LyricsSearch.ExtractArtistAlias(artist) is { Length: > 0 } alias)
             queries.Add((searchTitle, alias, null));
 
-        foreach (var query in queries.Distinct())
+        var distinct = queries.Distinct().ToArray();
+        for (var i = 0; i < distinct.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var query = distinct[i];
             var url = $"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(query.Title)}" +
                       $"&artist_name={Uri.EscapeDataString(query.Artist)}";
             if (query.Album is not null)
@@ -111,12 +131,22 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
 
             SearchResultItem[]? items;
             using var queryBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            queryBudget.CancelAfter(SearchQueryBudget);
+            // BUG-461: A missing album often leaves exactly one search. Give it the whole
+            // remaining source budget, reserving time for an album-free retry only when needed.
+            var remaining = LyricsService.DefaultTotalBudget - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+                return null;
+            var limit = query.Album is null ? remaining : remaining / 2;
+            if (i < distinct.Length - 1 && limit > SearchQueryBudget)
+                limit = SearchQueryBudget;
+            queryBudget.CancelAfter(limit);
             try
             {
                 using var lookup = new HttpRequestMessage(HttpMethod.Get, url);
                 lookup.Headers.UserAgent.ParseAdd("AFMediaBar");
                 using var response = await _client.SendAsync(lookup, queryBudget.Token).ConfigureAwait(false);
+                if (StopOnRefusal(response.StatusCode))
+                    return null;
                 response.EnsureSuccessStatusCode();
                 items = await response.Content.ReadFromJsonAsync<SearchResultItem[]>(queryBudget.Token).ConfigureAwait(false);
             }
@@ -126,9 +156,13 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (query.Album is not null)
+                    continue;
                 return null;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var (result, stopSearch) = Select(request, items ?? []);
             if (result is not null || stopSearch)
                 return result;

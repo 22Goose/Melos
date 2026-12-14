@@ -35,7 +35,7 @@ public sealed class PausedScrubCancellationTests
                 field.FieldType.GetConstructor(Type.EmptyTypes) is null) continue;
             if (field.FieldType == typeof(TextBlock) || field.Name.Contains("Lyric", StringComparison.Ordinal) ||
                 field.Name is "ProgressSlider" or "WideProgressSlider" or "PositionText" or "DurationText" or
-                    "WidePositionText" or "WideDurationText" or "MelodyStage" or
+                    "WidePositionText" or "WideDurationText" or "MelodyStage" or "InterludeRowShift" or
                     "BarProgressHitHost" or "BarProgressFill" or "SquareProgressHitHost" or "SquareProgressFill")
                 field.SetValue(window, Activator.CreateInstance(field.FieldType));
         }
@@ -123,6 +123,91 @@ public sealed class PausedScrubCancellationTests
                 Assert.AreEqual(30d, Get(panel, "_nextLyricSeekSeconds"));
         }
         finally { SettingsManager.Replace(settings); }
+    }
+
+    [STATestMethod]
+    public void Bug461_ChineseFirstKeepsOriginalTimingAndBilingualRowsAcrossPanelScrubs()
+    {
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings { LyricsEnabled = true, LyricsLanguageMode = LyricsLanguageMode.TranslationFirst });
+            var panel = PausedPanelPreview();
+            var first = new LyricLine(10, 14, "First") { Translation = "第一句", Words = [new LyricWord(10, 14, "First")] };
+            var snapshot = (MediaSnapshot)Get(panel, "_snapshot")!;
+            Set(panel, "_snapshot", snapshot with
+            {
+                Lyrics = new LyricsResult("test", new LyricDocument([
+                    first,
+                    new LyricLine(30, 40, "Second") { Translation = "第二句" },
+                    new LyricLine(40, 50, "Third") { Translation = "第三句" },
+                    new LyricLine(50, 60, "Last") { Translation = "末句" }
+                ], LyricsSyncType.MixedSynced, "LRC"))
+            });
+
+            void Preview(double seconds, string original, string translation)
+            {
+                panel.ProgressSlider.Value = seconds;
+                Invoke(panel, "UpdateLyrics");
+                Assert.AreEqual(original, panel.PanelCurrentLyric.Text);
+                Assert.AreEqual(translation, panel.PanelTranslationLyric.Text);
+                Assert.AreEqual(translation.Length == 0 ? Visibility.Collapsed : Visibility.Visible, panel.PanelTranslationLyric.Visibility);
+            }
+
+            Preview(12, "First", "第一句");
+            Assert.AreSame(first, Get(panel, "_panelActiveTimingLine"));
+            Assert.AreEqual("Second", panel.PanelNextLyric.Text);
+            Assert.AreEqual("第二句", panel.PanelNextSubLyric.Text);
+            Assert.AreEqual("Third", panel.PanelNext2Lyric.Text);
+            Assert.AreEqual("第三句", panel.PanelNext2SubLyric.Text);
+            Preview(23, "Second", "第二句");
+            Preview(52, "Last", "末句");
+            Assert.AreEqual("Third", panel.PanelPrevLyric.Text);
+            Assert.AreEqual("第三句", panel.PanelPrevSubLyric.Text);
+            Assert.AreEqual("Second", panel.PanelNext2Lyric.Text);
+            Assert.AreEqual("第二句", panel.PanelNext2SubLyric.Text);
+
+            SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.OriginalOnly);
+            Preview(52, "Last", "");
+            Assert.AreEqual(Visibility.Collapsed, panel.PanelNext2SubLyric.Visibility);
+            SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.TranslationFirst);
+            Preview(52, "Last", "末句");
+            Assert.AreEqual(Visibility.Visible, panel.PanelNext2SubLyric.Visibility);
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
+    public void Bug461_PausedPanelRestoresLateLyricsAtSamePositionAndClearsWhenWithdrawn()
+    {
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings { LyricsEnabled = true });
+            var panel = PausedPanelPreview();
+            var snapshot = (MediaSnapshot)Get(panel, "_snapshot")!;
+            Set(panel, "_surfaceDisposed", false);
+            panel.ProgressSlider.Value = 27;
+            void Paint(LyricsResult? lyrics, PanelMelodyStageMode expected)
+            {
+                Set(panel, "_snapshot", snapshot with { Lyrics = lyrics });
+                Invoke(panel, "UpdateLyrics");
+                Assert.AreEqual(expected, Get(panel, "_melodyMode"));
+            }
+            var doc = LyricsTextParser.Parse("[00:14.41]Opening\n[00:26.45]Here\n[00:30.35]Next", durationSeconds: 176);
+            var timed = new LyricsResult("fixture", doc);
+            Paint(null, PanelMelodyStageMode.NoLyrics);
+            Paint(timed, PanelMelodyStageMode.Hidden);
+            Assert.AreEqual("Here", panel.PanelCurrentLyric.Text);
+            Assert.AreEqual(30.35d, Get(panel, "_nextLyricSeekSeconds"));
+            Paint(new LyricsResult("LocalText", doc with { SyncType = LyricsSyncType.Unsynced }), PanelMelodyStageMode.Hidden);
+            Assert.IsNull(Get(panel, "_nextLyricSeekSeconds"));
+            Paint(null, PanelMelodyStageMode.NoLyrics);
+            Assert.AreNotEqual("Here", panel.PanelCurrentLyric.Text);
+            Paint(timed, PanelMelodyStageMode.Hidden);
+            Assert.AreEqual("Here", panel.PanelCurrentLyric.Text);
+        }
+        finally { SettingsManager.Replace(previous); }
     }
 
     private static TaskbarFullPanelWindow PausedPanelPreview()

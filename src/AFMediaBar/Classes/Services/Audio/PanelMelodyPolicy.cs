@@ -110,7 +110,7 @@ public static class PanelMelodyPolicy
         if (document is not { Lines.Count: > 0 })
             return PanelMelodyStageMode.NoLyrics;
 
-        if (!double.IsFinite(position) || position < 0)
+        if (document.SyncType == LyricsSyncType.Unsynced || !double.IsFinite(position) || position < 0)
             return PanelMelodyStageMode.Hidden;
 
         var lines = document.Lines;
@@ -121,16 +121,6 @@ public static class PanelMelodyPolicy
         LyricLine? previous = previousIndex >= 0 ? lines[previousIndex] : null;
         LyricLine? next = nextIndex < lines.Count ? lines[nextIndex] : null;
 
-        // LyricLineIndexPolicy always retains the last line with Start <= position even after it finishes singing;
-        // check whether currentLine has a known sung end before deciding it is still actively being sung.
-        if (currentLine is not null)
-        {
-            double? sungEnd = ResolveExplicitSungEnd(currentLine, next?.Start, duration);
-            if (sungEnd is null || position <= sungEnd.Value)
-                return PanelMelodyStageMode.Hidden;
-            previous = currentLine;
-        }
-
         // 1. Intro before the first sung line
         if (previous is null && next is not null)
         {
@@ -140,10 +130,15 @@ public static class PanelMelodyPolicy
                 ? PanelMelodyStageMode.Interlude : PanelMelodyStageMode.VocalLeadIn;
         }
 
-        // 2. Instrumental interlude between two lyric lines
-        if (previous is not null && next is not null)
+        if (previous is null) return PanelMelodyStageMode.NoLyrics;
+
+        // BUG-461: The presenter may retain a line, clear it during a seek, or still hold the old
+        // document. Only the current document and clock define a gap. A filled LRC end is not a cue.
+        if (ResolveSungEnd(previous) is not { } prevEnd)
+            return PanelMelodyStageMode.Hidden;
+
+        if (next is not null)
         {
-            double prevEnd = ResolveLineEnd(previous, next.Start);
             double gap = next.Start - prevEnd;
             double elapsed = position - prevEnd;
             double remaining = next.Start - position;
@@ -154,17 +149,10 @@ public static class PanelMelodyPolicy
                 ? PanelMelodyStageMode.Interlude : PanelMelodyStageMode.VocalLeadIn;
         }
 
-        // 3. Instrumental outro after the final sung line (no upcoming lyric below -> full centered framing)
-        if (previous is not null)
-        {
-            double lastEnd = ResolveLineEnd(previous, duration > 0 ? duration : previous.Start + 4.0);
-            double tailSpan = duration > 0 ? duration - lastEnd : MinOutroSpanSeconds;
-            return tailSpan >= MinOutroSpanSeconds && (position - lastEnd) >= OutroEnterDelaySeconds
-                ? PanelMelodyStageMode.Outro
-                : PanelMelodyStageMode.Hidden;
-        }
-
-        return PanelMelodyStageMode.NoLyrics;
+        double tailSpan = duration > 0 ? duration - prevEnd : MinOutroSpanSeconds;
+        return tailSpan >= MinOutroSpanSeconds && position - prevEnd >= OutroEnterDelaySeconds
+            ? PanelMelodyStageMode.Outro
+            : PanelMelodyStageMode.Hidden;
     }
 
     /// <summary>
@@ -477,49 +465,19 @@ public static class PanelMelodyPolicy
         return ok.ToColor();
     }
 
-    private static double? ResolveExplicitSungEnd(LyricLine line, double? nextStart, double duration)
+    private static double? ResolveSungEnd(LyricLine line)
     {
         if (line.Words is { Count: > 0 } words)
         {
-            double lastWordEnd = words[^1].End;
-            if (double.IsFinite(lastWordEnd) && lastWordEnd > line.Start)
-                return lastWordEnd;
-        }
-
-        if (double.IsFinite(line.End) && line.End > line.Start)
-        {
-            // Explicit gap before the next sung line (e.g. QRC/YRC or timed LRC)
-            if (nextStart is { } next && line.End < next - 0.35)
-                return line.End;
-
-            // Final line: explicit end before track duration, or conservative outro onset if parser filled End == duration
-            if (nextStart is null)
+            for (int i = words.Count - 1; i >= 0; i--)
             {
-                if (duration <= 0 || line.End < duration - 0.5)
-                    return line.End;
-                if (duration - line.Start >= 12.0)
-                    return line.Start + 6.0;
+                var word = words[i];
+                if (!string.IsNullOrWhiteSpace(word.Text) && double.IsFinite(word.End) &&
+                    word.End > word.Start && word.End > line.Start)
+                    return word.End;
             }
         }
-
-        return null;
-    }
-
-    private static double ResolveLineEnd(LyricLine line, double fallbackEnd)
-    {
-        if (line.Words is { Count: > 0 } words)
-        {
-            double lastWordEnd = words[^1].End;
-            if (double.IsFinite(lastWordEnd) && lastWordEnd > line.Start)
-                return lastWordEnd;
-        }
-        if (double.IsFinite(line.End) && line.End > line.Start)
-        {
-            if (fallbackEnd > line.Start && line.End >= fallbackEnd - 0.5 && fallbackEnd - line.Start >= 12.0)
-                return line.Start + 6.0;
-            return line.End;
-        }
-        return Math.Min(fallbackEnd, line.Start + 4.0);
+        return line.HasExplicitEnd && double.IsFinite(line.End) && line.End > line.Start ? line.End : null;
     }
 
     private static int CountKeywordMatches(string haystack, string[] keywords)

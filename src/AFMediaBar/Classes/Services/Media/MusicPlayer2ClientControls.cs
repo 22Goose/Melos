@@ -83,6 +83,8 @@ public static class MusicPlayer2ClientControls
         ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".ape", ".wma",
         ".alac", ".wv", ".dsf", ".dff", ".aiff", ".aif", ".mpc", ".mp4", ".mka", ".tak", ".tta"
     };
+    internal static bool IsAudioPath(string path) => AudioFileExtensions.Contains(Path.GetExtension(path));
+
     private static readonly HashSet<string> UnknownArtistPlaceholders = new(StringComparer.OrdinalIgnoreCase)
     {
         "<未知艺术家>", "未知艺术家", "<unknown artist>", "unknown artist", "<unknown>", "unknown"

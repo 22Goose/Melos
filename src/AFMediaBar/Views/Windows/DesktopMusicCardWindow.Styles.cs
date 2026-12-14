@@ -587,7 +587,7 @@ public partial class DesktopMusicCardWindow
         bool animateRoll,
         string fallbackCurrent)
     {
-        var languageMode = SettingsManager.Current.LyricsLanguageMode;
+        var languageMode = LyricLanguagePresentationPolicy.OutsideCapsule(SettingsManager.Current.LyricsLanguageMode);
         var prevView = LyricLanguagePresentationPolicy.ResolveLine(prev, languageMode);
         var curView = LyricLanguagePresentationPolicy.ResolveLine(current, languageMode);
         var nextView = LyricLanguagePresentationPolicy.ResolveLine(next, languageMode);
@@ -655,9 +655,7 @@ public partial class DesktopMusicCardWindow
         // 4. Square Sleeve (quiet single-line whisper lyric above progress bar)
         if (_lyricsVisible && hasRealLyric)
         {
-            SquareLyricText.Text = !string.IsNullOrWhiteSpace(activeSub) && languageMode == LyricsLanguageMode.TranslationFirst
-                ? activePrimary
-                : activePrimary;
+            SquareLyricText.Text = activePrimary;
             SquareLyricText.Visibility = Visibility.Visible;
         }
         else

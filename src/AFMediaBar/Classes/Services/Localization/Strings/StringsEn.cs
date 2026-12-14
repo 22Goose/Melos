@@ -834,6 +834,9 @@ internal static class StringsEn
         table.Add("Lyrics.Separators.Title", "Artist separators");
         table.Add("Lyrics.Source.Kugou", "Kugou Music");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
+        table.Add("Lyrics.Source.LocalEmbedded", "Embedded lyrics");
+        table.Add("Lyrics.Source.LocalSidecar", "Local LRC");
+        table.Add("Lyrics.Source.LocalText", "Local text · estimated timing");
         table.Add("Lyrics.Source.Netease", "NetEase Cloud Music");
         table.Add("Lyrics.Source.NeteaseSearch", "NetEase Cloud Music (search)");
         table.Add("Lyrics.Source.QQMusic", "QQ Music");
@@ -1630,7 +1633,7 @@ internal static class StringsEn
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirst", "Chinese first");
         table.Add("Panel.Preferences.LyricLanguage.BilingualHint", "Show original lyrics on the primary line with translation rolling together on the 3D drum");
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "Hide translation sub-lines for a clean single-language layout");
-        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "Prefer translated Chinese lyrics on the primary line across capsule and card, falling back to original");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "The capsule shows the Chinese translation when available, otherwise the original. Cards stay bilingual.");
         table.Add("Panel.Preferences.LyricDrum", "3D lyric drum");
         table.Add("Panel.Preferences.LyricDrumHint", "Enable the sculpted 3D curved optical lyric wheel; turn off for the crisp classic flat 3-line view");
         table.Add("Panel.Preferences.HideArtwork", "Hide album cover");
@@ -1638,7 +1641,7 @@ internal static class StringsEn
         table.Add("Panel.Preferences.CapsuleNextLine", "Next-line preview");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "Preview the next lyric line in dimmed text inside the taskbar capsule; turn off to show only the current line");
         table.Add("Lyrics.Row.LanguageMode.Title", "Lyric language");
-        table.Add("Lyrics.Row.LanguageMode.Description", "Applies to the capsule and both cards. Focus mode has its own translation setting.");
+        table.Add("Lyrics.Row.LanguageMode.Description", "Chinese first applies only to the capsule. Cards stay bilingual. Focus mode has its own translation setting.");
         table.Add("Lyrics.Row.LyricDrum.Title", "Expanded card 3D lyric drum");
         table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyrics on the expanded player and supported desktop layouts.");
         table.Add("Lyrics.Row.CapsuleNextLine.Title", "Taskbar next-line preview");

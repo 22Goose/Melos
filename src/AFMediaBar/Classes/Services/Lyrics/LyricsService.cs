@@ -15,6 +15,7 @@ public sealed class LyricsService
     public static readonly TimeSpan DefaultTotalBudget = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan PreferredHeadStart = TimeSpan.FromMilliseconds(150);
 
+    internal MusicPlayer2LocalLyrics LocalLyrics { get; init; } = new();
     private readonly IReadOnlyList<ILyricsProvider> _providers;
     private readonly TimeSpan _perSourceBudget;
     private readonly TimeSpan _totalBudget;
@@ -50,6 +51,14 @@ public sealed class LyricsService
             FilterInfoLines = settings.LyricsInfoLineFilterEnabled,
             ArtistSeparators = settings.LyricsArtistSeparators.Separators
         };
+        // Read the active local recording first, including when all online catalogs are disabled.
+        if (MusicPlayer2ClientControls.IsMusicPlayer2Source(request.SourceAppId))
+        {
+            var local = await LocalLyrics.FindAsync(request, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (local is not null) return local;
+        }
+
         // The memory reader can identify a recording by NetEase song ID even without an SMTC session.
         var sourceAppId = hasNetEaseId ? "cloudmusic" : request.SourceAppId;
         var available = hasNetEaseId ? _providers : _providers.Where(p => p.SourceName != LyricsSourceCatalog.NetEase).ToArray();
@@ -90,7 +99,19 @@ public sealed class LyricsService
             while (pending.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var completed = await Task.WhenAny(pending.Values);
+                var next = Task.WhenAny(pending.Values);
+                if (pending.Count == 1 && candidates.Count > 0 &&
+                    providers[pending.Keys.First()] is LrclibLyricsProvider && !next.IsCompleted)
+                {
+                    // Never make a usable match wait past the normal window for the slow catalog.
+                    var wait = _perSourceBudget - Stopwatch.GetElapsedTime(startedAt);
+                    if (wait <= TimeSpan.Zero || nativeLines is not null ||
+                        candidates.Any(c => c.Result.MatchScore > LrclibLyricsProvider.TimelineScoreCeiling))
+                        break;
+                    try { await next.WaitAsync(wait, lookup.Token); }
+                    catch (TimeoutException) { break; }
+                }
+                var completed = await next;
                 var index = pending.First(pair => ReferenceEquals(pair.Value, completed)).Key;
                 pending.Remove(index);
                 var result = await completed;
@@ -159,8 +180,12 @@ public sealed class LyricsService
         Task<LyricsResult?> Query(int index)
         {
             var remaining = _totalBudget - Stopwatch.GetElapsedTime(startedAt);
+            // A cold LRCLIB connection can outlast a domestic source. Only use spare total
+            // time when the normal search would otherwise return nothing. Respect custom budgets.
+            var budget = providers[index] is LrclibLyricsProvider && _perSourceBudget == DefaultPerSourceBudget
+                ? remaining : _perSourceBudget;
             return remaining > TimeSpan.Zero
-                ? TryProviderAsync(providers[index], request, remaining < _perSourceBudget ? remaining : _perSourceBudget, lookup.Token)
+                ? TryProviderAsync(providers[index], request, remaining < budget ? remaining : budget, lookup.Token)
                 : Task.FromResult<LyricsResult?>(null);
         }
 

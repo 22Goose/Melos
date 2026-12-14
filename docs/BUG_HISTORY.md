@@ -148,6 +148,15 @@
 - **修复**　按暗部可用色域和覆盖面积保留底色，互补色保留在局部反光。默认展开卡片和独立桌面卡片的逐字高亮、未唱文字、译文和上下句沿用进度条取到的封面色，按背景和光斑亮度校正对比度。柔和配色单独处理实心播放键。
 - **回归锚点**　PanelColorFieldPolicyTests.Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField、Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays、DesktopSecondaryLyricTests.Bug460_DesktopLyricBrushTracksTheArtworkWhenChangingSongs。
 
+### BUG-461｜MusicPlayer2 内嵌歌词被跳过，胶囊优先中文时大卡丢失原文，部分有词歌曲只显示旋律
+
+- **版本 / 提交**　V2.0.4 后续 · P1
+- **来源**　本地歌曲内嵌歌词与网上版本不同或搜不到。另有展开卡片在人声段只显示旋律的截图。按截图曲目复测时，能重现联网取词超时，缺少现场日志，无法确定当时的唯一原因。
+- **涉及文件**　MusicPlayer2LocalLyrics、LyricsService、MediaSnapshotBuilder、LrclibLyricsProvider、PanelMelodyPolicy、LyricLanguagePresentationPolicy、TaskBarMediaControl、TaskbarFullPanelWindow.Lyrics、DesktopMusicCardWindow.Styles。
+- **根因**　原取词入口只看曲目信息和联网来源，切回时又会复用旧结果。各界面共用译文替换规则。联网搜索在慢连接下过早放弃，前后两次更新还可能因当前行是否保留而把补出的行尾当作间奏或尾奏。
+- **修复**　对 MusicPlayer2 在后台校验当前本机音轨。按内嵌同步歌词、同名同步 LRC、本地纯文本的顺序读取，均不可用才联网。纯文本标出估算时间，禁用展开卡片的按行跳转。重选时重新读本地，同一曲目刷新进度不读盘。优先中文限定在胶囊，卡片保留双语。利用剩余取词时间等待慢来源，已有更可靠的结果时提前返回。以当前文档和明确时间标记识别间奏，缺少结束时间时保留歌词。
+- **回归锚点**　MusicPlayer2LocalLyricsTests、LrclibExactLookupTests.Bug461、PanelMelodyPolicyTests.Bug461、PausedScrubCancellationTests.Bug461、IslandLyricsDisplayTests、DesktopLyricsDisplayTests。覆盖重选、取消、同名异版、无词回退、暂停时歌词晚到及双语切换。
+
 ### BUG-462｜间奏时专注模式切换到封面或空白，卡片旋律无法关闭
 
 - **版本 / 提交**　V2.0.4 后续 · P3

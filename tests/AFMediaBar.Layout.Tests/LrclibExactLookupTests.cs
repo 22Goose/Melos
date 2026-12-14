@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -49,6 +50,64 @@ public sealed class LrclibExactLookupTests
         var result = await new LrclibLyricsProvider(client).GetLyricsAsync(Track, CancellationToken.None);
         Assert.AreEqual("LRCLIB:11", result?.TimingKey);
         CollectionAssert.AreEqual(new[] { "/api/get", "/api/search" }, handler.Calls.Select(u => u.AbsolutePath).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Bug461_SoleAlbumFreeQueryCanUseRemainingSourceBudget()
+    {
+        using var handler = new SlowCatalog();
+        using var client = new HttpClient(handler);
+        var result = await new LyricsService(new LrclibLyricsProvider(client)).GetLyricsAsync(
+            Track with { Album = "", DurationSeconds = 176 }, CancellationToken.None);
+
+        Assert.AreEqual("/api/search?track_name=Song&artist_name=Artist", handler.Calls.Single().PathAndQuery);
+        Assert.AreEqual("LRCLIB:11", result?.TimingKey);
+        Assert.AreEqual(70, result!.MatchScore);
+    }
+
+    [DataTestMethod]
+    [DataRow("404")]
+    [DataRow("503")]
+    [DataRow("malformed")]
+    public async Task Bug461_BadAlbumSearchResponseStillAllowsCleanSearch(string scenario)
+    {
+        using var handler = new Reply((uri, _) =>
+        {
+            if (uri.AbsolutePath == "/api/get") return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (!uri.Query.Contains("album_name=", StringComparison.Ordinal)) return Json(new[] { Item() });
+            return scenario switch
+            {
+                "404" => new HttpResponseMessage(HttpStatusCode.NotFound),
+                "503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") }
+            };
+        });
+        using var client = new HttpClient(handler);
+        var result = await new LrclibLyricsProvider(client).GetLyricsAsync(Track, CancellationToken.None);
+
+        Assert.AreEqual("LRCLIB:11", result?.TimingKey);
+        Assert.AreEqual(3, handler.Calls.Count);
+        Assert.AreEqual("/api/search?track_name=Song&artist_name=Artist", handler.Calls.Last().PathAndQuery);
+    }
+
+    [DataTestMethod]
+    [DataRow("rate limit", 1)]
+    [DataRow("denied search", 2)]
+    [DataRow("instrumental", 2)]
+    public async Task Bug461_RefusalAndConfirmedInstrumentalSuppressFurtherRequests(string scenario, int calls)
+    {
+        using var handler = new Reply((uri, _) =>
+        {
+            if (scenario == "rate limit") return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            if (uri.AbsolutePath == "/api/get") return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (scenario == "denied search") return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            return Json(new[] { Item(instrumental: true) });
+        });
+        using var client = new HttpClient(handler);
+        var result = await new LrclibLyricsProvider(client).GetLyricsAsync(Track, CancellationToken.None);
+
+        Assert.IsNull(result);
+        Assert.AreEqual(calls, handler.Calls.Count);
     }
 
     [TestMethod]
@@ -141,6 +200,52 @@ public sealed class LrclibExactLookupTests
 
     private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
         { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+
+    [TestMethod]
+    public async Task Bug461_SelfTitledSingleGoesDirectlyToVerifiedRecording()
+    {
+        using var handler = new Reply((_, _) => Json(Item("Song")));
+        using var client = new HttpClient(handler);
+        var result = await new LrclibLyricsProvider(client).GetLyricsAsync(Track with { Album = "Song - Single" }, default);
+        Assert.AreEqual("LRCLIB:11", result?.TimingKey);
+        Assert.AreEqual("/api/get?track_name=Song&artist_name=Artist&album_name=Song&duration=216",
+            handler.Calls.Single().PathAndQuery);
+    }
+
+    private sealed class UsableSource : ILyricsProvider
+    {
+        public string SourceName => LyricsSourceCatalog.SodaMusic;
+        public Task<LyricsResult?> GetLyricsAsync(LyricsRequest request, CancellationToken token) =>
+            Task.FromResult<LyricsResult?>(new(SourceName, LyricsTextParser.Parse("[00:01.00]Found"), 85));
+    }
+
+    [TestMethod]
+    public async Task Bug461_SlowCatalogDoesNotHoldBackBetterHitAndRespectsCustomBudget()
+    {
+        using var handler = new SlowCatalog();
+        using var client = new HttpClient(handler);
+        var catalog = new LrclibLyricsProvider(client);
+        var song = Track with { Album = "" };
+        var result = await new LyricsService(catalog, new UsableSource()).GetLyricsAsync(song, default)
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.AreEqual(LyricsSourceCatalog.SodaMusic, result?.Source);
+        var shortBudget = new LyricsService(TimeSpan.FromMilliseconds(80), TimeSpan.FromSeconds(10), catalog);
+        Assert.IsNull(await shortBudget.GetLyricsAsync(song, default).WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.AreEqual(2, handler.Calls.Count);
+    }
+
+    private sealed class SlowCatalog : HttpMessageHandler
+    {
+        public List<Uri> Calls { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls.Add(request.RequestUri!);
+            // Both the old query timeout and the normal per-source window are too short.
+            await Task.Delay(LyricsService.DefaultPerSourceBudget + TimeSpan.FromMilliseconds(250), cancellationToken);
+            return Json(new[] { Item("Song", 176), Item("Song (Single)", 176), Item("Compilation", 176) });
+        }
+    }
 
     private sealed class Reply(Func<Uri, CancellationToken, HttpResponseMessage> respond) : HttpMessageHandler
     {

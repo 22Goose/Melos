@@ -134,6 +134,16 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
         }
     }
 
+    internal void Remove(TKey key)
+    {
+        lock (_sync)
+        {
+            if (!_map.Remove(key, out var node)) return;
+            _lruList.Remove(node);
+            _currentCost -= node.Value.Cost;
+        }
+    }
+
     /// <summary>
     /// 清空所有条目，用于"设置变了，缓存结果不再适用"的场景。
     /// Clears every entry, for the case where a settings change made the cached results no longer applicable.

@@ -689,6 +689,10 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         var key = $"{sessionId}\u001f{sourceId}\u001f{title}\u001f{artist}\u001f{album}\u001f{(duration > 0 ? Math.Round(duration) : -1)}";
         if (key != _selectedLyricsKey)
         {
+            // Recheck the active file on re-selection, even after a cached online hit or miss.
+            // Ordinary clock ticks keep the existing result without touching the disk.
+            if (MusicPlayer2ClientControls.IsMusicPlayer2Source(sourceId))
+                _lyricsCache.Remove(key);
             _selectedLyricsKey = key;
             _selectedLyricsRequest = new LyricsRequest(title, artist, album, duration > 0 ? duration : null,
                 NetEaseSongId: null, SourceAppId: sourceId)

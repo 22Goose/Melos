@@ -247,7 +247,8 @@ public partial class TaskBarMediaControl
     /// </summary>
     private LyricHighlightPolicy.PresentationState ResolveLyricHighlightPresentation() =>
         LyricHighlightPolicy.ResolvePresentationState(
-            highlightEnabled: SettingsManager.Current.LyricsSyllableHighlightEnabled,
+            highlightEnabled: SettingsManager.Current.LyricsSyllableHighlightEnabled &&
+                _snapshot.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced,
             hasCurrentLine: _currentLyricLine is not null,
             connected: _snapshot.IsConnected,
             playing: EffectiveSnapshot.IsPlaying,

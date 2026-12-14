@@ -77,13 +77,23 @@ public sealed class IslandLyricsDisplayTests
     }
 
     [STATestMethod]
-    public void Bug203_TranslationFirstUsesNextTranslatedLineOrOriginalWithoutPhoneticOverlay()
+    public void Bug461_OnlyTheCapsulePrefersChineseEvenWhenSwitchingWhilePaused()
     {
         SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.TranslationFirst);
-        CheckRows(CreateIsland(Song), "第一句", "Second");
-        CheckRows(CreateIsland(Song with { Position = 6 }), "Second", "Echo");
-        CheckRows(CreateIsland(Song with { Position = 16 }), "回声", "末句");
-        CheckRows(CreateIsland(Song with { Position = 21 }), "末句", "");
+        var control = new TaskBarMediaControl();
+        control.UpdateSongInfo(Song);
+        CheckRows(control, "第一句\u2002–\u2002Second", "");
+        control.ApplyLayout(WindowMode.DynamicIsland, LayoutOrientation.Horizontal);
+        CheckRows(control, "First", "第一句");
+        control.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+        CheckRows(control, "第一句\u2002–\u2002Second", "");
+        SettingsManager.SetCapsuleNextLinePreviewEnabled(false);
+        control.UpdateSongInfo(Song);
+        CheckRows(control, "第一句", "");
+
+        CheckRows(CreateIsland(Song with { Position = 6 }), "Second", "Two");
+        CheckRows(CreateIsland(Song with { Position = 16 }), "Echo", "回声");
+        CheckRows(CreateIsland(Song with { Position = 21 }), "Last", "末句");
     }
 
     [STATestMethod]

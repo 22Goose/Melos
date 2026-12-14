@@ -24,10 +24,10 @@ public readonly record struct LyricSettingsExample(string Sung, string Unsung, s
         var end = Translations.Get("Settings.Preview.Unsung");
         var current = new LyricLine(0, 4, start + end) { Translation = Translations.Get("Settings.Preview.BilingualLine") };
         var following = new LyricLine(4, 7, Translations.Get("Settings.Preview.NextOriginal")) { Translation = Translations.Get("Settings.Preview.Next") };
-        var display = LyricLanguagePresentationPolicy.ResolveLine(current, mode);
-        return new(display.UsedTranslationAsPrimary ? display.PrimaryText : start,
-            display.UsedTranslationAsPrimary ? string.Empty : end,
-            display.SecondaryText, lyrics ? display.PrimaryText : Translations.Get("Settings.Preview.Track") + " · Melos",
+        var card = LyricLanguagePresentationPolicy.ResolveLine(current, LyricLanguagePresentationPolicy.OutsideCapsule(mode));
+        var capsule = lyrics ? LyricLanguagePresentationPolicy.ResolveLine(current, mode).PrimaryText
+            : Translations.Get("Settings.Preview.Track") + " · Melos";
+        return new(start, end, card.SecondaryText, capsule,
             LyricLanguagePresentationPolicy.ResolveCapsuleNextPreview(following, mode, next && lyrics));
     }
 }
@@ -84,7 +84,7 @@ public partial class LyricsViewModel : ObservableObject
         get => SettingsManager.Current.CapsuleNextLinePreviewEnabled;
         set { SettingsManager.SetCapsuleNextLinePreviewEnabled(value); OnPropertyChanged(); }
     }
-    /// <summary>歌词语言显示模式（双语同显 / 仅原文 / 优先中文翻译）。/ Lyric language display mode across capsule and expanded card.</summary>
+    /// <summary>歌词显示模式，「优先中文」仅用于任务栏胶囊。/ Lyric language preference. Chinese first applies only to the taskbar capsule.</summary>
     public LyricsLanguageMode LanguageMode
     {
         get => SettingsManager.Current.LyricsLanguageMode;

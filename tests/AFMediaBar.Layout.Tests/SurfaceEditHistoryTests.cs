@@ -292,7 +292,7 @@ public sealed class SurfaceEditHistoryTests
     }
 
     [TestMethod]
-    public void LyricsExampleSeparatesCapsuleOnlyControlsFromSharedLanguage()
+    public void Bug461_LyricsExampleSeparatesCapsulePreferencesFromCardLyrics()
     {
         var both = LyricSettingsExample.Create(LyricsLanguageMode.Bilingual, true, true);
         var card = LyricSettingsExample.Create(LyricsLanguageMode.Bilingual, false, true);
@@ -309,7 +309,10 @@ public sealed class SurfaceEditHistoryTests
         Assert.AreEqual(both.Capsule, original.Capsule);
         var translated = LyricSettingsExample.Create(LyricsLanguageMode.TranslationFirst, true, true);
         Assert.AreEqual(both.Translation, translated.Capsule);
-        Assert.AreEqual(string.Empty, translated.Unsung);
+        Assert.AreEqual(both.Sung, translated.Sung);
+        Assert.AreEqual(both.Unsung, translated.Unsung);
+        Assert.AreEqual(both.Translation, translated.Translation);
+        Assert.AreEqual(card, LyricSettingsExample.Create(LyricsLanguageMode.TranslationFirst, false, true));
         Assert.AreNotEqual(both.Next, translated.Next);
     }
 

@@ -1233,7 +1233,8 @@ namespace AFMediaBar.Components
             double thicknessScalePercent)
         {
             bool verticalTaskbar = mode == WindowMode.Taskbar && orientation == LayoutOrientation.Vertical;
-            bool enteringVertical = verticalTaskbar && (_currentMode != mode || !_isVertical);
+            bool surfaceChanged = _currentMode != mode;
+            bool enteringVertical = verticalTaskbar && (surfaceChanged || !_isVertical);
             if (enteringVertical)
             {
                 StopMarqueeAnimations();
@@ -1276,7 +1277,13 @@ namespace AFMediaBar.Components
             SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
             if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
             ApplyTaskbarExperienceSettings();
-            if (enteringVertical) ApplyLyricPresentation();
+            if (surfaceChanged && _snapshot.Lyrics is not null)
+            {
+                // Paused tracks may not send another snapshot after switching between capsule and island.
+                UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow));
+                ApplyLyricPresentation(animate: false);
+            }
+            else if (enteringVertical) ApplyLyricPresentation();
             ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
             RefreshWheelTooltip();
             RaiseDesiredSizeChanged();
@@ -3516,7 +3523,9 @@ namespace AFMediaBar.Components
         {
             var settings = SettingsManager.Current;
             var update = _lyricPresenter.Update(snapshot.Lyrics, position);
-            var languageMode = settings.LyricsLanguageMode;
+            var languageMode = _currentMode == WindowMode.Taskbar
+                ? settings.LyricsLanguageMode
+                : LyricLanguagePresentationPolicy.OutsideCapsule(settings.LyricsLanguageMode);
             var resolved = LyricLanguagePresentationPolicy.ResolveLine(update.CurrentLine, languageMode);
             string nextPreview = LyricLanguagePresentationPolicy.ResolveCapsuleNextPreview(
                 update.NextLine,
@@ -3573,7 +3582,7 @@ namespace AFMediaBar.Components
             SongLyrics.FontSize = _isVertical ? SongTitle.FontSize : Math.Min(SongTitle.FontSize, fit);
         }
 
-        private void ApplyLyricPresentation()
+        private void ApplyLyricPresentation(bool animate = true)
         {
             var settings = SettingsManager.Current;
             var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
@@ -3596,7 +3605,7 @@ namespace AFMediaBar.Components
             var newPrimary = showLyrics ? _activeLyric : string.Empty;
             var newSecondary = showSecondary ? _secondaryLyric : string.Empty;
             // A duplicate media snapshot must not replace the outgoing text halfway through its fade.
-            if (_lyricTransitionPending && newPrimary == _pendingPrimaryLyric && newSecondary == _pendingSecondaryLyric)
+            if (animate && _lyricTransitionPending && newPrimary == _pendingPrimaryLyric && newSecondary == _pendingSecondaryLyric)
                 return;
             var lyricChanged = _activeLyric != _lastDisplayedLyric;
             _lastDisplayedLyric = _activeLyric;
@@ -3612,7 +3621,7 @@ namespace AFMediaBar.Components
             // 换行淡出期间停止并收起旧行的擦亮层，避免在旧行文本上提前推进新行时间轴导致度量错位。
             // Motion enabled, lyrics visible, text actually changed → play fade-out → fade-in with a micro upward translate.
             // Stop and hide the highlight layer during fade-out to prevent the new timeline from advancing against the old text.
-            if (!singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
+            if (animate && !singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
             {
                 _lyricTransitionPending = true;
                 StopLyricHighlight();

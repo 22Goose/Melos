@@ -40,7 +40,7 @@ public enum LyricsLanguageMode
     /// <summary>仅原语言：隐藏展开卡片的译文副行，保持紧凑单语排版。 / Original only: hides translation sub-lines on the expanded card.</summary>
     OriginalOnly = 1,
 
-    /// <summary>优先中文翻译：有译文时直接以译文作主行（胶囊与卡片同步生效），无译文时自动回退原文。 / Translation-first: shows translation on the primary line across capsule and card when available, falling back to original text.</summary>
+    /// <summary>仅任务栏胶囊优先显示译文，缺少译文时显示原文。卡片与灵动岛保留双语。 / The taskbar capsule prefers translations and falls back to the original. Cards and the island stay bilingual.</summary>
     TranslationFirst = 2
 }
 

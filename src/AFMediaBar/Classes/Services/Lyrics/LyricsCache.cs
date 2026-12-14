@@ -55,6 +55,11 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
         }
     }
 
+    internal void Remove(string key)
+    {
+        lock (_gate) _entries?.Remove(key);
+    }
+
     public void TrimToCount(int maxEntries)
     {
         lock (_gate)

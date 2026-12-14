@@ -834,6 +834,9 @@ internal static class StringsZhHant
         table.Add("Lyrics.Separators.Title", "藝術家分隔符");
         table.Add("Lyrics.Source.Kugou", "酷狗音樂");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
+        table.Add("Lyrics.Source.LocalEmbedded", "內嵌歌詞");
+        table.Add("Lyrics.Source.LocalSidecar", "本機 LRC");
+        table.Add("Lyrics.Source.LocalText", "本機歌詞 · 估算時間");
         table.Add("Lyrics.Source.Netease", "網易雲音樂");
         table.Add("Lyrics.Source.NeteaseSearch", "網易雲音樂（搜尋）");
         table.Add("Lyrics.Source.QQMusic", "QQ 音樂");
@@ -1630,7 +1633,7 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirst", "優先中文");
         table.Add("Panel.Preferences.LyricLanguage.BilingualHint", "主行顯示原語言，副行隨 3D 滾輪同步顯示譯文或音譯");
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "隱藏譯文副行，保持緊湊單語排佈");
-        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "有譯文時直接以中文翻譯為主歌詞（膠囊與卡片同步生效），無譯文自動回退原文");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "膠囊優先顯示中文譯文，沒有譯文時顯示原文。卡片保留雙語。");
         table.Add("Panel.Preferences.LyricDrum", "3D 歌詞滾輪");
         table.Add("Panel.Preferences.LyricDrumHint", "開啟 3D 光學柱面滾輪與弧面景深轉場；關閉後切回最初經典平面三行歌詞");
         table.Add("Panel.Preferences.HideArtwork", "隱藏專輯封面");
@@ -1638,7 +1641,7 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.CapsuleNextLine", "下句預告");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "在工作列膠囊目前句後方以小字預告下一句；關閉後只顯示目前句");
         table.Add("Lyrics.Row.LanguageMode.Title", "歌詞語言顯示");
-        table.Add("Lyrics.Row.LanguageMode.Description", "同步到膠囊、展開卡片和桌面卡片。專注模式的譯文單獨控制。");
+        table.Add("Lyrics.Row.LanguageMode.Description", "「優先中文」僅用於膠囊，卡片保留雙語。專注模式的譯文單獨設定。");
         table.Add("Lyrics.Row.LyricDrum.Title", "展開卡片 3D 歌詞滾輪");
         table.Add("Lyrics.Row.LyricDrum.Description", "在展開卡片和支援的桌面版面中，以滾輪效果切換歌詞。");
         table.Add("Lyrics.Row.CapsuleNextLine.Title", "工作列膠囊下句預告");

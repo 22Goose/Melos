@@ -18,11 +18,16 @@ public readonly record struct LyricDisplayContent(
     bool UsedTranslationAsPrimary);
 
 /// <summary>
-/// 统一的歌词语言呈现策略：在任务栏胶囊与展开卡片之间保持「双语同显 / 仅原文 / 优先中文翻译」规则完全一致。
-/// Unified lyric language presentation policy shared by the taskbar capsule and expanded card for Bilingual, OriginalOnly, and TranslationFirst modes.
+/// 根据显示区域选择歌词语言，并保留主行对应的时间轴。
+/// Selects the lyric language for each surface and keeps timing aligned with the primary line.
 /// </summary>
 public static class LyricLanguagePresentationPolicy
 {
+    // 只有任务栏胶囊用译文替换原文。卡片和灵动岛保留原文时间轴与双语副行。
+    // Only the taskbar capsule replaces the original. Cards and the island retain original timing and bilingual rows.
+    internal static LyricsLanguageMode OutsideCapsule(LyricsLanguageMode mode) =>
+        mode == LyricsLanguageMode.TranslationFirst ? LyricsLanguageMode.Bilingual : mode;
+
     /// <summary>
     /// 按给定语言模式解析单句歌词的主行文本、副行文本与高亮时间轴。
     /// Resolves the primary text, secondary text, and highlight timing line for one lyric line under the given language mode.
