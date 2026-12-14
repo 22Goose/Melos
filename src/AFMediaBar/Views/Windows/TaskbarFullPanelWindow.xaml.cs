@@ -1712,7 +1712,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         var focusedGuide = ConnectionChipsPanel.IsKeyboardFocusWithin &&
             Keyboard.FocusedElement is System.Windows.Controls.Button { CommandParameter: string id } ? id : null;
-        bool showRestore = resolution.State == ConnectionPanelState.DesktopPausedBrowserPlaying && hasManualSelection;
+        bool showRestore = resolution.ShowRestoreAutoFollow && hasManualSelection &&
+            resolution.State is ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle;
         bool webGuide = GuidePlayerId == "web";
         bool moveFocus = ConnectionPrimaryActionButton.IsKeyboardFocused ||
             (!showRestore && ConnectionRestoreAutoFollowButton.IsKeyboardFocused);
@@ -1747,7 +1748,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.RunningHeadline", diagnostic.DisplayName);
                 if (_expandedRunningSteps)
                 {
-                    ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
+                    ConnectionBodyText.Text = Translations.Get(diagnostic.NextStepKey);
                     ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
                     ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 }
@@ -1760,25 +1761,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
             case ConnectionPanelState.PlayingWithoutSmtc when diagnostic is not null:
                 ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.PlayingHeadline", diagnostic.DisplayName);
-                ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
+                ConnectionBodyText.Text = Translations.Get(diagnostic.NextStepKey);
                 ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
                 ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 break;
 
             case ConnectionPanelState.FilteredByAllowList when diagnostic is not null:
                 ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.FilteredHeadline", diagnostic.DisplayName);
-                ConnectionBodyText.Text = Translations.Get(diagnostic.GuideKey);
+                ConnectionBodyText.Text = Translations.Get(diagnostic.NextStepKey);
                 ConnectionPrimaryActionButton.Content = Translations.Format("Panel.Connect.AllowSingleSource", diagnostic.DisplayName);
                 ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 break;
 
+            case ConnectionPanelState.ConnectedEmptyTitle:
             case ConnectionPanelState.DesktopPausedBrowserPlaying:
                 if (resolution.UntitledPlayer is { } player)
                 {
-                    ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.PlayingHeadline", player);
+                    ConnectionHeadlineText.Text = Translations.Format("Panel.Connect.ConnectedHeadline", player);
                     ConnectionBodyText.Text = Translations.Get("Panel.Connect.TitlePendingHint");
                     ConnectionPrimaryActionButton.Content = Translations.Get("Media.Diagnostic.Refresh");
-                    if (!hasManualSelection) ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
+                    ConnectionPrimaryActionButton.Visibility = Visibility.Visible;
                 }
                 else
                 {
@@ -1787,10 +1789,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                         ? ConnectionPanelStatePolicy.SourceChoiceHint(selectableSessions)
                         : GuidePlayerId == "web" ? "Panel.Connect.WebReady" : "Panel.Connect.TargetReady");
                 }
-                var choices = ConnectionPanelStatePolicy.OrderSelectableSessions(resolution.TargetChoices ?? selectableSessions);
+                IEnumerable<MediaSessionOption> choices = ConnectionPanelStatePolicy.OrderSelectableSessions(resolution.TargetChoices ?? selectableSessions);
+                if (resolution.UntitledPlayer is not null)
+                    choices = choices.Where(session => !session.IsSelected && !string.IsNullOrWhiteSpace(session.TrackTitle));
                 foreach (var session in resolution.TargetChoices is not null ? choices : choices.Take(5))
                 {
-                    if (resolution.UntitledPlayer is not null && session.IsSelected) continue;
                     var captured = session;
                     var chip = new System.Windows.Controls.Button
                     {
@@ -1854,6 +1857,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             if ((resolution.State == ConnectionPanelState.DesktopPausedBrowserPlaying && resolution.UntitledPlayer is null) ||
                 resolution.State == ConnectionPanelState.FilteredByAllowList || guideKey == "Panel.Connect.WebReady")
                 status = null;
+            else if (resolution.State == ConnectionPanelState.ConnectedEmptyTitle)
+                status = "Panel.Connect.Status.WaitingForTitle";
+            else if (resolution.State == ConnectionPanelState.PlayingWithoutSmtc && diagnostic?.PlayerId == "spotify")
+                status = "Panel.Connect.Status.SpotifyCheck";
             else if (filter.Enabled && guideKey != "Panel.Connect.WebEnabled" && resolution.State == ConnectionPanelState.NoPlayerDetected &&
                      _mediaSessionService.CurrentDiscoveredSources.Any(source => !MediaSourceFilterPolicy.IsAllowed(source.SourceId, filter)))
                 status = "Panel.Connect.Status.CheckAllowList";
@@ -2098,7 +2105,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ConnectionStatusText.Foreground = stageSoftInk;
 
             ApplyConnectionButtonContrast(ConnectionPrimaryActionButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
-            ApplyConnectionButtonContrast(ConnectionRestoreAutoFollowButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionRestoreAutoFollowButton,
+                isPrimary: ConnectionPrimaryActionButton.Visibility != Visibility.Visible, isActive: false, light, stageStrongInk, stageSoftInk);
             bool webBlocked = GuidePlayerId == "web" && ConnectionPrimaryActionButton.Visibility == Visibility.Collapsed &&
                 ConnectionChipsPanel.Visibility == Visibility.Collapsed;
             ApplyConnectionButtonContrast(ConnectionAllowListButton, isPrimary: webBlocked, isActive: false, light, stageStrongInk, stageSoftInk);
@@ -2315,7 +2323,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void ConnectionRestoreAutoFollowButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _pendingReconnect is not null || ConnectionRestoreAutoFollowButton.Visibility != Visibility.Visible ||
-            _activeConnectionResolution is not { State: ConnectionPanelState.DesktopPausedBrowserPlaying,
+            _activeConnectionResolution is not { State: ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle,
                 ShowFullGuideOverlay: true, ShowRestoreAutoFollow: true } || !_mediaSessionService.HasManualSelection)
             return;
         RestoreAutoFollow();
@@ -2770,7 +2778,7 @@ public enum PanelOnboardingBannerMode
     PostUpdate = 2
 }
 
-/// <summary>统一连接面板的 6 态模式。 / Resolved 6-state mode of the unified connection panel.</summary>
+/// <summary>统一连接面板的 7 态模式。 / Resolved 7-state mode of the unified connection panel.</summary>
 public enum ConnectionPanelState
 {
     /// <summary>1. 已收到真实非空曲名：正常展示播放器卡片，自动隐藏指引。 / 1. Real non-empty track title received: show player card and auto-hide guide.</summary>
@@ -2779,7 +2787,7 @@ public enum ConnectionPanelState
     /// <summary>2. 仅检测到播放器运行（无活跃音频）：提示播放一首歌。 / 2. Player process detected without active audio: prompt to start playback.</summary>
     RunningWithoutSmtc = 1,
 
-    /// <summary>3. 检测到活跃音频输出或空标题会话，仍无非空曲名：展示对应软件开启步骤 + 立即重连。 / 3. Active audio output or empty-title session without a real track title: show player-specific steps + reconnect.</summary>
+    /// <summary>3. 检测到音频活动但尚未连接，显示接入步骤和重新检测按钮。 / 3. Audio activity without a connection. Offer setup steps and a re-scan.</summary>
     PlayingWithoutSmtc = 2,
 
     /// <summary>4. 被用户的来源允许列表拦截：提供一键仅放行此来源。 / 4. Blocked by user's source allow-list: offer one-click single-source allow.</summary>
@@ -2789,7 +2797,10 @@ public enum ConnectionPanelState
     DesktopPausedBrowserPlaying = 4,
 
     /// <summary>6. 未识别到任何已知播放器：提供手选软件或网页播放指引。 / 6. No known player detected: offer interactive player and web-playback guide picker.</summary>
-    NoPlayerDetected = 5
+    NoPlayerDetected = 5,
+
+    /// <summary>7. 已连接但尚未收到歌名。 / 7. Connected, waiting for a track title.</summary>
+    ConnectedEmptyTitle = 6
 }
 
 /// <summary>状态 6 手动选择器中的音乐软件或网页指引条目。 / Manual guide entry for the State-6 player and web-playback picker.</summary>
@@ -2806,7 +2817,7 @@ public sealed record ManualConnectionGuideOption(
     bool ShowCopyWebFlagsButton = false);
 
 /// <summary>统一连接面板一次解析后的呈现决策。 / Presentation decision produced by one evaluation of the unified connection panel.</summary>
-/// <param name="State">解析得到的 6 态之一。/ Resolved 6-state mode.</param>
+/// <param name="State">解析得到的 7 态之一。/ Resolved 7-state mode.</param>
 /// <param name="ShowFullGuideOverlay">是否展示覆盖右侧舞台的完整引导层（false 表示保持正常播放器卡片，仅按需叠加轻量切换条）。/ Whether to display the full guide overlay (false keeps the player card visible with an optional non-destructive switcher strip).</param>
 /// <param name="Diagnostic">命中的运行中未连接播放器诊断（如有）。/ Matched running-player diagnostic, if any.</param>
 /// <param name="ShowRestoreAutoFollow">是否提供「恢复自动跟随」动作。/ Whether to present the restore auto-follow action.</param>
@@ -2828,8 +2839,8 @@ public sealed record ConnectionPanelResolution(
 }
 
 /// <summary>
-/// 纯策略：统一连接面板的 6 态判定、手动指引目录与会话芯片格式化。
-/// Pure policy for the unified connection panel's 6-state loop, manual guide catalog, and session chip formatting.
+/// 纯策略：统一连接面板的状态判定、手动指引目录与会话芯片格式化。
+/// Pure policy for the unified connection panel's state resolution, manual guide catalog, and session chip formatting.
 /// </summary>
 public static class ConnectionPanelStatePolicy
 {
@@ -2943,7 +2954,7 @@ public static class ConnectionPanelStatePolicy
             sessions = sessions.Where(session => session.IsSelected).ToArray();
         else if (target is not null)
         {
-            sessions = [];
+            sessions = sessions.Where(s => s.IsSelected && RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(target, s.SourceId)).ToArray();
             focusedPlayerId = target;
         }
         return Resolve(snapshot, diagnostics, sessions, hasManualSelection, focusedPlayerId,
@@ -2998,8 +3009,8 @@ public static class ConnectionPanelStatePolicy
             .ToArray();
 
     /// <summary>
-    /// 按当前播放快照、未连接播放器诊断、可选会话列表与用户手动聚焦状态，解析统一连接面板应呈现的 6 态之一。
-    /// Resolves which of the 6 unified connection panel states should be presented from the live snapshot, diagnostics, selectable sessions, and focus state.
+    /// 按当前播放快照、未连接播放器诊断、可选会话列表与用户手动聚焦状态，解析统一连接面板应呈现的 7 态之一。
+    /// Resolves which of the 7 unified connection panel states should be presented from the live snapshot, diagnostics, selectable sessions, and focus state.
     /// </summary>
     public static ConnectionPanelResolution Resolve(
         MediaSnapshot snapshot,
@@ -3030,45 +3041,38 @@ public static class ConnectionPanelStatePolicy
                 ShowRestoreAutoFollow: hasManualSelection);
         }
 
-        var targetDiagnostic = !string.IsNullOrWhiteSpace(focusedPlayerId)
+        var selected = selectableSessions.FirstOrDefault(s => s.IsSelected &&
+            (string.IsNullOrWhiteSpace(snapshot.SourceId) || string.Equals(s.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase)));
+        var sourceId = string.IsNullOrWhiteSpace(snapshot.SourceId) ? selected?.SourceId : snapshot.SourceId;
+        bool Matches(string playerId) => !string.IsNullOrWhiteSpace(sourceId) &&
+            RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(playerId, sourceId);
+        var focused = !string.IsNullOrWhiteSpace(focusedPlayerId);
+        bool currentUntitled = !hasTitle && snapshot.IsConnected;
+        var targetDiagnostic = focused
             ? diagnostics.FirstOrDefault(item => string.Equals(item.PlayerId, focusedPlayerId, StringComparison.OrdinalIgnoreCase))
-            : diagnostics.FirstOrDefault();
+            : currentUntitled && !string.IsNullOrWhiteSpace(sourceId)
+                ? diagnostics.FirstOrDefault(item => Matches(item.PlayerId))
+                : diagnostics.FirstOrDefault();
 
-        if (targetDiagnostic is not null)
+        if (targetDiagnostic?.EffectiveState == PlayerDiagnosticState.FilteredByAllowList)
+            return new(ConnectionPanelState.FilteredByAllowList, true, targetDiagnostic, hasManualSelection);
+
+        // The current session can arrive before the next diagnostic scan. Do not send a connected
+        // player back through first-time setup or attribute a different player's session to a named guide.
+        bool selectedUntitled = currentUntitled && (!focused || Matches(focusedPlayerId!)) &&
+            (targetDiagnostic is null || Matches(targetDiagnostic.PlayerId));
+        if (targetDiagnostic?.EffectiveState == PlayerDiagnosticState.ConnectedEmptyTitle || selectedUntitled)
         {
-            if (targetDiagnostic.State == PlayerDiagnosticState.FilteredByAllowList || targetDiagnostic.IsFilteredByAllowList)
-            {
-                return new ConnectionPanelResolution(
-                    ConnectionPanelState.FilteredByAllowList,
-                    ShowFullGuideOverlay: true,
-                    Diagnostic: targetDiagnostic,
-                    ShowRestoreAutoFollow: hasManualSelection);
-            }
-
-            if (targetDiagnostic.State is PlayerDiagnosticState.PlayingWithoutSmtc or PlayerDiagnosticState.ConnectedEmptyTitle ||
-                targetDiagnostic.HasAudioSession)
-            {
-                return new ConnectionPanelResolution(
-                    ConnectionPanelState.PlayingWithoutSmtc,
-                    ShowFullGuideOverlay: true,
-                    Diagnostic: targetDiagnostic,
-                    ShowRestoreAutoFollow: hasManualSelection);
-            }
+            var player = targetDiagnostic?.DisplayName ?? selected?.DisplayName ?? snapshot.SourceName;
+            if (!string.IsNullOrWhiteSpace(player) && (!hasOtherPlayingSession || focused))
+                return new(ConnectionPanelState.ConnectedEmptyTitle, true, targetDiagnostic, hasManualSelection)
+                    { UntitledPlayer = player };
         }
+        else if (targetDiagnostic?.EffectiveState == PlayerDiagnosticState.PlayingWithoutSmtc)
+            return new(ConnectionPanelState.PlayingWithoutSmtc, true, targetDiagnostic, hasManualSelection);
 
-        if (!hasTitle)
-        {
-            var untitled = snapshot.IsConnected && !hasOtherPlayingSession
-                ? selectableSessions.FirstOrDefault(option => option.IsSelected)?.DisplayName : null;
-            if (hasOtherPlayingSession || untitled is not null)
-            {
-                return new ConnectionPanelResolution(
-                    ConnectionPanelState.DesktopPausedBrowserPlaying,
-                    ShowFullGuideOverlay: true,
-                    Diagnostic: null,
-                    ShowRestoreAutoFollow: hasManualSelection) { UntitledPlayer = untitled };
-            }
-        }
+        if (!hasTitle && hasOtherPlayingSession)
+            return new(ConnectionPanelState.DesktopPausedBrowserPlaying, true, null, hasManualSelection);
 
         if (targetDiagnostic is not null)
         {

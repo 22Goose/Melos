@@ -267,7 +267,8 @@ public static class SettingsSearchIndex
             "網頁來源", "網頁播放", "瀏覽器播放", "忽略網頁", "browser", "web", "browser source", "web playback", "其他播放器", "PotPlayer", "VLC");
         Row("Media.SourceList.Title", "已检测来源", "已偵測來源", "检测到的来源", "偵測到的來源", "detected players", "detected sources", "source list");
         Row("Media.SourceList.AddToQuickLaunch", "加入打开列表", "加入開啟清單", "add to launch list");
-        Row("Media.Diagnostic.Title", "未连接播放器", "未連線播放器", "disconnected players");
+        Row("Media.Diagnostic.Title", "未连接播放器", "未連線播放器", "disconnected players",
+            "检测到未连接的音乐播放器", "偵測到未連線的音樂播放器", "Running players not connected");
         Row("Media.Diagnostic.RefreshRow.Title", "没显示", "沒顯示", "检测运行中的播放器", "偵測執行中的播放器", "detect running players", "播放器", "检测播放器", "找不到播放器");
         Row("Media.Diagnostic.Refresh", "重新检测", "重新檢測", "重新扫描", "rescan", "detect players");
         Row("Media.Diagnostic.OpenGuide", "连接指引");

@@ -11,6 +11,7 @@ using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 using AFMediaBar.Resources;
+using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.Views.Pages;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -172,6 +173,43 @@ public sealed class ConnectionFeedbackTests
             Assert.AreEqual(Visibility.Visible, panel.ConnectionPrimaryActionButton.Visibility);
             Assert.AreEqual(Translations.Get("Media.Diagnostic.Refresh"), panel.ConnectionPrimaryActionButton.Content);
             StringAssert.Contains(panel.ConnectionBodyText.Text, (string)panel.ConnectionPrimaryActionButton.Content);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug454_SpotifyShowsOnlyTheNextStepThatMatchesTheConnection()
+    {
+        var panel = Shell<TaskbarFullPanelWindow>();
+        AttachGuideControls(panel);
+        Set(panel, "_snapshot", MediaSnapshot.Disconnected);
+        Set(panel, "_connectionStatusKey", "Panel.Connect.Status.StillWaiting");
+
+        void Check(bool connected, string headline, string guide, string feedback)
+        {
+            var diagnostics = RunningPlayerDiagnosticPolicy.Evaluate(["Spotify"], ["Spotify"], [],
+                connected ? ["Spotify.exe"] : [], default, connected ? ["Spotify.exe"] : []);
+            var row = new RunningPlayerDiagnosticItem(diagnostics.Single());
+            var resolution = ConnectionPanelStatePolicy.Resolve(MediaSnapshot.Disconnected, diagnostics, [], true);
+            Invoke(panel, "RenderConnectionGuideOverlay", resolution, Array.Empty<MediaSessionOption>(), true);
+            Assert.AreEqual(Translations.Format(headline, "Spotify"), panel.ConnectionHeadlineText.Text);
+            Assert.AreEqual(Translations.Get(guide), panel.ConnectionBodyText.Text);
+            Assert.AreEqual(row.GuideText, panel.ConnectionBodyText.Text);
+            Assert.AreEqual(Translations.Get(feedback), panel.ConnectionStatusText.Text);
+            Assert.AreEqual(Visibility.Visible, panel.ConnectionStatusText.Visibility);
+            Assert.AreEqual(Translations.Get("Media.Diagnostic.Refresh"), panel.ConnectionPrimaryActionButton.Content);
+            Assert.AreEqual(Visibility.Visible, panel.ConnectionPrimaryActionButton.Visibility);
+            Assert.AreEqual(Visibility.Visible, panel.ConnectionOtherPlayersButton.Visibility);
+            Assert.AreEqual(connected ? Visibility.Visible : Visibility.Collapsed, panel.ConnectionRestoreAutoFollowButton.Visibility);
+        }
+
+        Check(false, "Panel.Connect.PlayingHeadline", "Media.Diagnostic.Guide.Spotify", "Panel.Connect.Status.SpotifyCheck");
+        Check(true, "Panel.Connect.ConnectedHeadline", "Panel.Connect.TitlePendingHint", "Panel.Connect.Status.WaitingForTitle");
+        foreach (var language in Enum.GetValues<LocalizationLanguage>())
+        {
+            string hint = Translations.Get("Panel.Connect.TitlePendingHint", language);
+            StringAssert.Contains(hint, Translations.Get("Media.Diagnostic.Refresh", language));
+            Assert.IsFalse(hint.Contains("Spotify", StringComparison.OrdinalIgnoreCase));
+            StringAssert.Contains(Translations.Get("Panel.Connect.Status.SpotifyCheck", language), "Windows");
         }
     }
 

@@ -68,6 +68,57 @@ public sealed class ConnectionGuideTargetTests
     }
 
     [TestMethod]
+    public void Bug454_AudioDoesNotOverrideTheAllowListAndAnAllowedTitleClearsTheWarning()
+    {
+        const string source = "SpotifyAB.SpotifyMusic!App";
+        var filter = new SmtcSourceFilterSettings(true, ["SodaMusic.exe"]);
+        var blocked = RunningPlayerDiagnosticPolicy.Evaluate(["Spotify"], ["Spotify"], [], [source], filter);
+        var resolution = ConnectionPanelStatePolicy.Resolve(MediaSnapshot.Disconnected, blocked, [], false);
+        Assert.AreEqual(ConnectionPanelState.FilteredByAllowList, resolution.State);
+        Assert.AreEqual(source, resolution.Diagnostic?.SourceId);
+        Assert.AreEqual(RunningPlayerDiagnosticPolicy.FilteredByAllowListGuideKey, resolution.Diagnostic?.NextStepKey);
+
+        var allowed = filter with { AllowedSourceIds = [source] };
+        var empty = RunningPlayerDiagnosticPolicy.Evaluate(["Spotify"], ["Spotify"], [], [source], allowed, [source]);
+        Assert.AreEqual(ConnectionPanelState.ConnectedEmptyTitle,
+            ConnectionPanelStatePolicy.Resolve(MediaSnapshot.Disconnected, empty, [], false).State);
+        var recovered = RunningPlayerDiagnosticPolicy.Evaluate(["Spotify"], ["Spotify"], [source], [source], allowed, [source]);
+        Assert.AreEqual(0, recovered.Count);
+    }
+
+    [TestMethod]
+    public void Bug454_AnUntitledSessionCanArriveBeforeTheScanWithoutOverridingAnotherGuide()
+    {
+        var current = new MediaSessionOption("one", "Spotify.exe", "Spotify", true, true, " ");
+        var snapshot = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = current.SourceId, Title = " " };
+        var stale = RunningPlayerDiagnosticPolicy.Evaluate(["SodaMusic", "Spotify"], ["SodaMusic", "Spotify"], [], [], default);
+
+        var pending = ConnectionPanelStatePolicy.Resolve(snapshot, stale, [current], true);
+        Assert.AreEqual(ConnectionPanelState.ConnectedEmptyTitle, pending.State);
+        Assert.AreEqual("Spotify", pending.UntitledPlayer);
+        Assert.AreEqual("spotify", pending.Diagnostic?.PlayerId);
+        var otherOnly = stale.Where(item => item.PlayerId != "spotify").ToArray();
+        var fresh = ConnectionPanelStatePolicy.Resolve(snapshot, otherOnly, [current], true);
+        Assert.AreEqual("Spotify", fresh.UntitledPlayer);
+        Assert.IsNull(fresh.Diagnostic);
+        var oldSelection = new MediaSessionOption("previous", "Cider.exe", "Cider", false, true);
+        var switched = ConnectionPanelStatePolicy.Resolve(snapshot with { SourceName = "Spotify" }, [], [oldSelection], true);
+        Assert.AreEqual("Spotify", switched.UntitledPlayer);
+        var direct = ConnectionPanelStatePolicy.ResolveGuide(snapshot, [], [current], true, null, true, false, "spotify");
+        Assert.AreEqual("Spotify", direct.UntitledPlayer);
+
+        var other = ConnectionPanelStatePolicy.ResolveGuide(snapshot, stale, [current], true, null, true, false, "sodamusic");
+        Assert.AreEqual(ConnectionPanelState.PlayingWithoutSmtc, other.State);
+        Assert.IsNull(other.UntitledPlayer);
+        var titled = current with { Key = "second", TrackTitle = "Track", IsSelected = false };
+        var choices = ConnectionPanelStatePolicy.ResolveGuide(snapshot, stale, [current, titled], true, null, true, false, "spotify");
+        Assert.AreEqual("second", choices.TargetChoices!.Single().Key);
+        var ready = ConnectionPanelStatePolicy.Resolve(snapshot with { Title = "Track" }, stale, [current], true);
+        Assert.IsFalse(ready.ShowFullGuideOverlay);
+        Assert.AreEqual(ConnectionPanelState.ConnectedWithTitle, ready.State);
+    }
+
+    [TestMethod]
     public void Bug297_MatchingChoicesNeedTheirOwnKeyAndTitleAndMustNotAlreadyBeSelected()
     {
         var first = new MediaSessionOption("first", "lx-music-desktop.exe", "LX Music", true, false, "Track A");

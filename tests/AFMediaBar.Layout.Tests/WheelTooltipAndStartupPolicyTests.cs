@@ -196,7 +196,7 @@ public sealed class WheelTooltipAndStartupPolicyTests
     }
 
     [TestMethod]
-    public void ConnectionPanelStatePolicyCoversAllSixStatesAndFormatting()
+    public void ConnectionPanelStatePolicyCoversAllSevenStatesAndFormatting()
     {
         var playing = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, Title = "晴天", SourceName = "QQ音乐" };
         var paused = playing with { IsPlaying = false };
@@ -229,13 +229,13 @@ public sealed class WheelTooltipAndStartupPolicyTests
         Assert.IsTrue(state2.ShowFullGuideOverlay);
         Assert.AreEqual("netease", state2.Diagnostic?.PlayerId);
 
-        // 3. PlayingWithoutSmtc (and ConnectedEmptyTitle treated identically)
+        // 3. Audio without a session and an untitled session require different instructions.
         var state3a = ConnectionPanelStatePolicy.Resolve(MediaSnapshot.Disconnected, [playingDiag], [], hasManualSelection: false);
         Assert.AreEqual(ConnectionPanelState.PlayingWithoutSmtc, state3a.State);
         Assert.IsTrue(state3a.ShowFullGuideOverlay);
 
         var state3b = ConnectionPanelStatePolicy.Resolve(emptyTitle, [emptyTitleDiag], [], hasManualSelection: false);
-        Assert.AreEqual(ConnectionPanelState.PlayingWithoutSmtc, state3b.State);
+        Assert.AreEqual(ConnectionPanelState.ConnectedEmptyTitle, state3b.State);
         Assert.IsTrue(state3b.ShowFullGuideOverlay);
 
         // 4. FilteredByAllowList

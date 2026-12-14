@@ -151,31 +151,6 @@
                             </StackPanel>
                         </components:SettingsRow>
 
-                        <components:SettingsRow
-                            Description="{Binding ViewModel.SourceFilterDescription}"
-                            Icon="{ui:SymbolIcon Filter24}"
-                            Title="{DynamicResource Loc.Media.SourceFilter.Title}">
-                            <ui:ToggleSwitch
-                                AutomationProperties.Name="{DynamicResource Loc.Media.SourceFilter.Title}"
-                                AutomationProperties.HelpText="{Binding ViewModel.SourceFilterDescription}"
-                                Style="{StaticResource AfSettingsToggleStyle}"
-                                IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.AllowOtherSources.Description}"
-                            Icon="{ui:SymbolIcon Globe24}"
-                            Title="{DynamicResource Loc.Media.AllowOtherSources.Title}">
-                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.AllowOtherSources.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AllowOtherMediaSources, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <TextBlock
-                            Margin="0,0,0,8"
-                            AutomationProperties.LiveSetting="Polite"
-                            Style="{StaticResource AfSettingsHintTextStyle}"
-                            Text="{DynamicResource Loc.Media.SourceFilter.SuspendedWarning}"
-                            Visibility="{Binding ViewModel.ShowSuspendedSourceHint, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
-
                         <ui:CardExpander
                             AutomationProperties.Name="{DynamicResource Loc.Media.Diagnostic.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
@@ -223,6 +198,31 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ui:CardExpander>
+
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.SourceFilterDescription}"
+                            Icon="{ui:SymbolIcon Filter24}"
+                            Title="{DynamicResource Loc.Media.SourceFilter.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Media.SourceFilter.Title}"
+                                AutomationProperties.HelpText="{Binding ViewModel.SourceFilterDescription}"
+                                Style="{StaticResource AfSettingsToggleStyle}"
+                                IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.AllowOtherSources.Description}"
+                            Icon="{ui:SymbolIcon Globe24}"
+                            Title="{DynamicResource Loc.Media.AllowOtherSources.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.AllowOtherSources.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AllowOtherMediaSources, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <TextBlock
+                            Margin="0,0,0,8"
+                            AutomationProperties.LiveSetting="Polite"
+                            Style="{StaticResource AfSettingsHintTextStyle}"
+                            Text="{DynamicResource Loc.Media.SourceFilter.SuspendedWarning}"
+                            Visibility="{Binding ViewModel.ShowSuspendedSourceHint, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
 
                         <ui:CardExpander
                             x:Name="DetectedSources"

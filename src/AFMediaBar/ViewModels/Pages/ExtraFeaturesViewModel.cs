@@ -37,6 +37,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private int _quickLaunchPosition;
     private string? _sourceStatusKey;
     private string? _diagnosticStatusKey;
+    private bool _watchingDiagnostics;
+    private (string? SourceId, bool HasTitle) _lastDiagnosticSource;
 
     /// <summary>QQ 音乐凭据的状态行文案键。/ Text key of the QQ Music credential status line.</summary>
     private string? _qqMusicFavoriteStatusKey;
@@ -156,7 +158,21 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     public string SourceStatusText => _sourceStatusKey is null ? string.Empty : Translations.Get(_sourceStatusKey);
 
     /// <summary>重新检测与放行播放器的反馈。/ Feedback for reconnecting or allowing a player.</summary>
-    public string DiagnosticStatusText => _diagnosticStatusKey is null ? string.Empty : Translations.Get(_diagnosticStatusKey);
+    public string DiagnosticStatusText
+    {
+        get
+        {
+            if (_diagnosticStatusKey is null) return string.Empty;
+            if (_diagnosticStatusKey == "Media.Diagnostic.Status.Refreshed")
+            {
+                if (_mediaSessions.CurrentSnapshot is { IsConnected: true } current &&
+                    !string.IsNullOrWhiteSpace(current.Title) && !string.IsNullOrWhiteSpace(current.SourceName))
+                    return Translations.Format("Media.Diagnostic.Status.Receiving", current.SourceName);
+                if (HasUnconnectedPlayers) return Translations.Get("Media.Diagnostic.Status.NeedsAttention");
+            }
+            return Translations.Get(_diagnosticStatusKey);
+        }
+    }
 
     /// <summary>QQ 音乐凭据的状态行；键为空时无字。/ The QQ Music credential status line; empty when no key is set.</summary>
     public string QQMusicFavoriteStatusText
@@ -660,6 +676,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             return;
         }
 
+        SetDiagnosticStatus("Panel.Connect.Status.Reconnecting");
         await _mediaSessions.AllowSourceAndRefreshAsync(item.SourceId);
         RefreshSourceSettings();
         SetDiagnosticStatus("Media.Diagnostic.Status.Refreshed");
@@ -669,14 +686,36 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshMediaDiagnosticsAsync()
     {
+        SetDiagnosticStatus("Panel.Connect.Status.Reconnecting");
         await _mediaSessions.ReconnectAsync();
         RefreshSourceSettings();
         SetDiagnosticStatus("Media.Diagnostic.Status.Refreshed");
     }
 
+    internal void WatchDiagnostics(bool visible)
+    {
+        if (_watchingDiagnostics == visible) return;
+        _watchingDiagnostics = visible;
+        if (visible) _mediaSessions.SnapshotChanged += OnDiagnosticSnapshotChanged;
+        else _mediaSessions.SnapshotChanged -= OnDiagnosticSnapshotChanged;
+    }
+
+    // A track change or timeline tick alone does not warrant a process and audio scan.
+    private (string? SourceId, bool HasTitle) DiagnosticSource =>
+        _mediaSessions.CurrentSnapshot is { IsConnected: true } current
+            ? (current.SourceId, !string.IsNullOrWhiteSpace(current.Title))
+            : default;
+
+    private void OnDiagnosticSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
+        DispatcherHelper.Run(_dispatcher, () =>
+        {
+            if (_watchingDiagnostics && _lastDiagnosticSource != DiagnosticSource) RefreshDiagnostics();
+        });
+
     /// <summary>刷新未接入运行中播放器的诊断条目列表。/ Refreshes diagnostic entries for running players without an active session.</summary>
     public void RefreshDiagnostics()
     {
+        _lastDiagnosticSource = DiagnosticSource;
         var diagnostics = _mediaSessions.GetUnconnectedPlayerDiagnostics(RefreshDiagnostics);
         UnconnectedPlayers.Clear();
         foreach (var diagnostic in diagnostics)
@@ -685,6 +724,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasUnconnectedPlayers));
+        if (_diagnosticStatusKey == "Media.Diagnostic.Status.Refreshed") OnPropertyChanged(nameof(DiagnosticStatusText));
         OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
     }
 
@@ -1085,21 +1125,17 @@ public sealed class RunningPlayerDiagnosticItem
     {
         PlayerId = diagnostic.PlayerId;
         SourceId = diagnostic.SourceId;
-        IsFilteredByAllowList = diagnostic.State == PlayerDiagnosticState.FilteredByAllowList || diagnostic.IsFilteredByAllowList;
+        IsFilteredByAllowList = diagnostic.EffectiveState == PlayerDiagnosticState.FilteredByAllowList;
         DisplayName = diagnostic.DisplayName;
         ProcessName = diagnostic.ProcessName;
         AllowButtonText = Translations.Format("Panel.Connect.AllowSingleSource", diagnostic.DisplayName);
-        StatusText = Translations.Get(diagnostic.State switch
+        StatusText = Translations.Get(diagnostic.EffectiveState switch
         {
             PlayerDiagnosticState.FilteredByAllowList => "Media.Diagnostic.Status.Filtered",
             PlayerDiagnosticState.ConnectedEmptyTitle => "Media.Diagnostic.Status.ConnectedEmptyTitle",
             PlayerDiagnosticState.PlayingWithoutSmtc => "Media.Diagnostic.Status.PlayingWithoutSmtc",
-            _ => diagnostic.IsFilteredByAllowList
-                ? "Media.Diagnostic.Status.Filtered"
-                : diagnostic.HasAudioSession
-                    ? "Media.Diagnostic.Status.PlayingWithoutSmtc"
-                    : "Media.Diagnostic.Status.RunningWithoutSmtc"
+            _ => "Media.Diagnostic.Status.RunningWithoutSmtc"
         });
-        GuideText = Translations.Get(diagnostic.GuideKey);
+        GuideText = Translations.Get(diagnostic.NextStepKey);
     }
 }

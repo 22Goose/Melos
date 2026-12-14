@@ -866,7 +866,7 @@ internal static class StringsZhHans
 
         // ---- Media ----
         table.Add("Media.Badge.EnableFirst", "需先启用");
-        table.Add("Media.Diagnostic.Description", "选择播放器查看连接步骤。");
+        table.Add("Media.Diagnostic.Description", "查看连接状态和下一步操作。");
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支持 AIMP 远程接口，请先在 AIMP 中开始播放任意歌曲，无需额外插件即可自动显示歌名与进度。");
         table.Add("Media.Diagnostic.Guide.AnyListen", "请先在 AnyListen 中播放歌曲，并确认版本已启用系统媒体控制（SMTC），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "请先在 Apple Music 中开始播放歌曲，然后点击“重新检测”。");
@@ -882,7 +882,7 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.QQMusic", "请在 QQ 音乐「设置 → 常规设置 / 热键」中开启「系统媒体控制（SMTC）」，切歌后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "请确认椒盐音乐为支持 Windows SMTC 的桌面版本并开始播放歌曲，随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "在汽水音乐播放一首歌，然后点「重新检测」。");
-        table.Add("Media.Diagnostic.Guide.Spotify", "请在 Spotify「设置 → 显示」中开启「使用媒体键时显示桌面叠加层」，然后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.Spotify", "在 Spotify「设置 → 显示」中开启「使用媒体键时显示桌面叠加层」。已开启？从托盘退出 Spotify，重开后切歌，再点「重新检测」。");
         table.Add("Media.Diagnostic.Guide.Vlc", "请先在 VLC 中播放音频或视频；如仍未显示，请确认系统媒体控制接口已启用。");
         table.Add("Media.Diagnostic.OpenGuide", "查看连接指引");
         table.Add("Media.Diagnostic.Refresh", "重新检测");
@@ -890,10 +890,12 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.RefreshRow.Title", "找不到播放器？先播放一首歌");
         table.Add("Media.Diagnostic.Status.ConnectedEmptyTitle", "已连接，还没收到歌名。试试切换歌曲。");
         table.Add("Media.Diagnostic.Status.Filtered", "不在允许列表中。点“允许”可加入。");
-        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "检测到声音，还没收到歌曲信息。");
-        table.Add("Media.Diagnostic.Status.Refreshed", "已重新扫描媒体会话与运行中的播放器。");
+        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "有音频活动，尚未连接。");
+        table.Add("Media.Diagnostic.Status.Refreshed", "检测完成，暂未收到歌名。");
+        table.Add("Media.Diagnostic.Status.NeedsAttention", "检测完成，请查看下方的连接诊断。");
+        table.Add("Media.Diagnostic.Status.Receiving", "已收到 {0} 的歌名。");
         table.Add("Media.Diagnostic.Status.RunningWithoutSmtc", "播放器已打开。请先播放一首歌。");
-        table.Add("Media.Diagnostic.Title", "检测到未连接的音乐播放器");
+        table.Add("Media.Diagnostic.Title", "播放器连接诊断");
         table.Add("Media.Diagnostic.Empty", "当前没有未连接的播放器，可重新检测。");
         table.Add("Media.Dialog.Browse.Filter", "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk");
         table.Add("Media.Dialog.Browse.Title", "选择媒体应用或快捷方式");
@@ -1060,8 +1062,9 @@ internal static class StringsZhHans
         table.Add("Menu.MediaSource.ConnectionGuide", "找不到歌名？查看连接指引");
         table.Add("Menu.MediaSource.EmptyHint", "未检测到正在播放的媒体源");
         table.Add("Menu.MediaSource.FilteredItem", "「{0}」有来源未获允许（点击调整）");
-        table.Add("Menu.MediaSource.TitlePendingItem", "「{0}」已连接，还没收到歌名（查看指引）");
-        table.Add("Menu.MediaSource.UnconnectedItem", "未检测到「{0}」媒体会话（点击查看排查）");
+        table.Add("Menu.MediaSource.TitlePendingItem", "{0} 已连接，还没收到歌名（查看指引）");
+        table.Add("Menu.MediaSource.UnconnectedItem", "{0} 已打开，查看连接指引");
+        table.Add("Menu.MediaSource.AudioOnlyItem", "{0} 有音频活动，查看连接指引");
 
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "看不到歌名？到「设置 → 媒体与通知」查看。");
@@ -1103,16 +1106,19 @@ internal static class StringsZhHans
         table.Add("Panel.Connect.NoPlayerHeadline", "已经在放歌？选择你用的软件");
         table.Add("Panel.Connect.NoPlayerHint", "点选你正在使用的音乐软件或网页，查看对应开启步骤。");
         table.Add("Panel.Connect.BrowserPlayingHint", "选择下方的浏览器来跟随网页播放。普通网页不会自动接管。");
-        table.Add("Panel.Connect.TitlePendingHint", "请在播放器里切换歌曲再试。如果你在用别的软件，可以查看其他播放器的接入步骤。");
+        table.Add("Panel.Connect.TitlePendingHint", "还没收到歌名。切一首歌再点「重新检测」，或选择「其他播放器」。");
         table.Add("Panel.Connect.PlayerChoiceHint", "选择正在播放的来源。若还没看到歌名，请在播放器里换一首歌再试。");
         table.Add("Panel.Connect.TargetReady", "已收到歌名。点选下方曲目，Melos 会跟随对应的播放器。");
         table.Add("Panel.Connect.OpenMusicApp", "打开音乐软件");
-        table.Add("Panel.Connect.PlayingHeadline", "{0} 还没传来歌名");
+        table.Add("Panel.Connect.PlayingHeadline", "检测到 {0} 的音频活动");
+        table.Add("Panel.Connect.ConnectedHeadline", "{0} 已连接");
         table.Add("Panel.Connect.RestoreAutoFollow", "恢复自动跟随");
         table.Add("Panel.Connect.RunningBody", "播放一首歌，歌名和封面会自动显示在这里。");
         table.Add("Panel.Connect.RunningHeadline", "发现 {0}");
         table.Add("Panel.Connect.ShowSteps", "已经在放歌？查看开启步骤");
         table.Add("Panel.Connect.Status.Reconnecting", "正在重新检测播放器…");
+        table.Add("Panel.Connect.Status.SpotifyCheck", "Windows 媒体控件有歌名？试着用普通权限重开两个应用。没有歌名？请确认播放设备是这台电脑。");
+        table.Add("Panel.Connect.Status.WaitingForTitle", "检测完成。请确认播放设备是这台电脑。");
         table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
         table.Add("Panel.Connect.Status.StillWaiting", "暂未收到歌名，请确认设置后切一首新歌再试");
         table.Add("Panel.Connect.Status.WebSourcesEnabled", "已开启网页与其他播放器支持，正在重新检测…");

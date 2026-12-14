@@ -60,6 +60,7 @@ public sealed class MediaSourceMenuTests
         {
             var item = (MenuItem)menu.Items[i];
             Assert.AreEqual(Sessions[i].DisplayName, item.Header);
+            Assert.IsNull(item.ToolTip);
             Assert.IsTrue(item.IsCheckable);
             Assert.AreEqual(Sessions[i].IsSelected, item.IsChecked);
             Assert.AreSame(select, item.Command);
@@ -70,6 +71,24 @@ public sealed class MediaSourceMenuTests
         Click((MenuItem)menu.Items[3]);
         Assert.AreEqual(1, opened.Count);
         Assert.IsNull(opened[0]);
+    }
+
+    [STATestMethod]
+    public void Bug454_TitledSourceCanBeIdentifiedAndSelectedWithoutChangingItsKey()
+    {
+        var menu = new MenuItem();
+        string? selected = null;
+        var option = new MediaSessionOption("second", "Spotify.exe", "Spotify (2)", true, false, " A_B\r\nC ");
+        MediaSourceMenu.Populate(menu, [option], [], new RelayCommand<string>(key => selected = key),
+            new RelayCommand(() => Assert.Fail()), _ => Assert.Fail());
+        var item = (MenuItem)menu.Items[0];
+        var header = (System.Windows.Controls.TextBlock)item.Header;
+        Assert.AreEqual("Spotify (2) · A_B C", header.Text);
+        Assert.AreEqual(header.Text, System.Windows.Automation.AutomationProperties.GetName(item));
+        Assert.AreEqual(TextTrimming.CharacterEllipsis, header.TextTrimming);
+        Assert.AreEqual("A_B C", item.ToolTip);
+        item.Command!.Execute(item.CommandParameter);
+        Assert.AreEqual(option.Key, selected);
     }
 
     [STATestMethod]
@@ -112,7 +131,7 @@ public sealed class MediaSourceMenuTests
         MediaSourceMenu.Populate(menu, [session], diagnostics, unused, unused, opened.Add);
         Assert.IsTrue(((MenuItem)menu.Items[0]).IsChecked);
         Assert.AreEqual(session.Key, ((MenuItem)menu.Items[0]).CommandParameter);
-        Assert.AreEqual(Translations.Format("Menu.MediaSource.UnconnectedItem", diagnostics[0].DisplayName),
+        Assert.AreEqual(Translations.Format("Menu.MediaSource.AudioOnlyItem", diagnostics[0].DisplayName),
             ((MenuItem)menu.Items[2]).Header);
         var pending = (MenuItem)menu.Items[3];
         Assert.AreEqual(Translations.Format("Menu.MediaSource.TitlePendingItem", spotify.DisplayName), pending.Header);
@@ -124,7 +143,7 @@ public sealed class MediaSourceMenuTests
     [STATestMethod]
     [DataRow(PlayerDiagnosticState.ConnectedEmptyTitle, "Menu.MediaSource.TitlePendingItem")]
     [DataRow(PlayerDiagnosticState.FilteredByAllowList, "Menu.MediaSource.FilteredItem")]
-    [DataRow(PlayerDiagnosticState.PlayingWithoutSmtc, "Menu.MediaSource.UnconnectedItem")]
+    [DataRow(PlayerDiagnosticState.PlayingWithoutSmtc, "Menu.MediaSource.AudioOnlyItem")]
     [DataRow(PlayerDiagnosticState.RunningWithoutSmtc, "Menu.MediaSource.UnconnectedItem")]
     public void Bug398_OnlyMatchingSessionsOverrideDiagnostics(PlayerDiagnosticState state, string expected)
     {

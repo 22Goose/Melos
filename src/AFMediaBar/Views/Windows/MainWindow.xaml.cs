@@ -963,7 +963,7 @@ namespace AFMediaBar.Views.Windows
         private void RefreshIslandSessionDiagnostics()
         {
             if (_isClosing || _dynamicIslandWindow is not { PlayerMenu.IsOpen: true } island) return;
-            island.ApplySessions(_mediaSessionService.CurrentSessionOptions,
+            island.ApplySessions(_mediaSessionService.GetSelectableSessionsSnapshot(titlesReady: RefreshIslandSessionDiagnostics),
                 _mediaSessionService.GetUnconnectedPlayerDiagnostics(RefreshIslandSessionDiagnostics));
         }
 
@@ -980,7 +980,7 @@ namespace AFMediaBar.Views.Windows
             void RefreshMenu()
             {
                 if (_isClosing || !taskbarWindow.IsLoaded) return;
-                taskbarWindow.ApplySessions(_mediaSessionService.CurrentSessionOptions,
+                taskbarWindow.ApplySessions(_mediaSessionService.GetSelectableSessionsSnapshot(titlesReady: RefreshMenu),
                     _mediaSessionService.GetUnconnectedPlayerDiagnostics(RefreshMenu));
             }
             RefreshMenu();
@@ -1491,7 +1491,7 @@ namespace AFMediaBar.Views.Windows
         private void RefreshTraySessionDiagnostics()
         {
             if (_isClosing) return;
-            ApplyTraySessions(_mediaSessionService.CurrentSessionOptions,
+            ApplyTraySessions(_mediaSessionService.GetSelectableSessionsSnapshot(titlesReady: RefreshTraySessionDiagnostics),
                 _mediaSessionService.GetUnconnectedPlayerDiagnostics(RefreshTraySessionDiagnostics));
         }
 

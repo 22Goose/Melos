@@ -40,6 +40,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         OpenNetEaseQrLoginCommand = new AsyncRelayCommand(OpenNetEaseQrLoginAsync);
         Loaded += (_, _) =>
         {
+            ViewModel.WatchDiagnostics(true);
             ViewModel.PropertyChanged += OnSettingsChanged;
             ViewModel.SourceRemoving += OnSourceRemoving;
             if (_filterEnabled is null && ViewModel.QuickLaunchEntries.Count == 0)
@@ -49,6 +50,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         };
         Unloaded += (_, _) =>
         {
+            ViewModel.WatchDiagnostics(false);
             ViewModel.PropertyChanged -= OnSettingsChanged;
             ViewModel.SourceRemoving -= OnSourceRemoving;
             QQMusicDraft.Clear();

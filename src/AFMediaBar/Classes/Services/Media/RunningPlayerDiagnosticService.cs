@@ -45,7 +45,22 @@ public sealed record UnconnectedPlayerDiagnostic(
     bool HasAudioSession,
     string GuideKey,
     PlayerDiagnosticState State = PlayerDiagnosticState.RunningWithoutSmtc,
-    string SourceId = "");
+    string SourceId = "")
+{
+    // Older callers supply only the two flags. An actual session outweighs audio activity.
+    internal PlayerDiagnosticState EffectiveState => IsFilteredByAllowList
+        ? PlayerDiagnosticState.FilteredByAllowList
+        : State == PlayerDiagnosticState.RunningWithoutSmtc && HasAudioSession
+            ? PlayerDiagnosticState.PlayingWithoutSmtc
+            : State;
+
+    internal string NextStepKey => EffectiveState switch
+    {
+        PlayerDiagnosticState.ConnectedEmptyTitle => "Panel.Connect.TitlePendingHint",
+        PlayerDiagnosticState.FilteredByAllowList => RunningPlayerDiagnosticPolicy.FilteredByAllowListGuideKey,
+        _ => GuideKey
+    };
+}
 
 /// <summary>
 /// 纯策略：将运行中的进程、活动 WASAPI 音频会话和当前已连接的 SMTC/独立提供器来源交叉比对，

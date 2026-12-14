@@ -866,7 +866,7 @@ internal static class StringsEn
 
         // ---- Media ----
         table.Add("Media.Badge.EnableFirst", "Enable first");
-        table.Add("Media.Diagnostic.Description", "Choose a player for connection steps.");
+        table.Add("Media.Diagnostic.Description", "Check each player’s status and next steps.");
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos supports AIMP natively via its Remote API — start playing any track in AIMP and it will connect automatically without plugins.");
         table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
@@ -882,7 +882,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.QQMusic", "Enable System Media Transport Controls (SMTC) in QQ Music Settings → General / Hotkeys, skip a track, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "Play a song in Soda Music, then click Re-scan.");
-        table.Add("Media.Diagnostic.Guide.Spotify", "Enable \"Show desktop overlay when using media keys\" in Spotify Settings → Display, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Spotify", "In Spotify Settings → Display, enable “Show desktop overlay when using media keys”. Already on? Quit Spotify from the system tray, reopen it, change tracks and select Re-scan.");
         table.Add("Media.Diagnostic.Guide.Vlc", "Start playback in VLC and ensure Windows media control integration is enabled.");
         table.Add("Media.Diagnostic.OpenGuide", "Connection guide");
         table.Add("Media.Diagnostic.Refresh", "Re-scan");
@@ -890,10 +890,12 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.RefreshRow.Title", "Player missing? Play a song first");
         table.Add("Media.Diagnostic.Status.ConnectedEmptyTitle", "Connected, but no title yet. Try changing tracks.");
         table.Add("Media.Diagnostic.Status.Filtered", "Not on your list. Choose Allow to add this player.");
-        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "Audio detected, but no track details yet.");
-        table.Add("Media.Diagnostic.Status.Refreshed", "Re-scanned media sessions and running players.");
+        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "Audio activity detected. Not connected yet.");
+        table.Add("Media.Diagnostic.Status.Refreshed", "Scan complete. No track title yet.");
+        table.Add("Media.Diagnostic.Status.NeedsAttention", "Scan complete. See player diagnostics below.");
+        table.Add("Media.Diagnostic.Status.Receiving", "Receiving track titles from {0}.");
         table.Add("Media.Diagnostic.Status.RunningWithoutSmtc", "The player is open. Play a song to check the connection.");
-        table.Add("Media.Diagnostic.Title", "Running players not connected");
+        table.Add("Media.Diagnostic.Title", "Player diagnostics");
         table.Add("Media.Diagnostic.Empty", "No disconnected players found. You can scan again.");
         table.Add("Media.Dialog.Browse.Filter", "Applications and shortcuts (*.exe;*.lnk)|*.exe;*.lnk");
         table.Add("Media.Dialog.Browse.Title", "Select a media application or shortcut");
@@ -1057,11 +1059,12 @@ internal static class StringsEn
         table.Add("Media.Status.SourceLaunchUnresolved", "The launch method of this source cannot be resolved; browse for an EXE or LNK file.");
 
         // ---- Menu ----
-        table.Add("Menu.MediaSource.ConnectionGuide", "Can't see song title? Connection guide");
+        table.Add("Menu.MediaSource.ConnectionGuide", "Missing title? View connection guide");
         table.Add("Menu.MediaSource.EmptyHint", "No active media sources detected");
         table.Add("Menu.MediaSource.FilteredItem", "{0} has a blocked source (review options)");
-        table.Add("Menu.MediaSource.TitlePendingItem", "{0} is connected. No song title yet (view guide)");
-        table.Add("Menu.MediaSource.UnconnectedItem", "No media session from \"{0}\" (click to troubleshoot)");
+        table.Add("Menu.MediaSource.TitlePendingItem", "{0} connected · Missing title?");
+        table.Add("Menu.MediaSource.UnconnectedItem", "{0} is open (view guide)");
+        table.Add("Menu.MediaSource.AudioOnlyItem", "Audio detected from {0} (view guide)");
 
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "No title? Check Settings → Media & alerts.");
@@ -1103,16 +1106,19 @@ internal static class StringsEn
         table.Add("Panel.Connect.NoPlayerHeadline", "Already playing? Pick your player");
         table.Add("Panel.Connect.NoPlayerHint", "Select the music app or browser you're using to see its setup steps.");
         table.Add("Panel.Connect.BrowserPlayingHint", "Select a browser below to follow the playing tab. Regular tabs never take over automatically.");
-        table.Add("Panel.Connect.TitlePendingHint", "Try changing tracks in your player. If you’re using a different app, select Other players for setup steps.");
+        table.Add("Panel.Connect.TitlePendingHint", "No title yet. Change tracks, then Re-scan or try Other players.");
         table.Add("Panel.Connect.PlayerChoiceHint", "Choose the source playing your music. If you still don’t see a title, try changing tracks in your player.");
         table.Add("Panel.Connect.TargetReady", "Track detected. Choose a track below to follow its player.");
         table.Add("Panel.Connect.OpenMusicApp", "Open music app");
-        table.Add("Panel.Connect.PlayingHeadline", "{0} hasn't sent a track title yet");
+        table.Add("Panel.Connect.PlayingHeadline", "Audio detected from {0}");
+        table.Add("Panel.Connect.ConnectedHeadline", "{0} is connected");
         table.Add("Panel.Connect.RestoreAutoFollow", "Restore auto-follow");
         table.Add("Panel.Connect.RunningBody", "Start playing a track and the title and artwork will appear here automatically.");
         table.Add("Panel.Connect.RunningHeadline", "Detected {0}");
         table.Add("Panel.Connect.ShowSteps", "See setup steps");
         table.Add("Panel.Connect.Status.Reconnecting", "Re-checking players…");
+        table.Add("Panel.Connect.Status.SpotifyCheck", "Title in Windows media controls? Try reopening both apps without admin rights. No title? Check that Spotify is playing on this PC.");
+        table.Add("Panel.Connect.Status.WaitingForTitle", "Scan complete. Check that the track is playing on this PC.");
         table.Add("Panel.Connect.Status.SourceAllowed", "Allowed {0}, syncing…");
         table.Add("Panel.Connect.Status.StillWaiting", "No track title yet — skip to a new track after changing the setting and retry");
         table.Add("Panel.Connect.Status.WebSourcesEnabled", "Enabled web & other players, scanning…");

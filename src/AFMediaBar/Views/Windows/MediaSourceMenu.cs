@@ -1,3 +1,6 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -22,14 +25,29 @@ internal static class MediaSourceMenu
         menu.Items.Clear();
         foreach (var option in options)
         {
-            menu.Items.Add(new MenuItem
+            var item = new MenuItem
             {
                 Header = option.DisplayName,
                 IsCheckable = true,
                 IsChecked = option.IsSelected,
                 Command = select,
                 CommandParameter = option.Key
-            });
+            };
+            if (!string.IsNullOrWhiteSpace(option.TrackTitle))
+            {
+                var title = option.TrackTitle.Trim().ReplaceLineEndings(" ");
+                var label = $"{option.DisplayName} · {title}";
+                item.Header = new TextBlock
+                {
+                    Text = label,
+                    MaxWidth = 288,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                item.ToolTip = title;
+                AutomationProperties.SetName(item, label);
+            }
+            menu.Items.Add(item);
         }
 
         if (options.Count > 0)
@@ -58,6 +76,7 @@ internal static class MediaSourceMenu
         void AddGuide(string text, string? playerId)
         {
             var item = new MenuItem { Header = text };
+            item.SetResourceReference(MenuItem.HeaderTemplateProperty, "AfMediaSourceGuideHeader");
             item.Click += (_, _) => openGuide(playerId);
             menu.Items.Add(item);
         }
@@ -67,8 +86,8 @@ internal static class MediaSourceMenu
     // resolves the player-level warning, even when another session still has no title.
     private static string? DiagnosticKey(UnconnectedPlayerDiagnostic player, IReadOnlyList<MediaSessionOption> options)
     {
-        bool filtered = player.IsFilteredByAllowList || player.State == PlayerDiagnosticState.FilteredByAllowList;
-        bool connected = !filtered && player.State == PlayerDiagnosticState.ConnectedEmptyTitle;
+        bool filtered = player.EffectiveState == PlayerDiagnosticState.FilteredByAllowList;
+        bool connected = player.EffectiveState == PlayerDiagnosticState.ConnectedEmptyTitle;
         foreach (var option in options)
         {
             if (option.IsBrowser || string.IsNullOrWhiteSpace(option.SourceId)) continue;
@@ -82,6 +101,8 @@ internal static class MediaSourceMenu
         }
 
         if (connected) return "Menu.MediaSource.TitlePendingItem";
-        return filtered ? "Menu.MediaSource.FilteredItem" : "Menu.MediaSource.UnconnectedItem";
+        if (filtered) return "Menu.MediaSource.FilteredItem";
+        return player.EffectiveState == PlayerDiagnosticState.PlayingWithoutSmtc
+            ? "Menu.MediaSource.AudioOnlyItem" : "Menu.MediaSource.UnconnectedItem";
     }
 }

@@ -340,6 +340,37 @@ public sealed partial class SettingsPersistenceServiceTests
         System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
             static () => { }, System.Windows.Threading.DispatcherPriority.Background);
 
+    [STATestMethod]
+    public void Bug454_DiagnosticsFollowTitleRecoveryOnlyWhileThePageIsOpen()
+    {
+        WithQuickLaunchPage(vm =>
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var media = (MediaSessionService)typeof(ExtraFeaturesViewModel).GetField("_mediaSessions", flags)!.GetValue(vm)!;
+            void Publish(MediaSnapshot snapshot)
+            {
+                typeof(MediaSessionService).GetProperty(nameof(MediaSessionService.CurrentSnapshot))!.SetValue(media, snapshot);
+                var changed = typeof(MediaSessionService).GetField("SnapshotChanged", flags)!.GetValue(media);
+                (changed as EventHandler<MediaSnapshot>)?.Invoke(media, snapshot);
+            }
+            vm.RefreshMediaDiagnosticsCommand.Execute(null);
+            var spotify = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "Spotify.exe", SourceName = "Spotify" };
+            int updates = 0;
+            vm.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(vm.DiagnosticStatusText)) updates++; };
+            vm.WatchDiagnostics(true);
+            vm.WatchDiagnostics(true);
+            Publish(spotify with { Title = " " });
+            Assert.AreEqual(Translations.Get("Media.Diagnostic.Status.Refreshed"), vm.DiagnosticStatusText);
+            Publish(spotify with { Title = "A" });
+            Assert.AreEqual(Translations.Format("Media.Diagnostic.Status.Receiving", "Spotify"), vm.DiagnosticStatusText);
+            Publish(spotify with { Title = "B" });
+            Assert.AreEqual(2, updates);
+            vm.WatchDiagnostics(false);
+            Publish(MediaSnapshot.Disconnected);
+            Assert.AreEqual(2, updates);
+        });
+    }
+
     private static void WithQuickLaunchPage(Action<ExtraFeaturesViewModel> exercise)
     {
         // A disconnected stand-in keeps refresh commands away from running players and session APIs.
