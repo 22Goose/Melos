@@ -21,8 +21,34 @@ public static partial class PanelColorFieldPolicy
         private Pigment _element0;
     }
 
-    private static Pigment[] ExtractPigments(ReadOnlySpan<byte> pixels, int width, int height, int visible)
+    private static Color? FindPrintInk(Pigment? margin, ReadOnlySpan<Pigment> pigments, bool framed,
+        bool darkBackdrop, Color paper)
     {
+        if (margin is not { } print) return null;
+        var tone = OklchColor.FromColor(print.Color);
+        if (framed)
+        {
+            var stock = OklchColor.FromColor(paper);
+            if (tone.C < .045 || tone.L > stock.L - .08 ||
+                (stock.C > .012 && OklchColor.HueDistance(stock.H, tone.H) < 32)) return null;
+        }
+        else
+        {
+            if (!darkBackdrop || pigments.IsEmpty) return null;
+            var subject = pigments[0];
+            if (subject.Hue is < 30 or > 76 || subject.Coverage is < .06 or > .34 ||
+                subject.Center.X is < .25 or > .75 || subject.Center.Y is < .20 or > .74 ||
+                OklchColor.HueDistance(subject.Hue, tone.H) < 65) return null;
+        }
+
+        // Printed strokes lose chroma when sampled against black or white stock.
+        return new OklchColor(.50, Math.Clamp(tone.C * 2, .09, .14), tone.H).ToColor();
+    }
+
+    private static Pigment[] ExtractPigments(ReadOnlySpan<byte> pixels, int width, int height, int visible,
+        out Pigment? margin)
+    {
+        margin = null;
         const int binCount = 36;
         const double minChroma = 0.020;
         int pixelCount = width * height;
@@ -118,6 +144,12 @@ public static partial class PanelColorFieldPolicy
                 var pigment = new Pigment(color, tone.H,
                     new Point(region.X / region.Weight, region.Y / region.Weight), region.Weight,
                     Math.Min(1.0, region.Count / visible));
+                // Retain coherent lettering before the larger area and chroma thresholds
+                // below discard it on compressed thumbnails. Isolated pixels already failed the neighbor test.
+                if (pigment.Center.Y is < .25 or > .74 && pigment.Coverage <= .12 && tone.C >= .022 &&
+                    (margin is null || pigment.Weight > margin.Value.Weight))
+                    margin = pigment;
+
                 if (region.Count >= minMainArea)
                 {
                     // A coherent region gets a base vote for every pixel it covers. Keep the

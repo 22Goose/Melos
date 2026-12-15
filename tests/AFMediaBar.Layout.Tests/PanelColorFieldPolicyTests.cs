@@ -10,6 +10,67 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class PanelColorFieldPolicyTests
 {
     [TestMethod]
+    [DataRow(0x162731, 14)]
+    [DataRow(0x16587D, 24)]
+    public void Bug464_DarkPortraitKeepsCoherentBlueTypeEvenOnSmallThumbnails(int rgb, int letters)
+    {
+        var print = Rgb(rgb);
+        var art = CreateArtwork((x, y) =>
+            y == 31 && Math.Abs(x - 18) * 2 < letters ? print :
+            x is >= 11 and < 24 && y is >= 8 and < 24 ? Rgb(0xBC906D) : Rgb(0x1A1A1A));
+        var raw = PanelColorFieldPolicy.Resolve(art, Colors.Tan);
+        Assert.IsNotNull(raw.PrintInk);
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, raw.PrintInk);
+        Assert.IsFalse(field.IsLightSurface);
+        Assert.IsNull(field.AccentHighlight);
+        foreach (var stop in new[] { field.FieldStart, field.FieldMid, field.FieldEnd,
+                     field.Orb1Core, field.Orb2Core, field.Orb3Core, field.LyricSung })
+        {
+            Assert.IsTrue(stop.B > stop.R + 22, $"Expected clean blue, got {stop}.");
+            Assert.IsTrue(OklchColor.HueDistance(OklchColor.FromColor(print).H, OklchColor.FromColor(stop).H) < 16);
+        }
+        Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, field.Orb2Core) >= 5);
+    }
+
+    [TestMethod]
+    public void Bug464_MarginalNoiseOrAFullWarmBackdropCannotChooseTheInk()
+    {
+        var warm = Rgb(0xBD895D);
+        foreach (bool full in new[] { false, true })
+        {
+            var art = CreateArtwork((x, y) => y == 31 && (full || x % 2 == 0) ? Rgb(0x206AAF) :
+                full || (x is >= 11 and < 24 && y is >= 8 and < 24) ? warm : Rgb(0x171717));
+            var raw = PanelColorFieldPolicy.Resolve(art, Colors.Gray);
+            Assert.IsNull(raw.PrintInk);
+            Assert.IsTrue(raw.FieldMid.R > raw.FieldMid.B);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug465_PaperFrameCarriesItsPrintedInkButAnOpenSkyDoesNot(bool frame)
+    {
+        var paper = Rgb(0xE6DCCC);
+        var red = Rgb(0xAD3334);
+        var art = CreateArtwork((x, y) =>
+            y is >= 2 and <= 5 && x is >= 14 and < 22 ? red :
+            y < 10 || (frame && (x < 4 || x >= 32 || y >= 27)) ? paper :
+            x < 17 ? Rgb(0xC79050) : Rgb(0x493A2C));
+        var raw = PanelColorFieldPolicy.Resolve(art, Colors.Gray);
+        Assert.AreEqual(frame, raw.IsLightSurface);
+        Assert.AreEqual(frame, raw.PrintInk.HasValue);
+        if (!frame) return;
+
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, raw.PrintInk);
+        Assert.IsTrue(field.FieldMid.R > field.FieldMid.B + 12);
+        Assert.IsTrue(field.LyricSung.R > field.LyricSung.G + 50);
+        Assert.IsTrue(OklchColor.HueDistance(OklchColor.FromColor(field.LyricSung).H, OklchColor.FromColor(red).H) < 10);
+        foreach (var stop in new[] { field.FieldStart, field.FieldMid, field.FieldEnd, field.Orb1Core, field.Orb2Core, field.Orb3Core })
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, stop) >= 5.8);
+    }
+
+    [TestMethod]
     public void Bug460_WarmProgressPigmentColorsWordsWithoutRepaintingDarkBlueField()
     {
         var navy = Rgb(0x1B2633);

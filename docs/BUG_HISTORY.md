@@ -174,3 +174,21 @@
 - **根因**　按下或打开设置时强制白色填充，背后叠放了 1.18 倍深色齿轮。两层齿形的边缘在浅色底上无法重合。宽幅和方形裁切也可能让同一封面的右上角明暗相反。
 - **修复**　只保留一枚齿轮，按下和打开仅改变填充。歌词卡跟随播放控件的前景色，直接覆盖照片时复用取色缩略图判断裁切区域的明暗，离开封面布局时恢复动态前景。打开时转过一齿，减少动效时保持静止。
 - **回归锚点**　FullPanelResizeTests.Bug457_GearUsesOnlyTheGlyphForPressedAndOpenFeedback、Bug463_SettingsGearReadsTheVisibleCropAndReleasesInkOnLayoutChange。
+
+### BUG-464｜暗底封面的局部暖色和蓝色印字在卡片上混成灰褐色
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　用户提供的《Stitches》展开卡片截图，使用截图封面区域和缩小后的 JPEG 样本复现。
+- **涉及文件**　PanelColorFieldPolicy.cs、PanelColorFieldPolicy.Pigments.cs、TaskbarFullPanelWindow.Appearance.cs、DesktopMusicCardWindow.xaml.cs。
+- **根因**　暗背景近乎无彩色时，中央暖色被选为主色，蓝色印字被投到另一层光。印字缩小后还会被大色块阈值过滤掉。
+- **修复**　暗底、中央局部暖色和边缘成片异色同时存在时，用印字色为深底定色。用同一色相绘制展开卡片和桌面卡片的歌词与进度条。继续过滤孤立噪点，保留大面积暖色封面的原色。
+- **回归锚点**　PanelColorFieldPolicyTests.Bug464_DarkPortraitKeepsCoherentBlueTypeEvenOnSmallThumbnails、Bug464_MarginalNoiseOrAFullWarmBackdropCannotChooseTheInk。
+
+### BUG-465｜浅色纸边包围彩色照片时，默认卡片误用灰暗底色
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　用户提供的《Hollywood Bowl》截图，奶油色纸边、红字和暖色照片。
+- **涉及文件**　PanelColorFieldPolicy.cs、PanelColorFieldPolicy.Pigments.cs、TaskbarFullPanelWindow.Appearance.cs、DesktopMusicCardWindow.xaml.cs。
+- **根因**　内嵌照片的彩色面积过大，导致整张封面未通过浅色纸张判断。纸边和暖色照片合并成低彩度主色。
+- **修复**　核对上沿与中部两侧是否都有大面积浅色留白，用纸色衔接亮面，按印字颜色校正歌词与进度条。仅上方有天空的照片仍沿用原来的取色。
+- **回归锚点**　PanelColorFieldPolicyTests.Bug465_PaperFrameCarriesItsPrintedInkButAnOpenSkyDoesNot。

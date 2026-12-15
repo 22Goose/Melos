@@ -1257,7 +1257,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 presentation.VisualTheme, SystemParameters.HighContrast);
             if (_snapshot.Artwork is not null && presentation.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
             {
-                useAlbumInk = extracted is { IsChromatic: true };
+                if (field.PrintInk is { } print)
+                    primary = secondary = print;
+                useAlbumInk = field.PrintInk.HasValue || extracted is { IsChromatic: true };
                 field = PanelColorFieldPolicy.FinishAlbumSurface(field, useAlbumInk ? primary : null);
             }
             if (focusPalette)
@@ -1287,7 +1289,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
             railPrimary = field.OverlayInk(primary);
             railSecondary = field.OverlayInk(secondary);
-            railChromatic = extracted?.IsChromatic ?? true;
+            railChromatic = useAlbumInk || (extracted?.IsChromatic ?? true);
             thumbAccent = field.OverlayInk(palette.Accent);
             thumbHighlight = field.OverlayInk(palette.Highlight);
         }

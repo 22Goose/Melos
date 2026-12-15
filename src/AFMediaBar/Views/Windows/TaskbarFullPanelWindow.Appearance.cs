@@ -153,7 +153,14 @@ public partial class TaskbarFullPanelWindow
             Color? artworkInk = null;
             if (_snapshot.Artwork is not null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
             {
-                artworkInk = extractedRail is { IsChromatic: true } ? primaryForRail : null;
+                if (useArtworkProgress && field.PrintInk is { } print)
+                {
+                    artworkInk = primaryForRail = print;
+                    secondary = print;
+                    isChromatic = true;
+                }
+                else
+                    artworkInk = extractedRail is { IsChromatic: true } ? primaryForRail : null;
                 field = PanelColorFieldPolicy.FinishAlbumSurface(field, artworkInk);
             }
             if (focus)

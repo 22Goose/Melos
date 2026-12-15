@@ -59,6 +59,9 @@ public static partial class PanelColorFieldPolicy
         public Color? ShadowUndertone { get; init; }
         // Confidence that one pigment covers the sleeve, rather than a small logo on neutral paper.
         internal double AlbumColorWeight { get; init; }
+
+        // A small, coherent print color can be a better choice than a portrait's skin tones.
+        internal Color? PrintInk { get; init; }
         // Complementary washes cancel the base hue where they overlap.
         internal double AccentSeparation
         {
@@ -95,9 +98,9 @@ public static partial class PanelColorFieldPolicy
             if (useAlbumLights)
             {
                 if (sample.PaperTint is { } paper)
-                    return ProjectPaperArtwork(paper, sample.Secondary);
+                    return ProjectPaperArtwork(paper, sample.Secondary) with { PrintInk = sample.PrintInk };
 
-                return ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge);
+                return ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge, sample.PrintInk);
             }
 
             return BuildFromColor(sample.Dominant, sample.Secondary ?? secondaryHint,
@@ -269,9 +272,12 @@ public static partial class PanelColorFieldPolicy
         };
     }
 
-    private static ColorFieldPalette ProjectAlbumStage(IReadOnlyList<Pigment> pigments, Color neutral, Color rightEdge)
+    private static ColorFieldPalette ProjectAlbumStage(IReadOnlyList<Pigment> pigments, Color neutral, Color rightEdge, Color? printInk)
     {
-        var main = pigments.Count > 0 ? pigments[0].Color : neutral;
+        // A dark neutral jacket with a warm subject and colored type takes a single
+        // reflected hue. Keep its depth instead of blending the two opposing lights.
+        if (printInk.HasValue) pigments = Array.Empty<Pigment>();
+        var main = printInk ?? (pigments.Count > 0 ? pigments[0].Color : neutral);
         var source = OklchColor.FromColor(main);
         var overallOk = OklchColor.FromColor(neutral);
         var seamOk = OklchColor.FromColor(rightEdge);
@@ -285,7 +291,7 @@ public static partial class PanelColorFieldPolicy
         // of saturating to 100% gamut corners as soon as source.C crosses 0.062.
         double saturationFidelity = Math.Clamp(0.16 + 1.08 * Math.Pow(relativeChroma, 0.92), 0, 1);
         double strength = presence * Math.Clamp(0.26 + 0.94 * Math.Pow(relativeChroma, 0.85), 0, 1);
-        double dye = presence * coverage * saturationFidelity;
+        double dye = printInk.HasValue ? .82 : presence * coverage * saturationFidelity;
         // A navy sleeve can be close to the sRGB boundary even at low absolute chroma.
         // Require a coherent area so a small logo cannot turn a charcoal sleeve blue.
         double shadowColor = Math.Clamp((.55 - source.L) / .18, 0, 1)
@@ -520,10 +526,11 @@ public static partial class PanelColorFieldPolicy
         var dockInk = Alpha(Tone(h, Math.Min(0.995, dockL), 0.14 * dye * (1.0 - 0.35 * stageLift)), dockAlpha);
 
         var palette = BuildFromColor(main, accent?.Color, isLightCover: false,
-            isChromatic: pigments.Count > 0, reflected?.Color);
+            isChromatic: printInk.HasValue || pigments.Count > 0, reflected?.Color);
         return palette with
         {
-            AlbumColorWeight = albumWeight,
+            PrintInk = printInk,
+            AlbumColorWeight = printInk.HasValue ? .60 : albumWeight,
             FieldStart = fieldStart,
             FieldMid = fieldMid,
             FieldEnd = fieldEnd,
@@ -818,7 +825,8 @@ public static partial class PanelColorFieldPolicy
         double DominanceRatio = 1.0,
         Color? PaperTint = null,
         IReadOnlyList<Pigment>? Pigments = null,
-        Color RightEdge = default);
+        Color RightEdge = default,
+        Color? PrintInk = null);
 
     private sealed class CachedCoverAnalysis
     {
@@ -887,6 +895,8 @@ public static partial class PanelColorFieldPolicy
             int darkPixels = 0;
             int topVisible = 0;
             int topBrightNeutral = 0;
+            int brightLeft = 0, brightRight = 0;
+            int edgeWidth = Math.Max(1, width / 12);
             double totalLuma = 0;
             double totalChromaticWeight = 0;
 
@@ -937,6 +947,11 @@ public static partial class PanelColorFieldPolicy
                     {
                         brightNeutralPixels++;
                         if (isTopThird) topBrightNeutral++;
+                        if (y >= topThirdLimit && y < 2 * topThirdLimit)
+                        {
+                            if (x < edgeWidth) brightLeft++;
+                            if (x >= width - edgeWidth) brightRight++;
+                        }
                         brightBackdrop.Add(color, w * (isRightEdge ? 1.4 : 1.0));
                     }
                     if (luma >= 0.58 && (spread <= 48 || sat <= 0.25))
@@ -1023,9 +1038,21 @@ public static partial class PanelColorFieldPolicy
                     : airyPastel
                         ? Mix(rightColor, overall.Average, 0.45)
                         : null;
-                var pigments = paper.HasValue ? Array.Empty<Pigment>() : ExtractPigments(pixels, width, height, visible);
+                Pigment? margin = null;
+                var pigments = paper.HasValue ? Array.Empty<Pigment>() : ExtractPigments(pixels, width, height, visible, out margin);
+                // Bright sky alone is insufficient: printed margins continue down both
+                // sides of an inset photo even when the photo itself has a lot of color.
+                bool framed = paper is null && isLightGallery && topBrightRatio >= .68 && brightRatio >= .28
+                    && Math.Min(brightLeft, brightRight) >= .72 * edgeWidth * topThirdLimit;
+                bool darkBackdrop = (double)darkPixels / visible >= .65 && rightOk.L < .38 && rightOk.C < .024;
+                var printInk = FindPrintInk(margin, pigments, framed, darkBackdrop, paperSeed);
+                if (framed)
+                {
+                    paper = paperSeed;
+                    paperAccent = printInk;
+                }
                 result = new CoverSample(overall.Average, paperAccent, isLightGallery, pigments.Length > 0,
-                    PaperTint: paper, Pigments: pigments, RightEdge: rightColor);
+                    PaperTint: paper, Pigments: pigments, RightEdge: rightColor, PrintInk: printInk);
                 CacheResult(cacheEntry, useAlbumLights: true, valid: true, result);
                 return true;
             }
