@@ -29,9 +29,9 @@ internal sealed record BodianLocalState(
 /// <summary>
 /// 读取波点音乐（<c>bodian_pc.exe</c>）本机实时状态：增量尾随 <c>bdlog\log_0.log</c>、只读快照读取
 /// <c>songDB.db</c>（<c>hist_song</c>），以及解析 <c>shared_preferences.json</c>。
-/// 全程使用 <see cref="FileShare.ReadWrite"/> 与私有只读副本，不锁占用客户端文件，在最小化与托盘隐藏状态下持续有效。
+/// 歌曲数据库只用一个短时、只读的 SQLite 查询；由 SQLite 协调正在写入的 WAL。
 /// Reads Bodian Music (<c>bodian_pc.exe</c>) local runtime state by incrementally tailing <c>bdlog\log_0.log</c>,
-/// querying a private read-only snapshot of <c>songDB.db</c> (<c>hist_song</c>), and parsing
+/// querying <c>hist_song</c> in one short SQLite read transaction, and parsing
 /// <c>shared_preferences.json</c>. Works identically across normal, minimized, and tray-hidden window states.
 /// </summary>
 internal sealed class BodianLocalStateReader
@@ -41,6 +41,11 @@ internal sealed class BodianLocalStateReader
     private const int SqliteOpenReadOnly = 0x00000001;
     private const int SqliteOk = 0;
     private const int SqliteRow = 100;
+    private const int SqliteDone = 101;
+    private static readonly TimeSpan DbProbeInterval = TimeSpan.FromSeconds(1);
+    // NTFS can report unchanged times while the player keeps its handles open. The file stamp is only a hint.
+    private static readonly TimeSpan DbRevalidateInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DbLastGoodLifetime = TimeSpan.FromSeconds(15);
 
     private readonly string _bdLogPath;
     private readonly string _songDbPath;
@@ -52,12 +57,20 @@ internal sealed class BodianLocalStateReader
     private string _partialLine = string.Empty;
 
     private BodianTrackInfo? _logTrack;
+    private DateTimeOffset? _supersededLogBeforeUtc;
+    private (long Ord, long SongId, DateTimeOffset Started)? _dbPlaybackAnchor;
     private bool? _logIsPlaying;
-    private bool _hasPlayedCurrentTrack;
+    private DateTimeOffset? _lastMpvEventUtc;
+    private bool _clockRunning;
+    private DateTimeOffset? _lastLogTimestamp;
+    private bool _newLogTrack;
+    private double? _lastObservedFraction;
     private double _anchorPositionSeconds;
     private DateTimeOffset _anchorTimestamp;
 
-    private (long Length, DateTime LastWriteUtc, long WalLength, DateTime WalLastWriteUtc) _dbStamp;
+    private (long Length, DateTime LastWriteUtc, long WalLength, DateTime WalLastWriteUtc)? _dbStamp;
+    private DateTimeOffset? _lastDbProbeUtc;
+    private DateTimeOffset? _lastDbSuccessUtc;
     private (long Ord, BodianTrackInfo Track)? _cachedDbTrack;
 
     private (long Length, DateTime LastWriteUtc) _prefsStamp;
@@ -85,37 +98,51 @@ internal sealed class BodianLocalStateReader
         _logOffset = 0;
         _partialLine = string.Empty;
         _logTrack = null;
+        _supersededLogBeforeUtc = null;
         _logIsPlaying = null;
-        _hasPlayedCurrentTrack = false;
+        _lastMpvEventUtc = null;
+        _clockRunning = false;
         _anchorPositionSeconds = 0;
         _anchorTimestamp = default;
+        _lastLogTimestamp = null;
+        _lastObservedFraction = null;
+        _newLogTrack = false;
+        _lastDbProbeUtc = null;
+        ClearDbResult();
     }
 
     internal BodianLocalState Read(int processId, DateTimeOffset processStartUtc, bool hasActiveAudio, DateTimeOffset nowUtc)
     {
-        if (processId != _trackedProcessId)
+        if (processId != _trackedProcessId || processStartUtc != _trackedProcessStartUtc)
         {
             Reset();
             _trackedProcessId = processId;
             _trackedProcessStartUtc = processStartUtc;
         }
 
-        ReadLogIncremental(processStartUtc);
+        ReadLogIncremental(processStartUtc, nowUtc);
         var prefs = ReadPreferences();
-        var dbEntry = ReadLatestSongDbTrack();
+        var dbSample = ReadLatestSongDbTrack(nowUtc);
+        (long Ord, BodianTrackInfo Track)? selectedDb = null;
 
         BodianTrackInfo? activeTrack = _logTrack;
-        if (dbEntry is { } db)
+        if (dbSample.Entry is { } db)
         {
-            bool dbFromCurrentSession = db.Track.UpdatedAt >= processStartUtc.AddSeconds(-5);
+            // Older clients truncate hist_song.time to a whole local second.
+            bool dbFromCurrentSession = (db.Track.UpdatedAt >= processStartUtc ||
+                (db.Track.UpdatedAt.Ticks % TimeSpan.TicksPerSecond == 0 &&
+                 processStartUtc - db.Track.UpdatedAt < TimeSpan.FromSeconds(1))) &&
+                db.Track.UpdatedAt <= nowUtc.AddSeconds(1);
             if (activeTrack is null)
             {
-                if (dbFromCurrentSession || hasActiveAudio)
+                // Active audio identifies a process, not which history row it is playing.
+                if (dbFromCurrentSession && (!dbSample.LastKnownOnly || _dbPlaybackAnchor == (db.Ord, db.Track.SongId, db.Track.UpdatedAt)))
                 {
                     activeTrack = db.Track;
+                    selectedDb = db;
                 }
             }
-            else if (db.Track.SongId == activeTrack.SongId)
+            else if (!dbSample.LastKnownOnly && db.Track.SongId == activeTrack.SongId)
             {
                 // Enrich with structured JSON fields if log line missed album/artwork/duration.
                 activeTrack = activeTrack with
@@ -126,28 +153,95 @@ internal sealed class BodianLocalStateReader
                     DurationSeconds = activeTrack.DurationSeconds > 0 ? activeTrack.DurationSeconds : db.Track.DurationSeconds
                 };
             }
-            else if (dbFromCurrentSession && db.Track.UpdatedAt > activeTrack.UpdatedAt.AddSeconds(1))
+            else if (!dbSample.LastKnownOnly && dbFromCurrentSession && db.Track.UpdatedAt > activeTrack.UpdatedAt.AddSeconds(1))
             {
                 activeTrack = db.Track;
-                _logTrack = db.Track;
-                _hasPlayedCurrentTrack = hasActiveAudio;
-                _anchorPositionSeconds = 0;
-                _anchorTimestamp = db.Track.UpdatedAt;
+                // The older log was superseded, but the new row is not a log event. Otherwise
+                // deleting the DB or expiring its last-good result would leave a phantom track.
+                _logTrack = null;
+                _supersededLogBeforeUtc = db.Track.UpdatedAt;
+                selectedDb = db;
             }
         }
 
         bool? playing = _logIsPlaying;
-        if (playing is null && activeTrack is not null)
+        if (activeTrack is not null)
         {
-            playing = hasActiveAudio;
-            if (hasActiveAudio && _anchorTimestamp == default)
+            // A pause from the previous song is not evidence about a newly selected database row.
+            var eventUtc = _lastMpvEventUtc;
+            if (selectedDb is { } selected && (eventUtc is null || eventUtc.Value < selected.Track.UpdatedAt))
             {
-                _anchorTimestamp = activeTrack.UpdatedAt;
+                playing = null;
+                eventUtc = null;
+                if (!dbSample.LastKnownOnly) { _logIsPlaying = null; _lastMpvEventUtc = null; }
             }
+            playing ??= hasActiveAudio; // If mpv is silent, the process's audio is an estimate.
+            if (selectedDb is { } fresh && !dbSample.LastKnownOnly)
+                AdoptDbPlayback(fresh, playing.Value, eventUtc, nowUtc);
+            if (selectedDb is not null && dbSample.LastKnownOnly && !_clockRunning)
+                playing = false; // A stale row cannot establish a new playing anchor.
+            // An info-only log still supplies a useful start time on the first audio sample.
+            var at = selectedDb is null && _newLogTrack && eventUtc is null && playing.Value
+                ? InitialAnchor(activeTrack, activeTrack.UpdatedAt, nowUtc)
+                : eventUtc ?? nowUtc;
+            SetClockRunning(playing.Value, at);
+            if (_newLogTrack && playing.Value && IsExpiredAnchor(activeTrack, _anchorTimestamp, nowUtc))
+                _anchorTimestamp = nowUtc;
         }
+        _newLogTrack = false;
 
         var position = ComputePositionSeconds(activeTrack, playing == true, nowUtc);
         return new BodianLocalState(activeTrack, playing, position, nowUtc, prefs);
+    }
+
+    // The history timestamp is not a live playhead. A cold attach may see a row many hours
+    // older than the entire song. Start estimating at observation instead of pinning it to EOF.
+    private static bool IsExpiredAnchor(BodianTrackInfo track, DateTimeOffset at, DateTimeOffset now) =>
+        at > now || (track.DurationSeconds > 0 && (now - at).TotalSeconds >= track.DurationSeconds);
+
+    private static DateTimeOffset InitialAnchor(BodianTrackInfo track, DateTimeOffset at, DateTimeOffset now) =>
+        IsExpiredAnchor(track, at, now) ? now : at;
+
+    private void AdoptDbPlayback((long Ord, BodianTrackInfo Track) db, bool playing, DateTimeOffset? eventUtc,
+        DateTimeOffset nowUtc)
+    {
+        var identity = (db.Ord, db.Track.SongId, db.Track.UpdatedAt);
+        if (_dbPlaybackAnchor == identity) return;
+        _dbPlaybackAnchor = identity;
+        _clockRunning = playing;
+        _anchorPositionSeconds = 0;
+        _lastObservedFraction = null;
+        _anchorTimestamp = InitialAnchor(db.Track, eventUtc ?? db.Track.UpdatedAt, nowUtc);
+    }
+
+    internal BodianLocalState CorrectPosition(BodianLocalState state, BodianProgressReader.Reading sample)
+    {
+        // Discard delayed UIA results after another selection, process, pause or restart.
+        if (sample.Player.ProcessId != _trackedProcessId || sample.Player.ProcessStartUtc != _trackedProcessStartUtc ||
+            state.Track is not { DurationSeconds: > 0 } track || track != sample.Track ||
+            sample.SampledAt < _anchorTimestamp || sample.SampledAt > state.PositionSampledAt ||
+            (state.PositionSampledAt - sample.SampledAt).TotalSeconds > 4 ||
+            !double.IsFinite(sample.Fraction) || sample.Fraction is < 0 or > 1 ||
+            sample.Fraction == _lastObservedFraction) return state;
+
+        _lastObservedFraction = sample.Fraction;
+        double measured = sample.Fraction * track.DurationSeconds;
+        double expected = ComputePositionSeconds(track, state.IsPlaying == true, sample.SampledAt);
+        // Flutter rounds its slider to whole percentages. Let the smooth clock run inside
+        // one reporting step, rather than making lyrics jump every time the label changes.
+        if (Math.Abs(measured - expected) <= Math.Max(1, track.DurationSeconds * .01)) return state;
+        _anchorPositionSeconds = measured;
+        _anchorTimestamp = sample.SampledAt;
+        return state with { PositionSeconds = ComputePositionSeconds(track, state.IsPlaying == true, state.PositionSampledAt) };
+    }
+
+    private void SetClockRunning(bool next, DateTimeOffset at)
+    {
+        if (_clockRunning == next || at < _anchorTimestamp) return;
+        if (_clockRunning && _anchorTimestamp != default)
+            _anchorPositionSeconds += (at - _anchorTimestamp).TotalSeconds;
+        _anchorTimestamp = at;
+        _clockRunning = next;
     }
 
     internal double ComputePositionSeconds(BodianTrackInfo? track, bool isPlaying, DateTimeOffset nowUtc)
@@ -167,7 +261,7 @@ internal sealed class BodianLocalStateReader
         return track.DurationSeconds > 0 ? Math.Min(position, track.DurationSeconds) : position;
     }
 
-    private void ReadLogIncremental(DateTimeOffset processStartUtc)
+    private void ReadLogIncremental(DateTimeOffset processStartUtc, DateTimeOffset nowUtc)
     {
         try
         {
@@ -208,12 +302,12 @@ internal sealed class BodianLocalStateReader
             if (!combined.EndsWith('\n'))
             {
                 _partialLine = lines[^1];
-                ProcessLogLines(lines.AsSpan(0, lines.Length - 1), processStartUtc);
+                ProcessLogLines(lines.AsSpan(0, lines.Length - 1), processStartUtc, nowUtc);
             }
             else
             {
                 _partialLine = string.Empty;
-                ProcessLogLines(lines, processStartUtc);
+                ProcessLogLines(lines, processStartUtc, nowUtc);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -231,15 +325,29 @@ internal sealed class BodianLocalStateReader
         }
     }
 
-    private void ProcessLogLines(ReadOnlySpan<string> lines, DateTimeOffset processStartUtc)
+    private void ProcessLogLines(ReadOnlySpan<string> lines, DateTimeOffset processStartUtc, DateTimeOffset nowUtc)
     {
-        var sessionFloor = processStartUtc.AddSeconds(-5);
         foreach (var raw in lines)
         {
             var line = raw.TrimStart('\uFEFF').TrimEnd('\r');
             if (line.Length < 24) continue;
             if (!TryParseLogTimestamp(line, out var timestamp)) continue;
-            if (timestamp < sessionFloor) continue;
+            if (timestamp < processStartUtc || timestamp > nowUtc.AddSeconds(1) ||
+                (_supersededLogBeforeUtc is { } cutoff && timestamp < cutoff) ||
+                (_lastLogTimestamp is { } seen && timestamp < seen)) continue;
+            _lastLogTimestamp = timestamp;
+
+            // Bodian emits this selection marker even when the same recording is started
+            // again. Its "position" belongs to the OLD item and is never a seek readback.
+            if (TryParseSelection(line, out var nextId))
+            {
+                if (_logTrack is { } current && current.SongId == nextId && timestamp > current.UpdatedAt)
+                {
+                    _logTrack = current with { UpdatedAt = timestamp };
+                    StartLogTrack(timestamp);
+                }
+                continue;
+            }
 
             if (TryParseSongInfoLine(line, timestamp, out var track))
             {
@@ -249,46 +357,52 @@ internal sealed class BodianLocalStateReader
                 _logTrack = track;
                 if (trackChanged)
                 {
-                    _hasPlayedCurrentTrack = false;
-                    _anchorPositionSeconds = 0;
-                    _anchorTimestamp = timestamp;
+                    var confirmsDb = _dbPlaybackAnchor is { } known && known.SongId == track.SongId;
+                    _dbPlaybackAnchor = null;
+                    if (!confirmsDb) StartLogTrack(timestamp);
                 }
                 continue;
             }
 
             if (TryParseMpvPlayingEvent(line, out var playing))
             {
-                if (_hasPlayedCurrentTrack && _logIsPlaying == true && _anchorTimestamp != default)
-                {
-                    var elapsed = (timestamp - _anchorTimestamp).TotalSeconds;
-                    if (double.IsFinite(elapsed) && elapsed > 0)
-                    {
-                        _anchorPositionSeconds += elapsed;
-                        if (_logTrack is { DurationSeconds: > 0 } current)
-                        {
-                            _anchorPositionSeconds = Math.Min(_anchorPositionSeconds, current.DurationSeconds);
-                        }
-                    }
-                }
-
-                if (playing)
-                {
-                    _hasPlayedCurrentTrack = true;
-                }
-
+                if (_lastMpvEventUtc is { } previous && timestamp < previous) continue;
+                _lastMpvEventUtc = timestamp;
                 _logIsPlaying = playing;
-                _anchorTimestamp = timestamp;
+                SetClockRunning(playing, timestamp);
                 continue;
             }
 
             if (line.Contains("mpv completed event=true", StringComparison.Ordinal))
             {
-                _hasPlayedCurrentTrack = false;
+                if (_lastMpvEventUtc is { } previous && timestamp < previous) continue;
+                _lastMpvEventUtc = timestamp;
+                _clockRunning = false;
                 _logIsPlaying = false;
+                _lastObservedFraction = null;
                 _anchorPositionSeconds = 0;
                 _anchorTimestamp = timestamp;
             }
         }
+    }
+
+    private void StartLogTrack(DateTimeOffset timestamp)
+    {
+        _logIsPlaying = null;
+        _lastMpvEventUtc = null;
+        _clockRunning = false;
+        _newLogTrack = true;
+        _lastObservedFraction = null;
+        _anchorPositionSeconds = 0;
+        _anchorTimestamp = timestamp;
+    }
+
+    private static bool TryParseSelection(string line, out long id)
+    {
+        id = 0;
+        if (!line.Contains("play old song info id:", StringComparison.Ordinal)) return false;
+        var next = ExtractBetween(line, ", new song info id:", " name:");
+        return long.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out id) && id > 0;
     }
 
     private BodianPreferences ReadPreferences()
@@ -316,121 +430,98 @@ internal sealed class BodianLocalStateReader
         return _cachedPrefs;
     }
 
-    private (long Ord, BodianTrackInfo Track)? ReadLatestSongDbTrack()
+    private void ClearDbResult()
     {
+        _dbStamp = null;
+        _lastDbSuccessUtc = null;
+        _cachedDbTrack = null;
+        _dbPlaybackAnchor = null;
+    }
+
+    private readonly record struct DbSample((long Ord, BodianTrackInfo Track)? Entry, bool LastKnownOnly);
+
+    private DbSample ReadLatestSongDbTrack(DateTimeOffset nowUtc)
+    {
+        if (_lastDbProbeUtc is { } previous)
+        {
+            if (nowUtc < previous) ClearDbResult(); // Wall-clock adjustment: never prolong a stale entry.
+            else if (nowUtc - previous < DbProbeInterval) return LastGood();
+        }
+        _lastDbProbeUtc = nowUtc;
+
         try
         {
-            var dbInfo = new FileInfo(_songDbPath);
-            if (!dbInfo.Exists || dbInfo.Length < 100) return null;
+            var db = new FileInfo(_songDbPath);
+            var wal = new FileInfo(_songDbPath + "-wal");
+            // Length throws for a missing source, unlike FileInfo.Exists which also hides access errors.
+            var stamp = (db.Length, db.LastWriteTimeUtc, wal.Exists ? wal.Length : 0L,
+                wal.Exists ? wal.LastWriteTimeUtc : DateTime.MinValue);
+            if (_dbStamp == stamp && _lastDbSuccessUtc is { } ok && nowUtc - ok < DbRevalidateInterval)
+                return new(_cachedDbTrack, LastKnownOnly: false);
 
-            var walPath = _songDbPath + "-wal";
-            var walInfo = new FileInfo(walPath);
-            var stamp = (
-                dbInfo.Length,
-                dbInfo.LastWriteTimeUtc,
-                walInfo.Exists ? walInfo.Length : 0L,
-                walInfo.Exists ? walInfo.LastWriteTimeUtc : DateTime.MinValue);
-
-            if (stamp == _dbStamp) return _cachedDbTrack;
-
-            var snapshot = ReadSongDbSnapshot(_songDbPath, walPath);
-            _dbStamp = stamp;
-            if (snapshot is not null)
+            // A BUSY/error/invalid row is not a successful read of this stamp. Retry on a later poll,
+            // even if the files have not changed. Never sleep or spin on the player's lock.
+            _dbStamp = null;
+            if (db.Length >= 100 && TryReadSongDbSnapshot(_songDbPath, out var entry))
             {
-                _cachedDbTrack = snapshot;
+                _dbStamp = stamp;
+                _lastDbSuccessUtc = nowUtc;
+                _cachedDbTrack = entry; // A successful empty SELECT clears an old song.
+                if (entry is null) _dbPlaybackAnchor = null;
             }
-            return _cachedDbTrack;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Do not carry a deleted/replaced database's song into another session.
+            ClearDbResult();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
-            return _cachedDbTrack;
+            _dbStamp = null;
         }
+        return LastGood();
+
+        DbSample LastGood() => new(
+            _lastDbSuccessUtc is { } success && nowUtc - success <= DbLastGoodLifetime ? _cachedDbTrack : null,
+            LastKnownOnly: _dbStamp is null);
     }
 
-    internal static (long Ord, BodianTrackInfo Track)? ReadSongDbSnapshot(string songDbPath, string? walPath = null)
+    // The single SELECT is an implicit SQLite read transaction across main + WAL; copying those
+    // files separately can return an old but perfectly valid database during a writer checkpoint.
+    // No CREATE, no write access, no PRAGMAs and no busy timeout. Copy just the chosen row into
+    // managed memory, then release the statement/connection before doing JSON work.
+    private static bool TryReadSongDbSnapshot(string path, out (long Ord, BodianTrackInfo Track)? entry)
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), "melos-bodian-db-" + Guid.NewGuid().ToString("N"));
+        entry = null;
+        long ord, id;
+        string json, time;
+        var openResult = NativeSqlite.OpenReadOnly(path, out var db);
         try
         {
-            Directory.CreateDirectory(tempDir);
-            var tempDb = Path.Combine(tempDir, "songDB.db");
-            CopySharedReadOnly(songDbPath, tempDb);
-
-            var actualWal = walPath ?? (songDbPath + "-wal");
-            if (File.Exists(actualWal))
-            {
-                try { CopySharedReadOnly(actualWal, tempDb + "-wal"); }
-                catch (IOException) { }
-            }
-
-            if (NativeSqlite.OpenReadOnly(tempDb, out var db) != SqliteOk || db == 0)
-            {
-                return null;
-            }
-
+            if (openResult != SqliteOk || db == 0) return false;
+            const string sql = "SELECT ord, id, json, time FROM hist_song ORDER BY ord DESC LIMIT 1";
+            var prepareResult = NativeSqlite.Prepare(db, sql, out var stmt);
             try
             {
-                const string sql = "SELECT ord, id, json, time FROM hist_song ORDER BY ord DESC LIMIT 1";
-                if (NativeSqlite.Prepare(db, sql, out var stmt) != SqliteOk || stmt == 0)
-                {
-                    return null;
-                }
+                if (prepareResult != SqliteOk || stmt == 0) return false;
+                var rc = NativeSqlite.Step(stmt);
+                if (rc == SqliteDone) return true;
+                if (rc != SqliteRow) return false;
 
-                try
-                {
-                    if (NativeSqlite.Step(stmt) != SqliteRow)
-                    {
-                        return null;
-                    }
-
-                    long ord = NativeSqlite.ColumnInt64(stmt, 0);
-                    long id = NativeSqlite.ColumnInt64(stmt, 1);
-                    string json = NativeSqlite.ColumnText(stmt, 2);
-                    string timeText = NativeSqlite.ColumnText(stmt, 3);
-                    var updatedAt = TryParseSqliteTimestamp(timeText, out var parsedTime)
-                        ? parsedTime
-                        : DateTimeOffset.UtcNow;
-
-                    if (TryParseHistSongJson(json, id, updatedAt, out var track))
-                    {
-                        return (ord, track);
-                    }
-                    return null;
-                }
-                finally
-                {
-                    NativeSqlite.Finalize(stmt);
-                }
+                ord = NativeSqlite.ColumnInt64(stmt, 0);
+                id = NativeSqlite.ColumnInt64(stmt, 1);
+                json = NativeSqlite.ColumnText(stmt, 2);
+                time = NativeSqlite.ColumnText(stmt, 3);
+                if (NativeSqlite.Step(stmt) != SqliteDone) return false;
             }
-            finally
-            {
-                NativeSqlite.Close(db);
-            }
+            finally { NativeSqlite.Finalize(stmt); }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
-        {
-            return null;
-        }
-        finally
-        {
-            try
-            {
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-            }
-            catch
-            {
-            }
-        }
-    }
+        finally { NativeSqlite.Close(db); } // SQLite can return a handle even when the open fails.
 
-    private static void CopySharedReadOnly(string sourcePath, string destPath)
-    {
-        using var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        src.CopyTo(dst);
+        if (!TryParseSqliteTimestamp(time, out var updatedAt) ||
+            !TryParseHistSongJson(json, id, updatedAt, out var track)) return false;
+        entry = (ord, track);
+        return true;
     }
 
     internal static bool TryParseLogTimestamp(string line, out DateTimeOffset timestamp)
@@ -457,6 +548,7 @@ internal sealed class BodianLocalStateReader
         timestamp = default;
         if (string.IsNullOrWhiteSpace(text)) return false;
         var trimmed = text.Trim();
+        if (trimmed.Length < 19 || trimmed[4] != '-' || trimmed[7] != '-') return false;
         string[] formats =
         [
             "yyyy-MM-dd HH:mm:ss.ffffff",
@@ -627,7 +719,7 @@ internal sealed class BodianLocalStateReader
     }
 
     private static string? TryReadString(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()?.Trim()
             : null;
 

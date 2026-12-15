@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
@@ -241,6 +242,378 @@ public sealed class BodianMusicProviderTests
         provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "bodian_pc.exe" });
         provider.Dispose();
         provider.Dispose();
+    }
+
+    [TestMethod]
+    public void BodianReadsCommittedWalRowsAcrossCheckpointWithoutChangingDatabaseOrWal()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Sql("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+        f.Add(1);
+        f.Sql("PRAGMA wal_checkpoint(TRUNCATE);");
+        f.Add(2); // Committed to WAL, not to the main file.
+        var main = ReadSharedBytes(f.DbPath);
+        var wal = ReadSharedBytes(f.DbPath + "-wal");
+        Assert.IsTrue(wal.Length > 32);
+
+        // Deterministic negative control for the previous separate-copy algorithm: save main,
+        // let the writer checkpoint, then save WAL. The copied database is valid, but stale.
+        var split = Path.Combine(f.DirectoryPath, "split.db");
+        File.WriteAllBytes(split, main);
+        Assert.AreEqual(2L, f.Read(0)?.SongId);
+        CollectionAssert.AreEqual(main, ReadSharedBytes(f.DbPath));
+        CollectionAssert.AreEqual(wal, ReadSharedBytes(f.DbPath + "-wal"));
+
+        f.Sql("PRAGMA wal_checkpoint(TRUNCATE);");
+        var clearedWal = ReadSharedBytes(f.DbPath + "-wal");
+        Assert.AreEqual(0, clearedWal.Length);
+        File.WriteAllBytes(split + "-wal", clearedWal);
+        Assert.AreEqual(1L, f.Read(0, reader: f.NewReader(split))?.SongId);
+        Assert.AreEqual(2L, f.Read(6)?.SongId);
+
+        f.Sql("BEGIN IMMEDIATE;");
+        f.Add(3);
+        Assert.AreEqual(2L, f.Read(12)?.SongId, "Uncommitted row must stay invisible.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(2L, f.Read(18)?.SongId);
+        f.Add(4);
+        Assert.AreEqual(4L, f.Read(24)?.SongId, "A committed row must become visible.");
+    }
+
+    [TestMethod]
+    public void BodianBusyReadKeepsLastGoodAndRetriesEvenWhenTheFilesDoNotChange()
+    {
+        using var f = new LiveHistoryFixture(); // DELETE journal, so BEGIN EXCLUSIVE really denies readers.
+        f.Add(1);
+        f.CloseWriter();
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+        f.OpenWriter();
+        f.Add(2);
+        f.CloseWriter();
+        File.SetLastWriteTimeUtc(f.DbPath, new DateTime(2025, 1, 2, 1, 2, 3, DateTimeKind.Utc));
+
+        f.OpenWriter();
+        f.Sql("BEGIN EXCLUSIVE;");
+        var before = f.MainStamp();
+        Assert.AreEqual(1L, f.Read(2)?.SongId, "Never accept even readable raw bytes behind the player's SQLite lock.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(before, f.MainStamp(), "Unlocking without a write must not change the test stamp.");
+        Assert.AreEqual(1L, f.Read(2.25)?.SongId, "Repeated polls must not spin on contention.");
+        Assert.AreEqual(2L, f.Read(3.25)?.SongId, "A failed read must not consume the changed-file notification.");
+    }
+
+    [TestMethod]
+    public void BodianRevalidatesAliasedStampsAndClearsSuccessfulEmptyOrDeletedDatabase()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        f.CloseWriter();
+        var fixedTime = new DateTime(2025, 1, 3, 1, 2, 3, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(f.DbPath, fixedTime);
+        var original = f.MainStamp();
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+
+        f.OpenWriter();
+        f.Sql("""UPDATE hist_song SET id=2, json='{"name":"Song2"}';""");
+        f.CloseWriter();
+        File.SetLastWriteTimeUtc(f.DbPath, fixedTime);
+        Assert.AreEqual(original, f.MainStamp(), "Different committed contents must really have identical size + mtime.");
+        Assert.AreEqual(2L, f.Read(6)?.SongId);
+
+        f.OpenWriter();
+        f.Sql("DELETE FROM hist_song;");
+        f.CloseWriter();
+        Assert.IsNull(f.Read(12), "SQLITE_DONE without a row is a valid empty history.");
+        f.OpenWriter();
+        f.Add(3);
+        f.CloseWriter();
+        Assert.AreEqual(3L, f.Read(18)?.SongId);
+        File.Delete(f.DbPath);
+        Assert.IsNull(f.Read(20));
+        Assert.IsFalse(File.Exists(f.DbPath), "A read must never create a missing player database.");
+    }
+
+    [TestMethod]
+    public void BodianDropsExpiredFallbackAndDoesNotTreatAnOldOrUndatedSongAsNewSessionPlayback()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(1L, f.Read(6)?.SongId);
+        Assert.IsNull(f.Read(16), "A long outage must not leave a last-known song visible forever.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(1L, f.Read(17)?.SongId);
+
+        // Simulate the same PID reused only two seconds after the previous song was written.
+        var nextProcessStart = f.Start.AddSeconds(2);
+        Assert.IsNull(f.Read(60, session: nextProcessStart), "The OS can reuse the PID; audio alone doesn't identify a historical song.");
+        f.Sql("""UPDATE hist_song SET time='not a date';""");
+        Assert.IsNull(f.Read(66, session: nextProcessStart), "A missing timestamp is not 'now'.");
+    }
+
+    [TestMethod]
+    public void BodianDatabaseOverrideIsNotASecondLogEventAndCanExpire()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0);
+        f.Add(2, 2);
+        Assert.AreEqual(2L, f.Read(3)?.SongId, "Fresh DB B should supersede log A.");
+        Assert.AreEqual(2L, f.Read(4)?.SongId);
+
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(2L, f.Read(9)?.SongId, "Brief outage may retain B.");
+        f.Log(1, 0); // A rotated log can replay previously seen lines.
+        Assert.IsNull(f.Read(19), "Neither an expired database B nor its superseded log A is current.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(2L, f.Read(20)?.SongId);
+        f.Sql("DELETE FROM hist_song;");
+        Assert.IsNull(f.Read(26), "A confirmed empty history must also clear B in mixed-source playback.");
+        f.Log(3, 27);
+        Assert.AreEqual(3L, f.Read(27)?.SongId, "The next genuine log C must win.");
+    }
+
+    [TestMethod]
+    public void BodianDatabaseOnlySongChangeStartsANewPlaybackClock()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(0, f.State(0).PositionSeconds, .001);
+        Assert.AreEqual(59, f.State(59).PositionSeconds, .001);
+
+        f.Add(2, 60);
+        var playingB = f.State(65);
+        Assert.AreEqual(2L, playingB.Track?.SongId);
+        Assert.AreEqual(5, playingB.PositionSeconds, .001, "The new song must not inherit A's minute.");
+        Assert.AreEqual(11, f.State(71).PositionSeconds, .001, "Rechecking the same DB row must not restart B.");
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(17, f.State(77).PositionSeconds, .001, "Last-good fallback must not reset the clock either.");
+        f.Sql("ROLLBACK;");
+    }
+
+    [TestMethod]
+    public void BodianClockFreezesAndResumesOnDatabaseOnlyAudioEdges()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(0, f.State(0).PositionSeconds, .001);
+        Assert.AreEqual(50, f.State(50).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(51, audio: false).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(80, audio: false).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(81).PositionSeconds, .001);
+        Assert.AreEqual(56, f.State(86).PositionSeconds, .001, "The 30s pause must not be counted.");
+    }
+
+    [TestMethod]
+    public void BodianOldMpvPauseDoesNotSilenceANewDatabaseTrack()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0);
+        f.Playing(false, 1);
+        f.Add(2, 10);
+        var b = f.State(11);
+        Assert.AreEqual(2L, b.Track?.SongId);
+        Assert.AreEqual(true, b.IsPlaying);
+        Assert.AreEqual(1, b.PositionSeconds, .001);
+        f.Log(2, 11.5); // A genuine log for the same song may arrive after the DB fallback.
+        Assert.AreEqual(1.5, f.State(11.5).PositionSeconds, .001);
+        f.Playing(false, 12);
+        var paused = f.State(15);
+        Assert.AreEqual(false, paused.IsPlaying, "A pause timestamp belonging to B still wins over the audio estimate.");
+        Assert.AreEqual(2, paused.PositionSeconds, .001);
+        f.Playing(true, 18);
+        Assert.AreEqual(4, f.State(20).PositionSeconds, .001);
+    }
+
+    [TestMethod]
+    public void BodianShorterSongStartsInItsVocalLineInsteadOfInheritingThePreviousOutro()
+    {
+        using var f = new LiveHistoryFixture();
+        f.AddTimed(1, 221, f.Start);
+        Assert.AreEqual(216, f.State(216).PositionSeconds, .001);
+        f.AddTimed(2, 201, f.Start.AddSeconds(221));
+        var next = f.State(226);
+        Assert.AreEqual(2L, next.Track?.SongId);
+        Assert.AreEqual(201, next.Track!.DurationSeconds, .001);
+        Assert.AreEqual(5, next.PositionSeconds, .001);
+
+        var lyrics = new LyricDocument([
+            new LyricLine(2, 9, "开场") { Words = [new(2, 9, "开场")], HasExplicitEnd = true },
+            new LyricLine(180, 190, "尾句") { Words = [new(180, 190, "尾句")], HasExplicitEnd = true }
+        ], LyricsSyncType.SyllableSynced, "fixture");
+        PanelMelodyStageMode Mode(double position) =>
+            PanelMelodyPolicy.ResolveMode(true, true, lyrics, null, position, next.Track.DurationSeconds);
+        Assert.AreEqual(PanelMelodyStageMode.Outro, Mode(201), "The previous clamped clock would have hidden the lyrics.");
+        Assert.AreEqual(PanelMelodyStageMode.Hidden, Mode(next.PositionSeconds));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BodianColdAttachUsesObservationTimeOnlyWhenTheStartIsAlreadyExpired(bool fromLog)
+    {
+        using var f = new LiveHistoryFixture();
+        if (fromLog) f.Log(1, 2);
+        else f.AddTimed(1, 100, f.Start.AddSeconds(2));
+        var fresh = f.NewReader(f.DbPath).Read(4242, f.Start, true, f.Start.AddSeconds(12));
+        Assert.AreEqual(10, fresh.PositionSeconds, .001, "A recent start is useful even without an mpv event.");
+
+        var cold = f.State(3600);
+        Assert.AreEqual(1L, cold.Track?.SongId);
+        Assert.AreEqual(0, cold.PositionSeconds, .001, "A stale timestamp must not pin the lyric clock to EOF.");
+        Assert.AreEqual(5, f.State(3605).PositionSeconds, .001);
+    }
+
+    [TestMethod]
+    public void BodianHistoryUsesAbsoluteTimeAndOnlyAllowsRoundingWithinTheProcessStartSecond()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1); // Old clients store only whole seconds, unlike Process.StartTime.
+        Assert.AreEqual(1L, f.Read(3, session: f.Start.AddMilliseconds(850))?.SongId);
+        Assert.IsNull(f.Read(4, session: f.Start.AddSeconds(1)), "A reused PID must not revive the preceding second.");
+
+        var at = f.Start.AddMilliseconds(12450).ToOffset(TimeSpan.FromHours(-7));
+        f.AddTimed(2, 201, at);
+        var fresh = f.State(17.45);
+        Assert.AreEqual(2L, fresh.Track?.SongId);
+        Assert.AreEqual(at.UtcDateTime, fresh.Track!.UpdatedAt.UtcDateTime);
+        Assert.AreEqual(5, fresh.PositionSeconds, .001);
+        Assert.IsNull(f.Read(20, session: at.AddMilliseconds(1)), "Fractional time must not use whole-second tolerance.");
+    }
+
+    [TestMethod]
+    public void BodianRepeatSelectionRestartsTheSameTrackButDuplicateMpvDoesNot()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0, duration: 201);
+        f.Playing(true, 0);
+        Assert.AreEqual(50, f.State(50).PositionSeconds, .001);
+        f.Playing(true, 90);
+        Assert.AreEqual(125, f.State(125).PositionSeconds, .001);
+
+        var time = f.Start.AddSeconds(126).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+        File.AppendAllText(Path.Combine(f.DirectoryPath, "missing.log"),
+            $"{time} [I] play old song info id:1 name:Log1 position:126, new song info id:1 name:Log1\n");
+        f.Playing(true, 126);
+        f.Playing(true, 128);
+        var replay = f.State(131);
+        Assert.AreEqual(1L, replay.Track?.SongId);
+        Assert.AreEqual(5, replay.PositionSeconds, .001, "position:126 belongs to the previous play.");
+    }
+
+    [TestMethod]
+    public void BodianCorrectPositionRejectsForeignOrStaleSamplesAndFollowsBackwardSeeksToZero()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0); // 100 seconds so that an integer percentage is also the position.
+        var reader = f.NewReader(f.DbPath);
+        var player = new BodianWindowHandle(1, 4242, f.Start, true, false);
+        BodianLocalState Read(double seconds) => reader.Read(player.ProcessId, player.ProcessStartUtc, true, f.Start.AddSeconds(seconds));
+        var state = Read(64);
+        Assert.AreEqual(64, state.PositionSeconds, .001);
+        var sample = new BodianProgressReader.Reading(player, state.Track!, .24, f.Start.AddSeconds(64));
+        foreach (var invalid in new[]
+        {
+            sample with { Player = player with { ProcessId = 4243 } },
+            sample with { Player = player with { ProcessStartUtc = f.Start.AddSeconds(1) } },
+            sample with { Track = sample.Track with { SongId = 2 } },
+            sample with { Track = sample.Track with { UpdatedAt = f.Start.AddSeconds(10) } },
+            sample with { SampledAt = f.Start.AddSeconds(59) },
+            sample with { SampledAt = f.Start.AddSeconds(65) },
+            sample with { Fraction = double.NaN }
+        })
+            Assert.AreEqual(state, reader.CorrectPosition(state, invalid));
+
+        Assert.AreEqual(24, reader.CorrectPosition(state, sample).PositionSeconds, .001);
+        Assert.AreEqual(25, Read(65).PositionSeconds, .001, "A correction must change the running clock.");
+        var zero = sample with { Fraction = 0, SampledAt = f.Start.AddSeconds(66) };
+        Assert.AreEqual(0, reader.CorrectPosition(Read(66), zero).PositionSeconds, .001);
+        Assert.AreEqual(3, reader.CorrectPosition(Read(69), zero with { SampledAt = f.Start.AddSeconds(69) }).PositionSeconds,
+            .001, "A repeated slider label must not rewind the clock.");
+    }
+
+    [TestMethod]
+    public void BodianPlaybackRailRequiresABottomSpanningSliderAndAnActualPercentage()
+    {
+        var window = new Rect(-1400, 100, 1200, 800);
+        Assert.IsTrue(BodianProgressReader.IsPlaybackRail(window, new Rect(-1390, 800, 1180, 12)));
+        Assert.IsFalse(BodianProgressReader.IsPlaybackRail(window, new Rect(-360, 810, 125, 10)), "Volume slider");
+        Assert.IsFalse(BodianProgressReader.IsPlaybackRail(window, new Rect(-1390, 300, 1180, 12)), "Content slider");
+        Assert.IsFalse(BodianProgressReader.IsPlaybackRail(window, new Rect(-1390, 895, 1180, 12)), "Clipped rail");
+        Assert.IsTrue(BodianProgressReader.TryReadFraction(" 24.5% ", out var fraction));
+        Assert.AreEqual(.245, fraction, .0001);
+        Assert.IsTrue(BodianProgressReader.TryReadFraction("0%", out var zero));
+        Assert.AreEqual(0d, zero);
+        foreach (var text in new[] { "24", "00:24", "-1%", "100.1%", "NaN%", "Infinity%", "音量 24%" })
+            Assert.IsFalse(BodianProgressReader.TryReadFraction(text, out _), text);
+    }
+
+    private static byte[] ReadSharedBytes(string path)
+    {
+        using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var copy = new MemoryStream();
+        source.CopyTo(copy);
+        return copy.ToArray();
+    }
+
+    // The only read/write SQLite connection in these tests belongs to this synthetic player.
+    // Every production read goes through BodianLocalStateReader.Read against this private temp directory.
+    private sealed class LiveHistoryFixture : IDisposable
+    {
+        internal readonly string DirectoryPath = CreateTempDir();
+        internal readonly DateTimeOffset Start = new DateTimeOffset(new DateTime(2026, 3, 4, 12, 0, 0, DateTimeKind.Local)).ToUniversalTime();
+        internal string DbPath => Path.Combine(DirectoryPath, "songDB.db");
+        private readonly BodianLocalStateReader _reader;
+        private nint _writer;
+        internal LiveHistoryFixture()
+        {
+            _reader = NewReader(DbPath);
+            OpenWriter();
+            Sql("CREATE TABLE hist_song(ord INTEGER PRIMARY KEY, id INTEGER, json TEXT, time TEXT);");
+        }
+        internal BodianLocalStateReader NewReader(string db) =>
+            new(Path.Combine(DirectoryPath, "missing.log"), db, Path.Combine(DirectoryPath, "missing.json"));
+        internal BodianTrackInfo? Read(double seconds, BodianLocalStateReader? reader = null, DateTimeOffset? session = null) =>
+            (reader ?? _reader).Read(4242, session ?? Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds)).Track;
+        internal BodianLocalState State(double seconds, bool audio = true) =>
+            _reader.Read(4242, Start, hasActiveAudio: audio, nowUtc: Start.AddSeconds(seconds));
+        internal (long Length, DateTime Modified) MainStamp() => (new FileInfo(DbPath).Length, File.GetLastWriteTimeUtc(DbPath));
+        internal void OpenWriter() =>
+            Assert.AreEqual(0, sqlite3_open_v2(Encoding.UTF8.GetBytes(DbPath + "\0"), out _writer, 2 | 4, 0));
+        internal void Sql(string sql) => ExecSql(_writer, sql);
+        internal void Add(int id, double offset = 0)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            Sql($$"""INSERT INTO hist_song VALUES ({{id}},{{id}},'{"name":"Song{{id}}"}','{{time}}');""");
+        }
+        internal void AddTimed(int id, int duration, DateTimeOffset at)
+        {
+            var time = at.ToString("O", CultureInfo.InvariantCulture);
+            Sql($$"""INSERT INTO hist_song VALUES ({{id}},{{id}},'{"name":"Song{{id}}","duration":{{duration}}}','{{time}}');""");
+        }
+        internal void Log(int id, double offset, int duration = 100)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            File.AppendAllText(Path.Combine(DirectoryPath, "missing.log"),
+                $"{time} [I] 歌曲的完整参数信息:{{id: {id}, name: Log{id}, albumId: 1, album: Album, artist: A, artistId: 1, duration: {duration}, releaseDate: 2020-01-01}}\n");
+        }
+        internal void Playing(bool value, double offset)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            File.AppendAllText(Path.Combine(DirectoryPath, "missing.log"),
+                $"{time} [I] mpv playing event={(value ? "true" : "false")}\n");
+        }
+        internal void CloseWriter()
+        {
+            if (_writer == 0) return;
+            Assert.AreEqual(0, sqlite3_close_v2(_writer));
+            _writer = 0;
+        }
+        public void Dispose()
+        {
+            CloseWriter();
+            Directory.Delete(DirectoryPath, recursive: true); // Also catches leaked test/production handles on Windows.
+        }
     }
 
     private static string CreateTempDir()

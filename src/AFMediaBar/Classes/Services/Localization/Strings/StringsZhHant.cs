@@ -148,6 +148,7 @@ internal static class StringsZhHant
         table.Add("Panel.Feedback.TransportFailed", "播放操作未完成，點播放鍵重試");
         table.Add("Panel.Feedback.SwitchedSource", "已切換至 {0}");
         table.Add("Panel.Feedback.SeekFailed", "跳轉失敗，可重試");
+        table.Add("Taskbar.Progress.NetEaseBackground", "網易雲暫不支援背景跳轉");
         table.Add("Panel.Feedback.SeekNetEase", "開啟網易雲並跳至 {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "播放器尚未確認跳轉，可重試");
         table.Add("Panel.Feedback.SessionUnavailable", "目前音訊工作階段已中斷");

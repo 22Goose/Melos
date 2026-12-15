@@ -45,9 +45,6 @@ namespace AFMediaBar.ViewModels.Windows
         /// <summary>播放下一首媒体。/ Skips to the next item in the selected media session.</summary>
         public ICommand SkipNextCommand { get; }
 
-        /// <summary>跳转当前媒体进度。 / Seeks the selected media item.</summary>
-        public ICommand SeekCommand { get; }
-
         /// <summary>切换循环模式。 / Cycles the repeat mode.</summary>
         public ICommand CycleRepeatCommand { get; }
 
@@ -70,7 +67,6 @@ namespace AFMediaBar.ViewModels.Windows
             TogglePlayPauseCommand = new AsyncRelayCommand(mediaSessionService.TogglePlayPauseAsync);
             SkipPreviousCommand = CreateTransportCommand(mediaSessionService.SkipPreviousAsync);
             SkipNextCommand = CreateTransportCommand(mediaSessionService.SkipNextAsync);
-            SeekCommand = new AsyncRelayCommand<double>(mediaSessionService.SeekAsync);
             CycleRepeatCommand = new AsyncRelayCommand(mediaSessionService.CycleRepeatModeAsync);
             ActivateMediaSourceCommand = new RelayCommand(mediaSessionService.ActivateSelectedSource);
         }

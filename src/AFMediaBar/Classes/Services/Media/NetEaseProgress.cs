@@ -176,6 +176,7 @@ internal static class NetEaseProgress
     {
         var foreground = NativeMethods.GetForegroundWindow();
         return Owns(foreground, processId) &&
+            NativeMethods.IsWindowVisible(foreground) && !NativeMethods.IsIconic(foreground) &&
             foreground == NetEaseTransport.FindHostWindow(processId);
     }
 
@@ -202,12 +203,12 @@ internal static class NetEaseProgress
 
                 var result = allowPlayerWindow ? NetEaseSeekResult.Skipped :
                     await SeekAsync(processId, targetSeconds, durationSeconds, initialPositionSeconds,
-                        stillSelected, readClock).ConfigureAwait(false);
+                        stillSelected, readClock, canSendTransport).ConfigureAwait(false);
                 if (result.Dispatched || !canSendTransport || !stillSelected())
                     return result;
 
-                // The client may come to the foreground even with CreateNoWindow. Ordinary seeks
-                // (including hover/prewarm) never grant permission to surface the player.
+                // --webcmd can restore a hidden or minimized client even with WindowStyle.Hidden.
+                // Only the separate "Open NetEase" action may opt in to a window change.
                 if (!allowPlayerWindow && !IsMainWindowForeground(processId))
                     return result;
 
@@ -306,7 +307,8 @@ internal static class NetEaseProgress
         double durationSeconds,
         double initialPositionSeconds,
         Func<bool> stillSelected,
-        NetEaseLiveClockReader readClock)
+        NetEaseLiveClockReader readClock,
+        bool canSendTransport)
     {
         var host = NetEaseTransport.FindHostWindow(processId);
         // Locating or clicking the CEF renderer must never change window visibility.
@@ -323,7 +325,10 @@ internal static class NetEaseProgress
         {
             if (SinceLocateFailure(processId) is { } age && age < LocateFailureHonestyWindow)
                 return NetEaseSeekResult.Skipped;
-            bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
+            // If the player is already in front, a validated absolute command can be sent
+            // immediately. Let the independent prewarm job handle a cold accessibility tree.
+            bar = await LocateProgressBarAsync(host, processId, stillSelected,
+                retryColdStart: !canSendTransport || !IsMainWindowForeground(processId)).ConfigureAwait(false);
             if (bar is { } located)
                 CacheBar(host, processId, located);
             else if (stillSelected())
@@ -425,7 +430,7 @@ internal static class NetEaseProgress
                         retryTimestamp).ConfigureAwait(false);
                 }
 
-                return retried.HasValue ? NetEaseSeekResult.Unconfirmed : NetEaseSeekResult.Skipped;
+                return NetEaseSeekResult.Unconfirmed; // The initial click was already dispatched.
             }
         }
 
@@ -529,7 +534,8 @@ internal static class NetEaseProgress
             _cachedBar = null;
     }
 
-    private static async Task<BarTarget?> LocateProgressBarAsync(nint host, int processId, Func<bool> stillSelected)
+    private static async Task<BarTarget?> LocateProgressBarAsync(nint host, int processId, Func<bool> stillSelected,
+        bool retryColdStart = true)
     {
         var renderers = Renderers(host, processId).ToArray();
         foreach (var renderer in renderers)
@@ -542,13 +548,13 @@ internal static class NetEaseProgress
                 if (TryFindWidestBarInRenderer(renderer, processId, out var bar, out var needsColdStartRetry))
                     return bar;
 
-                if (wakeAttempt == 0 && needsColdStartRetry)
+                if (retryColdStart && wakeAttempt == 0 && needsColdStartRetry)
                 {
                     await Task.Delay(ColdStartRetryDelayMs).ConfigureAwait(false);
                     continue;
                 }
 
-                if (needsColdStartRetry)
+                if (retryColdStart && needsColdStartRetry)
                 {
                     AppLogService.Current?.Info("Transport",
                         $"NetEase renderer accessibility tree still empty after wake retry (pid={processId}, hwnd=0x{renderer:X})");

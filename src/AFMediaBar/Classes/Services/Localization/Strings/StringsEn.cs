@@ -148,6 +148,7 @@ internal static class StringsEn
         table.Add("Panel.Feedback.TransportFailed", "Playback failed. Press play to retry.");
         table.Add("Panel.Feedback.SwitchedSource", "Switched to {0}");
         table.Add("Panel.Feedback.SeekFailed", "Couldn’t seek. Try again");
+        table.Add("Taskbar.Progress.NetEaseBackground", "NetEase cannot seek in the background");
         table.Add("Panel.Feedback.SeekNetEase", "Open NetEase at {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "The player hasn’t confirmed the seek. Try again");
         table.Add("Panel.Feedback.SessionUnavailable", "The current audio session disconnected");

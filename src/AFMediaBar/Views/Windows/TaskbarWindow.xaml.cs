@@ -2187,11 +2187,41 @@ public partial class TaskbarWindow : Window
     {
         if (_isClosing || _isEnvironmentSuspended)
             return;
-        MediaSessionService.Current?.PrewarmSeekTarget();
+        _mediaSessions.PrewarmSeekTarget();
     }
 
-    private void MediaControl_ProgressSeekRequested(object? sender, double targetSeconds) =>
-        ExecuteWithParameter(_viewModel.SeekCommand, targetSeconds);
+    private async void MediaControl_ProgressSeekRequested(object? sender, double targetSeconds)
+    {
+        bool Active() => !_isClosing && !_isEnvironmentSuspended;
+        if (!Active() || !MediaControl.CanCommitProgressSeek(_mediaSessions.CurrentSnapshot))
+        {
+            MediaControl.CompleteProgressSeek(0, SeekDispatchResult.Failed);
+            return;
+        }
+
+        // Share the same latest-request-wins order as both cards; an executing command
+        // must not swallow a second click or let its stale reply move the new preview.
+        var intent = _mediaSessions.BeginSeekRequest();
+        var request = MediaControl.BeginProgressSeek(targetSeconds, intent, DateTimeOffset.UtcNow);
+        if (request == 0) return;
+        var result = SeekDispatchResult.Failed;
+        try
+        {
+            using var timeout = new CancellationTokenSource(PanelSeekConfirmation.ConfirmationTimeout);
+            result = await _mediaSessions.SeekWithReadbackAsync(targetSeconds, Active, intent, timeout.Token)
+                .WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Warn("Transport", $"Capsule seek failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            if (!_isClosing)
+                MediaControl.CompleteProgressSeek(request, result);
+        }
+    }
 
     private async void MediaControl_WheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
     {
@@ -2989,12 +3019,6 @@ public partial class TaskbarWindow : Window
         _metricsSubscription = null;
         _subscribedMetricKinds = [];
         _subscribedMetricInterval = null;
-    }
-
-    private static void ExecuteWithParameter(System.Windows.Input.ICommand command, object parameter)
-    {
-        if (command.CanExecute(parameter))
-            command.Execute(parameter);
     }
 
     private void MediaControl_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

@@ -148,6 +148,7 @@ internal static class StringsZhHans
         table.Add("Panel.Feedback.TransportFailed", "播放操作未完成，点播放键重试");
         table.Add("Panel.Feedback.SwitchedSource", "已切换至 {0}");
         table.Add("Panel.Feedback.SeekFailed", "跳转失败，可重试");
+        table.Add("Taskbar.Progress.NetEaseBackground", "网易云暂不支持后台跳转");
         table.Add("Panel.Feedback.SeekNetEase", "打开网易云并跳到 {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "播放器尚未确认跳转，可重试");
         table.Add("Panel.Feedback.SessionUnavailable", "当前音频会话已断开");

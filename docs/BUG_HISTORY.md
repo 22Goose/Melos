@@ -282,3 +282,21 @@
 - **根因**　透明表面灰度模式下固定提示的细笔画有明显台阶。逐字控件各自取整导致排版宽度与歌词光标使用的测量值不一致。窗口初始化时取得的字体不会跟随之后的字体切换。
 - **修复**　沿用 Ideal 和灰度渲染，统一透明表面的平滑字形提示。整行保持像素对齐，逐字保留小数宽度。动态字体或 DPI 改变时重新测量当前歌词，保留播放进度。
 - **回归锚点**　QuickPanelTests.Bug475_*。100% 至 200% 的五档离屏缩放及来回切换、运行时换字体。12 个汉字在 100% 时从 240 DIP 校正为测量值 234 DIP。未覆盖反馈者显示器。
+
+### BUG-476｜波点音乐从历史记录识别下一曲时，进度停在曲尾
+
+- **版本 / 提交**　V2.0.5 后续 · P1
+- **来源**　用户反馈切歌后出现 3:41 / 3:41、3:21 / 3:21，胶囊停在末句，展开卡缺歌词。旧版读取器在 SQLite 样本上把新歌第 5 秒算成第 65 秒，暂停时又从第 51 秒退回 0。
+- **涉及文件**　BodianLocalStateReader.cs、BodianMusicMediaProvider.cs、BodianProgressReader.cs、BodianMusicProviderTests.cs。
+- **根因**　日志缺失时沿用前一曲时钟。历史时间可能早于进程启动或已超过整首歌时长，旧暂停事件也可能跨曲生效。错误的曲尾位置遇到有明确末句结束时间且尾奏足够长的歌词时，会触发展开卡尾奏状态。
+- **修复**　采用 eea3f6b 的只读 SQLite 快照和数据库回归用例，按进程会话、历史序号、曲目和起播时间维护锚点。区别暂停、恢复、同曲重播及延迟到达的日志。串行化重启的轮询。可见窗口在独立后台任务里核对曲名与底部进度条，用百分比纠正明显偏差。隐藏时保留日志或历史时钟估算。未修改通用尾奏判断。
+- **回归锚点**　BodianMusicProviderTests.BodianShorterSongStartsInItsVocalLineInsteadOfInheritingThePreviousOutro、BodianClockFreezesAndResumesOnDatabaseOnlyAudioEdges。旧主机及 Win10、Win11 日志脱敏回放。隔离桌面波点 1.1.7+18 暂停实测 64% → 24% → 0%，258 秒曲目读回 165.12 → 61.92 → 0 秒。
+
+### BUG-477｜网易云跳转成功前，任务栏胶囊会先退回旧位置
+
+- **版本 / 提交**　V2.0.5 后续 · P1
+- **来源**　用户提供的日志中，三次胶囊按下至成功回读分别耗时 1977、1936、1943 毫秒，目标与回读为 72.08 → 72.19、98.27 → 98.34、132.56 → 132.63 秒。
+- **涉及文件**　TaskBarMediaControl.xaml.cs、TaskbarWindow.xaml.cs、MainWindowViewModel.cs、NetEaseProgress.cs、三语提示、NetEaseRouteTests.cs、NetEaseTransportTests.cs。
+- **根因**　胶囊只固定显示目标 650 毫秒，超过后立即重绘旧时钟。异步命令执行中还会拒绝下一次点击。日志明示无障碍树重试后仍为空，后续确认符合该版本前台客户端协议路径，不能据此推断找到了进度条。
+- **修复**　与卡片共享跳转顺序和方向性回读判断，等待时固定目标，歌词仍使用实时时钟。切歌、超时、明确失败或新请求结束旧预览。网易云已在前台且有验证过的协议时，原生控件空读后省去额外冷启动等待。未在前台时普通跳转禁止用协议拉起客户端，后台不可用时复用胶囊已有时间提示。显式打开网易云按钮仍需主动点击。
+- **回归锚点**　NetEaseRouteTests.Bug477_CapsuleHoldsTheClickedSecondAcrossDelayedPlayerReports、NetEaseTransportTests.Bug477_UnreachableBackgroundSeekNeverRunsTheClientOrClaimsSuccess。中英文 192 DPI 控件逐帧回放上述时序，覆盖暂停、连续跳转、失败、超时和同名换曲。本机网易云 3.1.45 托盘且未暴露原生进度条时，实测不弹窗、不派发、不误报成功。

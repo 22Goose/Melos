@@ -267,6 +267,20 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public async Task Bug477_UnreachableBackgroundSeekNeverRunsTheClientOrClaimsSuccess()
+    {
+        static bool Read(out double position, out double duration, out bool paused) =>
+            throw new AssertFailedException("An unavailable renderer must not begin a background protocol seek.");
+
+        Assert.IsNull(await NetEaseTransport.TrySeekAsync(98.27, 0,
+            () => throw new AssertFailedException("A non-foreground client must not reach the protocol launcher.")));
+        var skipped = await NetEaseProgress.TrySeekAsync(0, 98.27, 206, 72.19, () => true, Read,
+            canSendTransport: true, allowPlayerWindow: false);
+        Assert.IsFalse(skipped.Dispatched);
+        Assert.IsFalse(skipped.Confirmed);
+    }
+
+    [TestMethod]
     public void Bug472_HoverNeverHoldsTheSeekGateOrOpensThePlayer()
     {
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(),

@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Layout;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Components;
@@ -31,6 +33,59 @@ public sealed class NetEaseRouteTests
             IsConnected = true, CanSeek = true, IsPlaying = true, Position = info.Schedule,
             Duration = info.Duration, TimelineUpdatedAt = Start, NetEaseRecordingId = info.Identity
         };
+
+    [STATestMethod]
+    [DataRow(126.0, 72.08, 72.19, 1977)]
+    [DataRow(77.0, 98.27, 98.34, 1936)]
+    [DataRow(103.0, 132.56, 132.63, 1943)]
+    public void Bug477_CapsuleHoldsTheClickedSecondAcrossDelayedPlayerReports(
+        double origin, double target, double readback, int delayMs)
+    {
+        var original = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    RestProgressVisible = true, CapsuleProgressSeekEnabled = true
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            var down = DateTimeOffset.UtcNow.AddMilliseconds(-delayMs);
+            var track = Sample(Info("test")) with { Position = origin, Duration = 206, TimelineUpdatedAt = down };
+            bar.UpdateSongInfo(track);
+            var requests = new MediaSeekCoordinator();
+            Assert.IsTrue(bar.CanCommitProgressSeek(track));
+            var send = bar.BeginProgressSeek(target, requests.Begin(), down);
+            // The old rail reverted after 650 ms, before the three real replies at 1.94–1.98 s.
+            bar.UpdateSongInfo(track with { Position = origin + 1.2, TimelineUpdatedAt = down.AddSeconds(1.2) });
+            bar.CompleteProgressSeek(send, SeekDispatchResult.Verified);
+            Assert.AreEqual(target, bar.TaskbarRestProgress.Value, .001);
+            var applied = track with { Position = readback, TimelineUpdatedAt = DateTimeOffset.UtcNow, IsPlaying = false };
+            bar.UpdateSongInfo(applied);
+            Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
+
+            var earlier = bar.BeginProgressSeek(90, requests.Begin(), DateTimeOffset.UtcNow);
+            var latest = bar.BeginProgressSeek(145, requests.Begin(), DateTimeOffset.UtcNow);
+            bar.CompleteProgressSeek(earlier, SeekDispatchResult.Failed);
+            Assert.AreEqual(145, bar.TaskbarRestProgress.Value, .001);
+            bar.CompleteProgressSeek(latest, SeekDispatchResult.NetEaseWindowRequired);
+            Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
+
+            var expired = bar.BeginProgressSeek(112, requests.Begin(),
+                DateTimeOffset.UtcNow - PanelSeekConfirmation.ConfirmationTimeout);
+            bar.CompleteProgressSeek(expired, SeekDispatchResult.PendingAsync);
+            Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
+            var other = applied with { NetEaseRecordingId = "other", Position = 9 };
+            Assert.IsFalse(bar.CanCommitProgressSeek(other));
+            bar.BeginProgressSeek(90, requests.Begin(), DateTimeOffset.UtcNow);
+            bar.UpdateSongInfo(other);
+            Assert.AreEqual(9, bar.TaskbarRestProgress.Value, .001);
+        }
+        finally { SettingsManager.Current = original; }
+    }
 
     [STATestMethod]
     public void Bug472_OpeningNetEaseIsExplicitSingleUseAndRecordingBound()

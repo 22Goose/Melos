@@ -316,9 +316,7 @@ namespace AFMediaBar.Components
         private bool _isProgressRailHovered;
         private bool _isProgressScrubbing;
         private double _progressScrubPreviewSeconds;
-        private double _progressScrubHoldSeconds;
-        private DateTime _progressScrubHoldUntilUtc;
-        private (PlaybackIdentity Recording, double Duration) _progressScrubTrackKey;
+        private readonly PanelSeekConfirmation _capsuleSeek = new();
 
         /// <summary>
         /// 输出设备交互最近落在哪个入口上：悬停层的按钮，或静置层的同名小组件。
@@ -3257,7 +3255,7 @@ namespace AFMediaBar.Components
             if (!sameTrack)
             {
                 _playbackRequest++;
-                _progressScrubHoldUntilUtc = DateTime.MinValue;
+                _capsuleSeek.Cancel();
                 CancelProgressScrub(immediate: true);
             }
             if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
@@ -4461,7 +4459,7 @@ namespace AFMediaBar.Components
             // fullscreen game covering the taskbar, or disconnect is repainted directly on exit/snapshot.
             _progressTimer.IsEnabled = IsLoaded && IsVisible && !_isHostVisibilitySuspended &&
                 _backgroundPruneLevel == MemoryPruneLevel.None && _isConnected &&
-                (_transportPlayback.IsActive ||
+                (_transportPlayback.IsActive || (!_isFullscreenGameFocused && _capsuleSeek.IsPending) ||
                  (!_isFullscreenGameFocused && BelievedPlaying && (_snapshot.Duration > 0 || _snapshot.Lyrics is not null)));
         }
 
@@ -4472,21 +4470,20 @@ namespace AFMediaBar.Components
         /// </summary>
         private void UpdateTaskbarProgress(bool advanceLyrics = true, bool forceVisualSync = false)
         {
-            var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+            var now = DateTimeOffset.UtcNow;
+            var effective = EffectiveSnapshot;
+            var position = TaskbarExperiencePolicy.GetPosition(effective, now);
             var hasDuration = _snapshot.Duration > 0;
-            var displayedPosition = position;
-            if (_isProgressScrubbing)
+            // 歌词仍按实时时钟推进；进度条保留落点直到真实回读或请求终止。
+            // Keep the thumb at the chosen time while the player catches up, even on pause.
+            bool waiting = _capsuleSeek.IsPending;
+            if (waiting && !_capsuleSeek.Read(effective, now).IsHolding)
             {
-                displayedPosition = _progressScrubPreviewSeconds;
+                waiting = false;
+                forceVisualSync = true;
+                UpdateProgressTimerState();
             }
-            else if (DateTime.UtcNow < _progressScrubHoldUntilUtc &&
-                     _progressScrubTrackKey == BuildProgressTrackKey(_snapshot))
-            {
-                if (Math.Abs(position - _progressScrubHoldSeconds) <= 1.2)
-                    _progressScrubHoldUntilUtc = DateTime.MinValue;
-                else
-                    displayedPosition = _progressScrubHoldSeconds;
-            }
+            var displayedPosition = _isProgressScrubbing || waiting ? _progressScrubPreviewSeconds : position;
 
             if (_currentMode == WindowMode.Taskbar)
             {
@@ -4734,6 +4731,7 @@ namespace AFMediaBar.Components
             if (e.ChangedButton != MouseButton.Left || !CanSeekRestProgress)
                 return;
 
+            _capsuleSeek.Cancel();
             _isProgressScrubbing = true;
             _isProgressRailHovered = true;
             UpdateProgressTimerState();
@@ -4784,9 +4782,7 @@ namespace AFMediaBar.Components
                 TaskbarRestProgressHitRail.ReleaseMouseCapture();
 
             SuppressNextSurfaceClick();
-            _progressScrubHoldSeconds = targetSeconds;
-            _progressScrubTrackKey = BuildProgressTrackKey(_snapshot);
-            _progressScrubHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(650);
+            _progressScrubPreviewSeconds = targetSeconds;
             TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
             TaskbarRestProgress.Value = targetSeconds;
             ProgressSeekRequested?.Invoke(this, targetSeconds);
@@ -4814,6 +4810,34 @@ namespace AFMediaBar.Components
 
             CancelProgressScrub(immediate: false);
             UpdateTaskbarProgress();
+        }
+
+        internal bool CanCommitProgressSeek(MediaSnapshot? current) =>
+            current is { IsConnected: true, CanSeek: true } && _snapshot.CanSeek &&
+            BuildProgressTrackKey(current) == BuildProgressTrackKey(_snapshot);
+
+        internal long BeginProgressSeek(double targetSeconds, MediaSeekCoordinator.Request intent, DateTimeOffset requestedAt)
+        {
+            _progressScrubPreviewSeconds = targetSeconds;
+            var request = _capsuleSeek.Begin(EffectiveSnapshot, targetSeconds, requestedAt, intent);
+            UpdateProgressTimerState();
+            return request;
+        }
+
+        internal void CompleteProgressSeek(long request, SeekDispatchResult result)
+        {
+            // A verified snapshot can still be waiting for its dispatcher callback.
+            // Failed replies may retire only their own preview, never a more recent click.
+            if (result is SeekDispatchResult.Failed or SeekDispatchResult.NetEaseWindowRequired)
+            {
+                bool current = _capsuleSeek.Fail(request);
+                // Reuse the pointer's existing time label. Never open a window or a new tooltip.
+                if (current && result == SeekDispatchResult.NetEaseWindowRequired &&
+                    _progressSeekTooltip.IsOpen && _isProgressRailHovered)
+                    _progressSeekTooltip.Content = Translations.Get("Taskbar.Progress.NetEaseBackground");
+            }
+            UpdateTaskbarProgress(advanceLyrics: false, forceVisualSync: true);
+            UpdateProgressTimerState();
         }
 
         internal static (PlaybackIdentity Recording, double Duration) BuildProgressTrackKey(MediaSnapshot snapshot) =>

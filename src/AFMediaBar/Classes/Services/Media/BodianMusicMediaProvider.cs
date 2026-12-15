@@ -37,6 +37,8 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly ApplicationVolumeService? _audioVolumes;
     private readonly BodianLocalStateReader _reader;
+    private readonly BodianProgressReader _progress = new();
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
     private readonly ProviderArtworkCache _artworkCache = new();
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
@@ -141,7 +143,11 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
+        if (Interlocked.CompareExchange(ref _cancellation, cancellation, null) is not null)
+        {
+            cancellation.Dispose();
+            return;
+        }
         _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
@@ -413,9 +419,15 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
     private async Task PollAsync(CancellationTokenSource cancellation, CancellationToken token)
     {
+        bool Current() => !token.IsCancellationRequested && !_isDisposed && !_nativeActive &&
+            ReferenceEquals(Volatile.Read(ref _cancellation), cancellation);
+        var entered = false;
         try
         {
-            while (!token.IsCancellationRequested && !_isDisposed && !_nativeActive)
+            // A wake-up may arrive before the preceding worker has finished its last SQLite read.
+            await _pollGate.WaitAsync(token).ConfigureAwait(false);
+            entered = true;
+            while (Current())
             {
                 bool allowed = MediaSourceFilterPolicy.IsAllowed(BodianSourceId, SettingsManager.Current.SmtcSourceFilter);
                 if (!allowed)
@@ -440,6 +452,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                     player = null;
                 }
 
+                if (!Current()) break;
                 if (player is null)
                 {
                     _reader.Reset();
@@ -451,11 +464,11 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 var now = DateTimeOffset.UtcNow;
                 bool hasActiveAudio = ProbeActiveAudioSession(now);
                 var state = _reader.Read(player.ProcessId, player.ProcessStartUtc, hasActiveAudio, now);
-                if (_isDisposed || _nativeActive)
-                {
-                    break;
-                }
+                if (!Current()) break;
+                if (_progress.Poll(player, state.Track, now) is { } sample)
+                    state = _reader.CorrectPosition(state, sample);
 
+                if (!Current()) break;
                 if (state.Track is not null)
                 {
                     PublishState(player, state, now, token);
@@ -483,6 +496,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
         finally
         {
+            if (entered) _pollGate.Release();
             Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
