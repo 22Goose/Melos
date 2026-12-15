@@ -18,7 +18,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="False"
         TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
         Background="Transparent"
         Deactivated="Window_OnDeactivated"

@@ -148,6 +148,7 @@ internal static class StringsZhHans
         table.Add("Panel.Feedback.TransportFailed", "播放操作未完成，点播放键重试");
         table.Add("Panel.Feedback.SwitchedSource", "已切换至 {0}");
         table.Add("Panel.Feedback.SeekFailed", "跳转失败，可重试");
+        table.Add("Panel.Feedback.SeekNetEase", "打开网易云并跳到 {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "播放器尚未确认跳转，可重试");
         table.Add("Panel.Feedback.SessionUnavailable", "当前音频会话已断开");
         table.Add("Panel.Feedback.ReadFailed", "暂时无法读取音频状态");
@@ -368,6 +369,8 @@ internal static class StringsZhHans
         table.Add("Quick.Clear", "透明");
         table.Add("Quick.Matte", "磨砂");
         table.Add("Quick.Album", "封面色");
+        table.Add("Quick.Spectrum", "显示频谱");
+        table.Add("Quick.Favorite", "显示红心");
         table.Add("Quick.Stage", "声光动效");
         table.Add("Quick.Player", "播放器");
         table.Add("Quick.More", "更多");
@@ -664,6 +667,7 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Placement.Row.Reset.Description", "恢复到自动避让计算出的位置");
         table.Add("DisplayModes.Rest.Component.Artwork", "封面");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "有歌曲时显示专辑封面，待机时显示唱片。");
+        table.Add("DisplayModes.Rest.Component.Favorite", "红心");
         table.Add("DisplayModes.Rest.Component.MediaControls", "媒体控制");
         table.Add("DisplayModes.Rest.Component.MediaControls.Description", "上一曲、播放/暂停、下一曲播控按钮组");
         table.Add("DisplayModes.Rest.Component.MediaText", "媒体文字");
@@ -1351,6 +1355,10 @@ internal static class StringsZhHans
         table.Add("Settings.Preview.IdleControls", "待机设置 · 媒体控制");
         table.Add("Settings.Preview.IdleDevice", "待机设置 · 输出设备按钮");
         table.Add("Settings.Preview.IdleVolume", "待机设置 · 音量按钮");
+        table.Add("DisplayModes.Rest.Row.Favorite.Title", "胶囊显示红心");
+        table.Add("DisplayModes.Rest.Row.Favorite.Description", "在支持的播放器里收藏或取消收藏当前歌曲。");
+        table.Add("DisplayModes.Rest.Row.Favorite.Disabled", "请先在「音乐账号与收藏」打开「显示红心按钮」。");
+        table.Add("DisplayModes.Rest.Row.Favorite.Vertical", "红心按钮仅在横向显示。");
         table.Add("DisplayModes.Rest.Row.Controls.Title", "常驻显示播放按钮");
         table.Add("DisplayModes.Rest.Row.Controls.Description", "显示上一曲、播放和下一曲。空间不足时只保留播放按钮。");
         table.Add("Settings.Preview.Trimmed", "宽度有限，部分按钮会自动收起。");

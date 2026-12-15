@@ -426,7 +426,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
         UpdateEditorActions();
         if (e.PropertyName is nameof(AppSettings.LayoutOrientationMode) or nameof(AppSettings.LayoutThicknessScalePercent)
-            or nameof(AppSettings.TaskbarBarEnabled) or null)
+            or nameof(AppSettings.TaskbarBarEnabled) or nameof(AppSettings.QQMusicFavorite) or null)
             RefreshPreviewParts();
         if (e.ResetScope != null || e.PropertyName is nameof(AppSettings.TaskbarExperience)
             or nameof(AppSettings.DesktopCard) or nameof(AppSettings.FullPanelPresentation) or nameof(AppSettings.Appearance))
@@ -509,7 +509,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         bool warn = enabled && _previewNeedsContrast && IdleSample.IsChecked != true &&
             (TextPart.Visibility == Visibility.Visible || VerticalTrackPart.Visibility == Visibility.Visible ||
              HoverPreview.Visibility == Visibility.Visible ||
-             PlaybackPart.Visibility == Visibility.Visible ||
+             PlaybackPart.Visibility == Visibility.Visible || FavoritePart.Visibility == Visibility.Visible ||
              DevicePart.Visibility == Visibility.Visible || VolumePart.Visibility == Visibility.Visible);
         ContrastHint.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
         string? jump = _hoverState switch
@@ -930,6 +930,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         UpdatePreviewContext(sample.Vertical, noRoom, sample.Idle);
         SpectrumPart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Spectrum));
         PlaybackPart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.MediaControls));
+        FavoritePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Favorite));
         DevicePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.OutputDevice));
         VolumePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Volume));
         UpdatePreviewGuidance();
@@ -940,6 +941,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             {
                 TaskbarRestComponent.Spectrum => SpectrumPart,
                 TaskbarRestComponent.MediaControls => PlaybackPart,
+                TaskbarRestComponent.Favorite => FavoritePart,
                 TaskbarRestComponent.OutputDevice => DevicePart,
                 TaskbarRestComponent.Volume => VolumePart,
                 _ => null
@@ -998,7 +1000,10 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
     private void UpdatePreviewContext(bool vertical, bool noRoom, bool idle)
     {
-        if (_previewVertical == vertical && _previewHasNoRoom == noRoom && _previewIdle == idle) return;
+        bool favoritesEnabled = SettingsManager.Current.QQMusicFavorite.Enabled;
+        if (_previewVertical == vertical && _previewHasNoRoom == noRoom && _previewIdle == idle &&
+            FavoriteToggle.IsEnabled == favoritesEnabled) return;
+        FavoriteToggle.IsEnabled = favoritesEnabled;
         _previewVertical = vertical;
         _previewHasNoRoom = noRoom;
         _previewIdle = idle;
@@ -1013,7 +1018,9 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             WidthModeRow.ClearValue(SettingsRow.DescriptionProperty);
         RestContentGroup.SetResourceReference(SettingsGroup.DescriptionProperty,
             vertical ? "Loc.Settings.Capsule.VerticalContent" : "Loc.Search.DisplayModes.RestLayer.Description");
-        SetContentHints(vertical, MediaAlignmentRow, PlaybackControlsRow, OutputDeviceRow, VolumeButtonRow);
+        SetContentHints(vertical, MediaAlignmentRow, PlaybackControlsRow, FavoriteRow, OutputDeviceRow, VolumeButtonRow);
+        if (!favoritesEnabled)
+            FavoriteRow.SetResourceReference(SettingsRow.DescriptionProperty, "Loc.DisplayModes.Rest.Row.Favorite.Disabled");
         RestArrangementGroup.SetResourceReference(SettingsGroup.DescriptionProperty,
             vertical ? "Loc.Settings.Capsule.VerticalOrder" : "Loc.Settings.Capsule.ArrangementHint");
         Label(ArtPart, vertical ? "Loc.DisplayModes.Placement.Row.Orientation.Title" : "Loc.DisplayModes.Rest.Row.HideArtwork.Title");
@@ -1032,12 +1039,14 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     }
 
     // 搜索会直接定位到行，组标题可能已滚出视口。 / Search can land below the group hint.
-    internal static void SetContentHints(bool vertical, SettingsRow alignment, SettingsRow playback, SettingsRow device, SettingsRow volume)
+    internal static void SetContentHints(bool vertical, SettingsRow alignment, SettingsRow playback, SettingsRow favorite, SettingsRow device, SettingsRow volume)
     {
         alignment.SetResourceReference(SettingsRow.DescriptionProperty,
             vertical ? "Loc.DisplayModes.Rest.Row.Alignment.Vertical" : "Loc.DisplayModes.Rest.Row.Alignment.Description");
         playback.SetResourceReference(SettingsRow.DescriptionProperty,
             vertical ? "Loc.DisplayModes.Rest.Row.Controls.Vertical" : "Loc.DisplayModes.Rest.Row.Controls.Description");
+        favorite.SetResourceReference(SettingsRow.DescriptionProperty,
+            vertical ? "Loc.DisplayModes.Rest.Row.Favorite.Vertical" : "Loc.DisplayModes.Rest.Row.Favorite.Description");
         device.SetResourceReference(SettingsRow.DescriptionProperty,
             vertical ? "Loc.DisplayModes.Rest.Row.DeviceButton.Vertical" : "Loc.DisplayModes.Rest.Row.DeviceButton.Description");
         volume.SetResourceReference(SettingsRow.DescriptionProperty,
@@ -1098,6 +1107,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         {
             case "device": settings.NavigateToSetting("DisplayModes.Rest.Row.DeviceButton.Title"); break;
             case "volume": settings.NavigateToSetting("DisplayModes.Rest.Row.VolumeButton.Title"); break;
+            case "favorite": settings.NavigateToSetting("DisplayModes.Rest.Row.Favorite.Title"); break;
             case "controls": settings.NavigateToSetting("DisplayModes.Rest.Row.Controls.Title"); break;
             case "art": settings.NavigateToSetting("DisplayModes.Rest.Row.HideArtwork.Title"); break;
             case "progress": settings.NavigateToSetting("DisplayModes.Row.CapsuleProgressSeek.Title"); break;

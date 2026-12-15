@@ -109,7 +109,10 @@ public enum TaskbarRestComponent
     Volume = 5,
 
     /// <summary>媒体控制按钮组：上一首、播放/暂停、下一首。 / Media controls button group: previous, play/pause, next.</summary>
-    MediaControls = 6
+    MediaControls = 6,
+
+    /// <summary>当前播放器的红心。 / Favorite in the current player.</summary>
+    Favorite = 7
 }
 
 /// <summary>播放器表面的基础背景方案。 / Basic background style for a player surface.</summary>
@@ -515,6 +518,9 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>静置层是否显示媒体控制按钮组（上一首、播放/暂停、下一首）。 / Whether the rest layer shows media controls buttons.</summary>
     public bool MediaControlsVisible { get; init; } = true;
+
+    /// <summary>已连接且支持收藏时显示独立红心。 / Show a separate heart on supported connected players.</summary>
+    public bool FavoriteVisible { get; init; }
 
     /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件（竖向任务栏自动保留封面避免空白）。 / Whether to hide album artwork on the horizontal taskbar capsule while connected, keeping lyrics/title and remaining components (vertical taskbars keep the disc to avoid a blank pill).</summary>
     public bool HideCapsuleArtwork { get; init; }

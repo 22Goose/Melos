@@ -17,6 +17,7 @@ public partial class TaskBarMediaControl
         if (GetTaskbarHitVisual(point) is not { } hit) return false;
 
         return IsWithinTaskbarSurface(hit, TaskbarMediaControlsHoverSurface) ||
+            IsWithinTaskbarSurface(hit, TaskbarFavoriteHoverSurface) ||
             IsWithinTaskbarSurface(hit, TaskbarSpectrumHoverSurface) ||
             IsWithinTaskbarSurface(hit, TaskbarPerformanceHoverSurface) ||
             IsWithinTaskbarSurface(hit, TaskbarOutputDeviceHoverSurface) ||

@@ -1,4 +1,4 @@
-<Window TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+<Window TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         x:Class="AFMediaBar.Views.Windows.TaskbarWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -117,6 +117,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                             </Grid>
                         </Border>
@@ -137,18 +138,26 @@
                          Header="{DynamicResource Loc.Quick.Album}" ToolTip="{DynamicResource Loc.Common.CapsuleAlbumBackground}" />
             <ui:MenuItem Grid.Row="1" Grid.Column="3" Tag="SolidColor" Style="{StaticResource MaterialAction}"
                          Header="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}" />
-            <ui:MenuItem x:Name="CapsuleStageMenuItem" Grid.Row="2" Grid.ColumnSpan="2"
+            <ui:MenuItem x:Name="CapsuleSpectrumMenuItem" Grid.Row="2" Grid.ColumnSpan="2"
+                         Header="{DynamicResource Loc.Quick.Spectrum}" ToolTip="{DynamicResource Loc.Media.Spectrum.Visible.Title}"
+                         Icon="{ui:SymbolIcon DataBarVertical24, FontSize=16}" Style="{StaticResource QuickAction}"
+                         IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleComponentMenuItem_Click" />
+            <ui:MenuItem x:Name="CapsuleFavoriteMenuItem" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2"
+                         Header="{DynamicResource Loc.Quick.Favorite}" ToolTipService.ShowOnDisabled="True"
+                         Icon="{ui:SymbolIcon Heart24, FontSize=16}" Style="{StaticResource QuickAction}"
+                         IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleComponentMenuItem_Click" />
+            <ui:MenuItem x:Name="CapsuleStageMenuItem" Grid.Row="3" Grid.ColumnSpan="2"
                          Header="{DynamicResource Loc.Quick.Stage}" ToolTip="{DynamicResource Loc.Common.CapsuleKineticStage}"
                          Icon="{ui:SymbolIcon Sparkle24, FontSize=16}" Style="{StaticResource QuickAction}"
                          IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleStageMenuItem_Click" />
-            <ui:MenuItem Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24, FontSize=16}"
                          Command="{Binding OpenSettingsCommand}" />
-            <ui:MenuItem x:Name="SessionsMenuItem" Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="SessionsMenuItem" Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          IsEnabled="{Binding HasItems, RelativeSource={RelativeSource Self}}"
                          Header="{DynamicResource Loc.Quick.Player}" AutomationProperties.Name="{DynamicResource Loc.Common.SwitchMediaSource}"
                          Icon="{ui:SymbolIcon MusicNote224, FontSize=16}" />
-            <ui:MenuItem x:Name="MoreActionsMenuItem" Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="MoreActionsMenuItem" Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.More}" Icon="{ui:SymbolIcon MoreHorizontal24, FontSize=16}">
                 <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
                              Icon="{ui:SymbolIcon PlugConnected24, FontSize=15}" Command="{Binding ReconnectMediaSessionCommand}" />
@@ -158,7 +167,7 @@
                 <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon Power24, FontSize=15}"
                              Command="{Binding ExitApplicationCommand}" />
             </ui:MenuItem>
-            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="4" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="5" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Common.QuickOpen}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          Visibility="Collapsed" />
         </ContextMenu>

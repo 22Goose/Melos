@@ -1312,6 +1312,7 @@ public sealed class FocusDisplayTargetPickerWindow : Window
         SnapsToDevicePixels = false;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+        TextOptions.SetTextHintingMode(this, TextHintingMode.Animated);
         SetResourceReference(FontFamilyProperty, "AfSettingsTypeface");
 
         if (ownerWindow.IsLoaded && ownerWindow.IsVisible)

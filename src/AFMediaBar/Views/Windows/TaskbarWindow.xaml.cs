@@ -16,6 +16,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Services.QQMusic;
 using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Utils;
@@ -74,6 +75,9 @@ public partial class TaskbarWindow : Window
     private readonly TaskbarOccupiedAreaService _occupiedAreaService;
     private readonly TaskbarLengthConstraintsService _lengthConstraints;
     private readonly MainWindowViewModel _viewModel;
+    private readonly MediaSessionService _mediaSessions;
+    private readonly QQMusicFavoriteService _favorites;
+    private readonly PlaybackButtonPress _favoritePress;
     private readonly ITaskbarWindowHostActions _hostActions;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _spectrumTimer;
@@ -233,7 +237,9 @@ public partial class TaskbarWindow : Window
         SystemMetricsMonitorService metricsMonitor,
         ScreenBackgroundSampler screenBackgroundSampler,
         NativeMouseInputMonitor mouseInputMonitor,
-        MemoryPruneCoordinator memoryPruneCoordinator)
+        MemoryPruneCoordinator memoryPruneCoordinator,
+        MediaSessionService mediaSessions,
+        QQMusicFavoriteService favorites)
     {
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
@@ -246,6 +252,13 @@ public partial class TaskbarWindow : Window
         appearanceService.Attach(PlayerMenu, this);
         MediaControl.SuppressedClickSource = () => _mediaBarLeftReleaseId != 0 && _mediaBarLeftReleaseId == _leftWheelPress;
         InitializeCapsuleMotion();
+        _mediaSessions = mediaSessions;
+        _favorites = favorites;
+        _favoritePress = new PlaybackButtonPress(MediaControl.TaskbarFavoriteHoverSurface, mediaSessions);
+        _favorites.StateChanged += OnFavoriteStateChanged;
+        MediaControl.FavoriteRequested += OnFavoriteRequested;
+        MediaControl.TaskbarFavoriteHoverSurface.MouseEnter += OnFavoriteHover;
+        MediaControl.ApplyFavoriteState(_favorites.CurrentState);
         MediaControl.RequestPlaybackAsync = viewModel.SetPlaybackAsync;
         MediaControl.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested += MediaControl_SkipNextRequested;
@@ -3624,6 +3637,44 @@ public partial class TaskbarWindow : Window
         SettingsManager.SetDesktopCardSettings(current with { IsOpen = !current.IsOpen });
     }
 
+    private void OnFavoriteStateChanged(object? sender, QQMusicFavoriteState state) =>
+        MediaControl.ApplyFavoriteState(state);
+
+    private void OnFavoriteHover(object sender, MouseEventArgs e) => _favorites.RefreshClientFavorite();
+
+    private async void OnFavoriteRequested(object? sender, QQMusicFavoriteState displayed)
+    {
+        if (_isClosing || !_favoritePress.SameRecording || !_lastSnapshot.IsConnected ||
+            _mediaSessions.CurrentSnapshot is not { IsConnected: true } current ||
+            PlaybackIdentity.From(_lastSnapshot) != PlaybackIdentity.From(current))
+            return;
+
+        try
+        {
+            if (PlaybackFavoritePresentation.OpensSetup(displayed.Phase, current.SourceId))
+            {
+                if (_hostActions is MainWindow main)
+                    main.OpenFavoriteSetupSettings();
+                return;
+            }
+            await _favorites.ToggleLikeAsync(displayed);
+        }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("QQMusicLike", $"胶囊红心点击异常 / capsule heart click error: {ex.Message}");
+        }
+    }
+
+    private void CapsuleComponentMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var current = SettingsManager.Current.TaskbarExperience;
+        var next = sender == CapsuleFavoriteMenuItem
+            ? current with { FavoriteVisible = CapsuleFavoriteMenuItem.IsChecked }
+            : current with { SpectrumVisible = CapsuleSpectrumMenuItem.IsChecked };
+        SettingsManager.SetTaskbarExperienceSettings(next.Normalize());
+        RefreshCapsuleChoices();
+    }
+
     private void CapsuleStageMenuItem_Click(object sender, RoutedEventArgs e)
     {
         var current = SettingsManager.Current.TaskbarExperience;
@@ -3636,6 +3687,11 @@ public partial class TaskbarWindow : Window
     private void RefreshCapsuleChoices()
     {
         var current = SettingsManager.Current.TaskbarExperience;
+        CapsuleSpectrumMenuItem.IsChecked = current.SpectrumVisible;
+        CapsuleFavoriteMenuItem.IsChecked = current.FavoriteVisible;
+        CapsuleFavoriteMenuItem.IsEnabled = SettingsManager.Current.QQMusicFavorite.Enabled;
+        CapsuleFavoriteMenuItem.SetResourceReference(ToolTipProperty, CapsuleFavoriteMenuItem.IsEnabled
+            ? "Loc.DisplayModes.Rest.Row.Favorite.Title" : "Loc.DisplayModes.Rest.Row.Favorite.Disabled");
         CapsuleStageMenuItem.IsChecked = current.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
         foreach (var item in PlayerMenu.Items.OfType<Wpf.Ui.Controls.MenuItem>())
         {
@@ -3804,6 +3860,9 @@ public partial class TaskbarWindow : Window
         SettingsManager.ExtraFeaturesSettingsChanged -= SettingsManager_ExtraFeaturesSettingsChanged;
         _occupiedAreaService.SafeRangesUpdated -= OccupiedAreaService_SafeRangesUpdated;
         _foregroundSamplingSession.Dispose();
+        _favorites.StateChanged -= OnFavoriteStateChanged;
+        MediaControl.FavoriteRequested -= OnFavoriteRequested;
+        MediaControl.TaskbarFavoriteHoverSurface.MouseEnter -= OnFavoriteHover;
         MediaControl.RequestPlaybackAsync = null;
         MediaControl.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested -= MediaControl_SkipNextRequested;

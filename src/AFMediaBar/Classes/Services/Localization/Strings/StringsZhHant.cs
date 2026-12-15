@@ -148,6 +148,7 @@ internal static class StringsZhHant
         table.Add("Panel.Feedback.TransportFailed", "播放操作未完成，點播放鍵重試");
         table.Add("Panel.Feedback.SwitchedSource", "已切換至 {0}");
         table.Add("Panel.Feedback.SeekFailed", "跳轉失敗，可重試");
+        table.Add("Panel.Feedback.SeekNetEase", "開啟網易雲並跳至 {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "播放器尚未確認跳轉，可重試");
         table.Add("Panel.Feedback.SessionUnavailable", "目前音訊工作階段已中斷");
         table.Add("Panel.Feedback.ReadFailed", "暫時無法讀取音訊狀態");
@@ -368,6 +369,8 @@ internal static class StringsZhHant
         table.Add("Quick.Clear", "透明");
         table.Add("Quick.Matte", "霧面");
         table.Add("Quick.Album", "封面色");
+        table.Add("Quick.Spectrum", "顯示頻譜");
+        table.Add("Quick.Favorite", "顯示愛心");
         table.Add("Quick.Stage", "聲光動效");
         table.Add("Quick.Player", "播放器");
         table.Add("Quick.More", "更多");
@@ -664,6 +667,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Placement.Row.Reset.Description", "恢復到自動避讓計算出的位置");
         table.Add("DisplayModes.Rest.Component.Artwork", "封面");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "有歌曲時顯示專輯封面，待機時顯示唱片。");
+        table.Add("DisplayModes.Rest.Component.Favorite", "愛心");
         table.Add("DisplayModes.Rest.Component.MediaControls", "媒體控制");
         table.Add("DisplayModes.Rest.Component.MediaControls.Description", "上一曲、播放/暫停、下一曲播控按鈕組");
         table.Add("DisplayModes.Rest.Component.MediaText", "媒體文字");
@@ -1351,6 +1355,10 @@ internal static class StringsZhHant
         table.Add("Settings.Preview.IdleControls", "待機設定 · 媒體控制");
         table.Add("Settings.Preview.IdleDevice", "待機設定 · 輸出裝置按鈕");
         table.Add("Settings.Preview.IdleVolume", "待機設定 · 音量按鈕");
+        table.Add("DisplayModes.Rest.Row.Favorite.Title", "膠囊顯示愛心");
+        table.Add("DisplayModes.Rest.Row.Favorite.Description", "在支援的播放器中收藏或取消收藏目前歌曲。");
+        table.Add("DisplayModes.Rest.Row.Favorite.Disabled", "請先在「音樂帳號與收藏」開啟「顯示愛心按鈕」。");
+        table.Add("DisplayModes.Rest.Row.Favorite.Vertical", "愛心按鈕僅在橫向顯示。");
         table.Add("DisplayModes.Rest.Row.Controls.Title", "常駐顯示播放按鈕");
         table.Add("DisplayModes.Rest.Row.Controls.Description", "顯示上一首、播放和下一首。空間不足時只保留播放按鈕。");
         table.Add("Settings.Preview.Trimmed", "寬度有限，部分按鈕會自動收起。");

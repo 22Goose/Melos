@@ -119,7 +119,7 @@ public sealed class CapsulePreviewLayoutTests
         Assert.AreSame(Named("PageScroll").Parent, stage.Parent);
         Assert.IsFalse(stage.Ancestors().Any(el => el.Name.LocalName == "ScrollViewer"));
         foreach (string part in new[] { "ArtPart", "TextPart", "ProgressPart", "SpectrumPart", "DevicePart", "VolumePart",
-                                       "PlaybackPart", "NotePart", "EmptyPreview" })
+                                       "PlaybackPart", "FavoritePart", "NotePart", "EmptyPreview" })
         {
             var button = Named(part);
             Assert.AreEqual("Button", button.Name.LocalName);
@@ -127,6 +127,7 @@ public sealed class CapsulePreviewLayoutTests
             Assert.IsTrue(button.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.Name"));
             Assert.AreEqual("PreviewPart_Click", (string?)button.Attribute("Click"));
         }
+        StringAssert.Contains((string)Named("FavoriteToggle").Attribute("IsChecked")!, "ViewModel.FavoriteVisible");
         StringAssert.Contains((string)Named("MediaControlsToggle").Attribute("IsChecked")!, "ViewModel.MediaControlsVisible");
     }
 

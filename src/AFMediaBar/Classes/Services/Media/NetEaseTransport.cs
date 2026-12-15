@@ -155,8 +155,11 @@ internal static class NetEaseTransport
 
     internal static bool CanControlBackground(int playerId) => FindHostWindow(playerId) != 0;
 
-    internal static Task<bool?> TrySeekAsync(double positionSeconds, int playerId, Func<bool> canDispatch) =>
-        TrySendProtocolAsync(GetSeekProtocolUrl(positionSeconds), playerId, canDispatch);
+    internal static Task<bool?> TrySeekAsync(double positionSeconds, int playerId, Func<bool> canDispatch,
+        bool allowPlayerWindow = false) =>
+        TrySendForegroundProtocolAsync(GetSeekProtocolUrl(positionSeconds),
+            () => (allowPlayerWindow || NetEaseProgress.IsMainWindowForeground(playerId)) && canDispatch(),
+            () => FindRunningClient(playerId));
 
     // Null means the direct path did not dispatch anything. Once the helper starts,
     // an uncertain result must not repeat the command through SMTC.

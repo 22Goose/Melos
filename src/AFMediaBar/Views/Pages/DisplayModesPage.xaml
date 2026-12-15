@@ -421,6 +421,7 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Button x:Name="SpectrumPart" Height="40" Style="{StaticResource PreviewPart}" Tag="spectrum" Click="PreviewPart_Click"
                                             AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Visible.Title}" ToolTip="{DynamicResource Loc.Media.Spectrum.Visible.Title}">
@@ -448,6 +449,11 @@
                                                 <ui:SymbolIcon Symbol="Play24" FontSize="21" Margin="5,0" Filled="True" />
                                                 <ui:SymbolIcon x:Name="PreviewNext" Symbol="Next24" FontSize="16" />
                                             </StackPanel>
+                                        </Button>
+                                        <Button x:Name="FavoritePart" Style="{StaticResource PreviewPart}" Tag="favorite" Click="PreviewPart_Click"
+                                            Foreground="{Binding Foreground, ElementName=PreviewTrackTitle}" Width="26" Height="40"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.Favorite.Title}" ToolTip="{DynamicResource Loc.DisplayModes.Rest.Row.Favorite.Title}">
+                                            <components:HiFiTransportIcon Glyph="Heart" Width="18" Height="18" Foreground="{Binding Foreground, ElementName=PreviewTrackTitle}" />
                                         </Button>
                                         <Button x:Name="DevicePart" Style="{StaticResource PreviewPart}" Tag="device" Click="PreviewPart_Click"
                                             Foreground="{Binding Foreground, ElementName=PreviewTrackTitle}" Width="26" Height="40"
@@ -925,6 +931,13 @@
                                 <ui:ToggleSwitch x:Name="MediaControlsToggle" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.Controls.Title}"
                                     AutomationProperties.HelpText="{Binding Description, ElementName=PlaybackControlsRow}"
                                     Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.MediaControlsVisible, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow x:Name="FavoriteRow"
+                                Icon="{ui:SymbolIcon Heart24}"
+                                Title="{DynamicResource Loc.DisplayModes.Rest.Row.Favorite.Title}">
+                                <ui:ToggleSwitch x:Name="FavoriteToggle" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.Favorite.Title}"
+                                    AutomationProperties.HelpText="{Binding Description, ElementName=FavoriteRow}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FavoriteVisible, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow x:Name="OutputDeviceRow"
                                 Icon="{ui:SymbolIcon Speaker224}"

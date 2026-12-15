@@ -30,7 +30,7 @@ internal readonly record struct TaskbarRestMetrics(double ArtworkWidth, double S
         TaskbarRestComponent.Spectrum => SpectrumWidth,
         TaskbarRestComponent.MediaControls => TaskbarMediaControlsWidth + TaskbarWidgetPadding * 2,
         TaskbarRestComponent.Performance => TaskbarPerformanceWidth + TaskbarWidgetPadding * 2,
-        TaskbarRestComponent.OutputDevice or TaskbarRestComponent.Volume => ButtonSize + TaskbarWidgetPadding * 2,
+        TaskbarRestComponent.Favorite or TaskbarRestComponent.OutputDevice or TaskbarRestComponent.Volume => ButtonSize + TaskbarWidgetPadding * 2,
         _ => 0
     };
 

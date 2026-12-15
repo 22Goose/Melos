@@ -943,7 +943,9 @@ namespace AFMediaBar.Views.Windows
                 _systemMetricsMonitor,
                 _screenBackgroundSampler,
                 _mouseInputMonitor,
-                _memoryPruneCoordinator);
+                _memoryPruneCoordinator,
+                _mediaSessionService,
+                App.Services.GetRequiredService<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>());
             window.OpenFullPanelRequested += TaskbarWindow_OpenFullPanelRequested;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             window.ConnectionGuideRequested += Player_ConnectionGuideRequested;

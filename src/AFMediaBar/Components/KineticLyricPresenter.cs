@@ -36,7 +36,12 @@ public sealed class KineticLyricPresenter : Grid
 
     private readonly UnclippedHorizontalHost _currentHost = new() { IsHitTestVisible = false };
     private readonly Grid _currentLayer = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-    private readonly StackPanel _currentPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    // Snap the line to the window grid, never round each token's advance separately.
+    // The ink clock uses the same fractional advances returned by FormattedText.
+    private readonly StackPanel _currentPanel = new()
+    {
+        Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, UseLayoutRounding = false
+    };
     private readonly TranslateTransform _currentPan = new();
     private readonly ScaleTransform _currentScale = new();
 
@@ -75,7 +80,18 @@ public sealed class KineticLyricPresenter : Grid
     private bool _maskFadeRight;
     private double _maskStageWidth;
 
-    public FontFamily LyricFontFamily { get; set; } = SystemFonts.MessageFontFamily;
+    public static readonly DependencyProperty LyricFontFamilyProperty = DependencyProperty.Register(
+        nameof(LyricFontFamily), typeof(FontFamily), typeof(KineticLyricPresenter),
+        new FrameworkPropertyMetadata(SystemFonts.MessageFontFamily, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+    public FontFamily LyricFontFamily
+    {
+        get => (FontFamily)GetValue(LyricFontFamilyProperty);
+        set => SetValue(LyricFontFamilyProperty, value);
+    }
+
+    private FontFamily? _measuredFamily;
+    private double _measuredDpi;
 
     public double CurrentLineWidth => _currentLineWidth;
     public double CurrentFontSize => _currentFontSize;
@@ -113,6 +129,24 @@ public sealed class KineticLyricPresenter : Grid
     }
 
     protected override AutomationPeer? OnCreateAutomationPeer() => null;
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        InvalidateMeasure();
+    }
+
+    protected override Size MeasureOverride(Size constraint)
+    {
+        // Rebuild after DPI propagation, even when the panel width in DIPs has not changed.
+        if (_currentText.Length > 0 &&
+            (!Equals(_measuredFamily, LyricFontFamily) || _measuredDpi != VisualTreeHelper.GetDpi(this).PixelsPerDip))
+        {
+            BuildSlots(_currentText, _currentPanel, _currentSlots, out _currentLineWidth, out _currentFontSize, out _visualCharCount);
+            ApplyCurrentWaveVisuals();
+        }
+        return base.MeasureOverride(constraint);
+    }
 
     public void ConfigurePalette(Color sung, Color peak, Color unsung, Color halo,
         bool useFocusPalette = false, bool animate = false, TimeSpan? duration = null)
@@ -344,6 +378,8 @@ public sealed class KineticLyricPresenter : Grid
         UpdateViewportClip(stageWidth, ActualHeight > 0 ? ActualHeight : 32);
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        _measuredDpi = dpi;
+        _measuredFamily = LyricFontFamily;
         var typeface = new Typeface(LyricFontFamily, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
         var culture = Translations.ActiveCulture;
 

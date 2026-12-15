@@ -71,7 +71,10 @@ public partial class TaskbarFullPanelWindow
     private void HandleInteractionSnapshotChange(MediaSnapshot next)
     {
         if (!PanelSeekConfirmation.SameTrack(_snapshot, next))
+        {
             CancelPanelSeeking();
+            if (_seekFeedbackActive) HideAudioFeedback();
+        }
         if (!string.Equals(_snapshot.SourceId, next.SourceId, StringComparison.Ordinal))
         {
             _audioRefreshVersion++;
@@ -311,7 +314,7 @@ public partial class TaskbarFullPanelWindow
     }
 
     private async Task CommitSeekAsync(double position, bool fromKeyboard = false,
-        MediaSeekCoordinator.Request? pointerIntent = null)
+        MediaSeekCoordinator.Request? pointerIntent = null, bool allowNetEaseWindow = false)
     {
         if (_isClosing) return;
         if (pointerIntent?.IsCurrent == false)
@@ -321,6 +324,7 @@ public partial class TaskbarFullPanelWindow
             UpdateLyrics();
             return;
         }
+        if (_seekFeedbackActive) HideAudioFeedback();
         var dispatch = ++_seekDispatchVersion;
         ++_keyboardSeekVersion;
         _isKeyboardSeeking = fromKeyboard;
@@ -376,7 +380,7 @@ public partial class TaskbarFullPanelWindow
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
             bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
-            var result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest, intent, token)
+            var result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest, intent, token, allowNetEaseWindow)
                 .WaitAsync(token);
             if (!intent.IsCurrent || !CurrentRequest())
                 return;
@@ -395,6 +399,15 @@ public partial class TaskbarFullPanelWindow
                 {
                     ApplySnapshot(confirmed);
                 }
+            }
+            else if (result == SeekDispatchResult.NetEaseWindowRequired && _seekConfirmation.Fail(request))
+            {
+                HideAudioFeedback();
+                NetEaseSeekAction.Offer(track, intent, position);
+                _seekFeedbackActive = true;
+                _ = ExpireAudioFeedbackAsync(_feedbackVersion, 10000);
+                UpdateProgress();
+                UpdateLyrics();
             }
             else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
             {
@@ -422,6 +435,14 @@ public partial class TaskbarFullPanelWindow
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Seek request failed: {exception}");
         }
+    }
+
+    private async void NetEaseSeekAction_Click(object sender, RoutedEventArgs e)
+    {
+        var target = NetEaseSeekAction.TakeTarget(_snapshot, _mediaSessionService.CurrentSnapshot);
+        HideAudioFeedback();
+        if (target.HasValue)
+            await CommitSeekAsync(target.Value, allowNetEaseWindow: true);
     }
 
     private async Task RefreshAudioCoreAsync(bool force = false)
@@ -761,6 +782,7 @@ public partial class TaskbarFullPanelWindow
             _ = Dispatcher.BeginInvoke(() => ShowAudioFeedback(key, error, values));
             return;
         }
+        NetEaseSeekAction?.Dismiss();
         _showingPlaybackChange = key is "Panel.Feedback.Buffering" or "Panel.Feedback.Loading";
         var text = Translations.Format(key, values);
         var feedback = FindName("AudioFeedbackText") as TextBlock;
@@ -812,6 +834,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
         _feedbackVersion++;
+        NetEaseSeekAction?.Dismiss();
         _showingPlaybackChange = false;
         if (FindName("AudioFeedbackText") is TextBlock feedback)
         {

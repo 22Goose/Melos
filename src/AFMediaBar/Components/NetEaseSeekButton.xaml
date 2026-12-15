@@ -1,0 +1,36 @@
+<Button x:Class="AFMediaBar.Components.NetEaseSeekButton"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{x:Null}" Background="Transparent" Padding="6,3" Visibility="Collapsed" HorizontalAlignment="Left"
+        FontFamily="{DynamicResource AfSettingsTypeface}" FontSize="12"
+        Foreground="{DynamicResource HiFiDockInkStrongBrush}" Cursor="Hand"
+        AutomationProperties.LiveSetting="Polite">
+    <Button.Template>
+        <ControlTemplate TargetType="Button">
+            <Border CornerRadius="7" Background="{TemplateBinding Background}">
+                <Border x:Name="Surface" Background="Transparent" CornerRadius="7"
+                        Padding="{TemplateBinding Padding}" MinHeight="25">
+                    <DockPanel VerticalAlignment="Center">
+                        <Path DockPanel.Dock="Right" Width="9" Height="9" Margin="6,1,0,0"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="1.25"
+                              StrokeLineJoin="Round" VerticalAlignment="Center"
+                              Data="M1,8 L8,1 M1.5,1 H8 V7.5"/>
+                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontWeight="Medium"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Surface" Property="Background" Value="#40808080"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter TargetName="Surface" Property="Background" Value="#44808080"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter TargetName="Surface" Property="Opacity" Value="0.72"/>
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+    </Button.Template>
+</Button>

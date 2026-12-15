@@ -30,7 +30,7 @@
     Typography.NumeralAlignment="Tabular"
     Typography.NumeralStyle="Lining"
     TextOptions.TextFormattingMode="Ideal"
-    TextOptions.TextRenderingMode="Grayscale"
+    TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
     MouseEnter="Window_MouseEnter"
     MouseLeave="Window_MouseLeave"
     PreviewMouseWheel="Window_PreviewMouseWheel"
@@ -1658,6 +1658,8 @@
                         Visibility="Collapsed"
                         IsHitTestVisible="False">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <components:NetEaseSeekButton x:Name="NetEaseSeekAction" Click="NetEaseSeekAction_Click"
+                                                          Background="#DA141414" Foreground="White" Padding="10,5"/>
                             <ui:SymbolIcon
                                 x:Name="VolumeFeedbackIcon"
                                 Symbol="Speaker220"
@@ -1974,7 +1976,7 @@
                    VerticalOffset="8"
                    HorizontalOffset="-272"
                    PopupAnimation="Fade">
-                <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
+                <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                     <!-- Zero-VRAM layered popover shadow -->
                     <Border Margin="-2,5,-2,-5" CornerRadius="18" Background="#14000000" IsHitTestVisible="False" />
                     <Border Margin="0,3,0,-3" CornerRadius="17" Background="#20000000" IsHitTestVisible="False" />

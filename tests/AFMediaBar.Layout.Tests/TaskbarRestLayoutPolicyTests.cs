@@ -27,7 +27,7 @@ public sealed class TaskbarRestLayoutPolicyTests
         TaskbarRestComponent.MediaControls => 76,
         TaskbarRestComponent.Performance => 76,
         TaskbarRestComponent.OutputDevice => 26,
-        TaskbarRestComponent.Volume => 26,
+        TaskbarRestComponent.Volume or TaskbarRestComponent.Favorite => 26,
         _ => 0
     };
 
@@ -69,6 +69,7 @@ public sealed class TaskbarRestLayoutPolicyTests
                 TaskbarRestComponent.Volume,
                 TaskbarRestComponent.Spectrum,
                 TaskbarRestComponent.MediaControls,
+                TaskbarRestComponent.Favorite,
                 TaskbarRestComponent.Performance,
                 TaskbarRestComponent.OutputDevice
             },

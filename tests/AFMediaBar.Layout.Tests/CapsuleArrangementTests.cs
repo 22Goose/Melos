@@ -42,6 +42,7 @@ public sealed class CapsuleArrangementTests
     [DataRow(Part.Volume, "DisplayModes.Rest.Row.VolumeButton.Title")]
     [DataRow(Part.Spectrum, "Media.Spectrum.Visible.Title")]
     [DataRow(Part.MediaControls, "DisplayModes.Rest.Row.Controls.Title")]
+    [DataRow(Part.Favorite, "DisplayModes.Rest.Row.Favorite.Title")]
     public void Bug189_DisabledPartsPointToTheirOwnSwitchWithoutChangingIdle(Part part, string setting)
     {
         var app = new AppSettings

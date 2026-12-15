@@ -330,6 +330,7 @@
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="ToolTip" Value="{Binding DisplayName}" />
@@ -389,7 +390,7 @@
                     <ui:SymbolIcon Grid.Column="1" Symbol="ChevronDown24" FontSize="9.5" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" VerticalAlignment="Center" Margin="5,0,0,0" />
                 </Grid>
                 <Popup x:Name="PART_Popup" HorizontalOffset="-14" VerticalOffset="8" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Placement="Top" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True" Focusable="False">
-                    <Grid Margin="14,14,14,16" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
+                    <Grid Margin="14,14,14,16" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                         <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
@@ -416,6 +417,7 @@
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
             <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="8" SnapsToDevicePixels="False">
@@ -475,6 +477,7 @@
         <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Background" Value="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" />
         <Setter Property="Padding" Value="5" /><Setter Property="MinWidth" Value="156" /><Setter Property="MaxWidth" Value="296" /><Setter Property="MaxHeight" Value="400" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource HiFiPanelMenuItem}" />

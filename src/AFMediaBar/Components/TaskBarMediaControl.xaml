@@ -875,6 +875,18 @@
                 </Border>
             </Border>
 
+            <Border x:Name="TaskbarFavoriteHoverSurface"
+                    Panel.ZIndex="4"
+                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                    Background="Transparent" Visibility="Collapsed" IsHitTestVisible="False">
+                <Button x:Name="TaskbarFavoriteButton"
+                        Style="{StaticResource TaskbarSecondaryHoverButton}"
+                        Margin="0" IsEnabled="False" Click="TaskbarFavoriteButton_Click">
+                    <local:HiFiTransportIcon x:Name="TaskbarFavoriteIcon" Glyph="Heart"
+                                             Width="16" Height="16" Style="{StaticResource TaskbarTransportGlyph}" />
+                </Button>
+            </Border>
+
             <Border x:Name="TaskbarPerformanceHoverSurface"
                     Panel.ZIndex="4"
                     Width="76"

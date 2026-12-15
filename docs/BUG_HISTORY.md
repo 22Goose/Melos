@@ -246,3 +246,39 @@
 - **根因**　检查会话后，播放器仍可能退出并清空控制对象，系统也可能返回空的播放信息。旧读取路径对两者都直接取值。
 - **修复**　共用判空读取。失效会话不声明正在播放，内存回收继续检查其他会话，保留其他异常日志。
 - **回归锚点**　MediaSourceSelectionTests.Bug471_ClosedSessionDoesNotClaimPlayback。覆盖失去控制对象的会话。
+
+### BUG-472｜网易云没有暴露进度条时，点击跳转只得到未确认提示
+
+- **版本 / 提交**　V2.0.5 后续 · P1
+- **来源**　用户截图《讨厌红楼梦》1:05 / 4:02。本机网易云 3.1.45，日志显示 46.15、65.11、61.12 秒均未找到进度条，未派发命令。系统时间轴为 0/0。
+- **涉及文件**　NetEaseProgress.cs、NetEaseTransport.cs、NetEaseMediaProvider.cs、MediaSessionService.cs、PanelSeekConfirmation.cs、NetEaseSeekButton、TaskbarFullPanelWindow、DesktopMusicCardWindow。
+- **根因**　CEF 无障碍树返回空文档。原有协议只允许网易云在前台时使用，后台缺少可用路径。协议本身可能唤起播放器。悬停预读还可能占用实际跳转的锁。
+- **修复**　保留安静的原生跳转，预读独立互斥。确认没有发出指令且客户端支持协议时，两种卡片提供带时间的一次性“打开网易云并跳到…”操作。点击前重查请求、来源和录音，发出后按真实时钟和方向确认。切歌、新请求、过期均作废。常规后台操作不启动协议。
+- **回归锚点**　NetEaseRouteTests.Bug472_OpeningNetEaseIsExplicitSingleUseAndRecordingBound、NetEaseTransportTests.Bug472_HoverNeverHoldsTheSeekGateOrOpensThePlayer。本机暂停态用 WPF 按钮事件和播放器实测 65.11 → 68.22 秒。两种卡片中英文 192 DPI 离屏命中通过。
+
+### BUG-473｜MusicPlayer2 多首 MP3 的内嵌歌词被跳过或显示乱码
+
+- **版本 / 提交**　V2.0.5 后续 · P1
+- **来源**　用户反馈多首 MP3 漏读。复测使用独立构造的 MP3 和 MusicPlayer2 2.78 的播放列表样本，未取得反馈者原曲。
+- **涉及文件**　MusicPlayer2LocalLyrics.cs、MusicPlayer2LocalLyricsTests.cs。
+- **根因**　ID3 多歌手分隔形式、切歌时列表写入时序、扩展歌词标签、错标 Latin-1 的中文及按 MPEG 帧计时的同步歌词均可造成漏读或错误显示。部分标签将多行 LRC 拼成一行。
+- **修复**　核实当前本地文件与录音，短暂重试未完成的写入，按顺序匹配歌手，补充歌词字段、编码恢复、时间单位和连写时间戳处理。优先使用内嵌同步歌词、同名 LRC 和本地纯文本，仅在缺少本地结果时联网。保留无时间轴标识。
+- **回归锚点**　MusicPlayer2LocalLyricsTests.Bug473_*。43 份文件中 42 份返回本地歌词，未标记为歌词的 SYLT 不采纳。另测重复时间标签、错歌、旧缓存、偏移和纯文本。损坏的 NUL 分隔标签可能只读到第一行。
+
+### BUG-474｜任务栏胶囊缺少红心，最薄布局的进度条还会抢占按钮下沿
+
+- **版本 / 提交**　V2.0.5 后续 · P2
+- **来源**　用户希望在胶囊收藏，独立保留隐藏频谱。离屏命中复现厚度 70% 时按钮下沿触发进度条。
+- **涉及文件**　TaskBarMediaControl.Favorite.cs、TaskbarWindow、MainWindow、TaskbarRestLayoutPolicy、CapsulePreviewLayout、ExperienceSettings、DisplayModesPage 和本地化资源。
+- **根因**　收藏状态只接到卡片，胶囊缺少布局与交互入口。薄胶囊透明进度热区与播放、红心的下沿重叠。
+- **修复**　新增可独立开关、排序和预览的红心，默认关闭。沿用播放器收藏状态与曲目校验，确认后才填实。极窄、待机、竖向或不支持时让位。调整进度条热区，保留进度线本身可拖动。
+- **回归锚点**　CapsuleFavoriteTests.Bug474_*、TaskbarRestLayoutPolicyTests。100%、125%、150%、200% 离屏命中，简中、繁中、英文 192 DPI 菜单。未写入用户歌单。
+
+### BUG-475｜Noto Sans SC 小字边缘发硬，逐字歌词排版随缩放偏移
+
+- **版本 / 提交**　V2.0.5 后续 · P2
+- **来源**　用户转述应用和歌词中文发糊、有锯齿。本机用内置 Noto Sans SC 在深浅底对比五档缩放。
+- **涉及文件**　KineticLyricPresenter.cs、TaskbarFullPanelWindow.Visuals.cs、窗口 XAML、弹层和设置文字样式。
+- **根因**　透明表面灰度模式下固定提示的细笔画有明显台阶。逐字控件各自取整导致排版宽度与歌词光标使用的测量值不一致。窗口初始化时取得的字体不会跟随之后的字体切换。
+- **修复**　沿用 Ideal 和灰度渲染，统一透明表面的平滑字形提示。整行保持像素对齐，逐字保留小数宽度。动态字体或 DPI 改变时重新测量当前歌词，保留播放进度。
+- **回归锚点**　QuickPanelTests.Bug475_*。100% 至 200% 的五档离屏缩放及来回切换、运行时换字体。12 个汉字在 100% 时从 240 DIP 校正为测量值 234 DIP。未覆盖反馈者显示器。

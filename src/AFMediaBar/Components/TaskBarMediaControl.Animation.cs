@@ -43,7 +43,7 @@ public partial class TaskBarMediaControl
     {
         foreach (var button in new[]
                  {
-                     TaskbarRestPreviousButton, TaskbarRestPlayPauseButton, TaskbarRestNextButton,
+                     TaskbarRestPreviousButton, TaskbarRestPlayPauseButton, TaskbarRestNextButton, TaskbarFavoriteButton,
                      TaskbarPreviousButton, TaskbarPlayPauseButton, TaskbarNextButton
                  })
         {

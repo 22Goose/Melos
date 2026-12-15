@@ -39,6 +39,7 @@ internal static class NetEaseProgress
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan PrewarmCooldown = TimeSpan.FromSeconds(5);
     private static long _lastPrewarmTick;
+    private static int _prewarmRunning;
     private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, BarTarget Bar, DateTimeOffset CachedAt)? _cachedBar;
     private static readonly object LocateFailureGate = new();
     private static (int Pid, long Tick)? _lastLocateFailure;
@@ -85,7 +86,9 @@ internal static class NetEaseProgress
             return;
 
         var host = NetEaseTransport.FindHostWindow(processId);
-        if (!Owns(host, processId) || NativeMethods.IsIconic(host) || TryGetCachedBar(host, processId).HasValue)
+        bool CanProbe() => Gate.CurrentCount != 0 && Owns(host, processId) &&
+            NativeMethods.IsWindowVisible(host) && !NativeMethods.IsIconic(host);
+        if (!CanProbe() || Volatile.Read(ref _prewarmRunning) != 0 || TryGetCachedBar(host, processId).HasValue)
             return;
 
         var nowTick = Stopwatch.GetTimestamp();
@@ -97,16 +100,15 @@ internal static class NetEaseProgress
 
         _ = Task.Run(async () =>
         {
-            if (!await Gate.WaitAsync(0).ConfigureAwait(false))
+            if (Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
                 return;
             try
             {
-                if (!Owns(host, processId) || NativeMethods.IsIconic(host) || TryGetCachedBar(host, processId).HasValue)
+                if (!CanProbe() || TryGetCachedBar(host, processId).HasValue)
                     return;
-                var located = await LocateProgressBarAsync(
-                    host,
-                    processId,
-                    () => Owns(host, processId) && !NativeMethods.IsIconic(host)).ConfigureAwait(false);
+                var located = await LocateProgressBarAsync(host, processId, CanProbe).ConfigureAwait(false);
+                if (!CanProbe() || TryGetCachedBar(host, processId).HasValue)
+                    return;
                 if (located is { } found)
                     CacheBar(host, processId, found);
                 else
@@ -118,7 +120,7 @@ internal static class NetEaseProgress
             }
             finally
             {
-                Gate.Release();
+                Interlocked.Exchange(ref _prewarmRunning, 0);
             }
         });
     }
@@ -183,7 +185,9 @@ internal static class NetEaseProgress
         double durationSeconds,
         double initialPositionSeconds,
         Func<bool> stillSelected,
-        NetEaseLiveClockReader readClock)
+        NetEaseLiveClockReader readClock,
+        bool canSendTransport,
+        bool allowPlayerWindow)
     {
         if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0 || !stillSelected())
             return NetEaseSeekResult.Skipped;
@@ -191,15 +195,44 @@ internal static class NetEaseProgress
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!stillSelected())
-                return NetEaseSeekResult.Skipped;
-            return await Task.Run(() => SeekAsync(
-                processId,
-                targetSeconds,
-                durationSeconds,
-                initialPositionSeconds,
-                stillSelected,
-                readClock)).ConfigureAwait(false);
+            return await Task.Run(async () =>
+            {
+                if (!stillSelected())
+                    return NetEaseSeekResult.Skipped;
+
+                var result = allowPlayerWindow ? NetEaseSeekResult.Skipped :
+                    await SeekAsync(processId, targetSeconds, durationSeconds, initialPositionSeconds,
+                        stillSelected, readClock).ConfigureAwait(false);
+                if (result.Dispatched || !canSendTransport || !stillSelected())
+                    return result;
+
+                // The client may come to the foreground even with CreateNoWindow. Ordinary seeks
+                // (including hover/prewarm) never grant permission to surface the player.
+                if (!allowPlayerWindow && !IsMainWindowForeground(processId))
+                    return result;
+
+                double origin = 0;
+                long sentAt = 0;
+                bool CanDispatch()
+                {
+                    if (!stillSelected() || !readClock(out origin, out _, out _))
+                        return false;
+                    sentAt = Stopwatch.GetTimestamp();
+                    return true;
+                }
+
+                var accepted = await NetEaseTransport.TrySeekAsync(targetSeconds, processId, CanDispatch, allowPlayerWindow)
+                    .ConfigureAwait(false);
+                if (!accepted.HasValue)
+                    return result;
+
+                // The launcher can take a second to exit. Include that time when excluding natural playback.
+                var observed = await PollSeekConfirmationAsync(origin, targetSeconds, stillSelected, readClock,
+                    dispatchedAtTimestamp: sentAt).ConfigureAwait(false);
+                AppLogService.Current?.Info("Transport",
+                    $"NetEase seek protocol explicit={allowPlayerWindow} accepted={accepted.Value} confirmed={observed.Confirmed}");
+                return observed;
+            }).ConfigureAwait(false);
         }
         finally
         {
@@ -276,8 +309,7 @@ internal static class NetEaseProgress
         NetEaseLiveClockReader readClock)
     {
         var host = NetEaseTransport.FindHostWindow(processId);
-        // Never call ShowWindow / BackgroundPlayerWindow.TryOpen on NetEase: unhiding a tray/minimized CEF host
-        // can pop up or steal foreground. Click the live CEF renderer directly without changing window visibility.
+        // Locating or clicking the CEF renderer must never change window visibility.
         if (!Owns(host, processId) || (NativeMethods.IsIconic(host) && !HasSeekableRenderer(host, processId)) || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
@@ -289,10 +321,12 @@ internal static class NetEaseProgress
         }
         else
         {
+            if (SinceLocateFailure(processId) is { } age && age < LocateFailureHonestyWindow)
+                return NetEaseSeekResult.Skipped;
             bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
             if (bar is { } located)
                 CacheBar(host, processId, located);
-            else
+            else if (stillSelected())
                 RecordLocateFailure(processId);
         }
         if (bar is not { } targetBar)

@@ -21,7 +21,7 @@
         FontFamily="{DynamicResource AfSettingsTypeface}"
         FontWeight="Normal"
         UseLayoutRounding="True" SnapsToDevicePixels="False"
-        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" Typography.NumeralAlignment="Tabular"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated" Typography.NumeralAlignment="Tabular"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
         Background="Transparent"
         Deactivated="Window_OnDeactivated"

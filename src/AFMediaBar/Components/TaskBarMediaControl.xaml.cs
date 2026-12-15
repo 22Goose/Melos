@@ -1102,6 +1102,7 @@ namespace AFMediaBar.Components
             while (source is not null)
             {
                 if (source is System.Windows.Controls.Primitives.ButtonBase ||
+                    ReferenceEquals(source, TaskbarFavoriteHoverSurface) ||
                     ReferenceEquals(source, TaskbarOutputDeviceSurface) ||
                     ReferenceEquals(source, TaskbarOutputDeviceHoverSurface) ||
                     ReferenceEquals(source, TaskbarVolumeSurface) ||
@@ -1367,6 +1368,9 @@ namespace AFMediaBar.Components
             // 静置层的设备与音量按钮是可选小组件：内层芯片的尺寸随信息密度走，外层悬停表面的宽度与内层一致（各留 1 DIP）。
             // The rest layer's device and volume buttons are optional widgets: the inner chip follows the information density and the outer
             // hover surface matches it with one DIP of padding on each side.
+            TaskbarFavoriteButton.Width = TaskbarFavoriteButton.Height = metrics.ButtonSize;
+            if (experience.FavoriteVisible)
+                RefreshFavoritePresentation();
             TaskbarOutputDeviceSurface.Width = metrics.ButtonSize;
             TaskbarOutputDeviceSurface.Height = metrics.ButtonSize;
             TaskbarVolumeSurface.Width = metrics.ButtonSize;
@@ -1825,6 +1829,8 @@ namespace AFMediaBar.Components
             }
             PlaceRestWidget(TaskbarSpectrumHoverSurface, layout.Find(TaskbarRestComponent.Spectrum), contentHeight);
             PlaceRestWidget(TaskbarMediaControlsHoverSurface, transportPlacement, contentHeight);
+            var favoritePlacement = layout.Find(TaskbarRestComponent.Favorite);
+            PlaceRestWidget(TaskbarFavoriteHoverSurface, favoritePlacement, contentHeight);
             PlaceRestWidget(TaskbarPerformanceHoverSurface, layout.Find(TaskbarRestComponent.Performance), contentHeight);
             PlaceRestWidget(TaskbarOutputDeviceHoverSurface, layout.Find(TaskbarRestComponent.OutputDevice), contentHeight);
             PlaceRestWidget(TaskbarVolumeHoverSurface, layout.Find(TaskbarRestComponent.Volume), contentHeight);
@@ -1864,6 +1870,12 @@ namespace AFMediaBar.Components
             }
             TaskbarRestProgress.Margin = new Thickness(railLeftInset, 0, railRightInset, progressBottom);
             double hitRailBottom = Math.Max(0, progressBottom - (TaskbarRestProgressHitRail.Height - railHeight) / 2.0);
+            // 极薄胶囊里，8 DIP 透明拖动区会压住居中的播放键和红心下沿。只收窄上沿，保持进度线可拖动。
+            // In thin capsules trim the top of the scrub target away from the centered play and heart glyphs.
+            const double glyphClearance = 6.5;
+            TaskbarRestProgressHitRail.MaxHeight = transportPlacement.HasValue || favoritePlacement.HasValue
+                ? Math.Max(4, contentHeight / 2 - hitRailBottom - glyphClearance)
+                : double.PositiveInfinity;
             TaskbarRestProgressHitRail.Width = double.NaN;
             TaskbarRestProgressHitRail.Margin = new Thickness(railLeftInset, 0, railRightInset, hitRailBottom);
             TaskbarHoverLayer.Width = textWidth;
@@ -2251,6 +2263,7 @@ namespace AFMediaBar.Components
             NotifyAudioPresentationChanged();
             SetRestComponentVisible(TaskbarMediaControlsHoverSurface, mediaControlsVisible);
             SetRestComponentVisible(TaskbarMediaControlsSurface, mediaControlsVisible);
+            SetRestComponentVisible(TaskbarFavoriteHoverSurface, Visible(TaskbarRestComponent.Favorite));
             SetRestComponentVisible(TaskbarPerformanceHoverSurface, performanceVisible);
             SetRestComponentVisible(TaskbarPerformanceSurface, performanceVisible);
             SetRestComponentVisible(TaskbarOutputDeviceHoverSurface, outputDeviceVisible);
@@ -2454,7 +2467,8 @@ namespace AFMediaBar.Components
                 experience.OutputDeviceVisible,
                 experience.VolumeVisible,
                 experience.MediaControlsVisible,
-                experience.HideCapsuleArtwork);
+                experience.HideCapsuleArtwork,
+                experience.FavoriteVisible && _favoriteState.IsVisible);
 
         private TaskbarRestMetrics ResolveRestMetrics(TaskbarInformationDensity density) =>
             new(SongImageBorder.Width, SpectrumSurfaceWidth, TaskbarDensityMetrics.From(density).ButtonSize,

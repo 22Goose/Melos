@@ -1,15 +1,19 @@
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using AFMediaBar.Classes.Models;
 using TagLib.Id3v2;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
 /// <summary>只在后台读取 MusicPlayer2 最近记录的当前曲目，不遍历用户曲库。 / Reads only the active MusicPlayer2 entry on a worker thread.</summary>
-internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? locate = null)
+internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? locate = null)
 {
     private const int MaxTextBytes = 512 * 1024;
     private static readonly Encoding StrictUnicode = new UnicodeEncoding(false, false, true);
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
+    private static readonly Encoding? StrictGbk = CodePagesEncodingProvider.Instance.GetEncoding(936,
+        EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
 
     internal async Task<LyricsResult?> FindAsync(LyricsRequest request, CancellationToken token)
     {
@@ -22,11 +26,11 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
             // never a verified file without lyrics. No file operation runs on the Explorer-attached UI thread.
             return await Task.Run(async () =>
             {
-                var recent = (locate ?? LocateRecentList)(limited);
+                var recent = locate is null ? LocateRecentList(request, limited) : locate(limited);
                 if (recent is null) return null;
-                for (int attempt = 0; attempt < 3; attempt++)
+                foreach (int delay in new[] { 0, 100, 200, 400 })
                 {
-                    if (attempt != 0) await Task.Delay(attempt * 100, limited).ConfigureAwait(false);
+                    if (delay > 0) await Task.Delay(delay, limited).ConfigureAwait(false);
                     limited.ThrowIfCancellationRequested();
                     try
                     {
@@ -38,7 +42,7 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
                         limited.ThrowIfCancellationRequested();
                         if (ReadCurrentPath(recent) == path) return result;
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
                     {
                         // A concurrent list rewrite can temporarily truncate or lock the file.
                     }
@@ -55,9 +59,11 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
         }
     }
 
-    private static string? LocateRecentList(CancellationToken token)
+    private static string? LocateRecentList(LyricsRequest request, CancellationToken token)
     {
-        var player = MusicPlayer2ClientControls.FindMainWindow(null, token);
+        // With more than one instance, require exactly one title/artist match.
+        var player = MusicPlayer2ClientControls.FindMainWindow(
+            MediaSnapshot.Disconnected with { Title = request.Title, Artist = request.Artist }, token);
         if (player is null) return null;
         var directory = MusicPlayer2ClientControls.ResolveConfigDirectory(player.ExecutableDirectory);
         return directory is null ? null : Path.Combine(directory, "recent_list.dat");
@@ -113,24 +119,41 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
         if (!Same(normalized.Title, request.Title) && !Same(title, request.Title)) return false;
         if (!string.IsNullOrWhiteSpace(request.Album) && !string.IsNullOrWhiteSpace(tag?.Album) && !Same(request.Album, tag.Album))
             return false;
-        return string.IsNullOrWhiteSpace(request.Artist) || string.IsNullOrWhiteSpace(normalized.Artist) ||
-            Same(normalized.Artist, request.Artist) || (tag is not null &&
-                (Same(tag.JoinedPerformers, request.Artist) || Same(string.Join(" / ", tag.Performers), request.Artist)));
+        if (string.IsNullOrWhiteSpace(request.Artist) || string.IsNullOrWhiteSpace(normalized.Artist) ||
+            Same(normalized.Artist, request.Artist) || Same(tag?.JoinedPerformers, request.Artist)) return true;
+
+        // TagLib# splits ID3v2.3 TPE1 on '/', retaining spaces. MusicPlayer2 can send the
+        // original text. Compare the ordered list, never accept a substring or a different duet.
+        if (tag?.Performers is not { Length: > 1 } performers) return false;
+        foreach (char separator in "/;,、，；")
+        {
+            if (!request.Artist.Contains(separator)) continue;
+            var published = request.Artist.Split(separator, StringSplitOptions.TrimEntries);
+            if (published.Length == performers.Length &&
+                published.SequenceEqual(performers.Select(p => p.Trim()), StringComparer.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     private static LyricsResult? ReadLyrics(TagLib.File? file, string path, LyricsRequest request)
     {
         var id3 = file?.GetTag(TagLib.TagTypes.Id3v2) as TagLib.Id3v2.Tag;
-        if (id3 is not null)
+        if (file is not null && id3 is not null)
         {
             foreach (var frame in id3.GetFrames<SynchronisedLyricsFrame>())
             {
-                if (frame.Type != SynchedTextType.Lyrics || frame.Format != TimestampFormat.AbsoluteMilliseconds ||
-                    frame.Text.Length is 0 or > 20000) continue;
+                if (frame.Type != SynchedTextType.Lyrics || frame.Text.Length is 0 or > 20000) continue;
+                double unitsPerSecond = frame.Format switch
+                {
+                    TimestampFormat.AbsoluteMilliseconds => 1000,
+                    TimestampFormat.AbsoluteMpegFrames => MpegFramesPerSecond(file),
+                    _ => 0
+                };
+                if (unitsPerSecond <= 0) continue;
                 var drafts = new List<LyricLineDraft>();
                 foreach (var part in frame.Text)
                     if (part.Time >= 0 && !LyricPlaceholderPolicy.IsPlaceholder(part.Text))
-                        drafts.Add(new(part.Time / 1000d, null, part.Text));
+                        drafts.Add(new(part.Time / unitsPerSecond, null, part.Text));
                 var lines = LyricTimingPolicy.Resolve(drafts, request.DurationSeconds ?? 0);
                 if (lines.Count > 0 && (request.DurationSeconds is not > 0 || lines[0].Start < request.DurationSeconds))
                     return new("LocalEmbedded", MergeBilingualRows(new(lines, LyricsSyncType.LineSynced, "SYLT")));
@@ -162,19 +185,34 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
         return new("LocalText", new(untimed, LyricsSyncType.Unsynced, "Text"));
     }
 
+    private static double MpegFramesPerSecond(TagLib.File file)
+    {
+        // In SYLT frame mode a timestamp counts encoded frames, not PCM samples or milliseconds.
+        if (file is not TagLib.Mpeg.AudioFile || file.InvariantStartPosition < 0 ||
+            !TagLib.Mpeg.AudioHeader.Find(out var header, file, file.InvariantStartPosition, 4096) ||
+            header.AudioLayer != 3) return 0;
+        return header.AudioSampleRate / (header.Version == TagLib.Mpeg.Version.Version1 ? 1152d : 576d);
+    }
+
     private static IEnumerable<string?> EmbeddedText(TagLib.File file, TagLib.Id3v2.Tag? id3)
     {
         // MusicPlayer2 uses an iTunes freeform field in addition to the standard ©lyr atom.
         if (file.GetTag(TagLib.TagTypes.Apple) is TagLib.Mpeg4.AppleTag apple)
             yield return apple.GetDashBox("com.apple.iTunes", "Lyrics");
-        yield return file.Tag.Lyrics;
+        var genericLyrics = file.Tag.Lyrics;
         if (id3 is not null)
         {
-            foreach (var frame in id3.GetFrames<UnsynchronisedLyricsFrame>()) yield return frame.Text;
+            foreach (var frame in id3.GetFrames<UnsynchronisedLyricsFrame>())
+            {
+                // Do not retry the uncorrected version of the same USLT as generic lyrics.
+                if (genericLyrics == frame.Text) genericLyrics = null;
+                yield return DecodeLyrics(frame.Text, frame.TextEncoding);
+            }
             foreach (var user in id3.GetFrames<UserTextInformationFrame>())
-                if (user.Description.Equals("LYRICS", StringComparison.OrdinalIgnoreCase))
-                    yield return string.Join("\n", user.Text);
+                if (IsLyricsField(user.Description))
+                    yield return DecodeLyrics(string.Join("\n", user.Text), user.TextEncoding);
         }
+        yield return genericLyrics;
         if (file.GetTag(TagLib.TagTypes.Xiph) is TagLib.Ogg.XiphComment xiph)
             foreach (string field in new[] { "LYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS" })
                 yield return xiph.GetFirstField(field);
@@ -182,20 +220,85 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
             yield return asf.GetDescriptorStrings("LYRICS").FirstOrDefault();
     }
 
+    private static bool IsLyricsField(string? field) => field?.Trim().ToUpperInvariant() is
+        "LYRICS" or "SYNCEDLYRICS" or "UNSYNCEDLYRICS" or "SYNCED LYRICS" or "UNSYNCED LYRICS" or
+        "LYRICS-ENG" or "LYRICS-CHI" or "LYRICS-ZHO" or "LYRICS-UND";
+
+    private static string? DecodeLyrics(string? text, TagLib.StringType encoding)
+    {
+        // Legacy tag writers sometimes mark GBK/UTF-8 bytes as Latin-1. Require a run of at
+        // least four high bytes and a valid Chinese decoding before changing the original text.
+        if (encoding != TagLib.StringType.Latin1 || text is not { Length: > 0 and <= MaxTextBytes }) return text;
+        int run = 0;
+        bool suspect = false;
+        foreach (char c in text)
+        {
+            if (c > 255) return text;
+            run = c < 128 ? 0 : run + 1;
+            suspect |= run >= 4;
+        }
+        if (!suspect) return text;
+        var bytes = Encoding.Latin1.GetBytes(text);
+        try
+        {
+            var decoded = DecodeLocalBytes(bytes);
+            if (decoded is null) return text;
+            run = 0;
+            foreach (char c in decoded)
+            {
+                run = c is >= '\u3400' and <= '\u9fff' ? run + 1 : 0;
+                if (run >= 2) return decoded;
+            }
+        }
+        catch (DecoderFallbackException) { }
+        return text;
+    }
+
+    private static string? DecodeLocalBytes(byte[] bytes)
+    {
+        try { return StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return StrictGbk?.GetString(bytes); }
+    }
+
     private static LyricDocument? Parse(string? raw, LyricsRequest request, ref string? plain)
     {
         if (string.IsNullOrWhiteSpace(raw) || raw.Length > MaxTextBytes) return null;
         var text = raw.Trim('\uFEFF', '\0').Trim();
+        // Some MP3 tag editors flatten an entire LRC into one USLT line. Keep consecutive
+        // leading stamps ([00:01][00:05]chorus) together so repeats still work.
+        if (text.StartsWith('[') && text.AsSpan().IndexOfAny('\r', '\n') < 0 && text.LastIndexOf('[') > 0)
+            text = JoinedLineStamp().Replace(text, "\n");
         var doc = LyricsTextParser.Parse(text, request: request, filterInfoLines: request.FilterInfoLines);
         if (doc.Lines.Count > 0)
         {
             if (request.DurationSeconds is > 0 && doc.Lines[0].Start >= request.DurationSeconds.Value) return null;
             return MergeBilingualRows(doc);
         }
+        // Untimed USLT may still have an LRC metadata header. Strip only recognised headers,
+        // after the timed parser has had the opportunity to apply [offset:...].
+        if (text.StartsWith('[')) text = StripLrcHeaders(text);
         if (plain is null && text.Length > 0 && !text.StartsWith('[') && !text.StartsWith('<') &&
             !text.StartsWith('{') && !text.Contains('\0') && !LyricPlaceholderPolicy.IsPlaceholder(text))
             plain = text;
         return null;
+    }
+
+    [GeneratedRegex(@"(?<=[^\]\s])(?=\[[0-9]{1,3}:[0-5][0-9](?:\.[0-9]{1,3})?\])")]
+    private static partial Regex JoinedLineStamp();
+
+    private static string StripLrcHeaders(ReadOnlySpan<char> text)
+    {
+        while (text.StartsWith("["))
+        {
+            int end = text.IndexOfAny(']', '\r', '\n');
+            if (end < 0 || text[end] != ']') break;
+            int colon = text[..end].IndexOf(':');
+            if (colon is < 2 or > 7) break;
+            var key = text[1..colon].ToString().ToLowerInvariant();
+            if (key is not ("ti" or "ar" or "al" or "by" or "offset" or "length" or "re" or "ve")) break;
+            text = text[(end + 1)..].TrimStart();
+        }
+        return text.ToString();
     }
 
     // Some local LRCs store the original and its Chinese translation on two identical time stamps.
@@ -234,12 +337,7 @@ internal sealed class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? 
             file.ReadExactly(bytes);
             if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return StrictUnicode.GetString(bytes);
             if (bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return Encoding.BigEndianUnicode.GetString(bytes);
-            try { return new UTF8Encoding(false, true).GetString(bytes); }
-            catch (DecoderFallbackException)
-            {
-                return CodePagesEncodingProvider.Instance.GetEncoding(936, EncoderFallback.ExceptionFallback,
-                    DecoderFallback.ExceptionFallback)?.GetString(bytes);
-            }
+            return DecodeLocalBytes(bytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {

@@ -10,7 +10,7 @@
                 FontWeight="Normal" Foreground="#F7F9FD"
                 UseLayoutRounding="True" SnapsToDevicePixels="True"
                 Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
-                TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+                TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
                 Deactivated="Window_Deactivated" PreviewKeyDown="Window_PreviewKeyDown">
     <ui:FluentWindow.Resources>
         <ResourceDictionary>
@@ -588,6 +588,8 @@
                                            Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.68"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </Grid>
+                            <components:NetEaseSeekButton x:Name="NetEaseSeekAction" DockPanel.Dock="Bottom" Margin="-6,0,0,0"
+                                                          Click="NetEaseSeekAction_Click"/>
                             <Border DockPanel.Dock="Bottom" IsHitTestVisible="False">
                                 <TextBlock x:Name="AudioFeedbackText" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
                                            Style="{StaticResource AfSettingsHintTextStyle}" FontFamily="{DynamicResource AfSettingsTypeface}"
@@ -700,7 +702,8 @@
                                             </TransformGroup>
                                         </StackPanel.RenderTransform>
                                         <Grid x:Name="PanelLyricViewport" Height="27" ClipToBounds="False" RenderTransformOrigin="0,0.5">
-                                            <components:KineticLyricPresenter x:Name="KineticLyricStage" VerticalAlignment="Center" />
+                                            <components:KineticLyricPresenter x:Name="KineticLyricStage" VerticalAlignment="Center"
+                                                                               LyricFontFamily="{DynamicResource AppPlayerTextFontFamily}" />
 
                                             <Button x:Name="PreviewLyricSeekButton" Visibility="Collapsed"
                                                     Style="{StaticResource HiFiContextLyricButton}"

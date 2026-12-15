@@ -68,9 +68,9 @@ public static class TaskbarRestLayoutPolicy
     ];
 
     /// <summary>
-    /// 可排序组件的默认顺序：频谱 → 媒体控制 → 性能 → 输出设备 → 音量。
+    /// 可排序组件的默认顺序：频谱 → 媒体控制 → 红心 → 性能 → 输出设备 → 音量。
     /// 设备与音量排在最后是刻意的：它们默认不显示，一旦打开就落在最右侧，与悬停层里它们的位置一致。
-    /// The default order of the reorderable components: spectrum, media controls, performance, output device, volume.
+    /// The default order of the reorderable components: spectrum, media controls, favorite, performance, output device, volume.
     /// The device and volume buttons sit last on purpose: they are hidden by default, and once switched on they land on the far right, matching
     /// where they sit in the hover layer.
     /// </summary>
@@ -78,6 +78,7 @@ public static class TaskbarRestLayoutPolicy
     [
         TaskbarRestComponent.Spectrum,
         TaskbarRestComponent.MediaControls,
+        TaskbarRestComponent.Favorite,
         TaskbarRestComponent.Performance,
         TaskbarRestComponent.OutputDevice,
         TaskbarRestComponent.Volume
@@ -171,6 +172,7 @@ public static class TaskbarRestLayoutPolicy
     /// <param name="VolumeEnabled">用户是否把音量按钮放进了静置层。/ Whether the user put the volume button into the rest layer.</param>
     /// <param name="MediaControlsEnabled">用户是否打开了媒体控制组件。/ Whether the user enabled the media controls component.</param>
     /// <param name="HideArtwork">已连接媒体时是否隐藏封面组件（无媒体时仍按空闲列表控制待机音符）。/ Whether to hide the artwork component while media is connected (idle note visibility still follows IdleComponents).</param>
+    /// <param name="FavoriteEnabled">红心已开启且当前播放器支持。 / The user enabled the heart and the active player supports it.</param>
     public readonly record struct Visibility(
         bool MediaConnected,
         IReadOnlyList<TaskbarRestComponent>? IdleComponents,
@@ -179,21 +181,21 @@ public static class TaskbarRestLayoutPolicy
         bool OutputDeviceEnabled,
         bool VolumeEnabled,
         bool MediaControlsEnabled = true,
-        bool HideArtwork = false);
+        bool HideArtwork = false,
+        bool FavoriteEnabled = false);
 
     /// <summary>
     /// 判定一个静置层组件这次是否可见。
     ///
     /// 有媒体时媒体文字始终在，封面默认显示、开启 <see cref="Visibility.HideArtwork"/> 后收起，其余按各自开关。没有媒体时由
-    /// "没有媒体时显示"列表唯一决定，且媒体文字那时一定不显示——没有媒体时它没有任何内容可写。
+    /// "没有媒体时显示"列表决定，媒体文字与红心始终隐藏。
     ///
     /// 没有媒体时 `Artwork` 这一项指的是**快速启动小音符**而不是曲目封面：封面那个框在无媒体时画的正是音符
     /// （`UpdateSongInfo` 的断开分支），所以"封面可隐藏"与"无媒体时保留小音符"互不影响——它们是同一个框的两种内容。
     /// Decides whether one rest-layer component is visible this time.
     ///
     /// While media is connected the media text is always present, the artwork is shown unless <see cref="Visibility.HideArtwork"/> is set,
-    /// and the rest follow their own switches. Without media the "shown without media" list decides alone, and the media text is never shown then:
-    /// with no media it has nothing to write.
+    /// and the rest follow their own switches. Without media the idle list applies except that text and the heart are always hidden.
     ///
     /// Without media the `Artwork` entry means the **quick-launch note** rather than a track's cover: that box draws the note while disconnected
     /// (the disconnected branch of `UpdateSongInfo`), so hiding connected artwork never suppresses the idle quick-launch note.
@@ -204,9 +206,8 @@ public static class TaskbarRestLayoutPolicy
     {
         if (!visibility.MediaConnected)
         {
-            // 没有媒体时媒体文字没有任何内容可写，因此它不在保留列表的可选项里；列表即便写了它也不算数。
-            // Without media the media text has nothing to write, so it is not an option in the kept list; naming it there has no effect.
-            if (component == TaskbarRestComponent.MediaText)
+            // 待机时没有可显示或收藏的歌曲，忽略手写的保留项。 / Without a track there is nothing to name or save.
+            if (component is TaskbarRestComponent.MediaText or TaskbarRestComponent.Favorite)
             {
                 return false;
             }
@@ -220,6 +221,7 @@ public static class TaskbarRestLayoutPolicy
             TaskbarRestComponent.MediaText => true,
             TaskbarRestComponent.Spectrum => visibility.SpectrumEnabled,
             TaskbarRestComponent.MediaControls => visibility.MediaControlsEnabled,
+            TaskbarRestComponent.Favorite => visibility.FavoriteEnabled,
             TaskbarRestComponent.Performance => visibility.PerformanceEnabled,
             TaskbarRestComponent.OutputDevice => visibility.OutputDeviceEnabled,
             TaskbarRestComponent.Volume => visibility.VolumeEnabled,
@@ -247,6 +249,10 @@ public static class TaskbarRestLayoutPolicy
                     visible.RemoveAt(i);
                 }
             }
+
+            // 最后才让出红心，保留可读的歌名与播放键。 / Yield the heart last to keep a readable title and play button.
+            if (required > available && visible.Remove(TaskbarRestComponent.Favorite))
+                required -= widthOf(TaskbarRestComponent.Favorite) + gap;
         }
         return (playOnly, required > available || (visible.Count == 1 && visible[0] != TaskbarRestComponent.MediaText));
     }

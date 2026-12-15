@@ -235,6 +235,7 @@ public sealed class GradFlowColorPicker : Button
         };
         TextOptions.SetTextFormattingMode(border, TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(border, TextRenderingMode.Grayscale);
+        TextOptions.SetTextHintingMode(border, TextHintingMode.Animated);
         border.SetResourceReference(Border.BackgroundProperty, "AfSettingsPlayerMenuSurfaceBrush");
         border.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupRimBrush");
         border.SetResourceReference(TextElement.ForegroundProperty, "AfSettingsPopupTextBrush");

@@ -17,10 +17,10 @@ public sealed class CapsuleContentHintTests
         var bar = TaskbarExperienceSettings.Default with
         {
             MediaTextAlignment = TaskbarMediaTextAlignment.Right,
-            MediaControlsVisible = true, OutputDeviceVisible = true, VolumeVisible = true
+            MediaControlsVisible = true, FavoriteVisible = true, OutputDeviceVisible = true, VolumeVisible = true
         };
         var settings = new AppSettings { LayoutOrientationMode = LayoutOrientationMode.Auto, TaskbarExperience = bar };
-        string[] labels = ["Alignment", "Controls", "DeviceButton", "VolumeButton"];
+        string[] labels = ["Alignment", "Controls", "Favorite", "DeviceButton", "VolumeButton"];
         var rows = labels.Select(_ => new SettingsRow()).ToArray();
 
         foreach (var (orientation, wide) in new[] { (LayoutOrientationMode.Vertical, true),
@@ -28,9 +28,9 @@ public sealed class CapsuleContentHintTests
         {
             var sample = CapsulePreviewLayout.Create(settings, idle: false, effectiveOrientation: orientation, wideVertical: wide);
             Assert.AreEqual(wide || !sample.Vertical, sample.Parts.Contains(TaskbarRestComponent.MediaText));
-            foreach (var button in new[] { TaskbarRestComponent.MediaControls, TaskbarRestComponent.OutputDevice, TaskbarRestComponent.Volume })
+            foreach (var button in new[] { TaskbarRestComponent.MediaControls, TaskbarRestComponent.Favorite, TaskbarRestComponent.OutputDevice, TaskbarRestComponent.Volume })
                 Assert.AreEqual(!sample.Vertical, sample.Parts.Contains(button));
-            DisplayModesPage.SetContentHints(sample.Vertical, rows[0], rows[1], rows[2], rows[3]);
+            DisplayModesPage.SetContentHints(sample.Vertical, rows[0], rows[1], rows[2], rows[3], rows[4]);
             // Change languages in place, without running the orientation handler again.
             foreach (var language in Enum.GetValues<LocalizationLanguage>())
             for (int i = 0; i < rows.Length; i++)

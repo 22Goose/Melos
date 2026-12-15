@@ -267,6 +267,20 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public void Bug472_HoverNeverHoldsTheSeekGateOrOpensThePlayer()
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src", "AFMediaBar", "Classes", "Services", "Media", "NetEaseProgress.cs"));
+        var warm = source[source.IndexOf("void PrewarmBarCache", StringComparison.Ordinal)..
+            source.IndexOf("bool CanSeek(", StringComparison.Ordinal)];
+        StringAssert.Contains(warm, "_prewarmRunning");
+        Assert.IsFalse(warm.Contains("Gate.Wait", StringComparison.Ordinal));
+        Assert.IsFalse(warm.Contains("Gate.Release", StringComparison.Ordinal));
+        Assert.IsFalse(warm.Contains("TrySeekAsync", StringComparison.Ordinal));
+        Assert.IsFalse(warm.Contains("ShowWindow", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void NetEaseSeekPrefersRendererReadbackBecauseSmtcPositionChangesAreSilentlyIgnored()
     {
         // BUG-096：网易云 3.1.44 接受 SMTC 跳转指令却从不真的跳（时间轴恒为 0:00 / 0:00，播放位置不动），
@@ -310,7 +324,7 @@ public sealed class NetEaseTransportTests
         // The seek path must self-heal a detached memory reader instead of refusing with memory=0.
         var provider = File.ReadAllText(Path.Combine(FindRepoRoot(),
             "src", "AFMediaBar", "Classes", "Services", "Media", "NetEaseMediaProvider.cs"));
-        int seek = provider.IndexOf("internal async Task<bool?> TrySeekAsync(", StringComparison.Ordinal);
+        int seek = provider.IndexOf("internal async Task<SeekDispatchResult> TrySeekAsync(", StringComparison.Ordinal);
         int ensure = provider.IndexOf("TryEnsureMemoryReader(playerId, out var attachFailure)", seek, StringComparison.Ordinal);
         int clock = provider.IndexOf("if (!TryReadClock(out var initialPosition", seek, StringComparison.Ordinal);
         Assert.IsTrue(seek > 0 && ensure > seek && clock > ensure,
@@ -323,19 +337,25 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
-    public void CanReportSeekableKeepsForegroundProtocolAvailableWhenRendererLocateFails()
+    public void OnlyIdentifiedNetEaseTracksWithARealRouteCanSeek()
     {
-        // Background + renderer locate failure: honestly disabled (no fake 4s timeout).
-        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: true, isMainWindowForeground: false));
-        // Foreground + protocol available: foreground orpheus:// seek still works cleanly without stealing focus.
-        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: true, isMainWindowForeground: true));
-        // Foreground without transport executable: still disabled.
-        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: false, canSendTransport: false, isMainWindowForeground: true));
-        // Renderer seekable in background: enabled.
-        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(duration: 180, rendererSeekable: true, canSendTransport: false, isMainWindowForeground: false));
-        // Non-positive or NaN duration: never seekable.
-        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: 0, rendererSeekable: true, canSendTransport: true, isMainWindowForeground: true));
-        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(duration: double.NaN, rendererSeekable: true, canSendTransport: true, isMainWindowForeground: true));
+        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(180, false, true, true));
+        Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(180, true, false, true));
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(180, false, false, true));
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(180, true, true, false));
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(0, true, true, true));
+        Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(double.NaN, true, true, true));
+    }
+
+    [TestMethod]
+    public void OnlyAnUndispatchedCurrentSeekCanOfferToOpenNetEaseOnce()
+    {
+        Assert.AreEqual(SeekDispatchResult.NetEaseWindowRequired,
+            NetEaseMediaProvider.UnconfirmedSeekResult(false, true, false, true));
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(true, true, false, true));
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, false, false, true));
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, true, true, true));
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, true, false, false));
     }
 
     private static string FindRepoRoot()

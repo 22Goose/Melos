@@ -22,6 +22,7 @@
         <Setter Property="HasDropShadow" Value="False" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToolTip">
@@ -69,6 +70,7 @@
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Background" Value="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupRimBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
@@ -117,6 +119,7 @@
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -184,7 +187,7 @@
                                PopupAnimation="None">
                             <Grid Margin="8,5,8,12"
                                   TextOptions.TextFormattingMode="Ideal"
-                                  TextOptions.TextRenderingMode="Grayscale">
+                                  TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                                 <Border Background="{DynamicResource AppMenuBackgroundBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />

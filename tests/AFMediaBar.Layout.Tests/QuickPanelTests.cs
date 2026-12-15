@@ -57,6 +57,54 @@ public sealed class QuickPanelTests
     }
 
     [STATestMethod]
+    public void Bug475_ChineseTokenAdvancesAndHighlightShareTheSameWidthAfterScaling()
+    {
+        var uri = new Uri(Path.Combine(Source, "Resources", "Fonts") + Path.DirectorySeparatorChar);
+        var family = new FontFamily(uri, "./#Noto Sans SC");
+        const string text = "想太多其实可以简单又轻松";
+        var panel = new KineticLyricPresenter { LyricFontFamily = family };
+        var root = new Grid { UseLayoutRounding = true, Children = { panel } };
+        panel.SetLine(text, false);
+        panel.SetProgress(0.63, true, false, 0);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2, 1 })
+        {
+            VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+            var size = new Size(360, 48);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+            var tokens = FindTokens(panel)!;
+            Assert.AreEqual(text.Length, tokens.Children.Count);
+            Assert.AreEqual(panel.CurrentLineWidth, tokens.Children.Cast<TextBlock>().Sum(t => t.DesiredSize.Width),
+                0.03, $"DPI scale {scale}");
+            Assert.AreEqual(0.63, panel.Progress);
+            Assert.IsTrue(root.UseLayoutRounding);
+        }
+
+        var changed = new FontFamily("Segoe UI");
+        panel.LyricFontFamily = changed;
+        Assert.IsFalse(panel.IsMeasureValid);
+        root.UpdateLayout();
+        Assert.AreEqual(changed, ((TextBlock)FindTokens(panel)!.Children[0]).FontFamily);
+        Assert.AreEqual(0.63, panel.Progress);
+
+        static StackPanel? FindTokens(DependencyObject element)
+        {
+            if (element is StackPanel tokens) return tokens;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+                if (FindTokens(VisualTreeHelper.GetChild(element, i)) is { } found) return found;
+            return null;
+        }
+    }
+
+    [TestMethod]
+    public void Bug475_TransparentChineseSurfacesKeepSmoothGrayscaleStrokes()
+    {
+        foreach (var path in Directory.GetFiles(Windows, "*.xaml"))
+            Assert.AreEqual("Animated", (string?)XElement.Load(path).Attribute("TextOptions.TextHintingMode"), path);
+    }
+
+    [STATestMethod]
     public void Bug467_InitiallyHiddenSwitchUsesItsSavedValueWhenTheTemplateAppears()
     {
         // Use the real thumb and track, without showing a window or running application startup.

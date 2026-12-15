@@ -32,6 +32,32 @@ public sealed class NetEaseRouteTests
             Duration = info.Duration, TimelineUpdatedAt = Start, NetEaseRecordingId = info.Identity
         };
 
+    [STATestMethod]
+    public void Bug472_OpeningNetEaseIsExplicitSingleUseAndRecordingBound()
+    {
+        var track = Sample(Info("first"));
+        var next = Sample(Info("second"));
+        var action = new NetEaseSeekButton();
+        var queue = new MediaSeekCoordinator();
+        action.Offer(track, queue.Begin(), 65.11);
+        StringAssert.Contains(action.Content.ToString(), "1:05");
+        Assert.AreEqual(65.11, action.TakeTarget(track, track));
+        Assert.IsNull(action.TakeTarget(track, track));
+
+        action.Offer(track, queue.Begin(), 65.11);
+        Assert.IsNull(action.TakeTarget(track, next));
+        action.Offer(track, queue.Begin(), 65.11);
+        Assert.IsNull(action.TakeTarget(next, track));
+        action.Offer(track, queue.Begin(), 65.11);
+        queue.Begin();
+        Assert.IsNull(action.TakeTarget(track, track));
+        action.Offer(track, queue.Begin(), 65.11);
+        action.Dismiss();
+        Assert.IsNull(action.TakeTarget(track, track));
+        action.Offer(track, queue.Begin(), 65.11);
+        Assert.IsNull(action.TakeTarget(track, track with { CanSeek = false }));
+    }
+
     private static MediaSnapshot SystemClock(double duration) => MediaSnapshot.Disconnected with
     {
         SourceId = "cloudmusic.exe", Title = "Song (Alias)", Artist = "One", IsConnected = true,
@@ -364,7 +390,7 @@ public sealed class NetEaseRouteTests
         var state = (ProviderSnapshotState)typeof(NetEaseMediaProvider).GetField("_snapshots", Members)!.GetValue(provider)!;
         state.TryCommit(current);
         int checks = 0;
-        Assert.IsNull(await provider.TrySeekAsync(current, 55, () => { checks++; return false; }));
+        Assert.AreEqual(SeekDispatchResult.Failed, await provider.TrySeekAsync(current, 55, () => { checks++; return false; }));
         Assert.AreEqual(1, checks);
         Assert.AreSame(current, state.Current);
     }

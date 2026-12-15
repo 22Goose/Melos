@@ -15,7 +15,7 @@
         FontFamily="{DynamicResource AfSettingsTypeface}"
         FontWeight="Normal"
         TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
         MouseEnter="Window_MouseEnter">
     <ui:FluentWindow.Resources>

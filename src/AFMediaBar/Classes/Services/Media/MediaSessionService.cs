@@ -753,20 +753,22 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     internal MediaSeekCoordinator.Request BeginSeekRequest() => _seekRequests.Begin();
 
     internal Task<SeekDispatchResult> SeekWithReadbackAsync(double positionSeconds, Func<bool>? isCurrentRequest = null,
-        MediaSeekCoordinator.Request? request = null, CancellationToken cancellation = default)
+        MediaSeekCoordinator.Request? request = null, CancellationToken cancellation = default,
+        bool allowNetEaseWindow = false)
     {
         if (!double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed ||
             cancellation.IsCancellationRequested || isCurrentRequest?.Invoke() == false || _isDisposed)
             return Task.FromResult(SeekDispatchResult.Failed);
 
         return _seekRequests.RunAsync(request ?? BeginSeekRequest(), isCurrentRequest,
-            current => DispatchSeekAsync(displayed, positionSeconds, current), cancellation);
+            current => DispatchSeekAsync(displayed, positionSeconds, current, allowNetEaseWindow), cancellation);
     }
 
     private async Task<SeekDispatchResult> DispatchSeekAsync(MediaSnapshot displayed, double positionSeconds,
-        Func<bool> isCurrentRequest)
+        Func<bool> isCurrentRequest, bool allowNetEaseWindow)
     {
-        if (!isCurrentRequest() || CurrentSnapshot is not { CanSeek: true } selected ||
+        if ((allowNetEaseWindow && !NetEaseTransport.IsSource(displayed.SourceId)) ||
+            !isCurrentRequest() || CurrentSnapshot is not { CanSeek: true } selected ||
             !PanelSeekConfirmation.SameTrack(displayed, selected))
             return SeekDispatchResult.Failed;
         var key = _selection.SelectedKey;
@@ -854,9 +856,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (standaloneProvider is NetEaseMediaProvider standaloneNetEase)
         {
-            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected)
-                ? SeekDispatchResult.Verified
-                : SeekDispatchResult.Failed;
+            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected, allowNetEaseWindow);
         }
         if (standaloneProvider is not null)
         {
@@ -871,16 +871,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             // 网易云会「接受」SMTC 跳转指令却从不真的跳（3.1.44 实测：TryChangePlaybackPosition 返回成功，
             // 时间轴仍是 0:00 / 0:00，播放位置原样不动），所以跳转必须用播放器的实际时钟确认。
             // NetEase 3.1.44 accepts SMTC seeks without moving. Only a verified player clock can confirm one.
-            if (netEasePlayer is not null && StillSelected() &&
-                await TrySeekNetEaseAsync(netEasePlayer, displayed, positionSeconds, StillSelected))
-                return SeekDispatchResult.Verified;
-
-            // BUG-096: the desktop client acknowledges SMTC position changes without applying them, so falling back to the
-            // system command only produces a 4-second "not confirmed" timeout. Fail fast instead and let the honest
-            // CanSeek gate disable the slider while the native renderer channel is unreachable.
-            // BUG-096：网易云桌面端对 SMTC 跳转只应答不执行，回落系统指令只会换来 4 秒「未确认」超时；
-            // 原生通道够不到时直接失败，并由诚实的 CanSeek 把进度条置为不可拖。
-            return SeekDispatchResult.Failed;
+            return netEasePlayer is not null && StillSelected()
+                ? await TrySeekNetEaseAsync(netEasePlayer, displayed, positionSeconds, StillSelected, allowNetEaseWindow)
+                : SeekDispatchResult.Failed;
         }
         if (!StillSelected()) return SeekDispatchResult.Failed;
         if (!_sessionSnapshot.CanSeek && FindMatchingControlProvider(displayed, sample => sample.CanSeek) is { } provider)
@@ -922,33 +915,37 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         return SeekDispatchResult.PendingAsync;
     }
 
-    private async Task<bool> TrySeekNetEaseAsync(
+    private async Task<SeekDispatchResult> TrySeekNetEaseAsync(
         NetEaseMediaProvider player,
         MediaSnapshot displayed,
         double positionSeconds,
-        Func<bool> stillSelected)
+        Func<bool> stillSelected,
+        bool allowNetEaseWindow)
     {
         MediaSnapshot? confirmedSnapshot = null;
         var result = await player.TrySeekAsync(
             displayed,
             positionSeconds,
             stillSelected,
-            confirmed => confirmedSnapshot = confirmed);
+            confirmed => confirmedSnapshot = confirmed,
+            allowNetEaseWindow);
         AppLogService.Current?.Info("Transport",
-            $"NetEase seek target={positionSeconds:F2} native={(result.HasValue ? (result.Value ? "confirmed" : "rejected") : "unavailable")} " +
+            $"NetEase seek target={positionSeconds:F2} native={result} " +
             $"readback={(confirmedSnapshot is { } readback ? readback.Position.ToString("F2") : "none")}");
-        if (result != true || confirmedSnapshot is null || !stillSelected())
-            return false;
+        if (result != SeekDispatchResult.Verified)
+            return stillSelected() ? result : SeekDispatchResult.Failed;
+        if (confirmedSnapshot is null || !stillSelected())
+            return SeekDispatchResult.Failed;
 
         lock (_publishGate)
         {
             // A new poll or an artwork notification may already have replaced this readback.
-            if (player.CurrentReadback(confirmedSnapshot) is not { } latest) return false;
+            if (player.CurrentReadback(confirmedSnapshot) is not { } latest) return SeekDispatchResult.Failed;
             _sourceSnapshots[player] = latest;
         }
 
         PublishResolved(ResolveSnapshot(_sessionSnapshot));
-        return true;
+        return SeekDispatchResult.Verified;
     }
 
     private QQMusicProcessRecovery.Owner? GetQQSeekOwner(MediaSnapshot displayed) =>

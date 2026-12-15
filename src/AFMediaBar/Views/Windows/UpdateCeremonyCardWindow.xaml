@@ -16,7 +16,7 @@
         FontWeight="Normal" Foreground="#22211F"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
-        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <windows:LayeredGlassWindow.Resources>

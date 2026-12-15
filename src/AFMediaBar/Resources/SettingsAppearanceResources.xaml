@@ -1196,6 +1196,7 @@
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
@@ -1343,7 +1344,7 @@
                             VerticalOffset="-6">
                             <Grid Margin="14,10,14,18"
                                   TextOptions.TextFormattingMode="Ideal"
-                                  TextOptions.TextRenderingMode="Grayscale">
+                                  TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                                 <Border
                                     Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                                     CornerRadius="12"

@@ -178,6 +178,7 @@ public static class SettingsSearchIndex
             "胶囊隐藏封面", "隐藏胶囊封面", "膠囊隱藏封面", "隱藏膠囊封面", "hide cover", "hide artwork", "lyrics only");
         Row("DisplayModes.Rest.Row.Alignment.Title", "标题与歌手对齐", "歌手", "artist");
         Row("DisplayModes.Rest.Row.Controls.Title", "播放按钮", "媒体控制", "媒體控制", "media controls", "常驻播放控制", "播放鍵", "playback buttons", "transport");
+        Row("DisplayModes.Rest.Row.Favorite.Title", "胶囊红心", "膠囊愛心", "任务栏收藏", "喜欢", "heart", "favorite", "like");
         Row("DisplayModes.Rest.Row.DeviceButton.Title", "设备按钮", "常驻显示输出设备按钮");
         Row("DisplayModes.Rest.Row.VolumeButton.Title", "音量按钮", "常驻显示音量按钮");
 

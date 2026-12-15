@@ -113,9 +113,11 @@ public sealed partial class SettingsPersistenceServiceTests
                 // only their type name, so only a real write-then-read proves they are serialized at all.
                 OutputDeviceVisible = true,
                 VolumeVisible = true,
+                FavoriteVisible = true,
                 RestComponentOrder =
                 [
                     TaskbarRestComponent.Volume,
+                    TaskbarRestComponent.Favorite,
                     TaskbarRestComponent.Spectrum
                 ],
                 IdleComponents = [TaskbarRestComponent.Performance, TaskbarRestComponent.Volume]
@@ -193,10 +195,12 @@ public sealed partial class SettingsPersistenceServiceTests
         Assert.AreEqual(100, SettingsManager.Current.TaskbarExperience.MediaFontSizePercent);
         Assert.IsTrue(SettingsManager.Current.TaskbarExperience.OutputDeviceVisible);
         Assert.IsTrue(SettingsManager.Current.TaskbarExperience.VolumeVisible);
+        Assert.IsTrue(SettingsManager.Current.TaskbarExperience.FavoriteVisible);
         CollectionAssert.AreEqual(
             new[]
             {
                 TaskbarRestComponent.Volume,
+                TaskbarRestComponent.Favorite,
                 TaskbarRestComponent.Spectrum
             },
             SettingsManager.Current.TaskbarExperience.RestComponentOrder!.ToArray());

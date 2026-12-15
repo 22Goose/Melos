@@ -389,7 +389,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         double positionSeconds,
         Func<bool>? stillSelected,
         CancellationToken cancellationToken) =>
-        await TrySeekAsync(snapshot, positionSeconds, stillSelected).ConfigureAwait(false) == true;
+        await TrySeekAsync(snapshot, positionSeconds, stillSelected).ConfigureAwait(false) == SeekDispatchResult.Verified;
 
     internal const double SeekDurationToleranceSeconds = 5.0;
 
@@ -427,11 +427,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         MatchesSystemRecording(snapshot, current) &&
         SeekDurationsAgree(snapshot.Duration, current.Duration);
 
-    internal async Task<bool?> TrySeekAsync(
+    internal async Task<SeekDispatchResult> TrySeekAsync(
         MediaSnapshot snapshot,
         double positionSeconds,
         Func<bool>? stillSelected = null,
-        Action<MediaSnapshot>? onConfirmed = null)
+        Action<MediaSnapshot>? onConfirmed = null,
+        bool allowPlayerWindow = false)
     {
         var expectedSnapshot = CurrentInfo;
         var currentSnapshot = _snapshots.Current;
@@ -442,7 +443,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 $"source={snapshot.SourceId} info={expectedSnapshot is not null} " +
                 $"current={currentSnapshot?.IsConnected}/{currentSnapshot?.CanSeek}/{currentSnapshot?.Duration:F2} " +
                 $"snapshotDur={snapshot.Duration:F2}");
-            return null;
+            return SeekDispatchResult.Failed;
         }
 
         var expected = expectedSnapshot!.Value;
@@ -467,7 +468,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         if (!IsUiStillSelected())
         {
             AppLogService.Current?.Info("Transport", "NetEase seek gate blocked: selection superseded before dispatch");
-            return null;
+            return SeekDispatchResult.Failed;
         }
 
         var playerId = ResolveLivePlayerId();
@@ -475,7 +476,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             AppLogService.Current?.Info("Transport",
                 $"NetEase seek gate blocked: no live player id (memory={_memoryPlayerId})");
-            return null;
+            return SeekDispatchResult.Failed;
         }
 
         // The memory clock is the only trustworthy readback for NetEase (its SMTC position is ignored on seek).
@@ -484,7 +485,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             AppLogService.Current?.Info("Transport",
                 $"NetEase seek gate blocked: memory reader unavailable (pid={playerId}, reason={attachFailure})");
-            return null;
+            return SeekDispatchResult.Failed;
         }
 
         var memoryPlayerId = playerId;
@@ -514,7 +515,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             AppLogService.Current?.Info("Transport",
                 $"NetEase seek gate blocked: no live clock for the displayed track (pid={memoryPlayerId}, id={expected.Identity})");
-            return null;
+            return SeekDispatchResult.Failed;
         }
 
         var seekResult = await NetEaseProgress.TrySeekAsync(
@@ -523,32 +524,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             current.Duration,
             initialPosition,
             IsSameTrack,
-            TryReadClock).ConfigureAwait(false);
-
-        // Only fall back to foreground orpheus:// --webcmd when NetEase is already the foreground window
-        // and direct CEF renderer seek was skipped or unconfirmed.
-        if (!seekResult.Confirmed && _canSendTransport && NetEaseProgress.IsMainWindowForeground(playerId))
-        {
-            var protocolResult = await NetEaseTransport.TrySeekAsync(
-                target,
-                playerId,
-                () => NetEaseProgress.IsMainWindowForeground(playerId) && IsSameTrack()).ConfigureAwait(false);
-            if (protocolResult == true)
-            {
-                seekResult = await NetEaseProgress.PollSeekConfirmationAsync(
-                    initialPosition,
-                    target,
-                    IsSameTrack,
-                    TryReadClock).ConfigureAwait(false);
-            }
-            else if (protocolResult.HasValue && !seekResult.Dispatched)
-            {
-                seekResult = NetEaseSeekResult.Unconfirmed;
-            }
-        }
+            TryReadClock,
+            _canSendTransport,
+            allowPlayerWindow).ConfigureAwait(false);
 
         if (!seekResult.Confirmed)
-            return seekResult.Dispatched ? false : null;
+            return UnconfirmedSeekResult(seekResult.Dispatched, _canSendTransport, allowPlayerWindow, IsSameTrack());
 
         // The poller owns CurrentInfo. Update only the clock on the latest sample, retaining artwork
         // and lyrics which may have arrived while the player was processing the seek.
@@ -557,11 +538,17 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             confirmed = CommitSeekReadback(_snapshots, snapshot, _currentInfo, seekResult, _isDisposed);
         }
-        if (confirmed is null) return false;
+        if (confirmed is null) return SeekDispatchResult.Failed;
         if (onConfirmed is null) NotifySnapshot(confirmed);
         else onConfirmed(confirmed);
-        return true;
+        return SeekDispatchResult.Verified;
     }
+
+    internal static SeekDispatchResult UnconfirmedSeekResult(bool dispatched, bool canSendTransport,
+        bool allowPlayerWindow, bool stillSelected) =>
+        !dispatched && canSendTransport && !allowPlayerWindow && stillSelected
+            ? SeekDispatchResult.NetEaseWindowRequired
+            : SeekDispatchResult.Failed;
 
     internal static MediaSnapshot? CommitSeekReadback(
         ProviderSnapshotState samples, MediaSnapshot displayed, PlayerInfo? info, NetEaseSeekResult result, bool disposed)
@@ -1116,7 +1103,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             lyrics,
             info.Schedule,
             info.Duration,
-            CanReportSeekable(info.Duration, NetEaseProgress.CanSeek(playerId), _canSendTransport, isForeground),
+            CanReportSeekable(info.Duration, NetEaseProgress.CanSeek(playerId), _canSendTransport,
+                hasRecordingId: !string.IsNullOrWhiteSpace(info.Identity) &&
+                    !info.Identity.StartsWith(CaptionIdentityPrefix, StringComparison.Ordinal)),
             false,
             MediaRepeatMode.Unavailable,
             1,
@@ -1127,9 +1116,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         double duration,
         bool rendererSeekable,
         bool canSendTransport,
-        bool isMainWindowForeground) =>
-        double.IsFinite(duration) && duration > 0 &&
-        (rendererSeekable || (canSendTransport && isMainWindowForeground));
+        bool hasRecordingId) =>
+        double.IsFinite(duration) && duration > 0 && hasRecordingId &&
+        (rendererSeekable || canSendTransport);
 
     private void PublishSnapshot(MediaSnapshot? snapshot, MediaSnapshot? expected = null)
     {

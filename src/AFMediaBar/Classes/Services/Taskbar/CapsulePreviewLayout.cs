@@ -22,7 +22,7 @@ internal readonly record struct CapsulePreviewLayout(
     internal static double MinimumPlayingWidth(AppSettings settings, bool hasTimeline = true)
     {
         var bar = settings.TaskbarExperience;
-        var parts = VisibleParts(bar, idle: false);
+        var parts = VisibleParts(settings, idle: false);
         var (metrics, leading, gap, _) = Measure(settings, parts);
         double hover = bar.HoverLayerEnabled
             ? TaskbarExperiencePolicy.CalculateHoverLayerWidth(bar.HoverControls, hasTimeline, bar.Density, bar.ComponentSpacingDip)
@@ -31,10 +31,12 @@ internal readonly record struct CapsulePreviewLayout(
             gap, metrics.WidthOf, double.PositiveInfinity);
     }
 
-    private static List<TaskbarRestComponent> VisibleParts(TaskbarExperienceSettings bar, bool idle)
+    private static List<TaskbarRestComponent> VisibleParts(AppSettings settings, bool idle)
     {
+        var bar = settings.TaskbarExperience;
         var visibility = new TaskbarRestLayoutPolicy.Visibility(!idle, bar.IdleComponents, bar.SpectrumVisible,
-            false, bar.OutputDeviceVisible, bar.VolumeVisible, bar.MediaControlsVisible, bar.HideCapsuleArtwork);
+            false, bar.OutputDeviceVisible, bar.VolumeVisible, bar.MediaControlsVisible, bar.HideCapsuleArtwork,
+            bar.FavoriteVisible && settings.QQMusicFavorite.Enabled);
         return TaskbarRestLayoutPolicy.ResolveOrder(bar.RestComponentOrder)
             .Where(c => c != TaskbarRestComponent.Performance && TaskbarRestLayoutPolicy.IsVisible(c, visibility))
             .ToList();
@@ -58,7 +60,7 @@ internal readonly record struct CapsulePreviewLayout(
         double availableWidth = double.PositiveInfinity, LayoutOrientationMode? effectiveOrientation = null, bool wideVertical = false)
     {
         var bar = settings.TaskbarExperience;
-        var parts = VisibleParts(bar, idle);
+        var parts = VisibleParts(settings, idle);
         var orientation = settings.LayoutOrientationMode == LayoutOrientationMode.Auto
             ? effectiveOrientation : settings.LayoutOrientationMode;
         if (orientation == LayoutOrientationMode.Vertical)

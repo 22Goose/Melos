@@ -21,7 +21,7 @@
     Typography.NumeralAlignment="Tabular"
     Typography.NumeralStyle="Lining"
     TextOptions.TextFormattingMode="Ideal"
-    TextOptions.TextRenderingMode="Grayscale"
+    TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
     WindowCornerPreference="Round"
     WindowStartupLocation="CenterScreen">
     <ui:FluentWindow.InputBindings>
@@ -197,7 +197,7 @@
                            HorizontalOffset="-8" VerticalOffset="2" AllowsTransparency="True" Focusable="False">
                         <Grid Margin="8,5,8,12"
                               TextOptions.TextFormattingMode="Ideal"
-                              TextOptions.TextRenderingMode="Grayscale">
+                              TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                             <Border Width="312" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />

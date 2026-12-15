@@ -148,6 +148,7 @@ internal static class StringsEn
         table.Add("Panel.Feedback.TransportFailed", "Playback failed. Press play to retry.");
         table.Add("Panel.Feedback.SwitchedSource", "Switched to {0}");
         table.Add("Panel.Feedback.SeekFailed", "Couldn’t seek. Try again");
+        table.Add("Panel.Feedback.SeekNetEase", "Open NetEase at {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "The player hasn’t confirmed the seek. Try again");
         table.Add("Panel.Feedback.SessionUnavailable", "The current audio session disconnected");
         table.Add("Panel.Feedback.ReadFailed", "Audio status is temporarily unavailable");
@@ -368,6 +369,8 @@ internal static class StringsEn
         table.Add("Quick.Clear", "Clear");
         table.Add("Quick.Matte", "Matte");
         table.Add("Quick.Album", "Cover");
+        table.Add("Quick.Spectrum", "Spectrum");
+        table.Add("Quick.Favorite", "Heart");
         table.Add("Quick.Stage", "Music FX");
         table.Add("Quick.Player", "Player");
         table.Add("Quick.More", "More");
@@ -664,6 +667,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Placement.Row.Reset.Description", "Returns to the position that automatic avoidance calculates");
         table.Add("DisplayModes.Rest.Component.Artwork", "Artwork");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "Shows album artwork for the current track and a record when idle.");
+        table.Add("DisplayModes.Rest.Component.Favorite", "Heart");
         table.Add("DisplayModes.Rest.Component.MediaControls", "Media Controls");
         table.Add("DisplayModes.Rest.Component.MediaControls.Description", "Previous, play/pause, and next playback control buttons");
         table.Add("DisplayModes.Rest.Component.MediaText", "Media text");
@@ -1351,6 +1355,10 @@ internal static class StringsEn
         table.Add("Settings.Preview.IdleControls", "Idle settings · Media controls");
         table.Add("Settings.Preview.IdleDevice", "Idle settings · Output-device button");
         table.Add("Settings.Preview.IdleVolume", "Idle settings · Volume button");
+        table.Add("DisplayModes.Rest.Row.Favorite.Title", "Show heart in capsule");
+        table.Add("DisplayModes.Rest.Row.Favorite.Description", "Save or remove the current track in supported players.");
+        table.Add("DisplayModes.Rest.Row.Favorite.Disabled", "Turn on “Show the heart button” under Accounts & favorites first.");
+        table.Add("DisplayModes.Rest.Row.Favorite.Vertical", "The heart is only shown in horizontal mode.");
         table.Add("DisplayModes.Rest.Row.Controls.Title", "Always show playback buttons");
         table.Add("DisplayModes.Rest.Row.Controls.Description", "Show previous, play and next. Only play stays when space is tight.");
         table.Add("Settings.Preview.Trimmed", "Some controls fold away at this width.");

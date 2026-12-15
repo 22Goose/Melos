@@ -63,7 +63,7 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
     private string _orderPosition = string.Empty;
 
     /// <summary>先解释未启用的开关，再指出已启用部件的布局限制。/ Explain disabled parts before layout limits on enabled parts.</summary>
-    internal void RefreshOrderStatus(TaskbarExperienceSettings bar, CapsulePreviewLayout playing, int position, int count)
+    internal void RefreshOrderStatus(TaskbarExperienceSettings bar, CapsulePreviewLayout playing, int position, int count, bool favoritesEnabled = true)
     {
         const string orientation = "DisplayModes.Placement.Row.Orientation.Title";
         const string width = "DisplayModes.Width.Row.Fixed.Title";
@@ -73,6 +73,8 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
             TaskbarRestComponent.OutputDevice when !bar.OutputDeviceVisible => "DisplayModes.Rest.Row.DeviceButton.Title",
             TaskbarRestComponent.Volume when !bar.VolumeVisible => "DisplayModes.Rest.Row.VolumeButton.Title",
             TaskbarRestComponent.MediaControls when !bar.MediaControlsVisible => "DisplayModes.Rest.Row.Controls.Title",
+            TaskbarRestComponent.Favorite when !favoritesEnabled => "Media.QQMusicFavorite.Enabled.Title",
+            TaskbarRestComponent.Favorite when !bar.FavoriteVisible => "DisplayModes.Rest.Row.Favorite.Title",
             TaskbarRestComponent.Spectrum when !bar.SpectrumVisible => "Media.Spectrum.Visible.Title",
             _ when playing.Vertical && playing.Trimmed => placement,
             TaskbarRestComponent.Artwork when bar.HideCapsuleArtwork => "DisplayModes.Rest.Row.HideArtwork.Title",
@@ -142,6 +144,7 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
         TaskbarRestComponent.MediaText => "DisplayModes.Rest.Component.MediaText",
         TaskbarRestComponent.Spectrum => "DisplayModes.Rest.Component.Spectrum",
         TaskbarRestComponent.MediaControls => "DisplayModes.Rest.Component.MediaControls",
+        TaskbarRestComponent.Favorite => "DisplayModes.Rest.Component.Favorite",
         TaskbarRestComponent.Performance => "DisplayModes.Rest.Component.Performance",
         TaskbarRestComponent.OutputDevice => "DisplayModes.Rest.Component.OutputDevice",
         TaskbarRestComponent.Volume => "DisplayModes.Rest.Component.Volume",
@@ -155,6 +158,7 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
         TaskbarRestComponent.MediaText => "DisplayModes.Rest.Component.MediaText.Description",
         TaskbarRestComponent.Spectrum => "DisplayModes.Rest.Component.Spectrum.Description",
         TaskbarRestComponent.MediaControls => "DisplayModes.Rest.Component.MediaControls.Description",
+        TaskbarRestComponent.Favorite => "DisplayModes.Rest.Row.Favorite.Description",
         TaskbarRestComponent.Performance => "DisplayModes.Rest.Component.Performance.Description",
         TaskbarRestComponent.OutputDevice => "DisplayModes.Rest.Component.OutputDevice.Description",
         TaskbarRestComponent.Volume => "DisplayModes.Rest.Component.Volume.Description",

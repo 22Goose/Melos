@@ -140,7 +140,7 @@ public sealed class SettingsResetBoundaryTests
         {
             LengthMode = TaskbarLengthMode.Fixed, FixedLengthDip = 477, CapsuleSolidOpacityPercent = 60,
             ComponentSpacingDip = 12, RestComponentOrder = [TaskbarRestComponent.Volume], IdleComponents = [],
-            HoverLayerEnabled = false, HideCapsuleArtwork = true, CapsuleMotionIntensityPercent = 80
+            HoverLayerEnabled = false, HideCapsuleArtwork = true, FavoriteVisible = true, CapsuleMotionIntensityPercent = 80
         };
         live.TaskbarDock = (TaskbarBarPosition.Center, 64, 0.61);
         live.TaskbarTargetMonitorDeviceIds = ["2"];

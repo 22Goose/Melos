@@ -1850,9 +1850,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         HideVolumeFeedbackPill();
     }
 
-    private void ShowFeedbackPill(bool seekError)
+    private void ShowFeedbackPill(bool seekError, bool offerNetEase = false)
     {
-        // The existing non-interactive overlay is shared by all four layouts. Leave the slider tooltip intact.
+        if (!offerNetEase) NetEaseSeekAction.Dismiss();
+        VolumeFeedbackPill.IsHitTestVisible = offerNetEase;
+        VolumeFeedbackPill.Height = seekError ? double.NaN : 20;
+        VolumeFeedbackText.Visibility = offerNetEase ? Visibility.Collapsed : Visibility.Visible;
+        VolumeFeedbackText.Width = seekError ? double.NaN : 36;
         VolumeFeedbackMeter.Visibility = VolumeFeedbackIcon.Visibility = seekError ? Visibility.Collapsed : Visibility.Visible;
         VolumeFeedbackText.MaxWidth = seekError ? Math.Max(120, _activeSpec.BaseWidth - 64) : double.PositiveInfinity;
         VolumeFeedbackText.TextWrapping = seekError ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -1869,7 +1873,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
         _volumePillVersion++;
         _volumePillHideTimer.Stop();
-        _volumePillHideTimer.Interval = TimeSpan.FromMilliseconds(seekError ? 2800 : 1250);
+        _volumePillHideTimer.Interval = TimeSpan.FromMilliseconds(offerNetEase ? 10000 : seekError ? 2800 : 1250);
         _volumePillHideTimer.Start();
         VolumeFeedbackPill.Visibility = Visibility.Visible;
         GlassControlMotion.Animate(VolumeFeedbackPill, OpacityProperty, 1.0, TimeSpan.FromMilliseconds(135), DesktopMotion.Mode != MotionMode.Instant);
@@ -1877,6 +1881,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void HideVolumeFeedbackPill()
     {
+        NetEaseSeekAction.Dismiss();
+        VolumeFeedbackPill.IsHitTestVisible = false;
         int hideVersion = _volumePillVersion;
         bool motion = DesktopMotion.Mode != MotionMode.Instant;
         // Return to the live base opacity, including playback changes made while the meter was visible.
@@ -2220,7 +2226,15 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             await CommitDesktopSeekAsync(target.Value);
     }
 
-    private async Task CommitDesktopSeekAsync(double targetSeconds)
+    private async void NetEaseSeekAction_Click(object sender, RoutedEventArgs e)
+    {
+        var target = NetEaseSeekAction.TakeTarget(_snapshot, _mediaSessionService.CurrentSnapshot);
+        DismissSeekFeedback();
+        if (target.HasValue)
+            await CommitDesktopSeekAsync(target.Value, allowNetEaseWindow: true);
+    }
+
+    private async Task CommitDesktopSeekAsync(double targetSeconds, bool allowNetEaseWindow = false)
     {
         if (_isClosing || !_snapshot.CanSeek || _snapshot.Duration <= 0.1)
             return;
@@ -2250,7 +2264,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
             bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
-            var result = await _mediaSessionService.SeekWithReadbackAsync(clamped, CurrentRequest, intent, token)
+            var result = await _mediaSessionService.SeekWithReadbackAsync(clamped, CurrentRequest, intent, token, allowNetEaseWindow)
                 .WaitAsync(token);
             if (!intent.IsCurrent || !CurrentRequest())
                 return;
@@ -2270,6 +2284,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                     SyncTickTimerState();
                     ApplySnapshot(confirmed);
                 }
+            }
+            else if (result == SeekDispatchResult.NetEaseWindowRequired && _seekConfirmation.Fail(request))
+            {
+                NetEaseSeekAction.Offer(track, intent, clamped);
+                ShowFeedbackPill(seekError: true, offerNetEase: true);
+                SyncTickTimerState();
+                UpdateTimingAndLyrics(forceLyricUpdate: false);
             }
             else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
             {

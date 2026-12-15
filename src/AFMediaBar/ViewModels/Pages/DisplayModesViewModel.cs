@@ -509,6 +509,13 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { SpectrumVisible = value });
     }
 
+    /// <summary>横向胶囊显示当前歌曲的红心。 / Show a favorite button for the current track in the horizontal capsule.</summary>
+    public bool FavoriteVisible
+    {
+        get => SettingsManager.Current.TaskbarExperience.FavoriteVisible;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FavoriteVisible = value });
+    }
+
     /// <summary>静置层是否显示媒体控制按钮组。 / Whether the rest layer shows media controls buttons.</summary>
     public bool MediaControlsVisible
     {
@@ -677,7 +684,7 @@ public partial class DisplayModesViewModel : ObservableObject
         var settings = SettingsManager.Current;
         var playing = CreateCapsulePreview(idle: false);
         for (var index = 0; index < RestOrderEntries.Count; index++)
-            RestOrderEntries[index].RefreshOrderStatus(settings.TaskbarExperience, playing, index + 1, RestOrderEntries.Count);
+            RestOrderEntries[index].RefreshOrderStatus(settings.TaskbarExperience, playing, index + 1, RestOrderEntries.Count, settings.QQMusicFavorite.Enabled);
     }
 
     /// <summary>
@@ -1272,7 +1279,7 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(Orientation));
         }
         else if (e.ResetScope == SettingsResetScope.ExtraFeatures ||
-                 e.PropertyName is nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.LayoutThicknessScalePercent))
+                 e.PropertyName is nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.LayoutThicknessScalePercent) or nameof(AppSettings.QQMusicFavorite))
         {
             RaiseWidthPreviewProperties();
             RefreshOrderVisibility();
@@ -1588,6 +1595,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleMotionIntensityText));
         OnPropertyChanged(nameof(SpectrumVisible));
         OnPropertyChanged(nameof(MediaControlsVisible));
+        OnPropertyChanged(nameof(FavoriteVisible));
         OnPropertyChanged(nameof(HideCapsuleArtwork));
         OnPropertyChanged(nameof(PerformanceVisible));
         OnPropertyChanged(nameof(HoverPlayPauseVisible)); OnPropertyChanged(nameof(HoverPreviousNextVisible));

@@ -178,6 +178,7 @@ public sealed class FocusLyricsWindow : Window
     {
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+        TextOptions.SetTextHintingMode(this, TextHintingMode.Animated);
         _media = media;
         _pruneCoordinator = MemoryPruneCoordinator.Current;
         RefreshMonitorCount();

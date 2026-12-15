@@ -46,7 +46,6 @@ public partial class TaskbarFullPanelWindow
         PanelRoot.SizeChanged += Panel_SurfaceSizeChanged;
         MediaInfoSection.IsVisibleChanged += Panel_VisibilityChanged;
         MediaControlsSection.IsVisibleChanged += Panel_VisibilityChanged;
-        KineticLyricStage.LyricFontFamily = FontFamily;
     }
 
     private void Panel_VisualsLoaded(object sender, RoutedEventArgs e)
