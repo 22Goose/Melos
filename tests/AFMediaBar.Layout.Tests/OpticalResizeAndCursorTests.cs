@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -204,7 +205,9 @@ public sealed class OpticalResizeAndCursorTests
                 var inner = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
                     palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, 0.22, 0.34);
 
-                IntPtr procHandle = Process.GetCurrentProcess().Handle;
+                // Keep the owner alive across both snapshots, even if a GC runs in the loop.
+                using var process = Process.GetCurrentProcess();
+                SafeProcessHandle procHandle = process.SafeHandle;
                 uint gdiBefore = GetGuiResources(procHandle, 0);
                 uint userBefore = GetGuiResources(procHandle, 1);
 
@@ -239,8 +242,20 @@ public sealed class OpticalResizeAndCursorTests
             throw new AssertFailedException($"STA handle leak stress test failed: {failure}", failure);
     }
 
-    [DllImport("user32.dll")]
-    private static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
+    [DllImport("user32.dll", EntryPoint = "GetGuiResources", SetLastError = true)]
+    private static extern uint ReadGuiResources(SafeProcessHandle process, uint flags);
+
+    private static uint GetGuiResources(SafeProcessHandle process, uint flags)
+    {
+        uint count = ReadGuiResources(process, flags);
+        if (count == 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            Assert.AreEqual(0, error, $"GetGuiResources({flags}) failed. Win32 error {error}.");
+        }
+
+        return count;
+    }
 
     private static double RelativeLuma(Color c) =>
         (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;

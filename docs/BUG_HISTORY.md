@@ -363,3 +363,12 @@
 - **根因**　启动时只比较已读版本与当前版本，任意升级都将同一张封面取色介绍排入下次展开，遮住正常播放内容。更新检查和实际配色未参与这个判断。
 - **修复**　移除升级介绍的排队、弹层及专用试用逻辑。只在全新安装时显示首次使用说明。显示设置中的手动预览、用户材质及真正有更新时的红点保持独立。
 - **回归锚点**　SettingsPersistenceServiceTests.Bug484_* 覆盖无版本、旧版、重开、回退与四种材质。FirstRunPlayerScanTests.Bug484_* 核对三种语言。ConnectionFeedbackTests.Bug484_* 检查紧凑卡片的歌词可见性、播控与更新标记。WheelTooltipAndStartupPolicyTests 检查首次引导和更新红点。
+
+### BUG-485｜缩放压力测试偶发把无效进程句柄的读数当作资源泄漏
+
+- **版本 / 提交**　V2.0.7 后续 · 仅测试
+- **来源**　GitHub Actions 49549506072 首次构建中，1,000 次操作后的 GDI 数从 143 降到 0，重跑通过。独立进程在两次取数之间触发回收，可复现计数归零且 Win32 错误为 87。
+- **涉及文件**　OpticalResizeAndCursorTests.cs。
+- **根因**　测试只留了临时 Process 的裸句柄。垃圾回收可能在第二次取数前释放其所有者，导致取数失败。未在该次 CI 中直接记录到回收事件。
+- **修复**　保留 Process 到测试结束，用 SafeProcessHandle 传入系统调用。返回 0 时检查错误码，区分取数失败与真实零计数。保持原有的 1,000 次循环和前后相等断言。
+- **回归锚点**　OpticalResizeAndCursorTests.OpticalResizeHotPath_RepeatedCursorAndSpotlightUpdates_ProduceZeroGdiOrUserHandleGrowth。独立探针在回收后确认 GDI 1 → 1、USER 2 → 2。
