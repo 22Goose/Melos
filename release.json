@@ -1,43 +1,39 @@
 {
-  "version": "V2.0.6",
-  "title": "Melos V2.0.6",
-  "installerFilename": "Melos-Setup-V2.0.6.exe",
-  "portableFilename": "Melos-V2.0.6-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.6-source.zip",
+  "version": "V2.0.7",
+  "title": "Melos V2.0.7",
+  "installerFilename": "Melos-Setup-V2.0.7.exe",
+  "portableFilename": "Melos-V2.0.7-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.7-source.zip",
   "changelog": [
-    "展开卡片的设置和胶囊右键菜单改为图示选择。胶囊可单独显示红心，频谱可以独立开关。",
-    "优化中文字体与跨屏缩放。修复暂停时跳到另一行歌词只剩几个字的问题。",
-    "网易云音乐跳转时减少进度回弹。播放器最小化时可在后台跳转，取不到进度条时保留窗口原状。",
-    "修复波点音乐切歌后进度停在曲尾、歌词不更新的问题。MusicPlayer2 能读取更多 MP3 内嵌歌词。",
-    "新增 MoeKoe Music 识别。改善 foobar2000 最小化后的进度显示，手选浏览器断线后遇到多个同名来源时先等候，避免控制其他标签。",
-    "减少任务栏显示和隐藏胶囊时的等待。",
-    "本机已验证 MusicPlayer2 与 TranslucentTB 连续切歌、官方 foobar2000 2.26.3 和双屏缩放。未复现整条任务栏冻结，尚未在 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。"
+    "升级后第一次展开卡片时，不再自动显示「让胶囊底色跟随封面」的提示。胶囊沿用你选好的底色。",
+    "想试试封面配色，可以到「设置 → 胶囊与卡片」预览。全新安装仍有首次使用说明，有新版本时仍会显示红点。",
+    "从 V2.0.5 直接升级也能用上 V2.0.6 的图示设置。胶囊红心和频谱可分别开关，中文歌词在不同缩放比例的屏幕上显示更稳定。",
+    "网易云音乐最小化时可在后台跳转。修复波点音乐切歌后进度和歌词停在上一首的问题，MusicPlayer2 也能读取更多 MP3 内嵌歌词。",
+    "本机未复现整条任务栏冻结。尚未在 foobar2000 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。"
   ],
   "englishChangelog": [
-    "Choose card and capsule options with visual previews. Show a favorite button in the capsule independently of the spectrum.",
-    "Improved Chinese text and mixed-DPI layouts. Jumping between lines while paused no longer leaves only the last few characters visible.",
-    "NetEase Cloud Music keeps the requested position on screen while a seek is pending. Seeking can work when minimized without bringing the player to the foreground.",
-    "Fixed stale progress and lyrics after changing tracks in Bodian. MusicPlayer2 can use more types of embedded MP3 lyrics.",
-    "Added MoeKoe Music recognition and improved foobar2000 progress in the tray. Reconnecting a manually selected browser now waits when multiple tabs share its identifier.",
-    "Reduced delays when the taskbar capsule appears or hides.",
-    "Local checks covered MusicPlayer2 with TranslucentTB, stock foobar2000 2.26.3 and two monitors with different scaling. We could not reproduce the reported taskbar freeze. The Asion build and Listen 1 in Edge on Windows 10 remain unverified."
+    "Opening the player card for the first time after an update no longer shows the “Match the capsule to album art” prompt. Your capsule keeps its background color.",
+    "Preview album colors in Settings → Capsule & cards. New installations still show the first-use guide, and a red dot still indicates available updates.",
+    "Upgrading directly from V2.0.5 also brings the visual settings from V2.0.6. Toggle the favorite button and spectrum independently. Chinese lyrics stay aligned across displays with different scaling.",
+    "NetEase Cloud Music can seek while minimized. Bodian now updates progress and lyrics when tracks change, and MusicPlayer2 can read more types of embedded MP3 lyrics.",
+    "We could not reproduce the reported taskbar freeze locally. The Asion build of foobar2000 and the Listen 1 extension in Edge on Windows 10 remain untested."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.6/Melos-Setup-V2.0.6.exe",
-      "size": 123785176,
-      "sha256": "15ad615002a7005890019fea3f594cbc1ce3087b214d187ee91ae554cb077f03"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.7/Melos-Setup-V2.0.7.exe",
+      "size": 123746017,
+      "sha256": "4a6ebe0e789a9fd043855c6ad9a3fd34c9143d81332db876745cec50c6f3690e"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.6/Melos-V2.0.6-win-x64.zip",
-      "size": 147995461,
-      "sha256": "c8a7b14d1433f1cd0aa32abe25fd7a97ef55400c418c8a18624400e4b8bce057"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.7/Melos-V2.0.7-win-x64.zip",
+      "size": 147994381,
+      "sha256": "e8ddcbee7b1f629d3b014bb512d9475d0404b27b2e47d65d221b5a227273ff6c"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.6/Melos-V2.0.6-source.zip",
-      "size": 78403411,
-      "sha256": "15214e34cfaa84b83bdd24ccb84415039f231d413aead651fc93d7dcc4ae2ac0"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.7/Melos-V2.0.7-source.zip",
+      "size": 78400256,
+      "sha256": "92646b01cfb4c5ee770997e9373ac7e8d39392462fb05e13e570a8e8f454bb05"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.6/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.7/SHA256SUMS.txt"
   }
 }
