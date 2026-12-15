@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.7
+
+- Opening the player card for the first time after an update no longer shows the “Match the capsule to album art” prompt. Your capsule keeps its background color.
+- Preview album colors in Settings → Capsule & cards. New installations still show the first-use guide, and a red dot still indicates available updates.
+- Upgrading directly from V2.0.5 also brings the visual settings from V2.0.6. Toggle the favorite button and spectrum independently. Chinese lyrics stay aligned across displays with different scaling.
+- NetEase Cloud Music can seek while minimized. Bodian now updates progress and lyrics when tracks change, and MusicPlayer2 can read more types of embedded MP3 lyrics.
+
+We could not reproduce the reported taskbar freeze locally. The Asion build of foobar2000 and the Listen 1 extension in Edge on Windows 10 remain untested.
+
 ## V2.0.6
 
 - Choose card and capsule options with visual previews. Show a favorite button in the capsule independently of the spectrum.

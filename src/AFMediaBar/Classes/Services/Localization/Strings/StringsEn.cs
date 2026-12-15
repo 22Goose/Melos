@@ -1115,17 +1115,6 @@ internal static class StringsEn
         table.Add("Onboarding.FirstRun.OptionSkip", "Skip");
         table.Add("Onboarding.FirstRun.QuietTip", "Melos shows song titles from supported players.");
         table.Add("Onboarding.FirstRun.Title", "Melos is ready");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "Album colors are on. To switch, go to {0} → {1} → {2} in Settings.");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "Preview closed. Your taskbar is unchanged.");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "Close to keep your current colors.");
-        table.Add("Onboarding.PostUpdate.Body", "Preview the effect here. Choose Keep on taskbar to apply it.");
-        table.Add("Onboarding.PostUpdate.CancelAlbumCapsule", "Cancel");
-        table.Add("Onboarding.PostUpdate.ClosePreview", "Close preview");
-        table.Add("Onboarding.PostUpdate.KeepAlbumCapsule", "Keep on taskbar");
-        table.Add("Onboarding.PostUpdate.Headline", "Match the capsule to album art");
-        table.Add("Onboarding.PostUpdate.SampleTitle", "Sample colors");
-        table.Add("Onboarding.PostUpdate.Title", "Updated to {0}");
-        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "Preview album colors");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "App volume");

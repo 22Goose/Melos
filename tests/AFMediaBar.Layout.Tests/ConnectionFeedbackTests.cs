@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Services.Localization;
@@ -123,6 +124,40 @@ public sealed class ConnectionFeedbackTests
             Assert.AreEqual(accessible, audio.IsEnabled);
             Assert.IsFalse(disabled.IsEnabled, "A disabled playback action stays disabled when the guide leaves.");
             Assert.IsTrue(panel.ConnectionGuideOverlay.IsEnabled);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug484_OpeningThePlayerKeepsLyricsAndControlsUsableDuringUpdateChecks()
+    {
+        var panel = Shell<TaskbarFullPanelWindow>();
+        panel.HeroDeck = new Grid { Height = 152 };
+        panel.FirstRunGuideBanner = new Border();
+        panel.FirstRunGuideActionsPanel = new WrapPanel();
+        panel.ReadingArea = new DockPanel();
+        panel.TimelineRow = new Grid();
+        panel.CantileverDockHost = new Grid();
+        panel.UpdateBadgeDot = new System.Windows.Shapes.Ellipse();
+
+        var state = UpdateState.Initial("2.0.7");
+        foreach (var (phase, expected) in new[]
+        {
+            (UpdatePhase.Idle, Visibility.Collapsed),
+            (UpdatePhase.Checking, Visibility.Collapsed),
+            (UpdatePhase.UpToDate, Visibility.Collapsed),
+            (UpdatePhase.Available, Visibility.Visible),
+            (UpdatePhase.Ready, Visibility.Visible)
+        })
+        {
+            Invoke(panel, "ApplyOnboardingBannerState");
+            Invoke(panel, "ApplyUpdateBadge", state with { Phase = phase });
+            Assert.AreEqual(Visibility.Collapsed, panel.FirstRunGuideBanner.Visibility);
+            Assert.AreEqual(expected, panel.UpdateBadgeDot.Visibility);
+            foreach (UIElement element in new UIElement[] { panel.ReadingArea, panel.TimelineRow, panel.CantileverDockHost })
+            {
+                Assert.AreEqual(1d, element.Opacity);
+                Assert.IsTrue(element.IsHitTestVisible && element.IsEnabled);
+            }
         }
     }
 

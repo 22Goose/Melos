@@ -82,9 +82,6 @@ namespace AFMediaBar.Views.Windows
         private bool _isClosing;
         private bool _checkingUserExit;
         private bool _firstRunOnboardingShown;
-        private bool _pendingPostUpdateBanner;
-        private bool _postUpdateBannerShown;
-        private string? _pendingPostUpdateVersion;
         private bool _updateCardPresentedThisSession;
         private DispatcherTimer? _firstRunOnboardingTimer;
         private DispatcherTimer? _fullscreenSecondaryCardTimer;
@@ -734,23 +731,10 @@ namespace AFMediaBar.Views.Windows
             if (_memoryPruneCoordinator.CurrentLevel < MemoryPruneLevel.DisplayOff)
                 _taskbarTopologyTimer.Start();
             var isFirstRun = App.Services.GetService<SettingsPersistenceService>() is { IsFirstRun: true };
-            var currentVersion = _updateService.CurrentVersion;
             if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
             {
                 _firstRunOnboardingShown = true;
                 ScheduleFirstRunOnboardingCard();
-            }
-            else
-            {
-                if (ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(
-                        isFirstRun,
-                        SettingsManager.Current.Update.LastSeenVersion,
-                        currentVersion,
-                        _postUpdateBannerShown))
-                {
-                    _pendingPostUpdateBanner = true;
-                    _pendingPostUpdateVersion = currentVersion;
-                }
             }
         }
 
@@ -998,13 +982,6 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             var panel = GetOrCreateFullPanel(targetDeviceId);
-            if (_pendingPostUpdateBanner && !panel.IsVisible)
-            {
-                _pendingPostUpdateBanner = false;
-                _postUpdateBannerShown = true;
-                panel.ShowPostUpdateBanner(_pendingPostUpdateVersion);
-            }
-
             panel.ToggleNearTaskbar(taskbarWindow, targetDeviceId);
         }
 

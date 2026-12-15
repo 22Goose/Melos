@@ -70,11 +70,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _sourceFollowDismissed;
     private bool _quickLaunchMenuOpen;
     private PanelOnboardingBannerMode _onboardingBannerMode;
-    private string? _onboardingBannerVersion;
     private bool _firstRunRescanned;
     private readonly FirstRunPlayerScan _firstRunScan = new();
-    private bool _trialCancelled;
-    private readonly CapsuleMaterialTrial _capsuleTrial = new();
     private string? _connectionStatusKey;
     private ConnectionPanelResolution? _activeConnectionResolution;
     private (bool Light, Color FieldEnd, Color FieldMid, Color DockInkStrong, Color DockInk,
@@ -250,31 +247,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     public void ShowFirstRunOnboardingBanner()
     {
         _onboardingBannerMode = PanelOnboardingBannerMode.FirstRun;
-        _onboardingBannerVersion = _updateService?.CurrentVersion;
         _firstRunRescanned = false;
-        _capsuleTrial.Cancel();
-        MarkCurrentVersionSeen(_onboardingBannerVersion);
-        ApplyOnboardingBannerState();
-        LayoutConnectionOverlays();
-        SyncConnectionOverlayTheme();
-        SyncOnboardingStageOcclusion();
-    }
-
-    /// <summary>
-    /// 首次打开升级后的卡片时可在卡片内预览封面配色，点击保留后才应用到任务栏。
-    /// Offers a local preview on the first panel open after an update. Only Keep changes the taskbar.
-    /// </summary>
-    /// <param name="currentVersion">当前运行版本号（用于展示与持久化已阅标记）。/ Current application version for display and persistence.</param>
-    public void ShowPostUpdateBanner(string? currentVersion)
-    {
-        _onboardingBannerMode = PanelOnboardingBannerMode.PostUpdate;
-        _onboardingBannerVersion = string.IsNullOrWhiteSpace(currentVersion)
-            ? _updateService?.CurrentVersion
-            : currentVersion.Trim();
-        _firstRunRescanned = false;
-        _trialCancelled = false;
-        _capsuleTrial.Cancel();
-        MarkCurrentVersionSeen(_onboardingBannerVersion);
+        MarkCurrentVersionSeen(_updateService?.CurrentVersion);
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
         SyncConnectionOverlayTheme();
@@ -289,7 +263,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         if (_onboardingBannerMode != PanelOnboardingBannerMode.None)
         {
-            MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
             _onboardingBannerMode = PanelOnboardingBannerMode.None;
             ApplyOnboardingBannerState();
         }
@@ -676,8 +649,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SyncPanelGlowColor();
         if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun && hadTitle != hasTitleNow)
             RefreshOnboarding();
-        if (_capsuleTrial.IsActive && (trackChanged || previous.Artwork != snapshot.Artwork))
-            RenderAlbumTrial(SettingsManager.Current.TaskbarExperience);
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         if (_currentVolume is null && IsVisible)
             _ = RefreshAudioAsync();
@@ -2013,9 +1984,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             FirstRunGuideTitleText.FontSize = compactGuide ? 15 : 17;
             FirstRunGuideActionsPanel.Margin = new Thickness(0, compactGuide ? 3 : 9, 0, 0);
             FirstRunGuideBodyText.Margin = new Thickness(0, compactGuide ? 2 : 5, 0, 0);
-            PostUpdateCapsulePreview.Height = compactGuide ? 32 : 38;
             PositionGuideHeading(FirstRunGuideTitleText, compactGuide);
-            PositionGuideHeading(PostUpdateCapsulePreview, compactGuide);
             if (wideTwoColumn)
             {
                 FirstRunGuideBanner.Margin = new Thickness(leftInset + 24, 14, 48, 56);
@@ -2178,8 +2147,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             FirstRunGuideTitleText.Foreground = stageStrongInk;
             FirstRunGuideBodyText.Foreground = stageSoftInk;
 
-            bool dismissEmphasized = _onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate || _firstRunRescanned;
-            FirstRunGuideDismissButton.Foreground = dismissEmphasized ? stageStrongInk : stageSoftInk;
+            FirstRunGuideDismissButton.Foreground = _firstRunRescanned ? stageStrongInk : stageSoftInk;
             FirstRunGuideDismissButton.Background = _firstRunRescanned
                 ? (light ? LightDismissSelectedBgBrush : DarkDismissSelectedBgBrush)
                 : Brushes.Transparent;
@@ -2482,7 +2450,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             PositionNear(anchor, monitor);
     }
 
-    // A short card has room for only two rows. Keep preview and exit together above the actions.
+    // A short card has room for only two rows. Keep the heading and exit together above the actions.
     private static void PositionGuideHeading(FrameworkElement heading, bool compact)
     {
         Grid.SetRow(heading, compact ? 0 : 1);
@@ -2500,7 +2468,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void DismissOnboarding()
     {
-        MarkCurrentVersionSeen(_onboardingBannerVersion ?? _updateService?.CurrentVersion);
         _onboardingBannerMode = PanelOnboardingBannerMode.None;
         ApplyOnboardingBannerState();
         LayoutConnectionOverlays();
@@ -2555,12 +2522,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         FirstRunGuideActionsPanel.Children.Clear();
         FirstRunGuideActionsPanel.Visibility = Visibility.Collapsed;
-        FirstRunGuideTitleText.Visibility = Visibility.Visible;
-        PostUpdateCapsulePreview.Visibility = Visibility.Collapsed;
-        PostUpdatePreviewArtwork.Fill = null;
         if (_onboardingBannerMode == PanelOnboardingBannerMode.None)
         {
-            _capsuleTrial.Cancel();
             FirstRunGuideBanner.Visibility = Visibility.Collapsed;
             SyncOnboardingStageOcclusion();
             return;
@@ -2571,89 +2534,28 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         FirstRunGuideDismissButton.Style = TryFindResource("HiFiOnboardingDismissButton") as Style;
         FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.GotIt");
 
-        if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun)
+        bool connected = ConnectionPanelStatePolicy.HasTitledTrack(_snapshot);
+        FirstRunGuideEyebrowText.Text = Translations.Get("Onboarding.FirstRun.CardTitle");
+        FirstRunGuideTitleText.Text = Translations.Get(connected
+            ? "Onboarding.FirstRun.ConnectedTitle"
+            : "Onboarding.FirstRun.ListeningTitle");
+        FirstRunGuideBodyText.Text = Translations.Get(connected
+            ? "Onboarding.FirstRun.CardGestures"
+            : _firstRunScan.IsRunning ? "Panel.Connect.Status.Reconnecting"
+            : _firstRunRescanned ? "Onboarding.FirstRun.AppliedDesktop" : "Onboarding.FirstRun.QuietTip");
+        if (!connected)
         {
-            bool connected = ConnectionPanelStatePolicy.HasTitledTrack(_snapshot);
-            FirstRunGuideEyebrowText.Text = Translations.Get("Onboarding.FirstRun.CardTitle");
-            FirstRunGuideTitleText.Text = Translations.Get(connected
-                ? "Onboarding.FirstRun.ConnectedTitle"
-                : "Onboarding.FirstRun.ListeningTitle");
-            FirstRunGuideBodyText.Text = Translations.Get(connected
-                ? "Onboarding.FirstRun.CardGestures"
-                : _firstRunScan.IsRunning ? "Panel.Connect.Status.Reconnecting"
-                : _firstRunRescanned ? "Onboarding.FirstRun.AppliedDesktop" : "Onboarding.FirstRun.QuietTip");
-            if (!connected)
-            {
-                FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.OptionSkip");
-                FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
-                var scanButton = CreateOnboardingActionButton(
-                    Translations.Get("Onboarding.FirstRun.OptionDesktop"), "Recommended", RescanPlayers);
-                scanButton.IsEnabled = !_firstRunScan.IsRunning;
-                FirstRunGuideActionsPanel.Children.Add(scanButton);
-                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
-                    Translations.Get("Media.Diagnostic.OpenGuide"), null, () => FocusConnectionGuide()));
-            }
-        }
-        else if (_onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate)
-        {
-            var displayVersion = UpdateVersionPolicy.FormatDisplay(_onboardingBannerVersion);
-            if (string.IsNullOrWhiteSpace(displayVersion))
-                displayVersion = string.IsNullOrWhiteSpace(_onboardingBannerVersion) ? "Melos" : _onboardingBannerVersion;
-
-            FirstRunGuideEyebrowText.Text = Translations.Format("Onboarding.PostUpdate.Title", displayVersion);
-            FirstRunGuideTitleText.Text = Translations.Get("Onboarding.PostUpdate.Headline");
-            var current = SettingsManager.Current.TaskbarExperience;
-            _capsuleTrial.Observe(current);
-            if (_capsuleTrial.IsActive)
-            {
-                FirstRunGuideTitleText.Visibility = Visibility.Collapsed;
-                RenderAlbumTrial(current);
-                FirstRunGuideBodyText.Text = Translations.Get("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn");
-                FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.PostUpdate.ClosePreview");
-                FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
-                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
-                    Translations.Get("Onboarding.PostUpdate.KeepAlbumCapsule"), "Recommended", KeepAlbumTrial));
-                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
-                    Translations.Get("Onboarding.PostUpdate.CancelAlbumCapsule"), null, CancelAlbumTrial));
-            }
-            else if (current.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor)
-            {
-                FirstRunGuideBodyText.Text = Translations.Format("Onboarding.PostUpdate.AlbumCapsuleActive",
-                    Translations.Get("Common.Page.DisplayModes"), Translations.Get("Settings.Edit.Capsule"),
-                    Translations.Get("Settings.Capsule.Taskbar"));
-            }
-            else
-            {
-                FirstRunGuideBodyText.Text = Translations.Get(_trialCancelled
-                    ? "Onboarding.PostUpdate.AlbumCapsuleFeedbackOff"
-                    : "Onboarding.PostUpdate.Body");
-                FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
-                FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
-                    Translations.Get("Onboarding.PostUpdate.TryAlbumCapsule"), "Recommended", BeginAlbumTrial));
-            }
+            FirstRunGuideDismissButton.Content = Translations.Get("Onboarding.FirstRun.OptionSkip");
+            FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
+            var scanButton = CreateOnboardingActionButton(
+                Translations.Get("Onboarding.FirstRun.OptionDesktop"), "Recommended", RescanPlayers);
+            scanButton.IsEnabled = !_firstRunScan.IsRunning;
+            FirstRunGuideActionsPanel.Children.Add(scanButton);
+            FirstRunGuideActionsPanel.Children.Add(CreateOnboardingActionButton(
+                Translations.Get("Media.Diagnostic.OpenGuide"), null, () => FocusConnectionGuide()));
         }
 
         SyncOnboardingStageOcclusion();
-    }
-
-    private void RenderAlbumTrial(TaskbarExperienceSettings current)
-    {
-        var palette = CapsuleAlbumPreview.Create(_snapshot.Artwork, !_activeColorField.IsLightSurface,
-            current.CapsuleAlbumOpacityPercent);
-        PostUpdateCapsuleBackground.Background = palette.Backdrop;
-        PostUpdateCapsuleBackground.BorderBrush = palette.Border;
-        PostUpdateCapsuleBackground.Opacity = palette.Opacity;
-        PostUpdatePreviewArtwork.Fill = _snapshot.Artwork is { } artwork
-            ? new ImageBrush(artwork) { Stretch = Stretch.UniformToFill }
-            : palette.Bar;
-        PostUpdatePreviewSpindle.Fill = palette.Ink;
-        PostUpdatePreviewSpindle.Visibility = _snapshot.Artwork is null ? Visibility.Visible : Visibility.Collapsed;
-        PostUpdatePreviewTrack.Foreground = palette.Ink;
-        PostUpdatePreviewTrack.Text = _snapshot.Artwork is not null && ConnectionPanelStatePolicy.HasTitledTrack(_snapshot)
-            ? _snapshot.Title
-            : Translations.Get("Onboarding.PostUpdate.SampleTitle");
-        PostUpdatePreviewBars.Stroke = palette.Ink;
-        PostUpdateCapsulePreview.Visibility = Visibility.Visible;
     }
 
     private System.Windows.Controls.Button CreateOnboardingActionButton(
@@ -2683,29 +2585,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 _firstRunRescanned = !_firstRunScan.IsRunning;
                 RefreshOnboarding();
             });
-
-    private void BeginAlbumTrial()
-    {
-        if (_onboardingBannerMode != PanelOnboardingBannerMode.PostUpdate)
-            return;
-        _trialCancelled = false;
-        _capsuleTrial.Begin(SettingsManager.Current.TaskbarExperience);
-        RefreshOnboarding();
-    }
-
-    private void CancelAlbumTrial()
-    {
-        _trialCancelled = true;
-        _capsuleTrial.Cancel();
-        RefreshOnboarding();
-    }
-
-    private void KeepAlbumTrial()
-    {
-        if (_capsuleTrial.TryKeep(SettingsManager.Current.TaskbarExperience, out var updated))
-            SettingsManager.SetTaskbarExperienceSettings(updated);
-        RefreshOnboarding();
-    }
 
     private void RefreshOnboarding()
     {
@@ -2794,10 +2673,7 @@ public enum PanelOnboardingBannerMode
     None = 0,
 
     /// <summary>首次启动时提供播放器检测或手势提示。 / First run offers player discovery or gesture hints.</summary>
-    FirstRun = 1,
-
-    /// <summary>升级后首次打开面板时预览胶囊配色。 / Preview the capsule color on first open after an update.</summary>
-    PostUpdate = 2
+    FirstRun = 1
 }
 
 /// <summary>统一连接面板的 7 态模式。 / Resolved 7-state mode of the unified connection panel.</summary>
@@ -2887,30 +2763,6 @@ public static class ConnectionPanelStatePolicy
     /// <summary>判断是否应在全新安装首次启动时自动展开一次原生玻璃卡片手势引导（升级与二次启动绝不展示）。 / Returns whether the one-shot native first-run onboarding glass card should open (brand-new installs only).</summary>
     public static bool ShouldShowFirstRunOnboardingCard(bool isFirstRun, bool alreadyShown) =>
         isFirstRun && !alreadyShown;
-
-    /// <summary>
-    /// 判断是否应在升级后首次打开完整面板时展示一次「已更新 · 新功能就绪」轻量条。
-    /// 仅对非首次安装的升级用户触发（<paramref name="lastSeenVersion"/> 为空表示来自无记录旧版，或低于当前版本）。
-    /// Returns whether the one-shot "Updated · What's new" banner should appear on the next panel open
-    /// (non-first-run upgrades only: <paramref name="lastSeenVersion"/> is null/blank from an older build or lower than <paramref name="currentVersion"/>).
-    /// </summary>
-    public static bool ShouldShowPostUpdateBanner(
-        bool isFirstRun,
-        string? lastSeenVersion,
-        string? currentVersion,
-        bool alreadyShown)
-    {
-        if (isFirstRun || alreadyShown)
-            return false;
-
-        if (!UpdateVersionPolicy.TryParse(currentVersion, out _))
-            return false;
-
-        if (string.IsNullOrWhiteSpace(lastSeenVersion))
-            return true;
-
-        return UpdateVersionPolicy.TryCompare(lastSeenVersion, currentVersion, out var comparison) && comparison < 0;
-    }
 
     /// <summary>判断是否应在面板设置入口右上角显示静默更新小红点（仅在发现新版本或已就绪待安装时显示，不弹窗打扰）。 / Returns whether the subtle update red dot should appear (only when Available or Ready; zero popups).</summary>
     public static bool ShouldShowUpdateRedDot(UpdatePhase phase) =>

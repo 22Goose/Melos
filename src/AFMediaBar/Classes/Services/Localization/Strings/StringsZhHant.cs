@@ -1115,17 +1115,6 @@ internal static class StringsZhHant
         table.Add("Onboarding.FirstRun.OptionSkip", "先略過");
         table.Add("Onboarding.FirstRun.QuietTip", "Melos 會自動同步支援的播放器。");
         table.Add("Onboarding.FirstRun.Title", "Melos 已就緒");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "已啟用。要換底色，請在設定中開啟「{0} → {1} → {2}」。");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "已結束預覽，工作列維持原樣。");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "僅在這裡預覽。關閉後仍使用原本的底色。");
-        table.Add("Onboarding.PostUpdate.Body", "先看效果。選「保留至工作列」後才會變更底色。");
-        table.Add("Onboarding.PostUpdate.CancelAlbumCapsule", "恢復原樣");
-        table.Add("Onboarding.PostUpdate.ClosePreview", "關閉預覽");
-        table.Add("Onboarding.PostUpdate.KeepAlbumCapsule", "保留至工作列");
-        table.Add("Onboarding.PostUpdate.Headline", "讓膠囊底色跟隨封面");
-        table.Add("Onboarding.PostUpdate.SampleTitle", "範例配色");
-        table.Add("Onboarding.PostUpdate.Title", "已更新至 {0}");
-        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "預覽封面取色");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "應用程式音量");

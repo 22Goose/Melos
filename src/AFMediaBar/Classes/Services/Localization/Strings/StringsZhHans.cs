@@ -1115,17 +1115,6 @@ internal static class StringsZhHans
         table.Add("Onboarding.FirstRun.OptionSkip", "先跳过");
         table.Add("Onboarding.FirstRun.QuietTip", "Melos 会自动同步支持的播放器。");
         table.Add("Onboarding.FirstRun.Title", "Melos 已就绪");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "已启用。要换底色，请在设置中打开「{0} → {1} → {2}」。");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "已退出预览，任务栏保持原样。");
-        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "仅在这里预览。关闭后仍用原来的底色。");
-        table.Add("Onboarding.PostUpdate.Body", "先看效果。选「保留到任务栏」后才会更改底色。");
-        table.Add("Onboarding.PostUpdate.CancelAlbumCapsule", "恢复原样");
-        table.Add("Onboarding.PostUpdate.ClosePreview", "关闭预览");
-        table.Add("Onboarding.PostUpdate.KeepAlbumCapsule", "保留到任务栏");
-        table.Add("Onboarding.PostUpdate.Headline", "让胶囊底色跟随封面");
-        table.Add("Onboarding.PostUpdate.SampleTitle", "示例配色");
-        table.Add("Onboarding.PostUpdate.Title", "已更新至 {0}");
-        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "预览封面取色");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "应用音量");

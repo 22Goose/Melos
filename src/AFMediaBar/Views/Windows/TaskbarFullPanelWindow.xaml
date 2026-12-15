@@ -1112,25 +1112,6 @@
                                            Foreground="{DynamicResource HiFiDockInkStrongBrush}"
                                            TextWrapping="Wrap"
                                            Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
-                                <Grid x:Name="PostUpdateCapsulePreview" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed" Height="38" MaxWidth="340"
-                                      HorizontalAlignment="Stretch" Margin="0,6,0,0" IsHitTestVisible="False">
-                                    <Border x:Name="PostUpdateCapsuleBackground" CornerRadius="19" BorderThickness="1" />
-                                    <Grid Margin="6,0,14,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="26" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Ellipse x:Name="PostUpdatePreviewArtwork" Height="26" />
-                                        <Ellipse x:Name="PostUpdatePreviewSpindle" Width="8" Height="8" Visibility="Collapsed" />
-                                        <TextBlock x:Name="PostUpdatePreviewTrack" Grid.Column="1" Margin="8,0"
-                                                   FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <Path x:Name="PostUpdatePreviewBars" Grid.Column="2" VerticalAlignment="Center"
-                                              StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                              Data="M 1,6 L 1,11 M 6,2 L 6,15 M 11,4 L 11,13 M 16,7 L 16,10" />
-                                    </Grid>
-                                </Grid>
                             </Grid>
                             <WrapPanel x:Name="FirstRunGuideActionsPanel" Margin="0,9,0,0" Orientation="Horizontal"
                                        Visibility="Collapsed" />

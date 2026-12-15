@@ -158,7 +158,7 @@ public sealed class WebMediaSyncAndPolicyTests
     }
 
     [TestMethod]
-    public void PostUpdateBannerPolicyAndLastSeenVersionWorkAcrossInstallAndUpgradePaths()
+    public void WelcomeVersionRemainsCompatibleWithOlderSettings()
     {
         Assert.IsNull(UpdateSettings.Default.LastSeenVersion);
         Assert.AreEqual(
@@ -166,26 +166,5 @@ public sealed class WebMediaSyncAndPolicyTests
             (UpdateSettings.Default with { LastSeenVersion = "  1.2.0  " }).Normalize().LastSeenVersion);
         Assert.IsNull(
             (UpdateSettings.Default with { LastSeenVersion = "   " }).Normalize().LastSeenVersion);
-
-        // Brand-new install suppresses the post-update banner (first-run guide takes precedence).
-        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(true, null, "1.2.0", false));
-
-        // Upgrade from older build with no recorded LastSeenVersion shows the banner.
-        Assert.IsTrue(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, null, "1.2.0", false));
-
-        // Upgrade from older version shows the banner.
-        Assert.IsTrue(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, "1.1.0", "1.2.0", false));
-
-        // Same version already seen does not show the banner.
-        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, "1.2.0", "1.2.0", false));
-
-        // Already shown during this session does not show again.
-        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, "1.1.0", "1.2.0", true));
-
-        // Higher seen version (downgrade / dev build) does not show the banner.
-        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, "1.3.0", "1.2.0", false));
-
-        // Unparseable current version suppresses the banner.
-        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(false, null, "invalid", false));
     }
 }

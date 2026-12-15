@@ -7,6 +7,7 @@ using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.ViewModels.Pages;
+using AFMediaBar.Views.Windows;
 using System.Windows;
 
 namespace AFMediaBar.Layout.Tests;
@@ -993,6 +994,45 @@ public sealed partial class SettingsPersistenceServiceTests
 
         var highNormalized = (TaskbarExperienceSettings.Default with { CapsuleMotionIntensityPercent = 240 }).Normalize();
         Assert.AreEqual(150, highNormalized.CapsuleMotionIntensityPercent);
+    }
+
+    [DataTestMethod]
+    [DataRow(null, CapsuleBackgroundMode.Transparent)]
+    [DataRow("1.4.3", CapsuleBackgroundMode.FrostedGlass)]
+    [DataRow("2.0.5", CapsuleBackgroundMode.SolidColor)]
+    [DataRow("2.0.6", CapsuleBackgroundMode.AlbumColor)]
+    [DataRow("2.0.7", CapsuleBackgroundMode.Transparent)]
+    [DataRow("2.1.0", CapsuleBackgroundMode.SolidColor)]
+    public void Bug484_ExistingInstallationOpensThePlayerWithoutChangingItsCapsule(
+        string? lastSeen, CapsuleBackgroundMode material)
+    {
+        using (var fresh = new SettingsPersistenceService(_directory))
+        {
+            fresh.Initialize();
+            Assert.IsTrue(ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(fresh.IsFirstRun, false));
+            SettingsManager.SetTaskbarExperienceSettings(SettingsManager.Current.TaskbarExperience with
+            {
+                CapsuleBackgroundMode = material,
+                CapsuleSolidColor = "#C33240",
+                CapsuleSolidOpacityPercent = 57,
+                CapsuleAlbumOpacityPercent = 65
+            });
+            SettingsManager.SetUpdateSettings(SettingsManager.Current.Update with { LastSeenVersion = lastSeen });
+            fresh.Flush();
+        }
+
+        SettingsManager.Replace(new AppSettings());
+        using var reopened = new SettingsPersistenceService(_directory);
+        reopened.Initialize();
+        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(reopened.IsFirstRun, false));
+        Assert.AreEqual(lastSeen, SettingsManager.Current.Update.LastSeenVersion);
+        var capsule = SettingsManager.Current.TaskbarExperience;
+        Assert.AreEqual(material, capsule.CapsuleBackgroundMode);
+        Assert.AreEqual("#C33240", capsule.CapsuleSolidColor);
+        Assert.AreEqual(57, capsule.CapsuleSolidOpacityPercent);
+        Assert.AreEqual(65, capsule.CapsuleAlbumOpacityPercent);
+        Assert.IsFalse(Enum.IsDefined(typeof(PanelOnboardingBannerMode), "PostUpdate"),
+            "Opening a player after an upgrade must have no second route into the old color promotion.");
     }
 
     [TestMethod]
