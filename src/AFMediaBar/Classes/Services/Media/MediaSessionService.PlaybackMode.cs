@@ -268,12 +268,14 @@ public sealed partial class MediaSessionService
         try
         {
             MediaSnapshot baseline;
+            FoobarTimelineState? previous;
             CancellationTokenSource foobarContext;
             CancellationToken token;
             lock (_publishGate)
             {
                 baseline = _lastResolvedSnapshot;
-                var minInterval = _foobarTimelineState is null
+                previous = _foobarTimelineState;
+                var minInterval = previous is null
                     ? TimeSpan.FromMilliseconds(450)
                     : TimeSpan.FromMilliseconds(900);
                 if (_isDisposed ||
@@ -287,13 +289,14 @@ public sealed partial class MediaSessionService
                 }
             }
 
-            var state = await FoobarClientTimeline.ReadAsync(baseline, token);
+            var state = await FoobarClientTimeline.ReadAsync(baseline, previous, token);
             PublishDisplayResult result;
             lock (_publishGate)
             {
                 if (_isDisposed ||
                     token.IsCancellationRequested ||
                     !ReferenceEquals(_foobarTimelineContext, foobarContext) ||
+                    !ReferenceEquals(_foobarTimelineState, previous) ||
                     !IsDisplayedRecording(baseline))
                 {
                     return;
@@ -303,6 +306,8 @@ public sealed partial class MediaSessionService
                 if (state is not null)
                 {
                     _foobarNullReads = 0;
+                    // Same track in the tray. The display already advances and clamps this anchor.
+                    if (ReferenceEquals(state, previous)) return;
                     _foobarTimelineState = state;
                 }
                 else if (_foobarTimelineState is not null)

@@ -32,6 +32,10 @@ public static class MediaSourceKindPolicy
         "nngbgaajkppeekbfcbcoelgkjbhchpac",
         "ecamjejcnilmceaconfagfdflbgcpdhe"
     ];
+    internal static readonly string[] MoeKoeIdFragments = ["cn.moekoe.music", "moekoe music", "moekoemusic", "moekoe-music"];
+    // Only an explicit extension identity is a music source. A generic Edge session still needs manual selection.
+    private const string Listen1ExtensionId = "kpgjdijijmkpjjfdjdgmlilebmlggdka";
+    internal static readonly string[] Listen1IdFragments = ["_crx_" + Listen1ExtensionId, "extension://" + Listen1ExtensionId + "/"];
     internal static readonly string[] YesPlayMusicIdFragments = ["yesplaymusic"];
     internal static readonly string[] CiderIdFragments = ["cider"];
     internal static readonly string[] TidalIdFragments = ["tidal", "hkomlnnppghjdiehabdmefmjdnecddif", "_crx_ilbcbhpbmggihnbldpmmbppiclfnifck"];
@@ -77,7 +81,8 @@ public static class MediaSourceKindPolicy
         "hamejghlmklokphdaggcgcbefiilaomh",
         "deezer",
         "phmlcjblkiohpdkodikdfbjjfljggbpn",
-        .. SoundCloudIdFragments
+        .. SoundCloudIdFragments,
+        .. Listen1IdFragments
     ];
 
     internal static readonly string[] QuarkCloudDriveQualifierFragments = ["clouddrive", "drive", "pan", "disk", "cloud"];
@@ -161,6 +166,8 @@ public static class MediaSourceKindPolicy
         if (MusicPlayer2ClientControls.IsMusicPlayer2Source(sourceId)) return "musicplayer2";
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
+        if (MatchesSourceId(sourceId, MoeKoeIdFragments)) return "moekoemusic";
+        if (MatchesSourceId(sourceId, Listen1IdFragments)) return "listen1";
         if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";
         if (MatchesSourceId(sourceId, SpotifyIdFragments)) return "spotify";
         if (MatchesSourceId(sourceId, CiderIdFragments)) return "cider";

@@ -66,6 +66,127 @@ public sealed class MediaSourceSelectionTests
     }
 
     [STATestMethod]
+    public void Bug468_HiddenFoobarRetainsOnlyItsOwnClockThroughRepeatedPolls()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var context = new CancellationTokenSource();
+        using var access = new SemaphoreSlim(1, 1);
+        var track = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "foobar2000.exe", IsPlaying = true, Title = "A", PlaybackRate = 1.25
+        };
+        var media = Timeline(selection, track);
+        Set(media, "_publishGate", new object());
+        Set(media, "_foobarTimelineContext", context);
+        Set(media, "_foobarTimelineAccess", access);
+        var read = typeof(MediaSessionService).GetMethod("RefreshFoobarTimelineAsync", Members)!
+            .CreateDelegate<Func<bool, Task>>(media);
+        var start = DateTimeOffset.UtcNow.AddSeconds(-12);
+        FoobarTimelineState anchor;
+        using (var hidden = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("Melos foobar hidden test")
+                { WindowStyle = 0, Width = 1, Height = 1 }))
+        {
+            anchor = new FoobarTimelineState(42, 300, start, hidden.Handle, Environment.ProcessId);
+            Assert.IsTrue(FoobarClientTimeline.IsHiddenPlayerWindow(anchor));
+            Assert.IsFalse(FoobarClientTimeline.IsHiddenPlayerWindow(anchor with { ProcessId = Environment.ProcessId + 1 }));
+            Assert.IsFalse(FoobarClientTimeline.IsHiddenPlayerWindow(anchor with { Duration = 0 }));
+            Set(media, "_foobarTimelineState", anchor);
+            Set(media, "_foobarNullReads", 2);
+            PublishWithoutPlayerRefresh(media, track);
+            for (int i = 0; i < 5; i++)
+                Task.Run(() => read(true)).GetAwaiter().GetResult();
+
+            Assert.AreEqual(0, typeof(MediaSessionService).GetField("_foobarNullReads", Members)!.GetValue(media));
+            Assert.AreSame(anchor, typeof(MediaSessionService).GetField("_foobarTimelineState", Members)!.GetValue(media));
+            Assert.IsFalse(media.CurrentSnapshot!.CanSeek);
+            Assert.AreEqual(117d, TaskbarExperiencePolicy.GetPosition(media.CurrentSnapshot, start.AddSeconds(60)));
+            Assert.AreEqual(300d, TaskbarExperiencePolicy.GetPosition(media.CurrentSnapshot, start.AddMinutes(5)));
+
+            PublishWithoutPlayerRefresh(media, track with { IsPlaying = false });
+            var paused = media.CurrentSnapshot!;
+            Assert.AreEqual(42 + (paused.TimelineUpdatedAt - start).TotalSeconds * 1.25,
+                TaskbarExperiencePolicy.GetPosition(paused, start.AddMinutes(1)), 0.001);
+        }
+        Assert.IsFalse(FoobarClientTimeline.IsHiddenPlayerWindow(anchor));
+        PublishWithoutPlayerRefresh(media, track with { Title = "B" });
+        using var next = (CancellationTokenSource?)typeof(MediaSessionService).GetField("_foobarTimelineContext", Members)!.GetValue(media);
+        Assert.AreEqual(0d, media.CurrentSnapshot!.Duration);
+        Assert.IsNull(typeof(MediaSessionService).GetField("_foobarTimelineState", Members)!.GetValue(media));
+    }
+
+    [STATestMethod]
+    public void Bug469_ManualBrowserKeepsItsChoiceLongerThanTheOldSong()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        Set(selection, "<SelectedKey>k__BackingField", "MSEdge");
+        Set(selection, "<SelectedSourceId>k__BackingField", "MSEdge");
+        Set(selection, "<IsManualSelection>k__BackingField", true);
+        Assert.IsNull(selection.Resolve([], true));
+        Assert.IsTrue(selection.MatchesMissingBrowserSource("MSEdge.Profile"));
+        Assert.IsFalse(selection.MatchesMissingBrowserSource("Firefox"));
+        Assert.IsFalse(selection.MissingBrowserDisplayExpired);
+        Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-8));
+        Assert.IsNull(selection.Resolve([], true));
+        Assert.IsTrue(selection.MissingBrowserDisplayExpired);
+        Assert.IsTrue(selection.MatchesMissingBrowserSource("msedge"));
+        Assert.IsFalse(selection.MatchesMissingBrowserSource("MSEdge.Profile"));
+        Assert.IsTrue(media.HasManualSelection);
+        Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-16));
+        Assert.IsFalse(selection.TryHoldMissingSession());
+        Assert.IsFalse(selection.MatchesMissingBrowserSource("MSEdge"));
+        selection.ClearSelection();
+        Assert.IsFalse(media.HasManualSelection);
+        Assert.IsFalse(selection.MissingBrowserDisplayExpired);
+
+        Set(selection, "<SelectedSourceId>k__BackingField", "MSEdge");
+        Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-4));
+        Assert.IsFalse(selection.TryHoldMissingSession(), "Automatic selections get no extended wait.");
+        Set(selection, "<SelectedSourceId>k__BackingField", "Spotify.exe");
+        Set(selection, "<IsManualSelection>k__BackingField", true);
+        Assert.IsFalse(selection.TryHoldMissingSession());
+    }
+
+    [STATestMethod]
+    public void Bug469_DisconnectClearsStaleWebPlaybackWithoutClearingTheManualChoice()
+    {
+        using var catalog = new MediaSessionCatalog();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, _, _, _, _) = CreatePair(catalog, selection, monitor);
+        var builder = new MediaSnapshotBuilder(new LyricsService([]));
+        try
+        {
+            var stale = MediaSnapshot.Disconnected with { SourceId = "MSEdge", Title = "Old", IsPlaying = true, IsConnected = true };
+            Set(media, "_snapshotBuilder", builder);
+            Set(media, "_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?>());
+            Set(media, "_qqPlaybackTimer", new DispatcherTimer());
+            Set(media, "_sessionSnapshot", stale);
+            PublishWithoutPlayerRefresh(media, stale);
+            Set(selection, "<SelectedKey>k__BackingField", stale.SourceId);
+            Set(selection, "<SelectedSourceId>k__BackingField", stale.SourceId);
+            Set(selection, "<IsManualSelection>k__BackingField", true);
+            Assert.IsTrue(selection.TryHoldMissingSession());
+            Invoke(media, "ClearExpiredBrowserDisplay");
+            Assert.AreSame(stale, media.CurrentSnapshot);
+            Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-6));
+            Invoke(media, "ClearExpiredBrowserDisplay");
+            Assert.IsFalse(media.CurrentSnapshot!.IsConnected);
+            Assert.IsTrue(selection.MatchesMissingBrowserSource(stale.SourceId));
+            Assert.IsTrue(media.HasManualSelection);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
+    public void Bug471_ClosedSessionDoesNotClaimPlayback()
+    {
+        var closed = Shell<WindowsMediaController.MediaManager.MediaSession>();
+        Assert.IsFalse(MediaSessionGuard.ReportsPlaying(closed));
+    }
+
+    [STATestMethod]
     [DataRow("kugou.exe")]
     [DataRow("foobar2000.exe")]
     public void Bug018_PauseSettlesTheClockAndResumeExcludesThePausedInterval(string source)

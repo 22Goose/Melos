@@ -15,7 +15,13 @@ namespace AFMediaBar.Classes.Services;
 public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 {
     private static readonly TimeSpan AutoSwitchGracePeriod = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan MissingSessionGracePeriod = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan BrowserHandover = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ManualBrowserReconnect = TimeSpan.FromSeconds(15);
+    private TimeSpan MissingSessionGracePeriod => IsManualSelection ? ManualBrowserReconnect : BrowserHandover;
+
+    // Retain the choice longer than the last song. A closed tab must not leave ghost playback.
+    internal bool MissingBrowserDisplayExpired =>
+        _missingSessionSinceUtc != default && DateTime.UtcNow - _missingSessionSinceUtc >= BrowserHandover;
 
     /// <summary>常规刷新周期。计时器只在自动切换或会话重建的宽限期内运行，因此这是"正在挣扎着切源"时的节奏。
     /// The ordinary refresh period. The timer only runs inside the auto-switch or session-recreation grace period, so this is the cadence while a
@@ -100,29 +106,16 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// </summary>
     public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions, bool allowOtherMediaSources = false)
     {
-        var selected = sessions.FirstOrDefault(session =>
-            MediaSessionGuard.IsUsable(session) &&
-            string.Equals(session.Id, SelectedKey, StringComparison.Ordinal));
+        var selected = _missingSessionSinceUtc == default
+            ? sessions.FirstOrDefault(session => MediaSessionGuard.IsUsable(session) &&
+                string.Equals(session.Id, SelectedKey, StringComparison.Ordinal))
+            : FindRestoredSession(sessions);
         if (selected is not null)
         {
-            if (_missingSessionSinceUtc != default)
-            {
-                Debug.WriteLine($"[MediaSessionSelection] Browser source recovered: {SelectedSourceId}");
-            }
-
+            SelectedKey = selected.Id;
             SelectedSourceId = MediaSessionGuard.GetSourceId(selected);
             ClearMissingSession();
             return selected;
-        }
-
-        var restored = FindRestoredSession(sessions);
-        if (restored is not null)
-        {
-            SelectedKey = restored.Id;
-            SelectedSourceId = MediaSessionGuard.GetSourceId(restored);
-            Debug.WriteLine($"[MediaSessionSelection] Browser source recreated: {SelectedSourceId}");
-            ClearMissingSession();
-            return restored;
         }
 
         if (TryHoldMissingSession())
@@ -431,12 +424,41 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         _timer.Tick -= OnTimerTick;
     }
 
-    private MediaSession? FindRestoredSession(IReadOnlyList<MediaSession> sessions) =>
-        IsMissingSessionGraceActive
-            ? sessions.FirstOrDefault(session => IsSameBrowserSource(
-                MediaSessionGuard.GetSourceId(session),
-                SelectedSourceId ?? string.Empty))
-            : null;
+    // After the initial handover only the exact identity selected by the user may return.
+    internal bool MatchesMissingBrowserSource(string candidate) =>
+        IsMissingSessionGraceActive && SelectedSourceId is { } source &&
+        (string.Equals(candidate, source, StringComparison.OrdinalIgnoreCase) ||
+         (!MissingBrowserDisplayExpired && IsSameBrowserSource(candidate, source)));
+
+    private MediaSession? FindRestoredSession(IReadOnlyList<MediaSession> sessions)
+    {
+        if (!IsMissingSessionGraceActive) return null;
+
+        MediaSession? matchingFamily = null;
+        bool ambiguous = false;
+        foreach (var session in sessions)
+        {
+            if (!MediaSessionGuard.IsUsable(session)) continue;
+            var candidate = MediaSessionGuard.GetSourceId(session);
+            if (!MatchesMissingBrowserSource(candidate)) continue;
+            try
+            {
+                var playback = session.ControlSession?.GetPlaybackInfo();
+                if (playback is null || playback.PlaybackType is Windows.Media.MediaPlaybackType.Video or
+                    Windows.Media.MediaPlaybackType.Image) continue;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                continue;
+            }
+
+            if (string.Equals(candidate, SelectedSourceId, StringComparison.OrdinalIgnoreCase)) return session;
+            ambiguous |= matchingFamily is not null;
+            matchingFamily = session;
+        }
+
+        return ambiguous ? null : matchingFamily;
+    }
 
     private void ClearPendingAutoSwitch()
     {
@@ -481,8 +503,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
         try
         {
-            return session.ControlSession.GetPlaybackInfo().PlaybackStatus ==
-                Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            return MediaSessionGuard.ReportsPlaying(session);
         }
         catch
         {

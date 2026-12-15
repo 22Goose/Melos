@@ -31,6 +31,12 @@ internal static class MediaSessionGuard
     public static bool IsUsable(MediaSession? session) =>
         session?.ControlSession is not null && !MediaSourceKindPolicy.IsAlwaysBlockedSource(GetSourceId(session));
 
+    // A catalog entry can be closed after IsUsable. Both the control and its playback
+    // information are optional during that transition. The caller handles other COM errors.
+    internal static bool ReportsPlaying(MediaSession session) =>
+        session.ControlSession?.GetPlaybackInfo()?.PlaybackStatus ==
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+
     /// <summary>
     /// 返回与 SMTC 来源标识等价的稳定字符串；<c>Id</c> 由 <c>SourceAppUserModelId</c> 在构造时写入且不再变更，
     /// 因此在会话关闭竞态下仍可安全读取，可以替代 <c>ControlSession.SourceAppUserModelId</c>。

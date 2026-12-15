@@ -25,6 +25,7 @@ public sealed class MediaSourceProcessResolver
         (["saltplayer", "moriafly"], ["SaltPlayer", "SaltPlayerDesktop"]),
         (["applemusic", "appleinc.applemusic", "music.apple"], ["AppleMusic", "AMPLibraryAgent", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["yesplaymusic"], ["YesPlayMusic"]),
+        (MediaSourceKindPolicy.MoeKoeIdFragments, ["MoeKoe Music", "MoeKoeMusic"]),
         (["cider"], ["Cider"]),
         (["tidal"], ["TIDAL", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["qobuz"], ["Qobuz", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),

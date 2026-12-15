@@ -14,6 +14,42 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MediaSourceCompatibilityTests
 {
     [TestMethod]
+    [DataRow("cn.MoeKoe.Music")]
+    [DataRow("MoeKoe Music.exe")]
+    [DataRow("MoeKoeMusic.exe")]
+    public void Bug470_MoeKoeIsRecognizedWithoutOptingIntoOtherSources(string source)
+    {
+        Assert.AreEqual("moekoemusic", MediaSourceKindPolicy.TryResolveCanonicalFamily(source));
+        Assert.AreEqual("MoeKoe Music", MediaSourceNameFormatter.GetDisplayName(source, "Unknown"));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(source, SmtcSourceFilterSettings.Default));
+        Assert.IsFalse(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(source, null));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(source, new(true, ["cn.MoeKoe.Music"])));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(source, new(true, ["KuGou.exe"])));
+        CollectionAssert.Contains(new MediaSourceProcessResolver().ResolveProcessNames(source).ToArray(), "MoeKoe Music");
+        var track = MediaSnapshot.Disconnected with { SourceId = source, Title = "Demo", IsConnected = true };
+        Assert.IsTrue(ConnectionPanelStatePolicy.HasGuideTitle(track, "moekoemusic"));
+    }
+
+    [TestMethod]
+    public void Bug469_OnlyExplicitListenOneIdentityEnablesAutomaticSelection()
+    {
+        const string id = "kpgjdijijmkpjjfdjdgmlilebmlggdka";
+        foreach (string source in new[] { $"MSEdge._crx_{id}", $"extension://{id}/listen1.html" })
+        {
+            Assert.AreEqual("listen1", MediaSourceKindPolicy.TryResolveCanonicalFamily(source));
+            Assert.AreEqual("Listen 1", MediaSourceNameFormatter.GetDisplayName(source, "Unknown"));
+            Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(source, SmtcSourceFilterSettings.Default));
+            Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(source, new(true, ["Spotify"])));
+            Assert.IsFalse(MediaSourceKindPolicy.IsBrowser(source));
+            Assert.IsFalse(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(source, null));
+        }
+        foreach (var other in new[] { "MSEdge", "Chrome", "Edge.Listen1", $"MSEdge.{id}", $"MSEdge._crx_{id[..^1]}b" })
+            Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(other, SmtcSourceFilterSettings.Default), other);
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("MSEdge", new(false, [], true)));
+        Assert.IsTrue(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection("MSEdge", Windows.Media.MediaPlaybackType.Music, true));
+    }
+
+    [TestMethod]
     public void Bug447_BackgroundArtworkCannotRewindTheSameBrowserTrack()
     {
         var latest = MediaSnapshot.Disconnected with

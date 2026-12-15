@@ -35,6 +35,8 @@ public static class MediaSourceNameFormatter
         ("Service.MediaSource.SaltPlayer", string.Empty, MediaSourceKindPolicy.SaltPlayerIdFragments),
         (null, "Apple Music", MediaSourceKindPolicy.AppleMusicIdFragments),
         (null, "YesPlayMusic", MediaSourceKindPolicy.YesPlayMusicIdFragments),
+        (null, "MoeKoe Music", MediaSourceKindPolicy.MoeKoeIdFragments),
+        (null, "Listen 1", MediaSourceKindPolicy.Listen1IdFragments),
         (null, "Cider", MediaSourceKindPolicy.CiderIdFragments),
         (null, "TIDAL", MediaSourceKindPolicy.TidalIdFragments),
         (null, "Qobuz", MediaSourceKindPolicy.QobuzIdFragments),

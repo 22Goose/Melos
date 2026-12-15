@@ -17,11 +17,12 @@ namespace AFMediaBar.Classes.Services;
 /// 从零插件 foobar2000 状态栏读取到的只读时间轴快照（仅供进度显示与在线歌词同步，不提供拖动跳转）。
 /// View-only timeline snapshot read from plugin-free foobar2000's Win32 status bar (for progress display and lyric sync; non-seekable).
 /// </summary>
-internal sealed record FoobarTimelineState(double Position, double Duration, DateTimeOffset UpdatedAt);
+internal sealed record FoobarTimelineState(double Position, double Duration, DateTimeOffset UpdatedAt,
+    nint MainWindow = 0, int ProcessId = 0);
 
 /// <summary>
-/// 从零插件 foobar2000 可见主窗口与状态栏读取的只读回退状态（用于 Windows 11 23H2 便携版等内置 UVC 未暴露 SMTC 会话的场景）。
-/// View-only fallback snapshot read from plugin-free foobar2000's visible main window and status bar
+/// 从零插件 foobar2000 主窗口与状态栏读取的只读回退状态（用于 Windows 11 23H2 便携版等内置 UVC 未暴露 SMTC 会话的场景）。
+/// View-only fallback snapshot read from plugin-free foobar2000's main window and status bar
 /// (used when Windows 11 23H2 does not surface foobar2000's legacy BackgroundMediaPlayer UVC session in SMTC).
 /// </summary>
 internal sealed record FoobarWindowState(
@@ -37,12 +38,11 @@ internal sealed record FoobarWindowState(
 /// 未接入 <c>foo_beefweb</c> 时，通过标准 MSAA (<c>IAccessible</c>) 读取默认界面（DUI）
 /// <c>{97E27FAA-C0B3-4b8e-A693-ED7881E99FC1}</c>（及含标准状态栏的 CUI）子窗口
 /// <c>msctls_statusbar32</c> 中的 <c>mm:ss / mm:ss</c> 文本。
-/// 窗口隐藏到托盘、使用无状态栏皮肤或自定义非标准时间格式时安全返回 <see langword="null"/>，
-/// 且始终保持 <c>CanSeek = false</c>。
+/// 默认界面最小化到托盘后仍会更新状态栏。仅在同曲同窗口读不到新值时沿用上次读数，进度只读。
 /// L2 plugin-free foobar2000 timeline supplement: runs only when SMTC reports <c>Duration &lt;= 0</c>
 /// and <c>foo_beefweb</c> is absent. Reads <c>mm:ss / mm:ss</c> from the standard Win32
 /// <c>msctls_statusbar32</c> child of DUI (<c>{97E27FAA-C0B3-4b8e-A693-ED7881E99FC1}</c>) or CUI via MSAA
-/// (<c>IAccessible</c>), returning <see langword="null"/> cleanly when hidden to tray or customized.
+/// (<c>IAccessible</c>). Prefer the live tray clock, retaining a previous sample only for the same hidden player and song.
 /// </summary>
 internal static partial class FoobarClientTimeline
 {
@@ -73,7 +73,7 @@ internal static partial class FoobarClientTimeline
     internal static bool IsSource(string? sourceId) =>
         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.FoobarIdFragments);
 
-    internal static async Task<FoobarTimelineState?> ReadAsync(MediaSnapshot snapshot, CancellationToken token)
+    internal static async Task<FoobarTimelineState?> ReadAsync(MediaSnapshot snapshot, FoobarTimelineState? previous, CancellationToken token)
     {
         if (!snapshot.IsConnected || !IsSource(snapshot.SourceId) || snapshot.Duration > 0 ||
             !Access.Wait(0, token))
@@ -83,7 +83,22 @@ internal static partial class FoobarClientTimeline
 
         try
         {
-            return await Task.Run(() => ReadStatusBar(snapshot, token), token).ConfigureAwait(false);
+            return await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                // The standard status bar keeps ticking in the tray, including across seeks
+                // and track changes. Never show or activate the window to read it.
+                if (!string.IsNullOrWhiteSpace(snapshot.Title) && IsHiddenPlayerWindow(previous))
+                {
+                    var caption = ReadCaption(previous!.MainWindow);
+                    if (!MatchesTrayTrack(caption, snapshot.Title, hasAnchor: true)) return null;
+
+                    var sample = ReadStatusBar(previous.MainWindow, token);
+                    return ResolveTrayClock(previous, sample, snapshot.IsPlaying);
+                }
+
+                return ReadStatusBar(FindMainWindow(snapshot.Title), token);
+            }, token).ConfigureAwait(false);
         }
         finally
         {
@@ -91,20 +106,44 @@ internal static partial class FoobarClientTimeline
         }
     }
 
-    private static FoobarTimelineState? ReadStatusBar(MediaSnapshot snapshot, CancellationToken token)
+    internal static bool IsHiddenPlayerWindow(FoobarTimelineState? previous) =>
+        previous is { MainWindow: not 0, ProcessId: > 0, Duration: > 0 } &&
+        !NativeMethods.IsWindowVisible(previous.MainWindow) &&
+        NativeMethods.GetWindowThreadProcessId(previous.MainWindow, out int owner) != 0 &&
+        owner == previous.ProcessId;
+
+    // A custom caption alone cannot identify a new recording. An existing verified
+    // window may keep its clock until we see an explicit stop or a different title.
+    internal static bool MatchesTrayTrack(string caption, string trackTitle, bool hasAnchor)
+    {
+        if (string.IsNullOrWhiteSpace(trackTitle) || IdleFoobarCaptionRegex().IsMatch(caption.Trim())) return false;
+        return TryParseWindowCaption(caption, out var title, out _, out _)
+            ? title.Equals(trackTitle.Trim(), StringComparison.OrdinalIgnoreCase)
+            : hasAnchor;
+    }
+
+    internal static FoobarTimelineState? ResolveTrayClock(FoobarTimelineState previous, FoobarTimelineState? sample, bool playing)
+    {
+        // A suspended skin can repeat one integer second for the entire song. Do not
+        // continually re-anchor to it. A seek or a changed duration must still win.
+        if (sample is null) return previous;
+        if (sample.ProcessId != previous.ProcessId || sample.MainWindow != previous.MainWindow) return null;
+        return playing && sample.Position == previous.Position && sample.Duration == previous.Duration ? previous : sample;
+    }
+
+    private static FoobarTimelineState? ReadStatusBar(nint mainWindow, CancellationToken token)
     {
         var acquired = new List<IAccessible>();
         try
         {
             token.ThrowIfCancellationRequested();
-            var mainWindow = FindMainWindow(snapshot.Title);
-            if (mainWindow == 0)
+            if (mainWindow == 0 || NativeMethods.GetWindowThreadProcessId(mainWindow, out int owner) == 0)
             {
                 return null;
             }
 
             var statusBar = FindStatusBarWindow(mainWindow);
-            if (statusBar == 0 || !NativeMethods.IsWindowVisible(statusBar))
+            if (statusBar == 0 || (NativeMethods.IsWindowVisible(mainWindow) && !NativeMethods.IsWindowVisible(statusBar)))
             {
                 return null;
             }
@@ -112,7 +151,7 @@ internal static partial class FoobarClientTimeline
             token.ThrowIfCancellationRequested();
             if (TryReadStatusBarViaUia(statusBar, out var uiaPos, out var uiaDur))
             {
-                return new FoobarTimelineState(uiaPos, uiaDur, DateTimeOffset.UtcNow);
+                return new FoobarTimelineState(uiaPos, uiaDur, DateTimeOffset.UtcNow, mainWindow, owner);
             }
 
             var accessible = OpenAccessibility(statusBar, acquired);
@@ -125,7 +164,7 @@ internal static partial class FoobarClientTimeline
             {
                 if (TryParseStatusBarClock(partText, out var position, out var duration))
                 {
-                    return new FoobarTimelineState(position, duration, DateTimeOffset.UtcNow);
+                    return new FoobarTimelineState(position, duration, DateTimeOffset.UtcNow, mainWindow, owner);
                 }
             }
         }
@@ -220,105 +259,51 @@ internal static partial class FoobarClientTimeline
 
     private static nint FindMainWindow(string trackTitle)
     {
-        var candidates = new List<(nint Handle, string Caption, bool IsDefaultUi)>();
-        NativeMethods.EnumWindows((hwnd, _) =>
+        var candidates = FindPlayerWindows(includePath: false);
+        if (candidates.Count == 1 && candidates[0].Visible) return candidates[0].Handle;
+        if (string.IsNullOrWhiteSpace(trackTitle)) return 0;
+
+        // Never bind a new song to a hidden window still showing the previous song.
+        var title = trackTitle.Trim();
+        nint match = 0;
+        foreach (var candidate in candidates)
         {
-            if (!NativeMethods.IsWindowVisible(hwnd))
-            {
-                return true;
-            }
-
-            var className = new StringBuilder(64);
-            if (NativeMethods.GetClassName(hwnd, className, className.Capacity) == 0)
-            {
-                return true;
-            }
-
-            var cls = className.ToString();
-            var isDui = string.Equals(cls, DefaultUiWindowClass, StringComparison.OrdinalIgnoreCase);
-            var isCui = !isDui && string.Equals(cls, ColumnsUiWindowClass, StringComparison.OrdinalIgnoreCase);
-            if (!isDui && !isCui)
-            {
-                return true;
-            }
-
-            if (NativeMethods.GetWindowThreadProcessId(hwnd, out var pid) == 0)
-            {
-                return true;
-            }
-
-            try
-            {
-                using var process = Process.GetProcessById(pid);
-                if (!process.ProcessName.Equals("foobar2000", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
-            {
-                return true;
-            }
-
-            candidates.Add((hwnd, ReadCaption(hwnd), isDui));
-            return true;
-        }, 0);
-
-        if (candidates.Count == 0)
-        {
-            return 0;
+            bool matches = candidate.Visible
+                ? candidate.Caption.Contains(title, StringComparison.OrdinalIgnoreCase)
+                : MatchesTrayTrack(candidate.Caption, title, hasAnchor: false);
+            if (!matches) continue;
+            if (match != 0) return 0;
+            match = candidate.Handle;
         }
-
-        if (candidates.Count == 1)
-        {
-            return candidates[0].Handle;
-        }
-
-        // Multiple foobar2000 instances: only pick a window whose caption uniquely identifies the active track.
-        if (string.IsNullOrWhiteSpace(trackTitle))
-        {
-            return 0;
-        }
-
-        var trimmedTitle = trackTitle.Trim();
-        var matched = candidates
-            .Where(c => c.Caption.Contains(trimmedTitle, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(c => c.IsDefaultUi)
-            .ToArray();
-        if (matched.Length == 1)
-        {
-            return matched[0].Handle;
-        }
-
-        return 0;
+        return match;
     }
 
     /// <summary>
     /// 零插件主窗口回退读取：当系统 SMTC 未暴露 foobar2000 会话且未安装 <c>foo_beefweb</c> 时，
-    /// 从可见 DUI/CUI 主窗口标题与状态栏读取曲目信息和只读进度；处于停止状态或隐藏到托盘时返回 <see langword="null"/>。
-    /// Plugin-free window fallback: reads active track metadata and view-only status bar timeline from a visible
-    /// DUI/CUI main window when neither SMTC nor <c>foo_beefweb</c> is available. Returns <see langword="null"/> when stopped or hidden to tray.
+    /// 从 DUI/CUI 主窗口读取曲目信息和只读进度。隐藏的窗口必须同时提供有效的歌名和时钟。
+    /// Reads the DUI/CUI window without SMTC or a plugin. Hidden players must supply both a title and a clock.
     /// </summary>
     internal static FoobarWindowState? TryReadWindowState()
     {
         var acquired = new List<IAccessible>();
         try
         {
-            var found = FindPrimaryWindowInfo();
-            if (found is null)
+            var windows = FindPlayerWindows(includePath: true);
+            var found = windows.OrderByDescending(w => w.Visible).ThenByDescending(w => w.IsDefaultUi).FirstOrDefault();
+            if (found is null || (!found.Visible && windows.Count != 1))
             {
                 return null;
             }
 
-            if (!TryParseWindowCaption(found.Value.Caption, out var title, out var artist, out var album))
+            if (!TryParseWindowCaption(found.Caption, out var title, out var artist, out var album))
             {
                 return null;
             }
 
             double position = 0;
             double duration = 0;
-            var statusBar = FindStatusBarWindow(found.Value.Handle);
-            if (statusBar != 0 && NativeMethods.IsWindowVisible(statusBar))
+            var statusBar = FindStatusBarWindow(found.Handle);
+            if (statusBar != 0 && (!found.Visible || NativeMethods.IsWindowVisible(statusBar)))
             {
                 var statusText = TryReadRawStatusBarText(statusBar, acquired);
                 if (!string.IsNullOrWhiteSpace(statusText))
@@ -332,7 +317,8 @@ internal static partial class FoobarClientTimeline
                 }
             }
 
-            return new FoobarWindowState(title, artist, album, position, duration, found.Value.ExecutablePath);
+            if (!found.Visible && duration <= 0) return null;
+            return new FoobarWindowState(title, artist, album, position, duration, found.ExecutablePath);
         }
         catch (Exception error) when (IsAccessibilityFailure(error))
         {
@@ -463,16 +449,13 @@ internal static partial class FoobarClientTimeline
         }
     }
 
-    private static (nint Handle, string Caption, string? ExecutablePath)? FindPrimaryWindowInfo()
+    private sealed record PlayerWindow(nint Handle, string Caption, string? ExecutablePath, bool IsDefaultUi, bool Visible);
+
+    private static List<PlayerWindow> FindPlayerWindows(bool includePath)
     {
-        (nint Handle, string Caption, string? ExecutablePath, bool IsDefaultUi)? best = null;
+        var windows = new List<PlayerWindow>();
         NativeMethods.EnumWindows((hwnd, _) =>
         {
-            if (!NativeMethods.IsWindowVisible(hwnd))
-            {
-                return true;
-            }
-
             var className = new StringBuilder(64);
             if (NativeMethods.GetClassName(hwnd, className, className.Capacity) == 0)
             {
@@ -503,7 +486,7 @@ internal static partial class FoobarClientTimeline
 
                 try
                 {
-                    exePath = process.MainModule?.FileName;
+                    if (includePath) exePath = process.MainModule?.FileName;
                 }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException)
                 {
@@ -514,16 +497,10 @@ internal static partial class FoobarClientTimeline
                 return true;
             }
 
-            var caption = ReadCaption(hwnd);
-            if (best is null || (isDui && !best.Value.IsDefaultUi))
-            {
-                best = (hwnd, caption, exePath, isDui);
-            }
-
+            windows.Add(new(hwnd, ReadCaption(hwnd), exePath, isDui, NativeMethods.IsWindowVisible(hwnd)));
             return true;
         }, 0);
-
-        return best is null ? null : (best.Value.Handle, best.Value.Caption, best.Value.ExecutablePath);
+        return windows;
     }
 
     private static string? FindRunningExecutablePath()

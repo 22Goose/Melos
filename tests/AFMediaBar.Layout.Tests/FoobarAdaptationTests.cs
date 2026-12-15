@@ -22,6 +22,34 @@ public sealed class FoobarAdaptationTests
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-07T08:00:00Z");
 
     [TestMethod]
+    public void Bug468_HiddenPlayerPrefersActualTimeEvenOnABackwardSeek()
+    {
+        var old = new FoobarTimelineState(30, 180, Now, 123, 45);
+        var tick = old with { UpdatedAt = Now.AddSeconds(8) };
+        Assert.AreSame(old, FoobarClientTimeline.ResolveTrayClock(old, null, true));
+        Assert.AreSame(old, FoobarClientTimeline.ResolveTrayClock(old, tick, true));
+        Assert.AreSame(tick, FoobarClientTimeline.ResolveTrayClock(old, tick, false));
+        var seek = tick with { Position = 5 };
+        Assert.AreSame(seek, FoobarClientTimeline.ResolveTrayClock(old, seek, true));
+        var advance = tick with { Position = 39 };
+        Assert.AreSame(advance, FoobarClientTimeline.ResolveTrayClock(old, advance, true));
+        Assert.IsNull(FoobarClientTimeline.ResolveTrayClock(old, tick with { ProcessId = 46 }, true));
+        Assert.IsNull(FoobarClientTimeline.ResolveTrayClock(old, tick with { MainWindow = 124 }, true));
+    }
+
+    [TestMethod]
+    public void Bug468_NeverApplyTheLastTrayClockToANewSongOrStoppedPlayer()
+    {
+        const string caption = "歌手 - [专辑] 下一首  [foobar2000]";
+        Assert.IsTrue(FoobarClientTimeline.MatchesTrayTrack(caption, "下一首", false));
+        Assert.IsFalse(FoobarClientTimeline.MatchesTrayTrack(caption, "上一首", true));
+        Assert.IsFalse(FoobarClientTimeline.MatchesTrayTrack(caption, "一首", false));
+        Assert.IsFalse(FoobarClientTimeline.MatchesTrayTrack("foobar2000 v2.26.4", "下一首", true));
+        Assert.IsFalse(FoobarClientTimeline.MatchesTrayTrack("custom", "下一首", false));
+        Assert.IsTrue(FoobarClientTimeline.MatchesTrayTrack("custom", "下一首", true));
+    }
+
+    [TestMethod]
     public void FoobarCanonicalFamilyUnifiesDesktopAndStoreVariantsInAllowList()
     {
         var filter = new SmtcSourceFilterSettings(true, ["foobar2000"]).Normalize();

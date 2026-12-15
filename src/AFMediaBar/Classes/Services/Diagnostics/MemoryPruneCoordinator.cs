@@ -714,8 +714,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
             try
             {
-                if (session.ControlSession.GetPlaybackInfo().PlaybackStatus ==
-                    GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                if (MediaSessionGuard.ReportsPlaying(session))
                 {
                     return true;
                 }

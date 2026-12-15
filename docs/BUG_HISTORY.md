@@ -210,3 +210,39 @@
 - **根因**　折叠的页面收到选中事件时，开关模板中的滑块尚未创建。原右键菜单用一个是否跟随封面的开关表示四种底色，无法区分透明、磨砂和纯色。
 - **修复**　滑块加载时读取当前值并直接定位，后续切换再按动效偏好过渡。底色改为四个可直接选择的示意图，点击后从设置回读唯一选中项，重复选择也不取消。间奏与无歌词分别保存。歌词示例限制标签宽度，避免英文挤掉下句预告。
 - **回归锚点**　QuickPanelTests.Bug467_InitiallyHiddenSwitchUsesItsSavedValueWhenTheTemplateAppears、Bug467_EveryMaterialAndMelodyChoiceHasADistinctVisibleSketch。隔离桌面复查首次切页、连续选择、下句预览和两组旋律样式。
+
+### BUG-468｜foobar2000 缩到托盘后同步歌词停住
+
+- **版本 / 提交**　V2.0.5 后续 · P2
+- **来源**　[GitHub #16](https://github.com/Yourkaikai/Melos/issues/16)。反馈环境为 2.26.3 Asion。本机使用官方 2.26.4 x64 默认界面、两首静音曲目和“Minimize hides, close exits”复现隐藏窗口后漏读。
+- **涉及文件**　FoobarClientTimeline.cs、MediaSessionService.cs、MediaSessionService.PlaybackMode.cs、三语连接指引。
+- **根因**　主窗口不可见时，两条无插件读取路径都提前跳过播放器。实测托盘内的状态栏仍持续更新，旧逻辑却在连续三次空读后删除时钟。
+- **修复**　优先从同一播放器读取实时进度。隐藏窗口关联新歌需要匹配标题。已知窗口暂时无读数时，系统会话可沿用同曲同进程的时钟，按倍速推进并在暂停时结算。换歌、停止或窗口失效后不得复用旧读数。没有系统会话时要求隐藏窗口唯一且歌名和时长均有效。无插件进度继续只读。
+- **回归锚点**　FoobarAdaptationTests.Bug468_HiddenPlayerPrefersActualTimeEvenOnABackwardSeek、Bug468_NeverApplyTheLastTrayClockToANewSongOrStoppedPlayer、MediaSourceSelectionTests.Bug468_HiddenFoobarRetainsOnlyItsOwnClockThroughRepeatedPolls。实播检查连续五次状态栏读数、定时测试歌词、暂停恢复、托盘切歌与停止。
+
+### BUG-469｜手动选择的浏览器切歌后断连，首次歌词未命中后等待过久
+
+- **版本 / 提交**　V2.0.5 后续 · P2
+- **来源**　[GitHub #22](https://github.com/Yourkaikai/Melos/issues/22)。反馈环境为 Windows 10 上的 Edge Listen 1 扩展。原机上报的应用标识与等待时长仍待核实。
+- **涉及文件**　MediaSessionSelectionService.cs、MediaSessionService.cs、MediaSourceKindPolicy.cs、MediaSourceNameFormatter.cs、MediaSnapshotBuilder.cs。
+- **根因**　3 秒后会同时释放旧画面和手动选择。普通浏览器不能自动选回。查询未命中时原有 30 秒空结果缓存会抑制同曲补查，不能据此推断一次等待的实际总时长。
+- **修复**　旧画面最多保留 3 秒，手选浏览器可等 15 秒。前 3 秒内仅在没有歧义时接受同家族替代，之后要求原标识。恢复时跳过无状态、视频和图片会话。只有明确的 Listen 1 扩展标识进入专用来源。浏览器歌曲首次未命中且有歌词显示需求时，3 秒后补查一次，换歌取消，连续未命中沿用正常缓存。普通网页仍需用户放行并选择。
+- **回归锚点**　MediaSourceSelectionTests.Bug469_ManualBrowserKeepsItsChoiceLongerThanTheOldSong、Bug469_DisconnectClearsStaleWebPlaybackWithoutClearingTheManualChoice、MediaSnapshotBuilderLyricsTests.Bug469_BrowserMissRetriesOnceForTheCurrentRecordingOnly、Bug469_TwoBrowserMissesAreCachedAndDesktopDoesNotRetry、Bug469_AnIndependentCardCanRequestLyricsWithCapsuleLyricsOff、MediaSourceCompatibilityTests.Bug469_OnlyExplicitListenOneIdentityEnablesAutomaticSelection。
+
+### BUG-470｜MoeKoe Music 桌面版从默认来源中遗漏
+
+- **版本 / 提交**　V2.0.5 后续 · P2
+- **来源**　[GitHub #18](https://github.com/Yourkaikai/Melos/issues/18)。反馈者在 Windows 媒体中心能看到播放器，未提供实际应用标识。
+- **涉及文件**　MediaSourceKindPolicy.cs、MediaSourceProcessResolver.cs、MediaSourceNameFormatter.cs、RunningPlayerDiagnosticService.cs。
+- **根因**　默认支持来源未收录该客户端，关闭其他来源时会过滤其独立标识。
+- **修复**　按应用标识 cn.MoeKoe.Music 和客户端名称识别独立来源，同步归类名称、音频进程和连接诊断。保留用户指定的来源列表，不借用酷狗桌面版的控制权限。
+- **回归锚点**　MediaSourceCompatibilityTests.Bug470_MoeKoeIsRecognizedWithoutOptingIntoOtherSources。检查三种桌面标识、跨别名授权、独立白名单和诊断。未覆盖原客户端实播。
+
+### BUG-471｜媒体会话关闭时读取播放状态可能出现空引用
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　本机内存回收日志中的播放状态读取警告。日志缺少调用栈。
+- **涉及文件**　MediaSessionGuard.cs、MemoryPruneCoordinator.cs、MediaSessionSelectionService.cs、MediaSessionService.cs。
+- **根因**　检查会话后，播放器仍可能退出并清空控制对象，系统也可能返回空的播放信息。旧读取路径对两者都直接取值。
+- **修复**　共用判空读取。失效会话不声明正在播放，内存回收继续检查其他会话，保留其他异常日志。
+- **回归锚点**　MediaSourceSelectionTests.Bug471_ClosedSessionDoesNotClaimPlayback。覆盖失去控制对象的会话。

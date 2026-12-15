@@ -904,7 +904,7 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.AppleMusic", "请先在 Apple Music 中开始播放歌曲，然后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.Bodian", "请先在波点音乐中开始播放歌曲（在波点设置中保持媒体快捷键开启即可支持托盘后台播控），确认未以管理员身份运行，再点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "请在“来源列表”中允许这个播放器，或关闭“来源允许列表”。");
-        table.Add("Media.Diagnostic.Guide.Foobar2000", "在 foobar2000「首选项 → 高级 → 显示」保持启用「Integrate with Windows Universal Volume Control」即可免插件切歌，并在默认界面（DUI）自动读取只读进度与同步歌词；安装官方 foo_beefweb 组件（默认 8880 端口）后可解锁完整进度拖动、循环/随机切换及最小化到托盘支持（或改用 v2 x64 版 foo_mediacontrol 并关闭内置 UVC）。注：foobar2000 无通用红心收藏概念，且 WASAPI 独占/ASIO 输出会绕过系统混音器导致应用音量不可控。");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "在 foobar2000 的「首选项 → 高级 → 显示」打开「Integrate with Windows Universal Volume Control」。使用默认界面并保留状态栏里的播放进度，收进托盘后也能同步歌词。需要拖动进度、切换循环或随机播放时，可安装 foo_beefweb（默认端口 8880）。");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "请先在播放器中开始播放，并确认其设置中已开启「系统媒体控制（SMTC）」，然后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.Kugou", "请先开始播放歌曲并确保酷狗音乐为较新桌面版（已开启系统媒体控制），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建议使用洛雪音乐安装版以原生支持系统媒体控制；免安装版可在洛雪「设置 → 开放 API」开启本地服务（默认 23330 端口），Melos 将自动接入。");

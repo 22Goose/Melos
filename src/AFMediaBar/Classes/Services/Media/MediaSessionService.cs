@@ -1319,6 +1319,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
     private void OnSelectionRefreshRequested() => ScheduleSessionsRefresh();
 
+    private bool ClearExpiredBrowserDisplay()
+    {
+        if (!_selection.MissingBrowserDisplayExpired || !_sessionSnapshot.IsConnected ||
+            !MediaSourceKindPolicy.IsBrowser(_sessionSnapshot.SourceId)) return false;
+        _snapshotBuilder.ResetSelectedLyrics();
+        Publish(MediaSnapshot.Disconnected);
+        return true;
+    }
+
     private void OnSnapshotEnrichmentCompleted() => ScheduleRefresh();
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -1568,7 +1577,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 // The browser may be the only SMTC session; an empty eligible list must also start the recovery grace period.
                 if (_selection.TryHoldMissingSession())
                 {
-                    if (systemConnectionChanged) PublishSessions(eligible);
+                    if (ClearExpiredBrowserDisplay() || systemConnectionChanged) PublishSessions(eligible);
                     return;
                 }
 
@@ -1587,7 +1596,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             var selected = _selection.Resolve(eligible, allowOtherMediaSources);
             if (selected is null && _selection.IsMissingSessionGraceActive)
             {
-                if (systemConnectionChanged) PublishSessions(eligible);
+                if (ClearExpiredBrowserDisplay() || systemConnectionChanged) PublishSessions(eligible);
                 return;
             }
 
@@ -1984,6 +1993,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             var selected = _selection.Resolve(sessions, allowOtherMediaSources);
             if (selected is null && _selection.IsMissingSessionGraceActive)
             {
+                if (ClearExpiredBrowserDisplay()) PublishSessions(sessions);
                 return;
             }
 
@@ -2761,10 +2771,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             {
                 if (!snapshot.IsPlaying)
                 {
-                    var elapsed = currentFoobar.UpdatedAt != default ? Math.Max(0, (now - currentFoobar.UpdatedAt).TotalSeconds) : 0;
+                    var clock = _lastResolvedSnapshot with
+                    {
+                        Position = currentFoobar.Position,
+                        Duration = currentFoobar.Duration,
+                        TimelineUpdatedAt = currentFoobar.UpdatedAt
+                    };
                     _foobarTimelineState = currentFoobar with
                     {
-                        Position = Math.Clamp(currentFoobar.Position + elapsed, 0, currentFoobar.Duration),
+                        Position = TaskbarExperiencePolicy.GetPosition(clock, now),
                         UpdatedAt = now
                     };
                 }
@@ -2996,8 +3011,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
         try
         {
-            return session.ControlSession?.GetPlaybackInfo()?.PlaybackStatus ==
-                GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            return MediaSessionGuard.ReportsPlaying(session);
         }
         catch
         {

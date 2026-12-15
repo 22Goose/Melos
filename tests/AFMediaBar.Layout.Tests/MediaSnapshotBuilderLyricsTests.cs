@@ -2,6 +2,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -9,6 +10,91 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class MediaSnapshotBuilderLyricsTests
 {
+    [TestMethod]
+    public void Bug469_AnIndependentCardCanRequestLyricsWithCapsuleLyricsOff()
+    {
+        var settings = new AppSettings { LyricsEnabled = false };
+        settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = false };
+        settings.DesktopCard = settings.DesktopCard with { LyricsVisible = false };
+        Assert.IsFalse(MediaSnapshotBuilder.CanRetryBrowserLyrics("MSEdge", settings));
+        settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = true };
+        Assert.IsTrue(MediaSnapshotBuilder.CanRetryBrowserLyrics("MSEdge", settings));
+        settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = false };
+        settings.DesktopCard = settings.DesktopCard with { LyricsVisible = true };
+        Assert.IsTrue(MediaSnapshotBuilder.CanRetryBrowserLyrics("Firefox", settings));
+        Assert.IsFalse(MediaSnapshotBuilder.CanRetryBrowserLyrics("MoeKoe Music.exe", settings));
+    }
+
+    [TestMethod]
+    public async Task Bug469_BrowserMissRetriesOnceForTheCurrentRecordingOnly()
+    {
+        var found = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01]第一句\n[00:05]下一句"));
+        var requests = new List<string>();
+        var provider = new RecordingProvider(respond: request =>
+        {
+            requests.Add(request.Title);
+            return Task.FromResult(requests.Count == 3 ? found : null);
+        });
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.EnrichmentCompleted += () => finished.TrySetResult();
+        LyricsResult? Read(string title) => builder.GetLyrics("browser", "MSEdge", title, "Artist", "Album", 5, 180, false);
+        try
+        {
+            Assert.IsNull(Read("Old"));
+            Assert.IsNull(Read("New"));
+            Assert.IsNull(Read("New"));
+            CollectionAssert.AreEqual(new[] { "Old", "New" }, requests);
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            CollectionAssert.AreEqual(new[] { "Old", "New", "New" }, requests);
+            Assert.AreSame(found, Read("New"));
+            Assert.AreEqual(3, requests.Count);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
+    public async Task Bug469_TwoBrowserMissesAreCachedAndDesktopDoesNotRetry()
+    {
+        var provider = new RecordingProvider(respond: _ => Task.FromResult<LyricsResult?>(null));
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        LyricsResult? Read(string source) => builder.GetLyrics("session", source, "Demo", "Artist", "", 15, 180, false);
+        try
+        {
+            Assert.IsNull(Read("Spotify.exe"));
+            Assert.IsNull(Read("Spotify.exe"));
+            Assert.AreEqual(1, provider.Requests.Count);
+            builder.EnrichmentCompleted += () => finished.TrySetResult();
+            const string listen1 = "MSEdge._crx_kpgjdijijmkpjjfdjdgmlilebmlggdka";
+            Assert.IsNull(Read(listen1));
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.IsNull(Read(listen1));
+            Assert.AreEqual(3, provider.Requests.Count);
+            Assert.AreEqual(listen1, provider.Requests[2].SourceAppId);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
+    public void Issue006_GenericBrowserWithAValidClockAdvancesThroughTheMiddleLyrics()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var snapshot = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "Firefox", IsPlaying = true, Duration = 40, TimelineUpdatedAt = start,
+            PlaybackRate = 1, Lyrics = new LyricsResult("Test",
+                LyricsTextParser.Parse("[00:01]第一句\n[00:06]第二句\n[00:11]第三句\n[00:16]第四句"))
+        };
+        var presenter = new LyricLinePresenter();
+        var clock = new PanelSeekConfirmation();
+        foreach (var (seconds, lyric) in new[] { (2, "第一句"), (7, "第二句"), (12, "第三句"), (17, "第四句") })
+        {
+            var position = clock.Peek(snapshot, start.AddSeconds(seconds)).Position;
+            Assert.AreEqual(lyric, presenter.Update(snapshot.Lyrics, position).Text);
+        }
+    }
+
     [DataTestMethod]
     [DataRow(true)]
     [DataRow(false)]

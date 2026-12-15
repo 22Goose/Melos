@@ -113,6 +113,8 @@ public static class RunningPlayerDiagnosticPolicy
             ["PotPlayerMini64", "PotPlayerMini", "PotPlayer64", "PotPlayer"], ["potplayer", "daum"], "Media.Diagnostic.Guide.PotPlayer"),
         new("vlc", null, "VLC", "vlc.exe",
             ["vlc"], ["vlc"], "Media.Diagnostic.Guide.Vlc"),
+        new("moekoemusic", null, "MoeKoe Music", "MoeKoe Music.exe",
+            ["MoeKoe Music", "MoeKoeMusic"], MediaSourceKindPolicy.MoeKoeIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("yesplaymusic", null, "YesPlayMusic", "YesPlayMusic.exe",
             ["YesPlayMusic"], MediaSourceKindPolicy.YesPlayMusicIdFragments, "Media.Diagnostic.Guide.GenericSmtc")
     ];

@@ -778,16 +778,34 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         _ = LoadLyricsAsync(key, request, lookup);
     }
 
+    internal static bool CanRetryBrowserLyrics(string? source, AppSettings settings) =>
+        source is not null &&
+        (MediaSourceKindPolicy.IsBrowser(source) ||
+         MediaSourceKindPolicy.MatchesSourceId(source, MediaSourceKindPolicy.Listen1IdFragments)) &&
+        (settings.LyricsEnabled || settings.FullPanelPresentation.LyricsVisible || settings.DesktopCard.LyricsVisible);
+
     private async Task LoadLyricsAsync(string key, LyricsRequest request, CancellationTokenSource lookup)
     {
         try
         {
-            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, preview =>
+            void Preview(LyricsResult preview)
             {
                 if (lookup != _lyricsLookup) return;
                 _lyricPreview = preview;
                 EnrichmentCompleted?.Invoke();
-            });
+            }
+
+            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, Preview);
+            // A browser can hand over the session before its lyrics source is ready. Retry once
+            // under the same selection token before putting a miss in the normal 30s cache.
+            if (result is null && _lyricPreview is null && lookup == _lyricsLookup &&
+                CanRetryBrowserLyrics(request.SourceAppId, SettingsManager.Current))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), lookup.Token);
+                if (lookup == _lyricsLookup && CanRetryBrowserLyrics(request.SourceAppId, SettingsManager.Current))
+                    result = await _lyricsService.GetLyricsAsync(request, lookup.Token, Preview);
+            }
+
             if (lookup == _lyricsLookup) _lyricsCache.Set(key, result);
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)
