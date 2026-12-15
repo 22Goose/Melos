@@ -1,21 +1,24 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "mandatory": false,
-  "title": "Melos V2.0.5",
+  "title": "Melos V2.0.6",
   "changelog": [
-    "MusicPlayer2 播放本地歌曲时，优先读取内嵌同步歌词和同目录的同名 LRC。只有纯文本时按估算时间显示，没有可用的本地歌词才联网匹配。",
-    "「优先中文」只影响任务栏胶囊。有译文时，展开卡片和桌面卡片仍可同时显示原文与译文。",
-    "改善慢网络下的歌词匹配，减少把长句误判为间奏的情况。暂停时收到歌词，卡片也会及时显示。",
-    "展开卡片可分别设置「长间奏」和「无歌词」时的动效，也可以关闭。专注模式的长间奏可选圆点提示或封面。"
+    "展开卡片的设置和胶囊右键菜单改为图示选择。胶囊可单独显示红心，频谱可以独立开关。",
+    "优化中文字体与跨屏缩放。修复暂停时跳到另一行歌词只剩几个字的问题。",
+    "网易云音乐跳转时减少进度回弹。播放器最小化时可在后台跳转，取不到进度条时保留窗口原状。",
+    "修复波点音乐切歌后进度停在曲尾、歌词不更新的问题。MusicPlayer2 能读取更多 MP3 内嵌歌词。",
+    "新增 MoeKoe Music 识别。改善 foobar2000 最小化后的进度显示，手选浏览器断线后遇到多个同名来源时先等候，避免控制其他标签。",
+    "减少任务栏显示和隐藏胶囊时的等待。",
+    "本机已验证 MusicPlayer2 与 TranslucentTB 连续切歌、官方 foobar2000 2.26.3 和双屏缩放。未复现整条任务栏冻结，尚未在 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.5",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.6",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.5/Melos-Setup-V2.0.5.exe",
-      "size": 123744764,
-      "sha256": "a117fd03353ca462853ea833f9a500b8be33580a6da46b323d330adfda2018c3"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.6/Melos-Setup-V2.0.6.exe",
+      "size": 123785176,
+      "sha256": "15ad615002a7005890019fea3f594cbc1ce3087b214d187ee91ae554cb077f03"
     }
   ]
 }
