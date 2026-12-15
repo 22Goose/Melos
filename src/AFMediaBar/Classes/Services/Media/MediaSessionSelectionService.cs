@@ -42,6 +42,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     private string? _pendingAutoSwitchKey;
     private DateTime _pendingAutoSwitchSinceUtc;
     private DateTime _missingSessionSinceUtc;
+    private bool _browserRescanSent;
     private bool _isDisposed;
 
     public string? SelectedKey { get; private set; }
@@ -455,25 +456,44 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             if (string.Equals(candidate, SelectedSourceId, StringComparison.OrdinalIgnoreCase)) break;
         }
 
-        if (match is null) return null;
+        return match is not null && HasUniqueBrowserAudio(MediaSessionGuard.GetSourceId(match)) &&
+            MediaSessionGuard.IsUsable(match) ? match : null;
+    }
+
+    private bool HasUniqueBrowserAudio(string id)
+    {
         try
         {
-            var id = MediaSessionGuard.GetSourceId(match);
             var unique = _catalog.GetUniqueNativeSession(nativeId => IsBrowserReconnectPeer(id, nativeId));
             if (unique is null || !string.Equals(unique.SourceAppUserModelId, id, StringComparison.OrdinalIgnoreCase))
-                return null;
+                return false;
 
             // Check the live transport target, not a stale tab retained in the wrapper.
             var playback = unique.GetPlaybackInfo();
-            if (playback is null || playback.PlaybackType is Windows.Media.MediaPlaybackType.Video or
-                Windows.Media.MediaPlaybackType.Image) return null;
-            return MediaSessionGuard.IsUsable(match) ? match : null;
+            return playback is not null && playback.PlaybackType is not
+                (Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
-            return null;
+            return false;
         }
     }
+
+    // Closing one of two tabs with the same id can remove the only dictionary entry
+    // even though Windows still lists the other tab. Refresh the existing manager
+    // once per gap, and only after a unique original source has actually returned.
+    internal bool TryReserveBrowserRescan(Func<string, bool> hasUnlistedAudio)
+    {
+        if (_browserRescanSent || !IsManualSelection || !IsMissingSessionGraceActive ||
+            SelectedSourceId is not { } source || !hasUnlistedAudio(source)) return false;
+        _browserRescanSent = true;
+        return true;
+    }
+
+    private bool HasUnlistedAudio(string source) =>
+        _catalog.TryGetSnapshot(out var sessions) &&
+        !sessions.Any(s => string.Equals(MediaSessionGuard.GetSourceId(s), source, StringComparison.OrdinalIgnoreCase)) &&
+        HasUniqueBrowserAudio(source);
 
     private void ClearPendingAutoSwitch()
     {
@@ -488,6 +508,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     private void ClearMissingSession()
     {
         _missingSessionSinceUtc = default;
+        _browserRescanSent = false;
         if (string.IsNullOrEmpty(_pendingAutoSwitchKey))
         {
             _timer.Stop();
@@ -502,6 +523,14 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             return;
         }
 
+        if (TryReserveBrowserRescan(HasUnlistedAudio))
+        {
+            try { _catalog.ForceUpdate(); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                Debug.WriteLine($"[MediaSessionSelection] Browser rescan interrupted: {ex.Message}");
+            }
+        }
         RefreshRequested?.Invoke();
     }
 

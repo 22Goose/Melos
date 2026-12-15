@@ -11,6 +11,8 @@
 - Added MoeKoe Music recognition and improved foobar2000 progress in the tray. Reconnecting a manually selected browser now waits when multiple tabs share its identifier.
 - Reduced delays when the taskbar capsule appears or hides.
 
+Local checks covered MusicPlayer2 with TranslucentTB, stock foobar2000 2.26.3 and two monitors with different scaling. We could not reproduce the reported taskbar freeze. The Asion build and Listen 1 in Edge on Windows 10 remain unverified.
+
 ## V2.0.5
 
 - MusicPlayer2 now checks embedded synced lyrics and a matching LRC beside the track first. Plain local text uses estimated timing. Online lyrics are requested only when no usable local lyrics are found.

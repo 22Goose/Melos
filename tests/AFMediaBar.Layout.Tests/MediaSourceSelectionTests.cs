@@ -149,6 +149,40 @@ public sealed class MediaSourceSelectionTests
     }
 
     [STATestMethod]
+    public void Bug483_ManualBrowserOnlyRescansOnceAfterAUniqueUnlistedSourceReturns()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        _ = Create(selection);
+        void Hold(bool manual)
+        {
+            Set(selection, "<SelectedKey>k__BackingField", "MSEdge");
+            Set(selection, "<SelectedSourceId>k__BackingField", "MSEdge");
+            Set(selection, "<IsManualSelection>k__BackingField", manual);
+            Assert.IsTrue(selection.TryHoldMissingSession());
+        }
+        bool Unexpected(string id) => throw new AssertFailedException($"Unexpected Windows read for {id}");
+
+        Assert.IsFalse(selection.TryReserveBrowserRescan(Unexpected));
+        Hold(false);
+        Assert.IsFalse(selection.TryReserveBrowserRescan(Unexpected));
+        selection.ClearSelection();
+
+        Hold(true);
+        Assert.IsFalse(selection.TryReserveBrowserRescan(_ => false));
+        Assert.IsTrue(selection.TryReserveBrowserRescan(id => id == "MSEdge"));
+        Assert.IsTrue(selection.IsBrowserReconnectPending);
+        Assert.IsFalse(selection.TryReserveBrowserRescan(Unexpected));
+
+        selection.ClearSelection();
+        Hold(true);
+        Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-16));
+        Assert.IsFalse(selection.TryReserveBrowserRescan(Unexpected));
+        selection.ClearSelection();
+        Hold(true);
+        Assert.IsTrue(selection.TryReserveBrowserRescan(_ => true));
+    }
+
+    [STATestMethod]
     public void Bug482_BrowserReconnectDoesNotControlADifferentTabWithTheOldKey()
     {
         using var selection = Shell<MediaSessionSelectionService>();

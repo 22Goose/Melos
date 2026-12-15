@@ -7,4 +7,6 @@
 - 新增 MoeKoe Music 识别。改善 foobar2000 最小化后的进度显示，手选浏览器断线后遇到多个同名来源时先等候，避免控制其他标签。
 - 减少任务栏显示和隐藏胶囊时的等待。
 
+本机已验证 MusicPlayer2 与 TranslucentTB 连续切歌、官方 foobar2000 2.26.3 和双屏缩放。未复现整条任务栏冻结，尚未在 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。
+
 可在「设置 → 关于与更新」检查更新，也可从[官网](https://yourkaikai.github.io/Melos/#download)或[夸克网盘](https://pan.quark.cn/s/2d22fe9c3d2a)获取安装包。
