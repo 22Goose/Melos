@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.8
+
+- In the card’s Lyrics settings, “Show dots in the lyric line” is on by default. When you use Dots, the same switch is available in the style menu. Turn it off to center the dots.
+- During intros and interludes, the dots line up with the lyrics and light up in sequence before singing resumes. During the outro, the expanded card keeps the last lyric above the dots.
+- Upgrades from older versions include recent fixes. Opening the card after an update no longer repeats the capsule color tip. Your background and melody styles are preserved.
+
+We could not reproduce the reported taskbar freeze locally. The Asion build of foobar2000 and the Listen 1 extension in Edge on Windows 10 remain untested.
+
 ## V2.0.7
 
 - Opening the player card for the first time after an update no longer shows the “Match the capsule to album art” prompt. Your capsule keeps its background color.
