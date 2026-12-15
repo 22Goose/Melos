@@ -316,6 +316,10 @@ public partial class FullPanelPreferencesWindow : Window
                 MotionSlider.Value = preferences.MotionIntensityPercent;
                 MotionValue.Text = preferences.MotionIntensityPercent.ToString(CultureInfo.CurrentCulture) + "%";
             }
+            if (DotsInLyricLineCheckBox.IsChecked != preferences.DotsInLyricLine)
+                DotsInLyricLineCheckBox.IsChecked = preferences.DotsInLyricLine;
+            DotsInLyricLineNote.Visibility = preferences.InterludeStyle == PanelMelodyStyle.Dots ||
+                preferences.MelodyStyle == PanelMelodyStyle.Dots ? Visibility.Collapsed : Visibility.Visible;
             if (previous?.InterludeStyle != preferences.InterludeStyle || reconcileControls)
                 SelectMelody(InterludeChoices, preferences.InterludeStyle);
             if (previous?.MelodyStyle != preferences.MelodyStyle || reconcileControls)
@@ -623,6 +627,7 @@ public partial class FullPanelPreferencesWindow : Window
         var current = SettingsManager.Current.FullPanelPresentation;
         bool value = checkBox.IsChecked == true;
         if (sender == LyricDrumCheckBox) current = current with { LyricDrumEnabled = value };
+        else if (sender == DotsInLyricLineCheckBox) current = current with { DotsInLyricLine = value };
         else if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
         else if (sender == HideArtworkCheckBox) current = current with { HideArtwork = value };
         else if (sender == CompactCheckBox) current = current with { Compact = value };

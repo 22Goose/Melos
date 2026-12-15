@@ -1001,6 +1001,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (stage.Parent is null) host.Children.Add(stage);
         stage.SetHighContrastMode(SystemParameters.HighContrast);
         stage.ConfigurePalette(_activeColorField, animate: false);
+        stage.SetDotsInLyricLine(SettingsManager.Current.FullPanelPresentation.DotsInLyricLine);
         stage.SetStyle(PanelMelodyPolicy.ResolveEffectiveStyle(style,
             _snapshot.Title, _snapshot.Artist), animate: false);
         if (!_ambientSubscribed || !_snapshot.IsPlaying)

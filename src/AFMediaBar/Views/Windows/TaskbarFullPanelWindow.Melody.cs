@@ -36,6 +36,8 @@ public partial class TaskbarFullPanelWindow
     private bool ShowsMelody => _melodyEffectiveStyle != PanelMelodyStyle.Off && OffersMelodyStyles;
     private PanelMelodyStyle ConfiguredMelodyStyle => _melodyMode == PanelMelodyStageMode.NoLyrics
         ? PanelPreferences.MelodyStyle : PanelPreferences.InterludeStyle;
+    private bool ShowsOutroLyric => _melodyMode == PanelMelodyStageMode.Outro &&
+        _melodyEffectiveStyle == PanelMelodyStyle.Dots && MelodyStage.DotsInLyricLine;
     private bool EmphasizesNextLyric => _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
     private bool HasTopStageOverlay =>
         _onboardingBannerMode != PanelOnboardingBannerMode.None ||
@@ -63,6 +65,8 @@ public partial class TaskbarFullPanelWindow
         var previousMode = _melodyMode;
         bool wasVisible = ShowsMelody;
         bool wasInterlude = EmphasizesNextLyric;
+        bool wasShowingOutroLyric = ShowsOutroLyric;
+        MelodyStage.SetDotsInLyricLine(PanelPreferences.DotsInLyricLine, mode == PanelMelodyStageMode.Outro);
         bool modeChanged = mode != _melodyMode;
         _melodyMode = mode;
 
@@ -133,7 +137,8 @@ public partial class TaskbarFullPanelWindow
         }
 
         bool hideContextNow = EmphasizesNextLyric || _melodyMode == PanelMelodyStageMode.Outro;
-        if (modeChanged || (hideContextNow && PrevLyricHost is { Opacity: > 0.01 }))
+        if (modeChanged || wasShowingOutroLyric != ShowsOutroLyric ||
+            (hideContextNow && !ShowsOutroLyric && PrevLyricHost is { Opacity: > 0.01 }))
             UpdateMelodyInterludeClearance(allowTransitions, previewGlideActive: _panelLyricGlide is { PreviewEntry: true });
 
         if (wasVisible != active)
@@ -216,12 +221,14 @@ public partial class TaskbarFullPanelWindow
         // The centered stack must reserve the same row heights as the upcoming sung line,
         // including its translation, even while the surrounding text is hidden.
         NextLyricHost.IsHitTestVisible = !hideContext;
-        PrevLyricHost.IsHitTestVisible = Next2LyricHost.IsHitTestVisible = !hideContext;
+        PrevLyricHost.IsHitTestVisible = ShowsOutroLyric || !hideContext;
+        Next2LyricHost.IsHitTestVisible = !hideContext;
         LiveLyricsCard.IsHitTestVisible = _melodyMode != PanelMelodyStageMode.Outro;
         if (!hideContext && _panelLyricGlide is { PreviewEntry: false }) return;
 
         var duration = TimeSpan.FromMilliseconds(hideContext ? 150 : 190);
-        GlassControlMotion.Animate(PrevLyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate);
+        GlassControlMotion.Animate(PrevLyricHost, OpacityProperty,
+            ShowsOutroLyric ? .82 : hideContext ? 0 : 1, duration, animate);
         // When KineticLyricStage is gliding the upcoming line upward from NextLyricHost, clear NextLyricHost
         // immediately so the same lyric never appears duplicated in two rows; also clear translation before swapping.
         GlassControlMotion.Animate(NextLyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate && !previewGlideActive);
@@ -423,7 +430,17 @@ public partial class TaskbarFullPanelWindow
     {
         var menu = (ContextMenu)sender;
         foreach (MenuItem item in menu.Items)
-            item.IsChecked = (PanelMelodyStyle)item.Tag == ConfiguredMelodyStyle;
+        {
+            if (item.Tag is PanelMelodyStyle style)
+            {
+                item.IsChecked = style == ConfiguredMelodyStyle;
+                continue;
+            }
+
+            // The position is shared by both dot styles, independent of the style selector.
+            item.Visibility = ConfiguredMelodyStyle == PanelMelodyStyle.Dots ? Visibility.Visible : Visibility.Collapsed;
+            item.IsChecked = PanelPreferences.DotsInLyricLine;
+        }
         UpdateMelodyHoverHintVisibility(animate: false);
     }
 
@@ -431,7 +448,14 @@ public partial class TaskbarFullPanelWindow
     {
         if (MelodyHoverHintButton?.ContextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
-        if (OffersMelodyStyles && sender is MenuItem { Tag: PanelMelodyStyle style } && style != ConfiguredMelodyStyle)
+        if (!OffersMelodyStyles || sender is not MenuItem item) return;
+        if (item.Tag is not PanelMelodyStyle style)
+        {
+            if (ConfiguredMelodyStyle == PanelMelodyStyle.Dots)
+                SettingsManager.SetFullPanelPresentationSettings(PanelPreferences with { DotsInLyricLine = item.IsChecked });
+            return;
+        }
+        if (style != ConfiguredMelodyStyle)
             SettingsManager.SetFullPanelPresentationSettings(_melodyMode == PanelMelodyStageMode.NoLyrics
                 ? PanelPreferences with { MelodyStyle = style }
                 : PanelPreferences with { InterludeStyle = style });

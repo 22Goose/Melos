@@ -372,3 +372,12 @@
 - **根因**　测试只留了临时 Process 的裸句柄。垃圾回收可能在第二次取数前释放其所有者，导致取数失败。未在该次 CI 中直接记录到回收事件。
 - **修复**　保留 Process 到测试结束，用 SafeProcessHandle 传入系统调用。返回 0 时检查错误码，区分取数失败与真实零计数。保持原有的 1,000 次循环和前后相等断言。
 - **回归锚点**　OpticalResizeAndCursorTests.OpticalResizeHotPath_RepeatedCursorAndSpotlightUpdates_ProduceZeroGdiOrUserHandleGrowth。独立探针在回收后确认 GDI 1 → 1、USER 2 → 2。
+
+### BUG-486｜卡片尾奏只剩居中的圆点，无法切换到歌词行
+
+- **版本 / 提交**　V2.0.7 后续 · P3
+- **来源**　用户反馈《尘埃》4:19 / 4:41 只见居中的圆点。截图无法确认当时的歌词时间标记，使用有明确尾句结束时间的测试歌词复现了同一布局。
+- **涉及文件**　PanelMelodyStage.cs、TaskbarFullPanelWindow（Lyrics、LyricMotion、Melody、Preferences）、DesktopMusicCardWindow.xaml.cs、FullPanelPresentationSettings.cs、FullPanelPreferencesWindow 及三语文案。
+- **根因**　圆点用是否存在下一句同时决定横向位置和开唱提示。尾奏与无歌词都会居中，尾奏还隐藏了上一行。设置只能选择样式。
+- **修复**　歌词页和圆点样式菜单共用“圆点显示在歌词行中”，默认开启，保留用户选定的两组样式。尾奏将最后一句非空歌词与下方圆点成组排列。没有后续歌词时不做开唱倒计时，关闭位置开关可恢复居中。
+- **回归锚点**　PanelMelodyPolicyTests.Bug486_* 覆盖旧设置与读写、左边距和居中、尾句与空标记。离屏验证双语、紧凑、滚轮、暂停、拖回演唱及两个入口联动。

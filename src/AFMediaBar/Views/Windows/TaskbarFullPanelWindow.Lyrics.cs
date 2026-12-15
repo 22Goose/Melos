@@ -112,10 +112,14 @@ public partial class TaskbarFullPanelWindow
         bool interrupted = !sameTrack || !playbackContinuous;
         bool allowMelodyTransition = (sameTrack || lyricsArrived) && playbackContinuous;
         bool wasShowingMelody = ShowsMelody;
-        bool changed = update.Changed || !sameTrack || languageChanged || text != _lastPanelLyric || preview != EmphasizesNextLyric;
+        bool inlineOutro = melodyMode == PanelMelodyStageMode.Outro &&
+            PanelPreferences.InterludeStyle == PanelMelodyStyle.Dots && PanelPreferences.DotsInLyricLine;
+        bool changed = update.Changed || !sameTrack || languageChanged || text != _lastPanelLyric ||
+            preview != EmphasizesNextLyric || inlineOutro != ShowsOutroLyric;
         if (changed)
         {
-            var rows = ResolveContextLyricLines(document, update.CurrentLine, position);
+            var rows = inlineOutro ? ResolveOutroRows(document!) :
+                ResolveContextLyricLines(document, update.CurrentLine, position);
             bool forwardAdjacent = !interrupted && !languageChanged && !preview && !EmphasizesNextLyric && step >= -0.35 &&
                 line is not null && line == _panelLyricRows.Next && line != _panelLyricLine;
             bool leavingPreviewIntoNext = !interrupted && !languageChanged && !preview && EmphasizesNextLyric &&
@@ -126,7 +130,7 @@ public partial class TaskbarFullPanelWindow
             int direction = backwardAdjacent || (step < -0.35 && line is not null && _panelLyricLine is not null && line.Start < _panelLyricLine.Start)
                 ? -1
                 : 1;
-            var displayLine = preview ? rows.Next : line;
+            var displayLine = inlineOutro ? null : preview ? rows.Next : line;
             var displayResolved = LyricLanguagePresentationPolicy.ResolveLine(displayLine, languageMode);
             bool previewEntry = !interrupted && !languageChanged && preview && !EmphasizesNextLyric && step >= -0.35 &&
                 displayLine is not null && displayLine == _panelLyricRows.Next && _panelLyricLine is not null;
@@ -136,6 +140,7 @@ public partial class TaskbarFullPanelWindow
                 !_isSeeking && displayLine is not null &&
                 ((_panelLyricLine is not null && displayLine != _panelLyricLine) || firstLineEntrance);
             if (preview) accessibleText = displayResolved.PrimaryText;
+            if (inlineOutro) accessibleText = string.Empty; // Already exposed by the previous lyric row.
             _panelLyricLanguageMode = languageMode;
             _panelActiveTimingLine = displayResolved.TimingLine;
             PresentPanelLyric(displayResolved.PrimaryText, displayLine, displayResolved.TimingLine, rows,
@@ -190,8 +195,19 @@ public partial class TaskbarFullPanelWindow
     }
 
     // The third slot moves to the leading edge at the end of a song.
-    internal readonly record struct PanelLyricRows(LyricLine? Previous, LyricLine? Next, LyricLine? Edge);
+    internal readonly record struct PanelLyricRows(LyricLine? Previous, LyricLine? Next, LyricLine? Edge, bool InlineOutro = false);
     private bool _reserveMelodyRows;
+
+    internal static PanelLyricRows ResolveOutroRows(LyricDocument document)
+    {
+        // A singer may have finished even if the presenter still holds the final line.
+        // Keep it above the dots, ignoring blank timing markers, and never invent a next line.
+        var lines = document.Lines;
+        for (int i = lines.Count - 1; i >= 0; i--)
+            if (!string.IsNullOrWhiteSpace(lines[i].Text))
+                return new PanelLyricRows(lines[i], null, null, InlineOutro: true);
+        return default;
+    }
 
     internal static PanelLyricRows ResolveContextLyricLines(LyricDocument? document, LyricLine? currentLine, double position)
     {
@@ -339,7 +355,9 @@ public partial class TaskbarFullPanelWindow
         }
 
         PrevLyricHost.Visibility = head ? Visibility.Collapsed : Visibility.Visible;
-        NextLyricHost.Visibility = _reserveMelodyRows || _panelLyricRows.Next is not null ? Visibility.Visible : Visibility.Collapsed;
+        // Center the last lyric and the dots as a pair, clear of the top-right style button.
+        NextLyricHost.Visibility = !_panelLyricRows.InlineOutro && (_reserveMelodyRows || _panelLyricRows.Next is not null)
+            ? Visibility.Visible : Visibility.Collapsed;
         Next2LyricHost.Visibility = !_reserveMelodyRows && _panelLyricRows.Edge is not null ? Visibility.Visible : Visibility.Collapsed;
 
         // Keep the paired lines together, even if one neighbouring translation is missing.

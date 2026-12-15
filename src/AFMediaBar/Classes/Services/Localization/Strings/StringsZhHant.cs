@@ -104,7 +104,10 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.ThemeHint.Default", "柔和流光，沿用目前設計。");
         table.Add("Panel.Preferences.ThemeHint.Caustics", "水面折射的細光紋，隨封面變色。");
         table.Add("Panel.Preferences.ThemeHint.Aurora", "舒展流動的極光光幕，隨封面變色。");
-        table.Add("Panel.Preferences.InterludeStyle", "長間奏");
+        table.Add("Panel.Preferences.InterludeStyle", "前奏、間奏和尾奏");
+        table.Add("Panel.Preferences.DotsInLyricLine", "圓點顯示在歌詞行中");
+        table.Add("Panel.Preferences.DotsInLyricLineNote", "在上方選擇「圓點」後，此設定生效。");
+        table.Add("Panel.Preferences.DotsInLyricLineHint", "選擇「圓點」後，圓點和歌詞靠左對齊。尾奏時保留最後一句，關閉後圓點置中。");
         table.Add("Panel.Preferences.MelodyStyle", "無歌詞");
         table.Add("Panel.Preferences.MelodyStyle.Auto", "自動");
         table.Add("Panel.Preferences.MelodyStyle.VelvetFilaments", "音柱");

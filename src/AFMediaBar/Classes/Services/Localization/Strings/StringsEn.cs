@@ -104,7 +104,10 @@ internal static class StringsEn
         table.Add("Panel.Preferences.ThemeHint.Default", "Soft flowing light, the original design.");
         table.Add("Panel.Preferences.ThemeHint.Caustics", "Fine refracted water light, colored by your cover.");
         table.Add("Panel.Preferences.ThemeHint.Aurora", "Flowing aurora curtains, colored by your cover.");
-        table.Add("Panel.Preferences.InterludeStyle", "Long breaks");
+        table.Add("Panel.Preferences.InterludeStyle", "Intros, breaks and outros");
+        table.Add("Panel.Preferences.DotsInLyricLine", "Show dots in the lyric line");
+        table.Add("Panel.Preferences.DotsInLyricLineNote", "Select Dots above to use this setting.");
+        table.Add("Panel.Preferences.DotsInLyricLineHint", "When Dots is selected, align them with the lyrics and keep the last line during the outro. Turn off to center the dots.");
         table.Add("Panel.Preferences.MelodyStyle", "No lyrics");
         table.Add("Panel.Preferences.MelodyStyle.Auto", "Auto");
         table.Add("Panel.Preferences.MelodyStyle.VelvetFilaments", "Bars");

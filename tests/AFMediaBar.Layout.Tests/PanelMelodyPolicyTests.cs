@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using AFMediaBar.Classes.Models;
@@ -6,6 +7,7 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -92,7 +94,7 @@ public sealed class PanelMelodyPolicyTests
         Assert.AreEqual(PanelMelodyStageMode.Interlude, PanelMelodyPolicy.ResolveMode(true, true, doc, null, position: 21.5, duration: 48));
         Assert.AreEqual(PanelMelodyStageMode.VocalLeadIn, PanelMelodyPolicy.ResolveMode(true, true, doc, null, position: 25.6, duration: 48));
 
-        // Genuine outro after final line -> Outro mode (full centered framing, no upcoming lyric below)
+        // Genuine outro after final line -> Outro mode (no upcoming lyric below)
         Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, doc, null, position: 30.3, duration: 48));
         Assert.AreEqual(PanelMelodyStageMode.Outro, PanelMelodyPolicy.ResolveMode(true, true, doc, null, position: 34.0, duration: 48));
 
@@ -335,6 +337,56 @@ public sealed class PanelMelodyPolicyTests
             Assert.AreEqual(PanelMelodyStage.DotPose(i, 10, true), PanelMelodyStage.DotPose(i, .70, true));
             Assert.AreEqual(0d, PanelMelodyStage.DotPose(i, .70, false).Opacity, 1e-6);
         }
+    }
+
+    [TestMethod]
+    public void Bug486_LegacySettingsUseInlineDotsAndRememberCenteringWithoutChangingStyles()
+    {
+        var legacy = JsonSerializer.Deserialize<FullPanelPresentationSettings>("{}").Normalize();
+        Assert.IsTrue(legacy.DotsInLyricLine);
+        var centered = legacy with
+        {
+            DotsInLyricLine = false,
+            InterludeStyle = PanelMelodyStyle.Dots,
+            MelodyStyle = PanelMelodyStyle.FrostedCadence
+        };
+        var roundTrip = JsonSerializer.Deserialize<FullPanelPresentationSettings>(JsonSerializer.Serialize(centered)).Normalize();
+        Assert.IsFalse(roundTrip.DotsInLyricLine);
+        Assert.AreEqual(centered.InterludeStyle, roundTrip.InterludeStyle);
+        Assert.AreEqual(centered.MelodyStyle, roundTrip.MelodyStyle);
+    }
+
+    [TestMethod]
+    [DataRow(214d, 80d, 2.4d)]
+    [DataRow(320d, 120d, 3.2d)]
+    public void Bug486_DotsKeepTheLyricInsetWithOrWithoutAnUpcomingLine(double width, double height, double radius)
+    {
+        var resting = PanelMelodyStage.DotPose(0, 10, reduced: true);
+        var inline = PanelMelodyStage.DotOrigin(width, height, radius, inline: true, preview: false);
+        var preview = PanelMelodyStage.DotOrigin(width, height, radius, inline: true, preview: true);
+        double left = inline.X + radius * (resting.Offset - resting.Radius);
+        Assert.IsTrue(left >= 0 && left < 1, $"First dot inset: {left}");
+        Assert.AreEqual(inline.X, preview.X);
+        var outro = PanelMelodyStage.DotOrigin(width, height, radius, inline: true, preview: false, outro: true);
+        Assert.AreEqual(inline.X, outro.X);
+        Assert.IsTrue(preview.Y < inline.Y && inline.Y < outro.Y);
+        foreach (bool hasNext in new[] { true, false })
+            Assert.AreEqual(width / 2, PanelMelodyStage.DotOrigin(width, height, radius, false, hasNext).X);
+    }
+
+    [TestMethod]
+    public void Bug486_AtFourNineteenTheOutroKeepsTheFinalLyricAndSkipsEmptyTimingMarkers()
+    {
+        var last = new LyricLine(244, 253, "Final line") { Translation = "最后一句" };
+        var doc = new LyricDocument([new LyricLine(221, 233, "Earlier"), last, new LyricLine(254, 281, " ")],
+            LyricsSyncType.LineSynced, "fixture");
+        Assert.AreEqual(PanelMelodyStageMode.Outro, PanelMelodyPolicy.ResolveMode(true, true, doc, null, 259, 281));
+        var rows = TaskbarFullPanelWindow.ResolveOutroRows(doc);
+        Assert.IsTrue(rows.InlineOutro);
+        Assert.AreSame(last, rows.Previous);
+        Assert.IsNull(rows.Next);
+        Assert.IsNull(rows.Edge);
+        Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, doc, last, 247, 281));
     }
 
     [TestMethod]

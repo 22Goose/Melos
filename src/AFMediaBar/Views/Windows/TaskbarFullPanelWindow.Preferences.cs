@@ -59,6 +59,12 @@ public partial class TaskbarFullPanelWindow
             item.Click += MelodyStyleItem_Click;
             melodyMenu.Items.Add(item);
         }
+        var placement = new MenuItem { IsCheckable = true, Margin = new Thickness(0, 8, 0, 1.5) };
+        placement.SetResourceReference(MenuItem.HeaderProperty, "Loc.Panel.Preferences.DotsInLyricLine");
+        placement.SetResourceReference(ToolTipProperty, "Loc.Panel.Preferences.DotsInLyricLineHint");
+        placement.Click += MelodyStyleItem_Click;
+        melodyMenu.Items.Add(placement);
+
         _lastPanelPreferences = PanelPreferences.Normalize();
         _activePanelScale = _lastPanelPreferences.PanelScale;
         _gearIdle.Tick += GearIdle_Tick;
@@ -104,7 +110,8 @@ public partial class TaskbarFullPanelWindow
             var next = PanelPreferences;
             if (next == _lastPanelPreferences && e.PropertyName is not null) return;
             bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle ||
-                                 next.InterludeStyle != _lastPanelPreferences.InterludeStyle;
+                                 next.InterludeStyle != _lastPanelPreferences.InterludeStyle ||
+                                 next.DotsInLyricLine != _lastPanelPreferences.DotsInLyricLine;
             bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
             bool layoutChanged = next.LyricsVisible != _lastPanelPreferences.LyricsVisible;
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||

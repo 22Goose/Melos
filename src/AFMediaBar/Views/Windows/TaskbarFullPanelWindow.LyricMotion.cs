@@ -40,8 +40,9 @@ public partial class TaskbarFullPanelWindow
         LyricPose Previous, LyricPose Next, LyricPose Next2, bool CarriedActiveSubLyric,
         bool PreviewEntry = false, int Direction = 1, DepartingLyricPose? Departing = null);
 
+    // The final line and dots share one left edge once there is no next line to roll into.
     private double EffectiveDrumStrength =>
-        PanelPreferences.LyricDrumEnabled &&
+        !_panelLyricRows.InlineOutro && PanelPreferences.LyricDrumEnabled &&
         ResolvePanelMotion().UseDecorativeEffects &&
         !SystemParameters.HighContrast
             ? Math.Clamp(PanelMotionStrength, 0.0, 1.0)

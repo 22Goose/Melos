@@ -311,11 +311,32 @@ public sealed class PanelMelodyStage : FrameworkElement
             (.82 + .18 * pickup) * (1 - settle));
     }
 
+    internal bool DotsInLyricLine { get; private set; } = true;
+
+    private bool _outro;
+
+    internal void SetDotsInLyricLine(bool inline, bool outro = false)
+    {
+        if (DotsInLyricLine == inline && _outro == outro) return;
+        DotsInLyricLine = inline;
+        _outro = outro;
+        if (_activeStyle == PanelMelodyStyle.Dots) InvalidateVisual();
+    }
+
+    internal static Point DotOrigin(double width, double height, double radius, bool inline, bool preview, bool outro = false)
+    {
+        // One radius plus one dot pitch places the first dot at the lyric inset.
+        // Mirror the pickup around the midpoint when the final line sits above the dots.
+        double x = inline ? radius * 4.45 : width / 2;
+        double y = preview ? CueCenterYFraction :
+            !inline ? FullCenterYFraction : outro ? 1 - CueCenterYFraction : .5;
+        return new Point(x, height * y);
+    }
+
     private void DrawDots(DrawingContext dc, double width, double height)
     {
         double radius = Math.Clamp(height * .028, 2.4, 3.2);
-        double origin = _isInterlude ? radius * 4.45 : width / 2;
-        double centerY = height * (_isInterlude ? CueCenterYFraction : FullCenterYFraction);
+        var origin = DotOrigin(width, height, radius, DotsInLyricLine, _isInterlude, _outro);
         Brush ink = _highContrast ? SystemColors.WindowTextBrush : _dotBrush;
         for (int i = 0; i < 3; i++)
         {
@@ -323,7 +344,7 @@ public sealed class PanelMelodyStage : FrameworkElement
             if (pose.Opacity < .005) continue;
             double r = radius * pose.Radius;
             dc.PushOpacity(_highContrast ? 1 : pose.Opacity);
-            dc.DrawEllipse(ink, null, new Point(origin + radius * pose.Offset, centerY), r, r);
+            dc.DrawEllipse(ink, null, new Point(origin.X + radius * pose.Offset, origin.Y), r, r);
             dc.Pop();
         }
     }

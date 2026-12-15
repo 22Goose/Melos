@@ -28,6 +28,7 @@ public readonly record struct FullPanelPresentationSettings
     public bool UseFocusPalette { get; init; }
     public PanelMelodyStyle MelodyStyle { get; init; } = PanelMelodyStyle.Auto;
     public PanelMelodyStyle InterludeStyle { get; init; } = PanelMelodyStyle.Dots;
+    public bool DotsInLyricLine { get; init; } = true;
     public GradFlowMaterialSettings CausticsMaterial { get; init; } = GradFlowMaterialSettings.Caustics;
     public GradFlowMaterialSettings AuroraMaterial { get; init; } = GradFlowMaterialSettings.Aurora;
     public GradFlowMaterialSettings GetMaterial() => VisualTheme == PlayerVisualTheme.Caustics ? CausticsMaterial : AuroraMaterial;
