@@ -233,9 +233,8 @@ public sealed class GradFlowColorPicker : Button
             SnapsToDevicePixels = false,
             Child = body
         };
-        RenderOptions.SetClearTypeHint(border, ClearTypeHint.Enabled);
         TextOptions.SetTextFormattingMode(border, TextFormattingMode.Ideal);
-        TextOptions.SetTextRenderingMode(border, TextRenderingMode.Auto);
+        TextOptions.SetTextRenderingMode(border, TextRenderingMode.Grayscale);
         border.SetResourceReference(Border.BackgroundProperty, "AfSettingsPlayerMenuSurfaceBrush");
         border.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupRimBrush");
         border.SetResourceReference(TextElement.ForegroundProperty, "AfSettingsPopupTextBrush");

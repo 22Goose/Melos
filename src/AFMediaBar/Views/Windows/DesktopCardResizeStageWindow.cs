@@ -81,6 +81,8 @@ internal sealed class DesktopCardResizeStageWindow : Window
     /// </summary>
     internal DesktopCardResizeStageWindow()
     {
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;

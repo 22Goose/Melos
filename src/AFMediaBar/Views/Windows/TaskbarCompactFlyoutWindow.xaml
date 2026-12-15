@@ -18,7 +18,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="False"
         TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Auto"
+        TextOptions.TextRenderingMode="Grayscale"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
         Background="Transparent"
         Deactivated="Window_OnDeactivated"
@@ -38,8 +38,7 @@
                 CornerRadius="14"
                 Style="{StaticResource AfPopupGlassBorder}"
                 Background="{DynamicResource AfSettingsCompactSurfaceBrush}"
-                SnapsToDevicePixels="False"
-                RenderOptions.ClearTypeHint="Enabled">
+                SnapsToDevicePixels="False">
             <Grid>
                 <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <Grid Margin="12">

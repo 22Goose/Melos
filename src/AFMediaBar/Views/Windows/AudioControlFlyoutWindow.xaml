@@ -21,7 +21,7 @@
         FontFamily="{DynamicResource AfSettingsTypeface}"
         FontWeight="Normal"
         UseLayoutRounding="True" SnapsToDevicePixels="False"
-        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto" Typography.NumeralAlignment="Tabular"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" Typography.NumeralAlignment="Tabular"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
         Background="Transparent"
         Deactivated="Window_OnDeactivated"
@@ -112,8 +112,7 @@
                 Style="{StaticResource AfPopupGlassBorder}"
                 Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                 CornerRadius="16"
-                SnapsToDevicePixels="False"
-                RenderOptions.ClearTypeHint="Enabled">
+                SnapsToDevicePixels="False">
             <Grid>
                 <Border x:Name="FlyoutAmbientGlow"
                         Visibility="Collapsed"

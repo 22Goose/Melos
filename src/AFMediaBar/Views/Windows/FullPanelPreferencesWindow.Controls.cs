@@ -59,31 +59,18 @@ public partial class FullPanelPreferencesWindow
 
     private void PlaceChoiceIndicator(Grid choices, bool animate)
     {
-        var indicator = choices == LayoutChoices
-            ? LayoutIndicator
-            : choices == LyricLanguageChoices
-                ? LyricLanguageIndicator
-                : ThemeIndicator;
-        var track = choices == LayoutChoices
-            ? LayoutIndicatorTrack
-            : choices == LyricLanguageChoices
-                ? LyricLanguageIndicatorTrack
-                : ThemeIndicatorTrack;
+        bool language = choices == LyricLanguageChoices;
+        var indicator = language ? LyricLanguageIndicator : ThemeIndicator;
+        var track = language ? LyricLanguageIndicatorTrack : ThemeIndicatorTrack;
         if (indicator == null || track == null) return;
 
         var selected = choices.Children.OfType<RadioButton>()
             .FirstOrDefault(button => button.IsChecked == true);
-        bool usesDualLabelPill = choices == LayoutChoices || choices == LyricLanguageChoices;
-        if (selected is not { ActualWidth: > 0 })
-        {
-            if (usesDualLabelPill)
-                SyncLayoutChoiceLabels(choices, null, false);
-            return;
-        }
+        if (selected is not { ActualWidth: > 0 } || choices.Visibility != Visibility.Visible) return;
 
         var motion = ControlMotion();
         bool travel = animate && choices.IsLoaded && motion.UseDecorativeEffects && indicator.Width > 0;
-        var slideDuration = TimeSpan.FromMilliseconds(usesDualLabelPill ? 185 : 205);
+        var slideDuration = TimeSpan.FromMilliseconds(language ? 185 : 205);
         var offset = EnsureTransform<TranslateTransform>(indicator);
         double left = selected.TranslatePoint(new Point(), track).X;
         GlassControlMotion.Animate(offset, TranslateTransform.XProperty, left, slideDuration, travel, easing: ChoiceSlideEase);
@@ -91,38 +78,31 @@ public partial class FullPanelPreferencesWindow
             GlassControlMotion.Animate(indicator, FrameworkElement.WidthProperty, selected.ActualWidth, slideDuration, true, easing: ChoiceSlideEase);
         else
             GlassControlMotion.Animate(indicator, FrameworkElement.WidthProperty, selected.ActualWidth, TimeSpan.Zero, false);
-
-        if (usesDualLabelPill)
-            SyncLayoutChoiceLabels(choices, selected, travel);
     }
 
-    private static void SyncLayoutChoiceLabels(Grid choices, RadioButton? selected, bool animate)
+    // A collapsed page can load before its controls have a visual tree. Initialize the
+    // actual thumb when the template is realised, including after a theme change.
+    private void SwitchKnob_Loaded(object sender, RoutedEventArgs e)
     {
-        foreach (var button in choices.Children.OfType<RadioButton>())
-        {
-            button.ApplyTemplate();
-            if (button.Template?.FindName("ActiveLabel", button) is not UIElement active ||
-                button.Template.FindName("InactiveLabel", button) is not UIElement inactive)
-                continue;
-
-            bool isActive = ReferenceEquals(button, selected);
-            var duration = TimeSpan.FromMilliseconds(isActive ? 105 : 75);
-            TimeSpan? delay = animate && isActive ? TimeSpan.FromMilliseconds(22) : null;
-            GlassControlMotion.Animate(active, UIElement.OpacityProperty, isActive ? 1 : 0, duration, animate, delay, easing: SmoothOutEase);
-            GlassControlMotion.Animate(inactive, UIElement.OpacityProperty, isActive ? 0 : 1, duration, animate, delay, easing: SmoothOutEase);
-        }
+        if (sender is FrameworkElement { TemplatedParent: CheckBox check })
+            RenderSwitch(check, false);
     }
 
     private void Switch_StateChanged(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox check || !check.IsLoaded || !ReferenceEquals(e.OriginalSource, check) ||
-            check.Template?.FindName("SwitchKnob", check) is not FrameworkElement knob ||
+        if (sender is CheckBox check && ReferenceEquals(e.OriginalSource, check))
+            RenderSwitch(check, check.IsVisible);
+    }
+
+    internal static void RenderSwitch(CheckBox check, bool transition)
+    {
+        if (check.Template?.FindName("SwitchKnob", check) is not FrameworkElement knob ||
             check.Template.FindName("SwitchOnTrack", check) is not FrameworkElement track)
             return;
 
         var knobOn = check.Template.FindName("SwitchKnobOn", check) as UIElement;
         var motion = ControlMotion();
-        bool animate = e.RoutedEvent != LoadedEvent && check.IsVisible && motion.UseTransitions;
+        bool animate = transition && motion.UseTransitions;
         bool enabled = check.IsChecked == true;
         // Use the arranged track, including fractional-DPI rounding, for equal end insets.
         double travel = track.ActualWidth > 0 && knob.ActualWidth > 0

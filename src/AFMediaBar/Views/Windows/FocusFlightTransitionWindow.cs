@@ -1310,6 +1310,8 @@ public sealed class FocusDisplayTargetPickerWindow : Window
         Topmost = true;
         UseLayoutRounding = true;
         SnapsToDevicePixels = false;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         SetResourceReference(FontFamilyProperty, "AfSettingsTypeface");
 
         if (ownerWindow.IsLoaded && ownerWindow.IsVisible)

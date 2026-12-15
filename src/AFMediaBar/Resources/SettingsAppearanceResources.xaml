@@ -1195,7 +1195,7 @@
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
-        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
@@ -1343,7 +1343,7 @@
                             VerticalOffset="-6">
                             <Grid Margin="14,10,14,18"
                                   TextOptions.TextFormattingMode="Ideal"
-                                  TextOptions.TextRenderingMode="Auto">
+                                  TextOptions.TextRenderingMode="Grayscale">
                                 <Border
                                     Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                                     CornerRadius="12"
@@ -1361,8 +1361,7 @@
                                     BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
                                     BorderThickness="1"
                                     CornerRadius="12"
-                                    SnapsToDevicePixels="False"
-                                    RenderOptions.ClearTypeHint="Enabled">
+                                    SnapsToDevicePixels="False">
                                     <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}" CanContentScroll="True" Focusable="False" VerticalScrollBarVisibility="Auto">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>

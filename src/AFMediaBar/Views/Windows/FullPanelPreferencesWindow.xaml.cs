@@ -3,6 +3,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
@@ -36,9 +37,6 @@ public partial class FullPanelPreferencesWindow : Window
     private bool _refreshingSessions;
     private Image? _artworkImage;
 
-    /// <summary>当前曲目封面预览控件。 / Preview artwork image from the owning player panel.</summary>
-    public Image? PreviewArtwork => _artworkImage;
-
     /// <summary>用户从顶部更新提示条点击查看更新时触发。 / Raised when the user clicks to inspect updates from the top notice strip.</summary>
     public event EventHandler? NavigateToAboutUpdateRequested;
 
@@ -70,17 +68,8 @@ public partial class FullPanelPreferencesWindow : Window
         _artworkImage = owner.FindName("ArtworkImage") as Image;
         _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
-        foreach (var combo in new[] { InterludeStyleCombo, MelodyStyleCombo })
-        {
-            foreach (var style in Enum.GetValues<PanelMelodyStyle>())
-            {
-                var item = new ComboBoxItem { Tag = style, Style = (Style)FindResource("MelodyOption") };
-                item.SetResourceReference(ContentControl.ContentProperty, "Loc.Panel.Preferences.MelodyStyle." + style);
-                item.SetResourceReference(ToolTipProperty, "Loc.Panel.Preferences.MelodyHint." + style);
-                item.SetResourceReference(System.Windows.Automation.AutomationProperties.HelpTextProperty, "Loc.Panel.Preferences.MelodyHint." + style);
-                combo.Items.Add(item);
-            }
-        }
+        BuildMelodyChoices(InterludeChoices);
+        BuildMelodyChoices(MelodyChoices);
         var sheet = (FrameworkElement)Content;
         sheet.RenderTransform = _sheetOffset;
         sheet.Opacity = 0;
@@ -139,7 +128,8 @@ public partial class FullPanelPreferencesWindow : Window
         if (SheetMotionRoot.Margin != inset) SheetMotionRoot.Margin = inset;
         double verticalInset = inset.Top + inset.Bottom;
         double horizontalInset = inset.Left + inset.Right;
-        double surfaceHeight = Math.Min(620, work.Height);
+        // A fixed viewport keeps the tab targets still, even beside a bottom-anchored card.
+        double surfaceHeight = Math.Min(452, work.Height);
         if (_userPositioned || !work.IntersectsWith(card))
         {
             MaxHeight = surfaceHeight + verticalInset;
@@ -153,7 +143,7 @@ public partial class FullPanelPreferencesWindow : Window
         bool beside = available.Left >= card.Right || available.Right <= card.Left;
         bool anchorBottom = beside ? available.Bottom <= card.Bottom + 0.5 : available.Bottom <= card.Top;
         MaxHeight = available.Height + verticalInset;
-        SheetMotionRoot.VerticalAlignment = anchorBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        SheetMotionRoot.VerticalAlignment = VerticalAlignment.Stretch;
 
         _towardCard = available.Left >= card.Right ? new Vector(-7, 0)
             : available.Right <= card.Left ? new Vector(7, 0)
@@ -306,12 +296,9 @@ public partial class FullPanelPreferencesWindow : Window
             {
                 bool lyrics = preferences.LyricsVisible && sections.MediaControlsVisible;
                 bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible && !preferences.HideArtwork;
-                LayoutIndicator.Visibility = lyrics || sleeve ? Visibility.Visible : Visibility.Hidden;
                 LyricsLayoutButton.IsChecked = lyrics;
                 WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
                 SquareLayoutButton.IsChecked = sleeve && preferences.SquareSleeve;
-                if (!lyrics && !sleeve)
-                    PlaceChoiceIndicator(LayoutChoices, false);
             }
             if (themeChanged || reconcileControls)
             {
@@ -329,10 +316,13 @@ public partial class FullPanelPreferencesWindow : Window
                 MotionSlider.Value = preferences.MotionIntensityPercent;
                 MotionValue.Text = preferences.MotionIntensityPercent.ToString(CultureInfo.CurrentCulture) + "%";
             }
-            if (!Equals(InterludeStyleCombo.SelectedValue, preferences.InterludeStyle)) InterludeStyleCombo.SelectedValue = preferences.InterludeStyle;
-            if (!Equals(MelodyStyleCombo.SelectedValue, preferences.MelodyStyle)) MelodyStyleCombo.SelectedValue = preferences.MelodyStyle;
-            if (_displayedLanguageMode != languageMode || reconcileControls)
+            if (previous?.InterludeStyle != preferences.InterludeStyle || reconcileControls)
+                SelectMelody(InterludeChoices, preferences.InterludeStyle);
+            if (previous?.MelodyStyle != preferences.MelodyStyle || reconcileControls)
+                SelectMelody(MelodyChoices, preferences.MelodyStyle);
+            if (_displayedLanguageMode != languageMode || reconcileControls || rebuildPresetOptions)
             {
+                RefreshLanguageSample(languageMode);
                 BilingualLanguageButton.IsChecked = languageMode == LyricsLanguageMode.Bilingual;
                 OriginalLanguageButton.IsChecked = languageMode == LyricsLanguageMode.OriginalOnly;
                 TranslationFirstLanguageButton.IsChecked = languageMode == LyricsLanguageMode.TranslationFirst;
@@ -380,15 +370,6 @@ public partial class FullPanelPreferencesWindow : Window
         var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(artwork, preferences, focusPalette);
         string activeHex = ColorHex.Format(solidColor);
         string customHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
-        var swatchInk = SolidCardThemePalette.ResolvePrimaryInk(solidColor);
-
-        var previewBrush = new SolidColorBrush(solidColor);
-        previewBrush.Freeze();
-        var inkBrush = new SolidColorBrush(swatchInk);
-        inkBrush.Freeze();
-        Resources["SolidThemeSwatchPreviewBrush"] = previewBrush;
-        Resources["SolidThemeSwatchInkBrush"] = inkBrush;
-
         bool showPicker = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
         SolidColorPickerSection.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
         if (!showPicker)
@@ -553,12 +534,77 @@ public partial class FullPanelPreferencesWindow : Window
         SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { VisualTheme = theme });
     }
 
-    private void MelodyStyle_Changed(object sender, SelectionChangedEventArgs e)
+    private void Page_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_loading || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: PanelMelodyStyle style } }) return;
+        if (e.Key is not (Key.Left or Key.Right) || Keyboard.Modifiers != ModifierKeys.None ||
+            e.OriginalSource is not RadioButton tab) return;
+
+        var direction = e.Key == Key.Left ? FocusNavigationDirection.Left : FocusNavigationDirection.Right;
+        if (tab.MoveFocus(new TraversalRequest(direction)) && Keyboard.FocusedElement is RadioButton next &&
+            next.Parent == sender)
+        {
+            next.IsChecked = true;
+            e.Handled = true;
+        }
+    }
+
+    private void Page_Checked(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not RadioButton page || ControlsPage is null) return;
+        DismissMaterialColorEditors();
+        CloseResetPrompt(restoreFocus: false);
+        DesignPage.Visibility = page == DesignTab ? Visibility.Visible : Visibility.Collapsed;
+        LyricsPage.Visibility = page == LyricsTab ? Visibility.Visible : Visibility.Collapsed;
+        ControlsPage.Visibility = page == ControlsTab ? Visibility.Visible : Visibility.Collapsed;
+        PreferencesScroll.ScrollToTop();
+    }
+
+    private void RefreshLanguageSample(LyricsLanguageMode mode)
+    {
+        var sample = new LyricLine(0, 3, Translations.Get("Quick.OriginalLine"))
+        {
+            Translation = Translations.Get("Quick.TranslatedLine")
+        };
+        var card = LyricLanguagePresentationPolicy.ResolveLine(sample, LyricLanguagePresentationPolicy.OutsideCapsule(mode));
+        SamplePrimary.Text = card.PrimaryText;
+        SampleSecondary.Text = card.SecondaryText;
+        SampleSecondary.Visibility = card.SecondaryText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SampleCapsule.Text = LyricLanguagePresentationPolicy.ResolveLine(sample, mode).PrimaryText;
+        var next = new LyricLine(3, 6, Translations.Get("Quick.NextLine"))
+        {
+            Translation = Translations.Get("Quick.NextTranslation")
+        };
+        SampleNextLine.Text = "–  " + LyricLanguagePresentationPolicy.ResolveLine(next, mode).PrimaryText;
+    }
+
+    private void BuildMelodyChoices(Panel choices)
+    {
+        // The direct parent is the radio group. Leave GroupName empty so two open sheets stay independent.
+        var style = (Style)FindResource("MelodyChoice");
+        foreach (var option in Enum.GetValues<PanelMelodyStyle>())
+        {
+            var button = new RadioButton { Style = style, Tag = option.ToString() };
+            button.SetResourceReference(ContentControl.ContentProperty, "Loc.Panel.Preferences.MelodyStyle." + option);
+            button.SetResourceReference(ToolTipProperty, "Loc.Panel.Preferences.MelodyHint." + option);
+            button.SetResourceReference(AutomationProperties.HelpTextProperty, "Loc.Panel.Preferences.MelodyHint." + option);
+            button.Checked += MelodyStyle_Checked;
+            choices.Children.Add(button);
+        }
+    }
+
+    private static void SelectMelody(Panel choices, PanelMelodyStyle selected)
+    {
+        foreach (RadioButton choice in choices.Children)
+            choice.IsChecked = Equals(choice.Tag, selected.ToString());
+    }
+
+    private void MelodyStyle_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not RadioButton { Tag: string name } choice ||
+            !Enum.TryParse<PanelMelodyStyle>(name, out var style)) return;
 
         var settings = SettingsManager.Current.FullPanelPresentation;
-        SettingsManager.SetFullPanelPresentationSettings(sender == InterludeStyleCombo
+        SettingsManager.SetFullPanelPresentationSettings(choice.Parent == InterludeChoices
             ? settings with { InterludeStyle = style }
             : settings with { MelodyStyle = style });
     }
@@ -674,7 +720,7 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
-        // Clicking an already selected choice can restore sections hidden in More settings or unhide artwork.
+        // Re-selecting a layout can restore hidden sections or unhide artwork.
         var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
         if (!sections.MediaControlsVisible ||
             (sender != LyricsLayoutButton && (!sections.MediaInfoVisible || SettingsManager.Current.FullPanelPresentation.HideArtwork)))
@@ -879,10 +925,6 @@ public partial class FullPanelPreferencesWindow : Window
 
         if (SessionSourceCombo.IsDropDownOpen)
             SessionSourceCombo.IsDropDownOpen = false;
-        else if (InterludeStyleCombo.IsDropDownOpen)
-            InterludeStyleCombo.IsDropDownOpen = false;
-        else if (MelodyStyleCombo.IsDropDownOpen)
-            MelodyStyleCombo.IsDropDownOpen = false;
         else if (MaterialPresetCombo.IsDropDownOpen)
             MaterialPresetCombo.IsDropDownOpen = false;
         else

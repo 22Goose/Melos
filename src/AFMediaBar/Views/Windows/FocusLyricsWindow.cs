@@ -176,6 +176,8 @@ public sealed class FocusLyricsWindow : Window
 
     private FocusLyricsWindow(MediaSessionService media)
     {
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         _media = media;
         _pruneCoordinator = MemoryPruneCoordinator.Current;
         RefreshMonitorCount();

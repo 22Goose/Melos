@@ -1896,6 +1896,7 @@ public partial class TaskbarWindow : Window
 
     public void ApplyExperienceSettings()
     {
+        if (PlayerMenu.IsOpen) RefreshCapsuleChoices();
         // 静置层设置里包含媒体文字字号，必须重新应用布局才能把新字号写进文本块；
         // 布局状态未变化时 ApplyLayoutSettings 不会做任何工作。
         // Rest-layer settings include the media font size, so the layout has to be re-applied before the text update;
@@ -3599,8 +3600,7 @@ public partial class TaskbarWindow : Window
                 SessionsMenuRefreshing?.Invoke(this, EventArgs.Empty);
         }, DispatcherPriority.Background);
         RebuildQuickOpenMenuItems();
-        CapsuleStageMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
-        CapsuleAlbumBgMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
+        RefreshCapsuleChoices();
         if (DesktopCardMenuItem is not null)
             DesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
 
@@ -3633,13 +3633,29 @@ public partial class TaskbarWindow : Window
         SettingsManager.SetTaskbarExperienceSettings((current with { CapsuleMotionMode = next }).Normalize());
     }
 
-    private void CapsuleAlbumBgMenuItem_Click(object sender, RoutedEventArgs e)
+    private void RefreshCapsuleChoices()
     {
         var current = SettingsManager.Current.TaskbarExperience;
-        var next = current.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor
-            ? CapsuleBackgroundMode.Transparent
-            : CapsuleBackgroundMode.AlbumColor;
-        SettingsManager.SetTaskbarExperienceSettings((current with { CapsuleBackgroundMode = next }).Normalize());
+        CapsuleStageMenuItem.IsChecked = current.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
+        foreach (var item in PlayerMenu.Items.OfType<Wpf.Ui.Controls.MenuItem>())
+        {
+            if (item.Tag is string mode && Enum.TryParse<CapsuleBackgroundMode>(mode, out var material))
+                item.IsChecked = current.CapsuleBackgroundMode == material;
+        }
+    }
+
+    private void CapsuleMaterial_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Wpf.Ui.Controls.MenuItem { Tag: string mode } ||
+            !Enum.TryParse<CapsuleBackgroundMode>(mode, out var material))
+            return;
+
+        var current = SettingsManager.Current.TaskbarExperience;
+        if (current.CapsuleBackgroundMode != material)
+            SettingsManager.SetTaskbarExperienceSettings((current with { CapsuleBackgroundMode = material }).Normalize());
+
+        // WPF flips a checkable item before Click, including a second click on the active material.
+        RefreshCapsuleChoices();
     }
 
     /// <summary>

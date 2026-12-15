@@ -31,8 +31,20 @@ public sealed class PanelThemeSwatch : FrameworkElement
         set => SetValue(SourceProperty, value);
     }
 
+    /// <summary>选择器中显示中性纹理。/ Uses neutral textures in the quick selector.</summary>
+    public bool Monochrome { get; set; }
+
+    private static BitmapSource Gray(BitmapSource original)
+    {
+        var gray = new FormatConvertedBitmap(original, PixelFormats.Gray8, null, 0);
+        gray.Freeze();
+        return gray;
+    }
+
     private static readonly Lazy<BitmapSource> Water = new(() => LoadSample("caustics"));
     private static readonly Lazy<BitmapSource> NorthernLights = new(() => LoadSample("aurora"));
+    private static readonly Lazy<BitmapSource> GrayWater = new(() => Gray(Water.Value));
+    private static readonly Lazy<BitmapSource> GrayLights = new(() => Gray(NorthernLights.Value));
 
     internal static BitmapSource? Texture(PlayerVisualTheme theme) => theme switch
     {
@@ -93,6 +105,8 @@ public sealed class PanelThemeSwatch : FrameworkElement
         }
         else if (Texture(Theme) is { } image)
         {
+            if (Monochrome)
+                image = Theme == PlayerVisualTheme.Caustics ? GrayWater.Value : GrayLights.Value;
             dc.DrawImage(image, bounds);
         }
 

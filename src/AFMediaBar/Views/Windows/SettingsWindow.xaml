@@ -205,7 +205,7 @@
                             </Border>
                             <Border Width="312" MaxHeight="324" Padding="5" CornerRadius="12" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                                     BorderBrush="{DynamicResource AfSettingsPopupRimBrush}" BorderThickness="1"
-                                    SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled">
+                                    SnapsToDevicePixels="False">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />

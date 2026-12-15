@@ -192,3 +192,21 @@
 - **根因**　内嵌照片的彩色面积过大，导致整张封面未通过浅色纸张判断。纸边和暖色照片合并成低彩度主色。
 - **修复**　核对上沿与中部两侧是否都有大面积浅色留白，用纸色衔接亮面，按印字颜色校正歌词与进度条。仅上方有天空的照片仍沿用原来的取色。
 - **回归锚点**　PanelColorFieldPolicyTests.Bug465_PaperFrameCarriesItsPrintedInkButAnOpenSkyDoesNot。
+
+### BUG-466｜透明弹窗和设置页的部分中文小字边缘发硬
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　用户反馈部分中文有锯齿。代码中发现多套渲染策略。未取得反馈机器的逐像素对照。
+- **涉及文件**　Views/Windows 下的窗口、PopupGlassResources.xaml、HiFiPanelResources.xaml、SettingsAppearanceResources.xaml、GradFlowColorPicker.cs。
+- **根因**　部分透明表面依赖自动文字渲染，个别模板又启用面向不透明底的 ClearType 提示，导致相同文字在窗口、弹层和浮层里采用不同的抗锯齿策略。简繁文案在三种内置字重中均有字形。
+- **修复**　WPF 窗口、菜单和浮层统一使用 Ideal 排版与灰度抗锯齿。保留用户选用的字体、WebView 排版及系统高对比度颜色。
+- **回归锚点**　QuickPanelTests.Bug466_WindowsAndPopupTemplatesUseGrayAntialiasing、Bug466_AllThreeBundledFacesCoverBothChineseTranslations。离屏检查常规、中等、粗体在 100%、125%、150%、175%、200% 下的汉字边缘。
+
+### BUG-467｜设置页首次显示时开关位置与实际值不符，胶囊底色不能完整回显
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　用户希望精简卡片设置及胶囊右键菜单。新布局在本机 175% 缩放下首次切到歌词页时，已开启的歌词滚轮和下句预告都显示为关闭。
+- **涉及文件**　FullPanelPreferencesWindow.xaml、FullPanelPreferencesWindow.Controls.cs、FullPanelPreferencesWindow.xaml.cs、TaskbarWindow.xaml、TaskbarWindow.xaml.cs、PlayerSketch.cs。
+- **根因**　折叠的页面收到选中事件时，开关模板中的滑块尚未创建。原右键菜单用一个是否跟随封面的开关表示四种底色，无法区分透明、磨砂和纯色。
+- **修复**　滑块加载时读取当前值并直接定位，后续切换再按动效偏好过渡。底色改为四个可直接选择的示意图，点击后从设置回读唯一选中项，重复选择也不取消。间奏与无歌词分别保存。歌词示例限制标签宽度，避免英文挤掉下句预告。
+- **回归锚点**　QuickPanelTests.Bug467_InitiallyHiddenSwitchUsesItsSavedValueWhenTheTemplateAppears、Bug467_EveryMaterialAndMelodyChoiceHasADistinctVisibleSketch。隔离桌面复查首次切页、连续选择、下句预览和两组旋律样式。

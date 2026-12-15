@@ -1,0 +1,110 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Xml.Linq;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+[TestClass]
+public sealed class QuickPanelTests
+{
+    private static readonly string Source = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar"));
+    private static readonly string Windows = Path.Combine(Source, "Views", "Windows");
+    private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [TestMethod]
+    public void Bug466_WindowsAndPopupTemplatesUseGrayAntialiasing()
+    {
+        foreach (var path in Directory.GetFiles(Windows, "*.xaml"))
+        {
+            var root = XElement.Load(path);
+            Assert.AreEqual("Grayscale", (string?)root.Attribute("TextOptions.TextRenderingMode"), path);
+            Assert.AreEqual("Ideal", (string?)root.Attribute("TextOptions.TextFormattingMode"), path);
+            Assert.IsFalse(root.DescendantsAndSelf().Attributes("RenderOptions.ClearTypeHint")
+                .Any(a => a.Value == "Enabled"), path);
+        }
+
+        foreach (var name in new[] { "PopupGlassResources", "HiFiPanelResources", "SettingsAppearanceResources" })
+        {
+            var root = XElement.Load(Path.Combine(Source, "Resources", name + ".xaml"));
+            var modes = root.Descendants().Where(x => (string?)x.Attribute("Property") == "TextOptions.TextRenderingMode");
+            Assert.IsTrue(modes.Any() && modes.All(x => (string?)x.Attribute("Value") == "Grayscale"), name);
+            Assert.IsFalse(root.Descendants().Any(x => (string?)x.Attribute("Property") == "RenderOptions.ClearTypeHint"
+                && (string?)x.Attribute("Value") == "Enabled"), name);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug466_AllThreeBundledFacesCoverBothChineseTranslations()
+    {
+        var tables = Path.Combine(Source, "Classes", "Services", "Localization", "Strings");
+        var han = new[] { "StringsZhHans.cs", "StringsZhHant.cs" }
+            .SelectMany(file => File.ReadAllText(Path.Combine(tables, file)))
+            .Where(c => c is >= '\u3400' and <= '\u9fff').Distinct().ToArray();
+        Assert.IsTrue(han.Length > 0);
+        foreach (string weight in new[] { "Regular", "Medium", "Bold" })
+        {
+            var face = new GlyphTypeface(new Uri(Path.Combine(Source, "Resources", "Fonts", $"NotoSansSC-{weight}.otf")));
+            var missing = han.Where(ch => !face.CharacterToGlyphMap.TryGetValue(ch, out var id) || id == 0);
+            Assert.AreEqual("", string.Concat(missing), weight);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug467_InitiallyHiddenSwitchUsesItsSavedValueWhenTheTemplateAppears()
+    {
+        // Use the real thumb and track, without showing a window or running application startup.
+        var sheet = XElement.Load(Path.Combine(Windows, "FullPanelPreferencesWindow.xaml"));
+        var style = sheet.Descendants().Single(x => (string?)x.Attribute(Xaml + "Key") == "PanelToggle");
+        var template = new XElement(style.Descendants().Single(x => x.Name.LocalName == "ControlTemplate"));
+        template.SetAttributeValue(XNamespace.Xmlns + "x", Xaml.NamespaceName);
+        var knob = template.Descendants().Single(x => (string?)x.Attribute(Xaml + "Name") == "SwitchKnob");
+        Assert.AreEqual("SwitchKnob_Loaded", (string?)knob.Attribute("Loaded"));
+        knob.Attribute("Loaded")!.Remove();
+        var box = new CheckBox { IsChecked = true, Template = (ControlTemplate)XamlReader.Parse(template.ToString()) };
+        box.ApplyTemplate();
+        var thumb = (Grid)box.Template.FindName("SwitchKnob", box);
+        var track = (Border)box.Template.FindName("SwitchOnTrack", box);
+        foreach (bool enabled in new[] { true, false, true })
+        {
+            box.IsChecked = enabled;
+            FullPanelPreferencesWindow.RenderSwitch(box, transition: false);
+            Assert.AreEqual(enabled ? 14d : 0d, ((TranslateTransform)thumb.RenderTransform).X);
+            Assert.AreEqual(enabled ? 1d : 0d, track.Opacity);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug467_EveryMaterialAndMelodyChoiceHasADistinctVisibleSketch()
+    {
+        var bar = XElement.Load(Path.Combine(Windows, "TaskbarWindow.xaml"));
+        var actions = bar.Descendants().Where(x => (string?)x.Attribute("Style") == "{StaticResource MaterialAction}");
+        var names = actions.Select(x => (string?)x.Attribute("Tag")).ToArray();
+        CollectionAssert.AreEquivalent(Enum.GetNames<CapsuleBackgroundMode>(), names);
+        var desktop = new PlayerSketch { Kind = PlayerSketchKind.Desktop, MaxHeight = 45 };
+        desktop.Measure(new Size(140, double.PositiveInfinity));
+        desktop.Arrange(new Rect(0, 0, 140, 45));
+        Assert.AreEqual(45d, desktop.ActualHeight);
+
+        var previews = new List<byte[]>();
+        foreach (var name in names.Concat(Enum.GetNames<PanelMelodyStyle>()))
+        {
+            var sketch = new PlayerSketch { Kind = Enum.Parse<PlayerSketchKind>(name!) };
+            sketch.Measure(new Size(46, 22));
+            sketch.Arrange(new Rect(0, 0, 46, 22));
+            var bitmap = new RenderTargetBitmap(46, 22, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(sketch);
+            var pixels = new byte[46 * 22 * 4];
+            bitmap.CopyPixels(pixels, 46 * 4, 0);
+            Assert.IsTrue(pixels.Any(b => b != 0), name);
+            Assert.IsFalse(previews.Any(previous => previous.SequenceEqual(pixels)), name);
+            previews.Add(pixels);
+        }
+    }
+}

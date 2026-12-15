@@ -1,4 +1,5 @@
-<Window x:Class="AFMediaBar.Views.Windows.DynamicIslandWindow"
+<Window TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+        x:Class="AFMediaBar.Views.Windows.DynamicIslandWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:AFMediaBar.Components"

@@ -27,7 +27,7 @@ public partial class FullPanelPreferencesWindow
             DismissMaterialColorEditors();
         _materialDisplayTheme = preferences.VisualTheme;
         bool selected = preferences.VisualTheme != PlayerVisualTheme.Default;
-        MaterialSettingsSection.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        MaterialExpander.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
         if (!selected) return;
 
         var material = preferences.GetMaterial();
