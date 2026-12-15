@@ -233,7 +233,9 @@ internal readonly record struct ArtworkColorSample(
     Color RawPrimary,
     Color RawSecondary,
     bool IsChromatic,
-    double CoverLightness);
+    double CoverLightness,
+    Color? SquareCorner = null,
+    Color? PanoramaCorner = null);
 
 /// <summary>
 /// Single authoritative perceptual OKLCH artwork sampler shared by capsule rim, aurora, progress rail, and spectrum.
@@ -350,6 +352,10 @@ internal static class ArtworkColorSampler
                 return false;
             }
 
+            // Reuse this downsample while it is resident. A jacket can have a bright
+            // corner on a mostly dark cover, and the wide crop exposes a different row.
+            var square = JacketCorner(pixels, width, height, bitmap, 292, 292);
+            var panorama = JacketCorner(pixels, width, height, bitmap, 636, 224);
             double coverLightness = neutralW > 0 ? Math.Clamp(lightnessSum / neutralW, 0.0, 1.0) : 0.5;
             Color neutralAvg = neutralW > 0
                 ? Color.FromRgb(
@@ -386,7 +392,7 @@ internal static class ArtworkColorSampler
 
             if (primaryBin < 0 || primaryScore <= 0)
             {
-                sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness);
+                sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness, square, panorama);
                 if (isFrozen)
                     FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
                 return true;
@@ -398,7 +404,7 @@ internal static class ArtworkColorSampler
             var primaryOk = OklchColor.FromColor(primaryColor);
             if (pSpread < 11 || OpticalColorCurve.IsNeutralChroma(primaryOk.C))
             {
-                sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness);
+                sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness, square, panorama);
                 if (isFrozen)
                     FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
                 return true;
@@ -436,7 +442,7 @@ internal static class ArtworkColorSampler
             var secondaryColor = secondaryBin >= 0
                 ? ComputeClusterColor(secondaryBin, binWeights, binR, binG, binB, neutralAvg)
                 : primaryColor;
-            sample = new ArtworkColorSample(primaryColor, secondaryColor, IsChromatic: true, coverLightness);
+            sample = new ArtworkColorSample(primaryColor, secondaryColor, IsChromatic: true, coverLightness, square, panorama);
             if (isFrozen)
                 FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
             return true;
@@ -450,6 +456,29 @@ internal static class ArtworkColorSampler
             if (rentedPixels is not null)
                 ArrayPool<byte>.Shared.Return(rentedPixels);
         }
+    }
+
+    private static Color? JacketCorner(ReadOnlySpan<byte> pixels, int width, int height,
+        BitmapSource bitmap, double cardWidth, double cardHeight)
+    {
+        // Invert the centered UniformToFill crop at the settings glyph (30 from right, 26 from top).
+        double scale = Math.Max(cardWidth / bitmap.PixelWidth, cardHeight / bitmap.PixelHeight);
+        int cx = (int)(width * (.5 + (cardWidth / 2 - 30) / (bitmap.PixelWidth * scale)));
+        int cy = (int)(height * (.5 + (26 - cardHeight / 2) / (bitmap.PixelHeight * scale)));
+        int r = 0, g = 0, b = 0, weight = 0;
+        for (int y = Math.Max(0, cy - 1); y <= Math.Min(height - 1, cy + 1); y++)
+        for (int x = Math.Max(0, cx - 1); x <= Math.Min(width - 1, cx + 1); x++)
+        {
+            int i = (y * width + x) * 4;
+            if (pixels[i + 3] < 128) continue;
+            int w = x == cx && y == cy ? 8 : 1;
+            r += pixels[i + 2] * w;
+            g += pixels[i + 1] * w;
+            b += pixels[i] * w;
+            weight += w;
+        }
+
+        return weight == 0 ? null : Color.FromRgb((byte)(r / weight), (byte)(g / weight), (byte)(b / weight));
     }
 
     private static Color ComputeClusterColor(

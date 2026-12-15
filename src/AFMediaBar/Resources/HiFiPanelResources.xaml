@@ -605,10 +605,10 @@
     <!-- Always reachable; the album field shows through the resting button. -->
     <Style x:Key="HiFiPanelMoreButton" TargetType="Button">
         <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
-        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.06" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.93" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.035" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.94" />
         <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
         <Setter Property="FocusVisualStyle">
             <Setter.Value>
                 <Style TargetType="Control">
@@ -629,7 +629,6 @@
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Grid>
             <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>

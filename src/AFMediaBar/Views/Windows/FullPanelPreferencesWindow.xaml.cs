@@ -834,7 +834,9 @@ public partial class FullPanelPreferencesWindow : Window
     {
         var sheet = (FrameworkElement)Content;
         var motion = FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), SettingsManager.Current.FullPanelPresentation);
-        var offset = motion.Mode == MotionMode.Full ? _towardCard : new Vector();
+        var offset = motion.UseDecorativeEffects
+            ? _towardCard * Math.Min(1, SettingsManager.Current.FullPanelPresentation.MotionIntensityPercent / 100d)
+            : new Vector();
         if (firstShow)
         {
             _sheetOffset.X = offset.X;
@@ -842,12 +844,13 @@ public partial class FullPanelPreferencesWindow : Window
         }
         sheet.IsHitTestVisible = open;
         var duration = open ? motion.StandardDuration : motion.ExitDuration;
-        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.XProperty, open ? 0 : offset.X, duration, motion.UseTransitions, easing: SmoothOutEase);
-        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.YProperty, open ? 0 : offset.Y, duration, motion.UseTransitions, easing: SmoothOutEase);
+        var ease = open ? ChoiceSlideEase : SheetExitEase;
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.XProperty, open ? 0 : offset.X, duration, motion.UseTransitions, easing: ease);
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.YProperty, open ? 0 : offset.Y, duration, motion.UseTransitions, easing: ease);
         GlassControlMotion.Animate(sheet, OpacityProperty, open ? 1 : 0, duration, motion.UseTransitions, completed: () =>
         {
             if (!open && _dismissing && !_closed) Close();
-        }, easing: SmoothOutEase);
+        }, easing: ease);
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

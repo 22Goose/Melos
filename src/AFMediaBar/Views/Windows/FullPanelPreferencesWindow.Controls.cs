@@ -14,11 +14,12 @@ public partial class FullPanelPreferencesWindow
 {
     private long _disclosureVersion;
     private static readonly IEasingFunction SmoothOutEase = CreateEase(4.5);
-    private static readonly IEasingFunction ChoiceSlideEase = CreateEase(4.2);
+    private static readonly IEasingFunction ChoiceSlideEase = CreateEase(3.4);
+    private static readonly IEasingFunction SheetExitEase = CreateEase(2.0, EasingMode.EaseInOut);
 
-    private static IEasingFunction CreateEase(double exponent)
+    private static IEasingFunction CreateEase(double exponent, EasingMode mode = EasingMode.EaseOut)
     {
-        var ease = new ExponentialEase { Exponent = exponent, EasingMode = EasingMode.EaseOut };
+        var ease = new ExponentialEase { Exponent = exponent, EasingMode = mode };
         ease.Freeze();
         return ease;
     }
@@ -123,11 +124,15 @@ public partial class FullPanelPreferencesWindow
         var motion = ControlMotion();
         bool animate = e.RoutedEvent != LoadedEvent && check.IsVisible && motion.UseTransitions;
         bool enabled = check.IsChecked == true;
-        var slideDuration = TimeSpan.FromMilliseconds(155);
-        var fadeDuration = TimeSpan.FromMilliseconds(120);
+        // Use the arranged track, including fractional-DPI rounding, for equal end insets.
+        double travel = track.ActualWidth > 0 && knob.ActualWidth > 0
+            ? Math.Max(0, track.ActualWidth - knob.ActualWidth - knob.Margin.Left - knob.Margin.Right)
+            : 14; // A collapsed row has not been arranged yet (32 - 12 - 2 × 3).
+        var slideDuration = TimeSpan.FromMilliseconds(160);
+        var fadeDuration = motion.FastDuration;
         var offset = EnsureTransform<TranslateTransform>(knob);
-        GlassControlMotion.Animate(offset, TranslateTransform.XProperty, enabled ? 14 : 0,
-            slideDuration, animate && motion.UseDecorativeEffects, easing: SmoothOutEase);
+        GlassControlMotion.Animate(offset, TranslateTransform.XProperty, enabled ? travel : 0,
+            slideDuration, animate && motion.UseDecorativeEffects, easing: ChoiceSlideEase);
         GlassControlMotion.Animate(track, OpacityProperty, enabled ? 1 : 0, fadeDuration, animate, easing: SmoothOutEase);
         if (knobOn != null)
             GlassControlMotion.Animate(knobOn, OpacityProperty, enabled ? 1 : 0, fadeDuration, animate, easing: SmoothOutEase);

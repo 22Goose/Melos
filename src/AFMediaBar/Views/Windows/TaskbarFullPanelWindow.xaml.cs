@@ -637,7 +637,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ArtistText.Text = ResolvePanelTrackSubtitle();
         ArtistText.Visibility = string.IsNullOrWhiteSpace(ArtistText.Text) ? Visibility.Collapsed : Visibility.Visible;
         ApplyLyricsSourceLine(snapshot);
-        ArtworkImage.Source = snapshot.Artwork;
+        if (!ReferenceEquals(ArtworkImage.Source, snapshot.Artwork))
+        {
+            ArtworkImage.Source = snapshot.Artwork;
+            RefreshGearInk();
+        }
         ArtworkImageClipHost.Visibility = snapshot.Artwork is null ? Visibility.Collapsed : Visibility.Visible;
         // Keep the matte vinyl sleeve visible underneath while incoming artwork cross-dissolves in, eliminating blank flashes.
         ArtworkPlaceholder.Visibility = snapshot.Artwork is null || _fadeIncomingArtwork ? Visibility.Visible : Visibility.Collapsed;
@@ -2515,8 +2519,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             // The guide can describe another player. Keep its untitled sleeve neutral without replacing the session.
             bool vinylOnly = guideVisible && !ConnectionPanelStatePolicy.HasTitledTrack(_snapshot);
             bool wasVinylOnly = ArtworkBorder.Visibility == Visibility.Collapsed;
-            if (vinylOnly != wasVinylOnly)
-                StandbySleeveVisual.SleeveLayout = vinylOnly ? StandbySleeveLayout.Centered : StandbySleeveLayout.Captioned;
             ArtworkBorder.Visibility = vinylOnly ? Visibility.Collapsed : Visibility.Visible;
             if (vinylOnly || wasVinylOnly)
                 ArtworkPlaceholder.Visibility = vinylOnly || _snapshot.Artwork is null || _fadeIncomingArtwork

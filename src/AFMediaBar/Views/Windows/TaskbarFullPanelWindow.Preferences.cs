@@ -23,6 +23,7 @@ public partial class TaskbarFullPanelWindow
     private bool _restoreSettingsButtonFocus;
     private readonly DispatcherTimer _gearIdle = new() { Interval = TimeSpan.FromMilliseconds(1350) };
     private long _lastGearReveal;
+    private double _gearOpacityTarget;
     private bool _showSquareSleeve;
     private bool _qqLegacyNoticeDismissed;
 
@@ -232,7 +233,7 @@ public partial class TaskbarFullPanelWindow
             CompactTrackHeader.Visibility = !infoVisible && lyricsOn && content.Transport ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = compact ? 15.5 : 16.5;
         TitleViewport.Height = TitleText.MaxHeight = 24;
-        PanelMoreButton.Tag = _showSquareSleeve ? "SquareSleeve" : null;
+        RefreshGearInk();
         MediaInfoSection.Height = panoramic ? cardHeight : coverSide;
         MediaInfoSection.VerticalAlignment = VerticalAlignment.Top;
         if (SleeveContactShadow is not null)
@@ -302,6 +303,10 @@ public partial class TaskbarFullPanelWindow
     private void SyncSleeveCaptionVisibility()
     {
         bool sleeve = ArtworkBorder.Visibility == Visibility.Visible;
+        // Leave the same top clearance for the gear as for a source label on the bare turntable.
+        if (StandbySleeveVisual is not null)
+            StandbySleeveVisual.SleeveLayout = !sleeve ? StandbySleeveLayout.Centered
+                : _showSquareSleeve ? StandbySleeveLayout.SourceAndCaption : StandbySleeveLayout.Captioned;
         bool panoramic = PanoramicPortrait.Visibility == Visibility.Visible;
         PanoramicBackdrop.Visibility = sleeve && panoramic ? Visibility.Visible : Visibility.Collapsed;
         MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = sleeve && !panoramic &&
@@ -444,6 +449,32 @@ public partial class TaskbarFullPanelWindow
             ? "Loc.Panel.Utility.SettingsPinned" : "Loc.Panel.Utility.Settings");
     }
 
+    private void RefreshGearInk()
+    {
+        if (PanelMoreButton is null) return;
+
+        // Only the two full-bleed layouts put the gear directly on top of the photo.
+        // Otherwise leave it on the same dynamic ink as the transport controls.
+        Color? corner = null;
+        if ((_showSquareSleeve || PanoramicPortrait.Visibility == Visibility.Visible) &&
+            ArtworkColorSampler.TrySample(ArtworkImage.Source, out var sample))
+            corner = _showSquareSleeve ? sample.SquareCorner : sample.PanoramaCorner;
+
+        if (corner is not Color background || SystemParameters.HighContrast)
+        {
+            PanelMoreButton.ClearValue(Control.ForegroundProperty);
+            return;
+        }
+
+        var ink = SolidCardThemePalette.ResolvePrimaryInk(background);
+        if (PanelMoreButton.ReadLocalValue(Control.ForegroundProperty) is SolidColorBrush current && current.Color == ink)
+            return;
+
+        var brush = new SolidColorBrush(ink);
+        brush.Freeze();
+        PanelMoreButton.Foreground = brush;
+    }
+
     private void PanelRoot_GearActivity(object sender, MouseEventArgs e)
     {
         if (!PanelRoot.IsMouseOver || PanelMoreButton.IsMouseOver || ReferenceEquals(_panelPreferencesWindow?.Owner, this)) return;
@@ -465,15 +496,37 @@ public partial class TaskbarFullPanelWindow
         _gearIdle.Stop();
         if (_preferencesDisposed) return;
         bool open = ReferenceEquals(_panelPreferencesWindow?.Owner, this);
-        PanelMoreIcon.Tag = open ? "PreferencesOpen" : null;
+        var motion = ResolvePanelMotion();
+        bool animate = IsVisible && motion.UseTransitions && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+        UpdateGearFill(open, animate && motion.UseDecorativeEffects ? motion.PositionDuration : TimeSpan.Zero);
         bool keyboard = PanelMoreButton.IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
         bool active = open || PanelMoreButton.IsMouseOver || keyboard;
         bool reveal = !idle && PanelRoot.IsMouseOver && IsVisible;
         if (reveal && !active) _gearIdle.Start();
-        double opacity = active || SystemParameters.HighContrast ? 1 : reveal ? .76 : 0;
+        double opacity = active || SystemParameters.HighContrast ? 1 : reveal ? .72 : 0;
+        if (animate && _gearOpacityTarget == opacity) return;
+        _gearOpacityTarget = opacity;
         GlassControlMotion.Animate(PanelMoreIcon, OpacityProperty, opacity,
-            TimeSpan.FromMilliseconds(opacity == 0 ? 360 : 125),
-            IsVisible && ResolvePanelMotion().UseTransitions && PanelMotionStrength > 0);
+            TimeSpan.FromMilliseconds(active ? 95 : reveal ? 150 : 320), animate);
+    }
+
+    private void UpdateGearFill(bool open, TimeSpan turnDuration)
+    {
+        bool opening = open && PanelMoreIcon.Tag is not "PreferencesOpen";
+        PanelMoreIcon.Tag = open ? "PreferencesOpen" : null;
+        if (turnDuration == TimeSpan.Zero)
+        {
+            PanelMoreIcon.RenderTransform = Transform.Identity;
+            return;
+        }
+
+        // Let a quick dismissal or re-open finish the current turn without snapping back.
+        if (!opening || PanelMoreIcon.RenderTransform is RotateTransform { HasAnimatedProperties: true }) return;
+
+        // One tooth of the six-tooth glyph. Finish at zero for a sharp, unrotated resting edge.
+        var turn = new RotateTransform(-60);
+        PanelMoreIcon.RenderTransform = turn;
+        GlassControlMotion.Animate(turn, RotateTransform.AngleProperty, 0, turnDuration, true);
     }
 
     private void PanelMoreButton_Click(object sender, RoutedEventArgs e)

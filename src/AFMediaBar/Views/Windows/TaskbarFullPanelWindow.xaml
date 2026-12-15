@@ -1161,46 +1161,14 @@
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="PanelMoreButton" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    <Button x:Name="PanelMoreButton" Style="{StaticResource HiFiPanelMoreButton}" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Top"
                             Width="28" Height="28" Margin="0,12,16,0"
                             ToolTip="{DynamicResource Loc.Panel.Utility.Settings}"
                             AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
                             PreviewMouseRightButtonUp="PanelMoreButton_RightClick"
                             PreviewKeyDown="PanelMoreButton_PreviewKeyDown" Click="PanelMoreButton_Click">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource HiFiPanelMoreButton}">
-                                <Style.Triggers>
-                                    <Trigger Property="Tag" Value="SquareSleeve">
-                                        <Setter Property="Foreground" Value="White" />
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
                         <Grid Width="24" Height="24" IsHitTestVisible="False">
-                            <!-- A fine glyph edge preserves the white teeth on paper and bright artwork. -->
-                            <ui:SymbolIcon Symbol="Settings20" FontSize="15" Foreground="#AD11131A"
-                                           RenderTransformOrigin="0.5,0.5"
-                                           Opacity="{Binding Opacity, ElementName=PanelMoreIcon}"
-                                           Filled="{Binding Filled, ElementName=PanelMoreIcon}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <ui:SymbolIcon.RenderTransform>
-                                    <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
-                                </ui:SymbolIcon.RenderTransform>
-                                <ui:SymbolIcon.Style>
-                                    <Style TargetType="ui:SymbolIcon">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <Trigger Property="Filled" Value="True">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </Trigger>
-                                            <DataTrigger Binding="{Binding Tag, ElementName=PanelMoreButton}" Value="SquareSleeve">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ui:SymbolIcon.Style>
-                            </ui:SymbolIcon>
-                            <ui:SymbolIcon x:Name="PanelMoreIcon" Symbol="Settings20" FontSize="15"
+                            <ui:SymbolIcon x:Name="PanelMoreIcon" Symbol="Settings20" FontSize="15" Opacity="0" RenderTransformOrigin="0.5,0.5"
                                            HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <ui:SymbolIcon.Style>
                                     <Style TargetType="ui:SymbolIcon">
@@ -1209,9 +1177,6 @@
                                         <Style.Triggers>
                                             <Trigger Property="Tag" Value="PreferencesOpen">
                                                 <Setter Property="Filled" Value="True" />
-                                            </Trigger>
-                                            <Trigger Property="Filled" Value="True">
-                                                <Setter Property="Foreground" Value="White" />
                                             </Trigger>
                                         </Style.Triggers>
                                     </Style>

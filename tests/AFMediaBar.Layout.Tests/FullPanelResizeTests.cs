@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
@@ -73,6 +74,60 @@ public sealed class FullPanelResizeTests
         StringAssert.Contains(button.ToString(), "Binding IsPressed");
         StringAssert.Contains(button.ToString(), "PreferencesOpen");
         StringAssert.Contains(button.ToString(), "UpdateBadgeDot");
+
+        // BUG-463: pressing or pinning the sheet may change Filled, never paint
+        // a second silhouette or replace the surface-aware foreground with white.
+        var glyph = button.Descendants().Single(e => e.Name.LocalName == "SymbolIcon");
+        var foreground = glyph.Descendants().Single(e => (string?)e.Attribute("Property") == "Foreground");
+        Assert.AreEqual("{Binding Foreground, ElementName=PanelMoreButton}", (string?)foreground.Attribute("Value"));
+        Assert.IsNull(glyph.Attribute("Foreground"));
+        StringAssert.Contains(template.ToString(), "{DynamicResource HiFiDockInkStrongBrush}");
+    }
+
+    [STATestMethod]
+    public void Bug463_SettingsGearReadsTheVisibleCropAndReleasesInkOnLayoutChange()
+    {
+        const int n = 108;
+        var pixels = new byte[n * n * 4];
+        for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++)
+        {
+            int i = (y * n + x) * 4;
+            byte light = x >= n * .75 && y < n * .2 ? (byte)248 : (byte)16;
+            pixels[i] = pixels[i + 1] = pixels[i + 2] = light;
+            pixels[i + 3] = 255;
+        }
+        var bitmap = BitmapSource.Create(n, n, 96, 96, PixelFormats.Bgra32, null, pixels, n * 4);
+        bitmap.Freeze();
+        Assert.IsTrue(ArtworkColorSampler.TrySample(bitmap, out var sample));
+        Assert.IsFalse(sample.IsChromatic);
+        Assert.IsTrue(SolidCardThemePalette.IsLightSurface(sample.SquareCorner!.Value));
+        Assert.IsFalse(SolidCardThemePalette.IsLightSurface(sample.PanoramaCorner!.Value));
+
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(TaskbarFullPanelWindow);
+        var panel = (TaskbarFullPanelWindow)RuntimeHelpers.GetUninitializedObject(type);
+        typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(panel, null);
+        panel.PanelMoreButton = new Button();
+        panel.ArtworkImage = new Image { Source = bitmap };
+        panel.PanoramicPortrait = new ContentPresenter { Visibility = Visibility.Collapsed };
+        var refresh = type.GetMethod("RefreshGearInk", flags)!;
+        var square = type.GetField("_showSquareSleeve", flags)!;
+        square.SetValue(panel, true);
+        refresh.Invoke(panel, null);
+        if (!SystemParameters.HighContrast)
+            Assert.AreEqual(SolidCardThemePalette.ResolvePrimaryInk(Colors.White),
+                ((SolidColorBrush)panel.PanelMoreButton.Foreground).Color);
+
+        square.SetValue(panel, false);
+        panel.PanoramicPortrait.Visibility = Visibility.Visible;
+        refresh.Invoke(panel, null);
+        if (!SystemParameters.HighContrast)
+            Assert.AreEqual(Colors.White, ((SolidColorBrush)panel.PanelMoreButton.Foreground).Color);
+
+        panel.PanoramicPortrait.Visibility = Visibility.Collapsed;
+        refresh.Invoke(panel, null);
+        Assert.AreSame(DependencyProperty.UnsetValue, panel.PanelMoreButton.ReadLocalValue(Control.ForegroundProperty));
     }
 
     [TestMethod]

@@ -165,3 +165,12 @@
 - **根因**　专注模式把已知歌词间奏和整曲无同步歌词共用同一占位画面。卡片的旋律样式也没有关闭选项。
 - **修复**　有时间标记的长间奏单独占一行，低调显示圆点，按播放位置依次点亮后收起并让下句接上。短换气保留上一句，尾奏不预告开唱。卡片提供静态圆点和关闭选项，保留自动及两种原有样式。本项不处理歌词来源或时间识别问题。
 - **回归锚点**　PanelMelodyPolicyTests.Bug462_QuietDotsAndOffSurviveSettingsAndStyleResolution、Bug462_OnlyTheVocalPickupLightsDotsAndTheyClearBeforeTheLyricMoves、tests/focus-paused-cue-timing.test.mjs。
+
+### BUG-463｜浅色卡片打开面板设置后，齿轮发白并带断续深边
+
+- **版本 / 提交**　V2.0.5 后续 · P3
+- **来源**　用户提供的浅色歌词卡截图，原版在 192 DPI 离屏复现。
+- **涉及文件**　TaskbarFullPanelWindow.xaml、TaskbarFullPanelWindow.Preferences.cs、TaskbarFullPanelWindow.xaml.cs、HiFiPanelResources.xaml、OklchColor.cs。
+- **根因**　按下或打开设置时强制白色填充，背后叠放了 1.18 倍深色齿轮。两层齿形的边缘在浅色底上无法重合。宽幅和方形裁切也可能让同一封面的右上角明暗相反。
+- **修复**　只保留一枚齿轮，按下和打开仅改变填充。歌词卡跟随播放控件的前景色，直接覆盖照片时复用取色缩略图判断裁切区域的明暗，离开封面布局时恢复动态前景。打开时转过一齿，减少动效时保持静止。
+- **回归锚点**　FullPanelResizeTests.Bug457_GearUsesOnlyTheGlyphForPressedAndOpenFeedback、Bug463_SettingsGearReadsTheVisibleCropAndReleasesInkOnLayoutChange。
