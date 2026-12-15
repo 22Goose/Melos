@@ -149,6 +149,53 @@ public sealed class MediaSourceSelectionTests
     }
 
     [STATestMethod]
+    public void Bug482_BrowserReconnectDoesNotControlADifferentTabWithTheOldKey()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        Set(media, "_qqOwner", new QQMusicProcessRecovery());
+        Set(selection, "<SelectedKey>k__BackingField", "MSEdge");
+        Set(selection, "<SelectedSourceId>k__BackingField", "MSEdge");
+        Set(selection, "<IsManualSelection>k__BackingField", true);
+        Assert.IsTrue(selection.TryHoldMissingSession());
+
+        // No catalog is installed: a command during the gap must return before
+        // looking up a new tab by the old key, even just after timeout but before refresh.
+        var tryGet = typeof(MediaSessionService).GetMethod("TryGetSelectedControlSession", Members)!;
+        foreach (var age in new[] { 1, 8, 16 })
+        {
+            Set(selection, "_missingSessionSinceUtc", DateTime.UtcNow.AddSeconds(-age));
+            object?[] arguments = [null];
+            Assert.IsFalse((bool)tryGet.Invoke(media, arguments)!);
+            Assert.IsNull(arguments[0]);
+            Assert.AreEqual("MSEdge", selection.SelectedKey);
+            Assert.IsTrue(media.HasManualSelection);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug482_BrowserReconnectRequiresAnUnambiguousNativeSession()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        _ = Create(selection);
+        Set(selection, "<SelectedKey>k__BackingField", "MSEdge");
+        Set(selection, "<SelectedSourceId>k__BackingField", "MSEdge");
+        Set(selection, "<IsManualSelection>k__BackingField", true);
+        Assert.IsTrue(selection.TryHoldMissingSession());
+
+        // The catalog counts matching native sessions before choosing one, including
+        // video tabs that would not appear as playable songs in the filtered dictionary.
+        int CountPeers(string candidate, params string[] ids) =>
+            ids.Count(id => selection.IsBrowserReconnectPeer(candidate, id));
+
+        Assert.AreEqual(2, CountPeers("MSEdge", "MSEdge", "msedge", "Spotify.exe"));
+        Assert.AreEqual(1, CountPeers("MSEdge", "MSEdge", "MSEdge.Profile", "Firefox"));
+        Assert.AreEqual(0, CountPeers("MSEdge", "MSEdge.Profile", "Firefox"));
+        Assert.AreEqual(2, CountPeers("MSEdge.Profile", "MSEdge", "MSEdge.Profile"));
+        Assert.AreEqual(1, CountPeers("MSEdge.Profile", "MSEdge.Profile", "Spotify.exe"));
+    }
+
+    [STATestMethod]
     public void Bug469_DisconnectClearsStaleWebPlaybackWithoutClearingTheManualChoice()
     {
         using var catalog = new MediaSessionCatalog();

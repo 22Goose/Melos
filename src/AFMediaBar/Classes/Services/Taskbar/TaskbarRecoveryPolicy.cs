@@ -13,7 +13,9 @@ public static class TaskbarRecoveryPolicy
     // Keep normal timings and budget for one last check on a native reply.
     internal const int ParkingCheckLimit = MaximumAttempts + 1;
     internal const uint ExplorerResponsiveTimeoutMs = 120;
-    internal const uint ParkingTimeoutMs = ExplorerResponsiveTimeoutMs / ParkingCheckLimit;
+
+    internal static bool FreshReply(long? tick, long now) =>
+        tick.HasValue && now - tick.Value is >= 0 and <= ExplorerResponsiveTimeoutMs;
 
     internal static bool NeedsParkingReply(int checks, bool pendingHide, bool freshResponse) =>
         checks == MaximumAttempts && (pendingHide || !freshResponse);

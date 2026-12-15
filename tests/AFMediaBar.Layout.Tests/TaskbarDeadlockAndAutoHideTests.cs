@@ -291,8 +291,90 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         var body = Regex.Replace(source[start..end], @"//[^\n]*", "");
         int write = body.IndexOf("Visibility = target;", StringComparison.Ordinal);
         Assert.IsTrue(write > 0);
+        StringAssert.Contains(body[..write], "parent != IntPtr.Zero && verified is null");
         StringAssert.Matches(body[..write], new Regex(
-            @"var parent = GetParent\(hwnd\);[^{}]*if\s*\(parent != IntPtr.Zero && !IsParentWindowResponsive\(parent, timeout\)\)\s*\{\s*return;\s*\}"));
+            @"if\s*\(parent != IntPtr.Zero && verified is null\)\s*\{[^}]*ProbeVisibilityAsync\([^}]*\}\s*return;\s*\}"));
+        StringAssert.Contains(body[..write], "binding.Child != hwnd || binding.Tray != parent || !binding.IsCurrent");
+        Assert.IsFalse(source.Contains("SendMessageTimeout", StringComparison.Ordinal));
+        StringAssert.Contains(source, "await binding.GetResponseTickAsync(");
+        StringAssert.Contains(source, "TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64)");
+        StringAssert.Contains(source, "ApplyMediaBarVisibility(parking: true, verified: target)");
+    }
+
+    [TestMethod]
+    public void Bug479_ExpiredOrMissingTrayRepliesAreNeverApplied()
+    {
+        Assert.IsFalse(TaskbarRecoveryPolicy.FreshReply(null, 200));
+        Assert.IsFalse(TaskbarRecoveryPolicy.FreshReply(201, 200));
+        Assert.IsTrue(TaskbarRecoveryPolicy.FreshReply(80, 200));
+        Assert.IsFalse(TaskbarRecoveryPolicy.FreshReply(79, 200));
+    }
+
+    [STATestMethod]
+    public void Bug479_AttachedHostCanProcessWorkWhileTheTrayIsUnresponsive()
+    {
+        using var ready = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var finished = new ManualResetEventSlim();
+        nint parent = 0;
+        System.Windows.Threading.Dispatcher? remote = null;
+        int delay = 0;
+        var worker = new Thread(() =>
+        {
+            using var tray = new HwndSource(new HwndSourceParameters("Delayed test tray", 800, 40) { WindowStyle = WS_POPUP });
+            parent = tray.Handle;
+            remote = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            tray.AddHook((nint _, int message, nint _, nint _, ref bool handled) =>
+            {
+                if (message == 0 && Interlocked.Exchange(ref delay, 0) == 1)
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(3));
+                    finished.Set();
+                }
+                return 0;
+            });
+            ready.Set();
+            System.Windows.Threading.Dispatcher.Run();
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        Assert.IsTrue(ready.Wait(TimeSpan.FromSeconds(5)));
+        using var child = new HwndSource(new HwndSourceParameters("Test capsule", 120, 32) { WindowStyle = WS_POPUP });
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        try
+        {
+            Assert.IsTrue(dock.DockWindow(child.Handle, parent));
+            var target = TaskbarDockService.ParkingTarget.Capture(child.Handle, parent);
+            Volatile.Write(ref delay, 1);
+            var probe = target.GetResponseTickAsync(CancellationToken.None);
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(3)));
+            // Work posted to the actual owner's WPF dispatcher still runs before the tray resumes.
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            bool processed = false;
+            child.Dispatcher.BeginInvoke(() =>
+            {
+                processed = !finished.IsSet;
+                frame.Continue = false;
+            });
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            Assert.IsTrue(processed);
+            Assert.IsTrue(SpinWait.SpinUntil(() => probe.IsCompleted, 2000));
+            Assert.IsTrue(probe.IsCompletedSuccessfully);
+            Assert.IsNull(probe.Result);
+            release.Set();
+            Assert.IsTrue(finished.Wait(TimeSpan.FromSeconds(2)));
+            Assert.IsTrue(TaskbarDockService.IsTargetWindowResponsive(parent));
+            Assert.IsTrue(target.IsCurrent);
+        }
+        finally
+        {
+            release.Set();
+            dock.UndockWindow(child.Handle);
+            remote?.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);
+            Assert.IsTrue(worker.Join(3000));
+        }
     }
 
     [TestMethod]

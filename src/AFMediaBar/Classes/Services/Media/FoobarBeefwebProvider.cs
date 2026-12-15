@@ -68,6 +68,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private int _consecutiveStoppedPolls;
     private string? _lastFallbackExePath;
     private string? _lastFallbackTrackKey;
+    private FoobarTimelineState? _lastFallbackTrayClock;
     private double _lastFallbackPosition = -1;
     private DateTimeOffset _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
     private int _version;
@@ -588,6 +589,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     {
         _lastState = null;
         _lastFallbackTrackKey = null;
+        _lastFallbackTrayClock = null;
         _lastFallbackPosition = -1;
         _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
         _artworkCache.Clear();
@@ -622,6 +624,13 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         var clockRecentlyAdvanced = !audioActive && (sampledAt - _lastFallbackAdvanceAt) <= TimeSpan.FromSeconds(2.5);
         var isPlaying = audioActive || clockRecentlyAdvanced;
 
+        // A hidden skin may keep reporting the same second while playback continues.
+        // Reuse the SMTC supplement's clock rules only within this song and owner.
+        var trayClock = windowState.TrayClock;
+        if (sameTrack && isPlaying && trayClock is not null && _lastFallbackTrayClock is { } previous)
+            trayClock = FoobarClientTimeline.ResolveTrayClock(previous, trayClock, true) ?? trayClock;
+        _lastFallbackTrayClock = isPlaying ? trayClock : null;
+
         if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
         {
             _currentTrackKey = trackKey;
@@ -655,7 +664,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: 1,
-            TimelineUpdatedAt: sampledAt);
+            TimelineUpdatedAt: trayClock?.UpdatedAt ?? sampledAt);
 
         PublishSnapshot(snapshot);
 
@@ -704,6 +713,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private void PublishState(BeefwebPlayerState state, DateTimeOffset sampledAt, CancellationToken token)
     {
         _lastState = state;
+        _lastFallbackTrayClock = null;
         var trackKey = $"{state.PlaylistId}\u001f{state.ItemIndex}\u001f{state.Title}\u001f{state.Artist}\u001f{state.Album}\u001f{Math.Round(state.DurationSeconds)}";
         if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
         {

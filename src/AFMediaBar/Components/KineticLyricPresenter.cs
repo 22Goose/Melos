@@ -261,11 +261,23 @@ public sealed class KineticLyricPresenter : Grid
         _position = double.NaN;
         if (!sameContent)
         {
-            _cues = timing is not null && double.IsFinite(timing.Start) && double.IsFinite(timing.End) &&
-                timing.End > timing.Start ? CapsuleLyricCues.From(timing) : null;
+            _cues = CreateDisplayCues(text, timing);
             BuildSlots(text, _currentPanel, _currentSlots, out _currentLineWidth, out _currentFontSize, out _visualCharCount);
         }
         ApplyCurrentWaveVisuals();
+    }
+
+    private static CapsuleLyricCues? CreateDisplayCues(string text, LyricLine? timing)
+    {
+        if (string.IsNullOrEmpty(text) || timing is null || !double.IsFinite(timing.Start) ||
+            !double.IsFinite(timing.End) || timing.End <= timing.Start)
+            return null;
+
+        // Display text can be trimmed while the original line still supplies timing.
+        // Generate UTF-16 offsets against the same string that BuildSlots will shape.
+        return CapsuleLyricCues.From(timing.Text == text
+            ? timing
+            : new LyricLine(timing.Start, timing.End, text) { Words = timing.Words });
     }
 
     public void SetFocus(Color previewColor, double scale, double progress)
@@ -573,7 +585,9 @@ public sealed class KineticLyricPresenter : Grid
     private void UpdateHorizontalPan(double? progress, double stageW)
     {
         UpdateViewportClip(stageW, ActualHeight > 0 ? ActualHeight : 32);
-        double effectiveWidth = Math.Max(_currentLineWidth, _currentPanel.ActualWidth);
+        // A paused seek may replace a line and set its progress before WPF arranges
+        // the new tokens. ActualWidth can still describe the previous, longer line.
+        double effectiveWidth = _currentLineWidth;
         if (effectiveWidth <= stageW - 2)
         {
             _currentPan.X = 0;
@@ -613,8 +627,7 @@ public sealed class KineticLyricPresenter : Grid
             return;
         }
 
-        double fadePx = stageW > 40 ? Math.Clamp(22.0, 12.0, stageW * 0.14) : 14.0;
-        double fadeFrac = stageW > 40 ? Math.Clamp(fadePx / stageW, 0.03, 0.14) : 0.06;
+        double fadeFrac = stageW > 40 ? Math.Clamp(22.0 / stageW, 0.03, 0.14) : 0.06;
         // Absolute mapping anchors the left/right fade stationary at viewport [0, stageW] even while child text pans!
         var brush = new LinearGradientBrush
         {

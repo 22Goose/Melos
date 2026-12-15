@@ -176,18 +176,17 @@ public sealed class TaskbarOwnerRecoveryTests
 
     [TestMethod]
     [DataRow(7, true, false, false)]
-    [DataRow(8, true, true, true)]   // UI hide probe missed a tray that had just answered the worker.
+    [DataRow(8, true, true, true)]   // The reply was fresh but the host still needs to hide.
     [DataRow(8, true, false, true)]
     [DataRow(8, false, false, true)] // The tray stalled after the host was hidden.
     [DataRow(8, false, true, false)] // A missing local owner cannot be repaired by another tray response.
     [DataRow(9, true, false, false)]
-    public void Bug414_OneWakeCoversTheFinalHideCheckAndTheTotalWaitStaysCapped(
+    public void Bug414_OneWakeCoversTheFinalHideCheckWithBoundedBackgroundProbes(
         int checks, bool pendingHide, bool fresh, bool wake)
     {
         Assert.AreEqual(wake, TaskbarRecoveryPolicy.NeedsParkingReply(checks, pendingHide, fresh));
         Assert.AreEqual(9, TaskbarRecoveryPolicy.ParkingCheckLimit);
-        Assert.IsTrue(TaskbarRecoveryPolicy.ParkingTimeoutMs > 0);
-        Assert.IsTrue(TaskbarRecoveryPolicy.ParkingTimeoutMs * TaskbarRecoveryPolicy.ParkingCheckLimit <= 120);
+        Assert.AreEqual(120u, TaskbarRecoveryPolicy.ExplorerResponsiveTimeoutMs);
     }
 
     [STATestMethod]

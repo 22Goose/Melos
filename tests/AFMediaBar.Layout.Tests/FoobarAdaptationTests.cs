@@ -133,6 +133,27 @@ public sealed class FoobarAdaptationTests
     }
 
     [TestMethod]
+    public void Bug481_FoobarFindsTheClockBeyondCodecAndChannelPanes()
+    {
+        Assert.AreEqual((12d, 220d, false),
+            FoobarClientTimeline.ParseStatusPanes(["FLAC | 48000 Hz", "0:12 / 3:40"]));
+        Assert.AreEqual((45d, 172d, false),
+            FoobarClientTimeline.ParseStatusPanes([null, "FLAC", "stereo", "0:45 / 2:52"]));
+        Assert.AreEqual((0d, 0d, false),
+            FoobarClientTimeline.ParseStatusPanes(["FLAC", "0:12 /", "3:40", "-0:15 / 3:40"]));
+    }
+
+    [DataTestMethod]
+    [DataRow("Playback stopped.")]
+    [DataRow("已停止播放。")]
+    [DataRow("播放已停止")]
+    public void Bug481_FoobarExplicitStopIsNotATransientClockMiss(string stop)
+    {
+        Assert.AreEqual((0d, 0d, true),
+            FoobarClientTimeline.ParseStatusPanes(["FLAC", stop]));
+    }
+
+    [TestMethod]
     public void FoobarStatusBarClassMatcherRecognizesAtlAndStockStatusBarClasses()
     {
         Assert.IsTrue(FoobarClientTimeline.IsStatusBarClassName("ATL:msctls_statusbar32"));
@@ -541,6 +562,27 @@ public sealed class FoobarAdaptationTests
                 Assert.IsFalse(latest.CanSeek);
                 Assert.IsFalse(latest.CanChangeRepeat);
                 Assert.AreEqual(MediaRepeatMode.Unavailable, latest.RepeatMode);
+
+                // BUG-481: the no-SMTC path must retain the original time when a hidden
+                // skin returns one frozen second, but honor a new window, seek or song.
+                var tray = new FoobarTimelineState(12, 65, Now, 123, 45);
+                async Task AssertTrayRead(FoobarTimelineState sample, DateTimeOffset expected)
+                {
+                    windowState = windowState with { TrayClock = sample, Position = sample.Position };
+                    Assert.IsTrue(await provider.PollOnceForTestAsync());
+                    await FlushUiAsync();
+                    Assert.AreEqual(sample.Position, latest!.Position);
+                    Assert.AreEqual(expected, latest.TimelineUpdatedAt);
+                }
+                await AssertTrayRead(tray, Now);
+                await AssertTrayRead(tray with { UpdatedAt = Now.AddSeconds(8) }, Now);
+                tray = tray with { MainWindow = 124, UpdatedAt = Now.AddSeconds(9) };
+                await AssertTrayRead(tray, tray.UpdatedAt);
+                tray = tray with { Position = 4, UpdatedAt = Now.AddSeconds(10) };
+                await AssertTrayRead(tray, tray.UpdatedAt);
+                windowState = windowState with { Title = "下一首" };
+                tray = tray with { UpdatedAt = Now.AddSeconds(11) };
+                await AssertTrayRead(tray, tray.UpdatedAt);
 
                 // Transport routes through native CLI switches; seek & repeat honestly return false.
                 Assert.IsTrue(await provider.TryExecuteCommandAsync(MediaTransportCommand.Pause));

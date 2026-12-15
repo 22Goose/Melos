@@ -31,7 +31,8 @@ internal sealed record FoobarWindowState(
     string Album,
     double Position,
     double Duration,
-    string? ExecutablePath);
+    string? ExecutablePath,
+    FoobarTimelineState? TrayClock = null);
 
 /// <summary>
 /// L2 零插件 foobar2000 时间轴补充读取器：仅在 SMTC 未上报时长（<c>Duration &lt;= 0</c>）且
@@ -93,11 +94,11 @@ internal static partial class FoobarClientTimeline
                     var caption = ReadCaption(previous!.MainWindow);
                     if (!MatchesTrayTrack(caption, snapshot.Title, hasAnchor: true)) return null;
 
-                    var sample = ReadStatusBar(previous.MainWindow, token);
-                    return ResolveTrayClock(previous, sample, snapshot.IsPlaying);
+                    var sample = ReadStatusBar(previous.MainWindow, token, out var stopped);
+                    return stopped ? null : ResolveTrayClock(previous, sample, snapshot.IsPlaying);
                 }
 
-                return ReadStatusBar(FindMainWindow(snapshot.Title), token);
+                return ReadStatusBar(FindMainWindow(snapshot.Title), token, out _);
             }, token).ConfigureAwait(false);
         }
         finally
@@ -131,8 +132,9 @@ internal static partial class FoobarClientTimeline
         return playing && sample.Position == previous.Position && sample.Duration == previous.Duration ? previous : sample;
     }
 
-    private static FoobarTimelineState? ReadStatusBar(nint mainWindow, CancellationToken token)
+    private static FoobarTimelineState? ReadStatusBar(nint mainWindow, CancellationToken token, out bool stopped)
     {
+        stopped = false;
         var acquired = new List<IAccessible>();
         try
         {
@@ -149,24 +151,13 @@ internal static partial class FoobarClientTimeline
             }
 
             token.ThrowIfCancellationRequested();
-            if (TryReadStatusBarViaUia(statusBar, out var uiaPos, out var uiaDur))
-            {
-                return new FoobarTimelineState(uiaPos, uiaDur, DateTimeOffset.UtcNow, mainWindow, owner);
-            }
+            var reading = ReadStatusBarViaUia(statusBar, token);
+            if (!reading.Stopped && reading.Duration == 0 && OpenAccessibility(statusBar, acquired) is { } accessible)
+                reading = ParseStatusPanes(EnumerateStatusBarTexts(accessible, acquired, token));
 
-            var accessible = OpenAccessibility(statusBar, acquired);
-            if (accessible is null)
-            {
-                return null;
-            }
-
-            foreach (var partText in EnumerateStatusBarTexts(accessible, acquired, token))
-            {
-                if (TryParseStatusBarClock(partText, out var position, out var duration))
-                {
-                    return new FoobarTimelineState(position, duration, DateTimeOffset.UtcNow, mainWindow, owner);
-                }
-            }
+            stopped = reading.Stopped;
+            if (reading.Duration > 0)
+                return new FoobarTimelineState(reading.Position, reading.Duration, DateTimeOffset.UtcNow, mainWindow, owner);
         }
         catch (OperationCanceledException)
         {
@@ -189,12 +180,7 @@ internal static partial class FoobarClientTimeline
         ICollection<IAccessible> acquired,
         CancellationToken token)
     {
-        var texts = new List<string>();
-        var rootName = SafeGetName(statusBar, 0);
-        if (!string.IsNullOrWhiteSpace(rootName))
-        {
-            texts.Add(rootName);
-        }
+        yield return SafeGetName(statusBar, 0);
 
         var childCount = 0;
         try
@@ -203,21 +189,18 @@ internal static partial class FoobarClientTimeline
         }
         catch (Exception error) when (IsAccessibilityFailure(error))
         {
-            return texts;
+            yield break;
         }
 
         // Standard Win32 msctls_statusbar32 exposes each pane as a 1-based simple MSAA child ID.
         for (var childId = 1; childId <= childCount; childId++)
         {
             token.ThrowIfCancellationRequested();
-            var paneName = SafeGetName(statusBar, childId);
-            if (!string.IsNullOrWhiteSpace(paneName))
-            {
-                texts.Add(paneName);
-            }
+            yield return SafeGetName(statusBar, childId);
         }
 
-        if (texts.Count == 0 && childCount > 0)
+        // Some skins expose the clock as a full MSAA child, alongside simple text panes.
+        if (childCount > 0)
         {
             var buffer = new object[childCount];
             if (AccessibleChildren(statusBar, 0, childCount, buffer, out var received) >= 0)
@@ -236,25 +219,15 @@ internal static partial class FoobarClientTimeline
                     token.ThrowIfCancellationRequested();
                     if (buffer[i] is IAccessible childObj)
                     {
-                        var name = SafeGetName(childObj, 0);
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            texts.Add(name);
-                        }
+                        yield return SafeGetName(childObj, 0);
                     }
                     else if (buffer[i] is int id)
                     {
-                        var name = SafeGetName(statusBar, id);
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            texts.Add(name);
-                        }
+                        yield return SafeGetName(statusBar, id);
                     }
                 }
             }
         }
-
-        return texts;
     }
 
     private static nint FindMainWindow(string trackTitle)
@@ -285,7 +258,6 @@ internal static partial class FoobarClientTimeline
     /// </summary>
     internal static FoobarWindowState? TryReadWindowState()
     {
-        var acquired = new List<IAccessible>();
         try
         {
             var windows = FindPlayerWindows(includePath: true);
@@ -300,33 +272,14 @@ internal static partial class FoobarClientTimeline
                 return null;
             }
 
-            double position = 0;
-            double duration = 0;
-            var statusBar = FindStatusBarWindow(found.Handle);
-            if (statusBar != 0 && (!found.Visible || NativeMethods.IsWindowVisible(statusBar)))
-            {
-                var statusText = TryReadRawStatusBarText(statusBar, acquired);
-                if (!string.IsNullOrWhiteSpace(statusText))
-                {
-                    if (statusText.Contains("Playback stopped", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return null;
-                    }
-
-                    TryParseStatusBarClock(statusText, out position, out duration);
-                }
-            }
-
-            if (!found.Visible && duration <= 0) return null;
-            return new FoobarWindowState(title, artist, album, position, duration, found.ExecutablePath);
+            var clock = ReadStatusBar(found.Handle, CancellationToken.None, out var stopped);
+            if (stopped || (!found.Visible && clock is null)) return null;
+            return new FoobarWindowState(title, artist, album, clock?.Position ?? 0, clock?.Duration ?? 0,
+                found.ExecutablePath, found.Visible ? null : clock);
         }
         catch (Exception error) when (IsAccessibilityFailure(error))
         {
             return null;
-        }
-        finally
-        {
-            ReleaseAll(acquired);
         }
     }
 
@@ -537,50 +490,20 @@ internal static partial class FoobarClientTimeline
         return null;
     }
 
-    private static string? TryReadRawStatusBarText(nint statusBarHwnd, ICollection<IAccessible> acquired)
+    // A non-empty first pane can contain only the codec. Never join unrelated
+    // panes into a fictitious clock, or mistake a stop for a transient read failure.
+    internal static (double Position, double Duration, bool Stopped) ParseStatusPanes(IEnumerable<string?> parts)
     {
-        try
+        foreach (var part in parts)
         {
-            var element = AutomationElement.FromHandle(statusBarHwnd);
-            if (element is not null)
-            {
-                var rootName = element.Current.Name;
-                if (!string.IsNullOrWhiteSpace(rootName))
-                {
-                    return rootName;
-                }
-
-                var children = element.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
-                var limit = Math.Min(children.Count, MaxStatusBarParts);
-                for (var i = 0; i < limit; i++)
-                {
-                    var childName = children[i].Current.Name;
-                    if (!string.IsNullOrWhiteSpace(childName))
-                    {
-                        return childName;
-                    }
-                }
-            }
+            if (string.IsNullOrWhiteSpace(part)) continue;
+            if (part.Contains("Playback stopped", StringComparison.OrdinalIgnoreCase) ||
+                part.Trim().TrimEnd('.', '。') is "已停止播放" or "播放已停止")
+                return (0, 0, true);
+            if (TryParseStatusBarClock(part, out var position, out var duration))
+                return (position, duration, false);
         }
-        catch (Exception error) when (IsAccessibilityFailure(error) || error is ElementNotAvailableException)
-        {
-        }
-
-        var accessible = OpenAccessibility(statusBarHwnd, acquired);
-        if (accessible is null)
-        {
-            return null;
-        }
-
-        foreach (var text in EnumerateStatusBarTexts(accessible, acquired, CancellationToken.None))
-        {
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                return text;
-            }
-        }
-
-        return null;
+        return default;
     }
 
     /// <summary>
@@ -694,38 +617,29 @@ internal static partial class FoobarClientTimeline
         return nested;
     }
 
-    private static bool TryReadStatusBarViaUia(nint statusBarHwnd, out double position, out double duration)
+    private static (double Position, double Duration, bool Stopped) ReadStatusBarViaUia(nint statusBarHwnd, CancellationToken token)
     {
-        position = 0;
-        duration = 0;
         try
         {
             var element = AutomationElement.FromHandle(statusBarHwnd);
-            if (element is null)
-            {
-                return false;
-            }
-
-            if (TryParseStatusBarClock(element.Current.Name, out position, out duration))
-            {
-                return true;
-            }
-
-            var children = element.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
-            var limit = Math.Min(children.Count, MaxStatusBarParts);
-            for (var i = 0; i < limit; i++)
-            {
-                if (TryParseStatusBarClock(children[i].Current.Name, out position, out duration))
-                {
-                    return true;
-                }
-            }
+            return element is null ? default : ParseStatusPanes(EnumerateUiaPanes(element, token));
         }
         catch (Exception error) when (IsAccessibilityFailure(error) || error is ElementNotAvailableException)
         {
+            return default;
         }
+    }
 
-        return false;
+    private static IEnumerable<string> EnumerateUiaPanes(AutomationElement element, CancellationToken token)
+    {
+        yield return element.Current.Name;
+        var children = element.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
+        var limit = Math.Min(children.Count, MaxStatusBarParts);
+        for (var i = 0; i < limit; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return children[i].Current.Name;
+        }
     }
 
     private static IAccessible? OpenAccessibility(nint hwnd, ICollection<IAccessible> acquired)

@@ -19,9 +19,13 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     private static readonly TimeSpan ManualBrowserReconnect = TimeSpan.FromSeconds(15);
     private TimeSpan MissingSessionGracePeriod => IsManualSelection ? ManualBrowserReconnect : BrowserHandover;
 
+    // The old key stays visible while waiting; it does not authorize commands until
+    // the replacement is checked or the selection is cleared on the next refresh.
+    internal bool IsBrowserReconnectPending => _missingSessionSinceUtc != default;
+
     // Retain the choice longer than the last song. A closed tab must not leave ghost playback.
     internal bool MissingBrowserDisplayExpired =>
-        _missingSessionSinceUtc != default && DateTime.UtcNow - _missingSessionSinceUtc >= BrowserHandover;
+        IsBrowserReconnectPending && DateTime.UtcNow - _missingSessionSinceUtc >= BrowserHandover;
 
     /// <summary>常规刷新周期。计时器只在自动切换或会话重建的宽限期内运行，因此这是"正在挣扎着切源"时的节奏。
     /// The ordinary refresh period. The timer only runs inside the auto-switch or session-recreation grace period, so this is the cadence while a
@@ -106,7 +110,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// </summary>
     public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions, bool allowOtherMediaSources = false)
     {
-        var selected = _missingSessionSinceUtc == default
+        var selected = !IsBrowserReconnectPending
             ? sessions.FirstOrDefault(session => MediaSessionGuard.IsUsable(session) &&
                 string.Equals(session.Id, SelectedKey, StringComparison.Ordinal))
             : FindRestoredSession(sessions);
@@ -339,7 +343,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     }
 
     public bool IsMissingSessionGraceActive =>
-        _missingSessionSinceUtc != default &&
+        IsBrowserReconnectPending &&
         DateTime.UtcNow - _missingSessionSinceUtc < MissingSessionGracePeriod &&
         IsBrowserSource(SelectedSourceId ?? string.Empty);
 
@@ -430,34 +434,45 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         (string.Equals(candidate, source, StringComparison.OrdinalIgnoreCase) ||
          (!MissingBrowserDisplayExpired && IsSameBrowserSource(candidate, source)));
 
+    // The catalog dictionary collapses multiple tabs with the same AUMID. Once
+    // the selected tab disappears, a key alone is no longer a safe control target.
+    internal bool IsBrowserReconnectPeer(string candidate, string? nativeId) =>
+        string.Equals(candidate, SelectedSourceId, StringComparison.OrdinalIgnoreCase)
+            ? string.Equals(candidate, nativeId, StringComparison.OrdinalIgnoreCase)
+            : nativeId is not null && IsSameBrowserSource(candidate, nativeId);
+
     private MediaSession? FindRestoredSession(IReadOnlyList<MediaSession> sessions)
     {
         if (!IsMissingSessionGraceActive) return null;
 
-        MediaSession? matchingFamily = null;
-        bool ambiguous = false;
+        MediaSession? match = null;
         foreach (var session in sessions)
         {
             if (!MediaSessionGuard.IsUsable(session)) continue;
             var candidate = MediaSessionGuard.GetSourceId(session);
             if (!MatchesMissingBrowserSource(candidate)) continue;
-            try
-            {
-                var playback = session.ControlSession?.GetPlaybackInfo();
-                if (playback is null || playback.PlaybackType is Windows.Media.MediaPlaybackType.Video or
-                    Windows.Media.MediaPlaybackType.Image) continue;
-            }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-            {
-                continue;
-            }
-
-            if (string.Equals(candidate, SelectedSourceId, StringComparison.OrdinalIgnoreCase)) return session;
-            ambiguous |= matchingFamily is not null;
-            matchingFamily = session;
+            match = session;
+            if (string.Equals(candidate, SelectedSourceId, StringComparison.OrdinalIgnoreCase)) break;
         }
 
-        return ambiguous ? null : matchingFamily;
+        if (match is null) return null;
+        try
+        {
+            var id = MediaSessionGuard.GetSourceId(match);
+            var unique = _catalog.GetUniqueNativeSession(nativeId => IsBrowserReconnectPeer(id, nativeId));
+            if (unique is null || !string.Equals(unique.SourceAppUserModelId, id, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            // Check the live transport target, not a stale tab retained in the wrapper.
+            var playback = unique.GetPlaybackInfo();
+            if (playback is null || playback.PlaybackType is Windows.Media.MediaPlaybackType.Video or
+                Windows.Media.MediaPlaybackType.Image) return null;
+            return MediaSessionGuard.IsUsable(match) ? match : null;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private void ClearPendingAutoSwitch()

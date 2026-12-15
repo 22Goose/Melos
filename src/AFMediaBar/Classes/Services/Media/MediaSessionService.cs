@@ -1114,7 +1114,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
     private bool TryGetSelectedControlSession(out GlobalSystemMediaTransportControlsSession controlSession)
     {
-        if (_qqOwner.Waiting && _selection.SelectedSourceId == QQMusicPlaybackMonitor.SourceId)
+        if (_selection.IsBrowserReconnectPending ||
+            (_qqOwner.Waiting && _selection.SelectedSourceId == QQMusicPlaybackMonitor.SourceId))
         {
             controlSession = null!;
             return false;

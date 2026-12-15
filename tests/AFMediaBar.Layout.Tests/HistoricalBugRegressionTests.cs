@@ -131,7 +131,7 @@ public sealed class HistoricalBugRegressionTests
             "BUG-031 regression: BackgroundPlayerWindow.Dispose must hide newly-surfaced auxiliary popups.");
         Assert.IsTrue(qqProgress.Contains("!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)", StringComparison.Ordinal),
             "BUG-031 regression: PrewarmBarCache must never wake hidden/minimized QQ Music on hover.");
-        Assert.IsTrue(taskbarWin.Contains("IsParentWindowResponsive", StringComparison.Ordinal),
+        Assert.IsTrue(taskbarWin.Contains("await binding.GetResponseTickAsync(", StringComparison.Ordinal),
             "BUG-003 regression: TaskbarWindow.ApplyMediaBarVisibility must probe Shell_TrayWnd responsiveness before Visibility switch.");
     }
 

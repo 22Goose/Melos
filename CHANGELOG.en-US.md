@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.6
+
+- Choose card and capsule options with visual previews. Show a favorite button in the capsule independently of the spectrum.
+- Improved Chinese text and mixed-DPI layouts. Jumping between lines while paused no longer leaves only the last few characters visible.
+- NetEase Cloud Music keeps the requested position on screen while a seek is pending. Seeking can work when minimized without bringing the player to the foreground.
+- Fixed stale progress and lyrics after changing tracks in Bodian. MusicPlayer2 can use more types of embedded MP3 lyrics.
+- Added MoeKoe Music recognition and improved foobar2000 progress in the tray. Reconnecting a manually selected browser now waits when multiple tabs share its identifier.
+- Reduced delays when the taskbar capsule appears or hides.
+
 ## V2.0.5
 
 - MusicPlayer2 now checks embedded synced lyrics and a matching LRC beside the track first. Plain local text uses estimated timing. Online lyrics are requested only when no usable local lyrics are found.

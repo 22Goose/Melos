@@ -1546,7 +1546,7 @@ public partial class TaskbarWindow : Window
         {
             await Dispatcher.Yield(DispatcherPriority.Loaded);
             static bool Fresh(long? tick) =>
-                tick.HasValue && Environment.TickCount64 - tick.Value <= TaskbarRecoveryPolicy.ExplorerResponsiveTimeoutMs;
+                TaskbarRecoveryPolicy.FreshReply(tick, Environment.TickCount64);
 
             // 最后一轮也要完成隐藏后的复检。只在可见转隐藏时额外检查一次，避免使用过期的托盘响应。
             // A successful hide, even on the final attempt, needs a fresh response before reparenting.
@@ -1556,7 +1556,7 @@ public partial class TaskbarWindow : Window
                 if (!Current()) return;
                 if (Fresh(response) && Visibility == Visibility.Visible)
                 {
-                    ApplyMediaBarVisibility(parking: true);
+                    ApplyMediaBarVisibility(parking: true, verified: target);
                     if (Visibility != Visibility.Visible)
                     {
                         await Dispatcher.Yield(DispatcherPriority.Loaded);
@@ -1578,7 +1578,7 @@ public partial class TaskbarWindow : Window
                     await Task.Delay(TaskbarRecoveryPolicy.GetDelay(attempt), request.Token);
                 else
                 {
-                    // A tray can reply to the worker, then miss the UI thread's short hide check.
+                    // The binding or its reply can expire while the dispatcher is busy.
                     // Only one wake-up is allowed. The next pass rechecks the binding and probes from scratch.
                     if (!TaskbarRecoveryPolicy.NeedsParkingReply(attempt + 1, Visibility == Visibility.Visible, Fresh(response)) ||
                         !Current() || !await target.WaitForTrayReplyAsync(request.Token))
@@ -1925,6 +1925,22 @@ public partial class TaskbarWindow : Window
         Dispatcher.BeginInvoke(UpdatePosition, DispatcherPriority.Background);
     }
 
+    private bool _visibilityProbePending;
+
+    private async Task ProbeVisibilityAsync(TaskbarDockService.ParkingTarget binding)
+    {
+        // A tray linked by SetParent must not be polled synchronously from our WPF thread.
+        // Read the requested visibility again on delivery, never apply a queued show/hide.
+        var response = await binding.GetResponseTickAsync(CancellationToken.None).ConfigureAwait(false);
+        if (Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _visibilityProbePending = false;
+            if (!HostUnavailable && binding.IsCurrent && TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64))
+                ApplyMediaBarVisibility(verified: binding);
+        }, DispatcherPriority.Normal);
+    }
+
     /// <summary>
     /// 把控件算出的"整条媒体栏是否应当隐藏"与任务栏运动状态一起落到窗口上，并只在稳定可见后补一次背景采样。
     /// 判据只有一处（<see cref="TaskbarHostVisibilityPolicy"/>）：收起、展开和稳定隐藏期间都隐藏宿主，可见矩形稳定后才恢复。
@@ -1932,7 +1948,7 @@ public partial class TaskbarWindow : Window
     /// stably visible. <see cref="TaskbarHostVisibilityPolicy"/> is the sole authority: the host remains hidden while the taskbar hides, reveals, or
     /// stays auto-hidden, and returns only after the visible rectangle settles.
     /// </summary>
-    private void ApplyMediaBarVisibility(bool parking = false)
+    private void ApplyMediaBarVisibility(bool parking = false, TaskbarDockService.ParkingTarget? verified = null)
     {
         if (_isClosing || _isEnvironmentSuspended || (_capsuleDisabled && _pendingParking != null && !parking))
         {
@@ -1952,17 +1968,22 @@ public partial class TaskbarWindow : Window
         if (hwnd != IntPtr.Zero)
         {
             var parent = GetParent(hwnd);
-            // 所有停用复检合计请求最多一次常规超时。/ Split one timeout among all parking rechecks.
-            uint timeout = parking
-                ? TaskbarRecoveryPolicy.ParkingTimeoutMs
-                : TaskbarRecoveryPolicy.ExplorerResponsiveTimeoutMs;
-            if (parent != IntPtr.Zero && !IsParentWindowResponsive(parent, timeout))
+            if (parent != IntPtr.Zero && verified is null)
             {
-                // Explorer 任务栏卡顿期间跳过同步 ShowWindow，避免跨进程父子窗口消息互等阻塞 UI 线程，待下一次时钟重试。
-                // Skip synchronous Window.Visibility (ShowWindow) while the docked Explorer taskbar parent is unresponsive
-                // so cross-process child-parent messaging cannot deadlock the UI thread; the next tick retries cleanly.
+                if (!_visibilityProbePending)
+                {
+                    _visibilityProbePending = true;
+                    _ = ProbeVisibilityAsync(TaskbarDockService.ParkingTarget.Capture(hwnd, parent));
+                }
                 return;
             }
+            if (verified is { } binding &&
+                (binding.Child != hwnd || binding.Tray != parent || !binding.IsCurrent))
+                return;
+        }
+        else if (verified.HasValue)
+        {
+            return;
         }
         if (target == Visibility.Collapsed && hwnd != IntPtr.Zero)
         {
@@ -3941,36 +3962,6 @@ public partial class TaskbarWindow : Window
         if (wasPerformanceVisible != MediaControl.IsPerformanceComponentVisible)
             SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
     }
-
-    private const uint WmNull = 0x0000;
-    private const uint SmtoBlock = 0x0001;
-    private const uint SmtoAbortIfHung = 0x0002;
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
-    private static extern IntPtr SendMessageTimeout(
-        IntPtr hWnd,
-        uint msg,
-        UIntPtr wParam,
-        IntPtr lParam,
-        uint flags,
-        uint timeout,
-        out UIntPtr result);
-
-    private static bool IsParentWindowResponsive(IntPtr handle, uint timeout) =>
-        handle != IntPtr.Zero &&
-        IsWindow(handle) &&
-        SendMessageTimeout(
-            handle,
-            WmNull,
-            UIntPtr.Zero,
-            IntPtr.Zero,
-            SmtoAbortIfHung | SmtoBlock,
-            timeout,
-            out _) != IntPtr.Zero;
 
     private readonly record struct TaskbarSafeRangeSnapshot(
         IntPtr TaskbarHandle,
