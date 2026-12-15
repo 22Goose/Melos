@@ -23,7 +23,7 @@ internal readonly record struct NetEaseSeekResult(
         new(true, true, position, duration, isPaused, observedAt);
 }
 
-internal static class NetEaseProgress
+internal static partial class NetEaseProgress
 {
     private const int ClientRole = 10;
     private const int GroupingRole = 20;
@@ -42,7 +42,17 @@ internal static class NetEaseProgress
     private static int _prewarmRunning;
     private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, BarTarget Bar, DateTimeOffset CachedAt)? _cachedBar;
     private static readonly object LocateFailureGate = new();
-    private static (int Pid, long Tick)? _lastLocateFailure;
+    internal readonly record struct WindowState(int Pid, nint Host, bool Visible, bool Minimized)
+    {
+        internal static WindowState Read(int pid, nint host) =>
+            new(pid, host, NativeMethods.IsWindowVisible(host), NativeMethods.IsIconic(host));
+
+        internal bool ShouldWarmAfter(WindowState previous) =>
+            Host != 0 && Visible && !Minimized && this != previous;
+    }
+
+    private static WindowState _observedWindow;
+    private static (WindowState Window, long Tick)? _lastLocateFailure;
 
     /// <summary>
     /// 原生进度条定位失败后在该时间内如实报告「不可拖动」，避免提供松手必弹回的假进度条。
@@ -58,10 +68,10 @@ internal static class NetEaseProgress
         hostReachable &&
         (hasCachedBar || sinceLocateFailure is not { } since || since >= LocateFailureHonestyWindow);
 
-    private static void RecordLocateFailure(int processId)
+    private static void RecordLocateFailure(WindowState window)
     {
         lock (LocateFailureGate)
-            _lastLocateFailure = (processId, Stopwatch.GetTimestamp());
+            _lastLocateFailure = (window, Stopwatch.GetTimestamp());
     }
 
     private static void ClearLocateFailure()
@@ -70,11 +80,11 @@ internal static class NetEaseProgress
             _lastLocateFailure = null;
     }
 
-    private static TimeSpan? SinceLocateFailure(int processId)
+    private static TimeSpan? SinceLocateFailure(WindowState window)
     {
         lock (LocateFailureGate)
         {
-            return _lastLocateFailure is { } failure && failure.Pid == processId
+            return _lastLocateFailure is { } failure && failure.Window == window
                 ? Stopwatch.GetElapsedTime(failure.Tick)
                 : null;
         }
@@ -109,10 +119,9 @@ internal static class NetEaseProgress
                 var located = await LocateProgressBarAsync(host, processId, CanProbe).ConfigureAwait(false);
                 if (!CanProbe() || TryGetCachedBar(host, processId).HasValue)
                     return;
+                // A speculative miss during page load must not block the first real click.
                 if (located is { } found)
                     CacheBar(host, processId, found);
-                else
-                    RecordLocateFailure(processId);
             }
             catch
             {
@@ -133,8 +142,18 @@ internal static class NetEaseProgress
 
         // When minimized, NetEase reparents its live Chrome_RenderWidgetHostHWND into a hidden Chrome_WidgetWin_0;
         // allow non-activating background seek whenever a live renderer still reports non-empty client geometry.
-        var hostReachable = !NativeMethods.IsIconic(host) || HasSeekableRenderer(host, processId);
-        return ShouldReportSeekable(hostReachable, TryGetCachedBar(host, processId).HasValue, SinceLocateFailure(processId));
+        var window = WindowState.Read(processId, host);
+        bool warm;
+        lock (LocateFailureGate)
+        {
+            warm = window.ShouldWarmAfter(_observedWindow);
+            if (window != _observedWindow)
+                _lastLocateFailure = null;
+            _observedWindow = window;
+        }
+        if (warm) PrewarmBarCache(processId);
+        var hostReachable = !window.Minimized || HasSeekableRenderer(host, processId);
+        return ShouldReportSeekable(hostReachable, TryGetCachedBar(host, processId).HasValue, SinceLocateFailure(window));
     }
 
     private static bool HasSeekableRenderer(nint host, int processId)
@@ -315,6 +334,11 @@ internal static class NetEaseProgress
         if (!Owns(host, processId) || (NativeMethods.IsIconic(host) && !HasSeekableRenderer(host, processId)) || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
+        var collapsed = CollapsedBrowser(host, processId);
+        if (collapsed != 0)
+            return await SeekMinimizedAsync(host, collapsed, processId, targetSeconds, durationSeconds,
+                stillSelected, readClock).ConfigureAwait(false);
+
         var usedCachedBar = false;
         var bar = TryGetCachedBar(host, processId);
         if (bar.HasValue)
@@ -323,7 +347,8 @@ internal static class NetEaseProgress
         }
         else
         {
-            if (SinceLocateFailure(processId) is { } age && age < LocateFailureHonestyWindow)
+            var window = WindowState.Read(processId, host);
+            if (SinceLocateFailure(window) is { } age && age < LocateFailureHonestyWindow)
                 return NetEaseSeekResult.Skipped;
             // If the player is already in front, a validated absolute command can be sent
             // immediately. Let the independent prewarm job handle a cold accessibility tree.
@@ -331,8 +356,8 @@ internal static class NetEaseProgress
                 retryColdStart: !canSendTransport || !IsMainWindowForeground(processId)).ConfigureAwait(false);
             if (bar is { } located)
                 CacheBar(host, processId, located);
-            else if (stillSelected())
-                RecordLocateFailure(processId);
+            else if (stillSelected() && WindowState.Read(processId, host) == window)
+                RecordLocateFailure(window);
         }
         if (bar is not { } targetBar)
         {
@@ -571,7 +596,8 @@ internal static class NetEaseProgress
         nint renderer,
         int processId,
         out BarTarget bestBar,
-        out bool needsColdStartRetry)
+        out bool needsColdStartRetry,
+        nint inputWidget = 0)
     {
         bestBar = default;
         needsColdStartRetry = false;
@@ -583,7 +609,7 @@ internal static class NetEaseProgress
             var origin = new Point();
             if (!Owns(renderer, processId) ||
                 !ClientToScreen(renderer, ref origin) ||
-                !GetClientRect(renderer, out var client) ||
+                !GetClientRect(inputWidget != 0 ? inputWidget : renderer, out var client) ||
                 client.Right <= 100 || client.Bottom <= 40)
             {
                 return false;
@@ -597,10 +623,13 @@ internal static class NetEaseProgress
             }
             acquired.Add(document);
 
-            // Chromium CEF disables its accessibility tree until the first MSAA query triggers an async wake-up.
             if (document.accChildCount <= 0)
             {
+                // CEF 91 may expose only a busy MSAA document. Querying the IA2
+                // service requests web accessibility without activating the window.
                 needsColdStartRetry = true;
+                var ia2 = ChromiumAccessibility.AcquireAccessible2(document);
+                if (ia2 != 0) Marshal.Release(ia2);
                 return false;
             }
 
@@ -617,6 +646,9 @@ internal static class NetEaseProgress
             {
                 hasDocBounds = false;
             }
+
+            if (inputWidget != 0 && !hasDocBounds)
+                return false;
 
             var found = false;
             // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
@@ -643,6 +675,10 @@ internal static class NetEaseProgress
                 {
                     bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right);
                     found = true;
+                    // A named, full-width rail is already the widest possible match.
+                    // Avoid enumerating the rest of the library across process boundaries.
+                    if (x == 0 && mappedWidth == client.Right)
+                        return true;
                 }
             }
 

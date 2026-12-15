@@ -247,10 +247,8 @@ internal static class SodaClientControls
 
     private static string[] ReadClasses(IAccessible accessible)
     {
-        if (accessible is not IComServiceProvider provider) return [];
-        var service = typeof(IAccessible).GUID;
-        var iid = new Guid("E89F726E-C4F4-4C19-BB19-B647D7FA8478"); // IAccessible2
-        if (provider.QueryService(ref service, ref iid, out var ia2) < 0 || ia2 == 0) return [];
+        var ia2 = ChromiumAccessibility.AcquireAccessible2(accessible);
+        if (ia2 == 0) return [];
         try
         {
             // IAccessible2 derives from IAccessible (28 slots). get_attributes is its 18th method.
@@ -275,12 +273,6 @@ internal static class SodaClientControls
         {
             Marshal.Release(ia2);
         }
-    }
-
-    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IComServiceProvider
-    {
-        [PreserveSig] int QueryService(ref Guid service, ref Guid iid, out nint result);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]

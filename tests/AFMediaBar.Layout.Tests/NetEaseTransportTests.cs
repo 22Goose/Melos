@@ -266,6 +266,74 @@ public sealed class NetEaseTransportTests
         Assert.IsTrue(MediaRepeatAvailability.ShouldUseProviderRepeatControl("foobar2000.exe"));
     }
 
+    [DataTestMethod]
+    [DataRow(96, 1080, 753)]
+    [DataRow(120, 1350, 941)]
+    [DataRow(144, 1620, 1130)]
+    [DataRow(168, 1890, 1318)]
+    [DataRow(192, 2160, 1506)]
+    public void Bug478_MinimizedRendererUsesTheReattachedWidgetForInput(int dpi, int width, int height)
+    {
+        var layout = NetEaseProgress.MinimizedLayout(width, height, (uint)dpi);
+        Assert.IsNotNull(layout);
+        var (w, h) = layout.Value;
+        Assert.AreEqual((1080, 753), (w, h));
+
+        // Real 175% trace. The short rail expands on hover and the document
+        // origin is offset from the native window by 156 pixels.
+        foreach (var (top, thickness) in new[] { (-31486, 3), (-31489, 8) })
+        {
+            Assert.IsTrue(NetEaseProgress.TryMapAccessibleBarToClient(-32000, top, 1080, thickness,
+                -32000, -32000, w, h, true, -32000, -32156, 1080, 753,
+                out var x, out var y, out var barWidth));
+            Assert.AreEqual(0, x);
+            Assert.AreEqual(1080, barWidth);
+            Assert.IsTrue(y is 671 or 672);
+        }
+    }
+
+    [TestMethod]
+    public void Bug478_TrayMissDoesNotSuppressTheFirstVisibleWindowOrContinuouslyPrewarm()
+    {
+        var tray = new NetEaseProgress.WindowState(41, 77, false, false);
+        var visible = tray with { Visible = true };
+        var minimized = visible with { Minimized = true };
+        Assert.IsFalse(tray.ShouldWarmAfter(default));
+        Assert.IsFalse(minimized.ShouldWarmAfter(visible));
+        Assert.IsTrue(visible.ShouldWarmAfter(tray));
+        Assert.IsTrue(visible.ShouldWarmAfter(minimized));
+        Assert.IsTrue(visible.ShouldWarmAfter(visible with { Host = 99 }));
+        Assert.IsFalse(visible.ShouldWarmAfter(visible));
+
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src", "AFMediaBar", "Classes", "Services", "Media", "NetEaseProgress.cs"));
+        StringAssert.Contains(source, "failure.Window == window");
+        StringAssert.Contains(source, "ChromiumAccessibility.AcquireAccessible2(document)");
+        StringAssert.Contains(source, "Marshal.Release(ia2)");
+        var warm = source[source.IndexOf("void PrewarmBarCache", StringComparison.Ordinal)..
+            source.IndexOf("bool CanSeek(", StringComparison.Ordinal)];
+        Assert.IsFalse(warm.Contains("RecordLocateFailure", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug478_TheMinimizedPathNeverRestoresOrActivatesTheMainWindow()
+    {
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(0, 0, 168));
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(1890, 1318, 0));
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(276, 45, 168));
+
+        var dir = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media");
+        var source = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
+        StringAssert.Contains(source, "SWP_NOACTIVATE");
+        StringAssert.Contains(source, "NativeMethods.GetParent(attached) == widget");
+        StringAssert.Contains(source, "PollSeekConfirmationAsync");
+        StringAssert.Contains(source, "finally");
+        StringAssert.Contains(source, "ResizeBrowser(browser, 0, 0)");
+        StringAssert.Contains(source, "SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(browser))");
+        foreach (var forbidden in new[] { "ShowWindow", "SWP_SHOWWINDOW", "SetForegroundWindow", "SetWindowPos(host,", "NetEaseTransport.TrySeekAsync" })
+            Assert.IsFalse(source.Contains(forbidden, StringComparison.Ordinal), forbidden);
+    }
+
     [TestMethod]
     public async Task Bug477_UnreachableBackgroundSeekNeverRunsTheClientOrClaimsSuccess()
     {
