@@ -1,19 +1,25 @@
 {
-  "version": "V2.0.5",
-  "title": "Melos V2.0.5",
-  "installerFilename": "Melos-Setup-V2.0.5.exe",
-  "portableFilename": "Melos-V2.0.5-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.5-source.zip",
+  "version": "V2.0.6",
+  "title": "Melos V2.0.6",
+  "installerFilename": "Melos-Setup-V2.0.6.exe",
+  "portableFilename": "Melos-V2.0.6-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.6-source.zip",
   "changelog": [
-    "MusicPlayer2 播放本地歌曲时，优先读取内嵌同步歌词和同目录的同名 LRC。只有纯文本时按估算时间显示，没有可用的本地歌词才联网匹配。",
-    "「优先中文」只影响任务栏胶囊。有译文时，展开卡片和桌面卡片仍可同时显示原文与译文。",
-    "改善慢网络下的歌词匹配，减少把长句误判为间奏的情况。暂停时收到歌词，卡片也会及时显示。",
-    "展开卡片可分别设置「长间奏」和「无歌词」时的动效，也可以关闭。专注模式的长间奏可选圆点提示或封面。"
+    "展开卡片的设置和胶囊右键菜单改为图示选择。胶囊可单独显示红心，频谱可以独立开关。",
+    "优化中文字体与跨屏缩放。修复暂停时跳到另一行歌词只剩几个字的问题。",
+    "网易云音乐跳转时减少进度回弹。播放器最小化时可在后台跳转，取不到进度条时保留窗口原状。",
+    "修复波点音乐切歌后进度停在曲尾、歌词不更新的问题。MusicPlayer2 能读取更多 MP3 内嵌歌词。",
+    "新增 MoeKoe Music 识别。改善 foobar2000 最小化后的进度显示，手选浏览器断线后遇到多个同名来源时先等候，避免控制其他标签。",
+    "减少任务栏显示和隐藏胶囊时的等待。",
+    "本机已验证 MusicPlayer2 与 TranslucentTB 连续切歌、官方 foobar2000 2.26.3 和双屏缩放。未复现整条任务栏冻结，尚未在 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。"
   ],
   "englishChangelog": [
-    "MusicPlayer2 now checks embedded synced lyrics and a matching LRC beside the track first. Plain local text uses estimated timing. Online lyrics are requested only when no usable local lyrics are found.",
-    "Prefer Chinese now applies only to the taskbar capsule. The expanded player and desktop cards keep the original and translation together when available.",
-    "Lyrics are more likely to load on slow connections. Long lines stay visible when their end time is unknown, and late lyrics appear even while paused.",
-    "Set or turn off visuals separately for long breaks and songs without lyrics in the expanded player. Focus mode lets you choose between dots and cover art during long breaks."
+    "Choose card and capsule options with visual previews. Show a favorite button in the capsule independently of the spectrum.",
+    "Improved Chinese text and mixed-DPI layouts. Jumping between lines while paused no longer leaves only the last few characters visible.",
+    "NetEase Cloud Music keeps the requested position on screen while a seek is pending. Seeking can work when minimized without bringing the player to the foreground.",
+    "Fixed stale progress and lyrics after changing tracks in Bodian. MusicPlayer2 can use more types of embedded MP3 lyrics.",
+    "Added MoeKoe Music recognition and improved foobar2000 progress in the tray. Reconnecting a manually selected browser now waits when multiple tabs share its identifier.",
+    "Reduced delays when the taskbar capsule appears or hides.",
+    "Local checks covered MusicPlayer2 with TranslucentTB, stock foobar2000 2.26.3 and two monitors with different scaling. We could not reproduce the reported taskbar freeze. The Asion build and Listen 1 in Edge on Windows 10 remain unverified."
   ]
 }
