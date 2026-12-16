@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.10
+
+- Improved in-app downloads that slowed down midway or stalled near the end. When the server supports partial downloads, Melos distributes work based on measured speeds and fills in missing parts after a connection drops.
+- Progress reaches 100% only after the installer passes verification. Download bandwidth remains limited during full-screen games.
+- These improvements apply to the next in-app update after you install V2.0.10.
+
 ## V2.0.9
 
 - Hover over the song title or lyrics in the taskbar capsule to preview the track. Adjusting volume with the wheel shows a volume bar and percentage. Press and hold the text or cover, drag toward the desktop and release to place a card. Drag the card back to the taskbar to dismiss it. The desktop card has its own material setting.

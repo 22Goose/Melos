@@ -663,3 +663,12 @@
 - **根因**　确认存在布局判断缺口。进度条中心和宽度不变时，高度仍可从 6 变为 15 像素。此前会直接按下并在 15 毫秒后释放。仅凭高度变化无法确认播放器忽略整轮操作的全部原因。
 - **修复**　最小化时延长第一次悬停和按压时间，连续两次读取高度一致或只差一个像素才按下。展开期间不反复发送悬停，不重发点击。释放前再次核对接收窗口归属。只有同曲实读位置变化才确认成功。
 - **回归锚点**　NetEaseTransportTests.Bug517_MinimizedRailMustFinishExpandingBeforePress、Bug509_MinimizedSeekChecksTheHoveredRailBeforeItsOnlyPress。
+
+### BUG-518｜安装包下载后半程失速，最后一个分段拖住整包
+
+- **版本 / 提交**　V2.0.9 发布后 · P1
+- **来源**　V2.0.9 正式安装包 123,784,534 字节。应用内下载到 80% 用时 96.977 秒，校验通过时为 188.531 秒。另一次分段实测收到响应头后等了 18 秒仍未收到正文。
+- **涉及文件**　UpdatePackageDownloader.cs、UpdateRangeDownload.cs、UpdateDownloadRoutingTests.cs。
+- **根因**　原有分段调度只在主连接读到数据时推进，任一分段用完重试便停止分配后续任务。尾部不足两段时也只等主连接。原记录没有每次读取的耗时，无法确定当次每个请求的具体停顿原因。
+- **修复**　大包有强 ETag 且原响应长度与清单一致时，按实际传输速度分配分段，主连接停顿或断开时仍能补齐缺口。单段失败单独限次重试。最后不超过 2 MiB 仅剩一段且等待超过 1.5 秒时，最多借一个空闲缓冲区补取未读部分。继续校验分段范围、强 ETag 和整包 SHA-256，所有连接共享全屏限速。写入待安装记录后才报告 100%。
+- **回归锚点**　UpdateDownloadRoutingTests.Bug518_SlowPrimaryCannotHoldAResumablePackageHostage，覆盖主连接停顿、断流、最后一段卡住、无法填补的缺口和主动取消。配合 Bug492、Bug500、Bug508 校验乱序、稀疏文件和坏包回退。

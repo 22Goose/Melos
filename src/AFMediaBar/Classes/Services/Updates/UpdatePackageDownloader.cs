@@ -222,12 +222,23 @@ public sealed class UpdatePackageDownloader
                 var began = Stopwatch.GetTimestamp();
                 await using var tail = new UpdateRangeDownload(_client, source.Url, allowRanges ? asset.Size : null,
                     response ?? start!.Response, pace, _idleTimeout, cancellationToken, plan);
+                long reported = 0;
+                void Report()
+                {
+                    var bytes = tail.ReceivedBytes(received);
+                    if (bytes <= reported) return;
+                    reported = bytes;
+                    // Reserve 100% for the verified, committed file.
+                    progress?.Report(asset.Size is { } size && size > 0 ? Math.Min(99d, bytes * 100d / size) : 0d);
+                }
+                Action report = Report;
                 while (received < tail.PrefixEnd)
                 {
                     var length = pace.ReadSize((int)Math.Min(buffer.Length, tail.PrefixEnd - received));
                     idle.CancelAfter(_idleTimeout);
                     networkTime.Start();
-                    var read = await sourceStream.ReadAsync(buffer.AsMemory(0, length), idle.Token).ConfigureAwait(false);
+                    var read = await tail.ReadAsync(sourceStream, buffer.AsMemory(0, length), idle, destination,
+                        received, began, report).ConfigureAwait(false);
                     networkTime.Stop();
                     idle.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (read == 0)
@@ -246,9 +257,7 @@ public sealed class UpdatePackageDownloader
                     hash.AppendData(buffer, 0, read);
                     await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     await tail.AdvanceAsync(destination, received, Stopwatch.GetElapsedTime(began)).ConfigureAwait(false);
-                    progress?.Report(asset.Size is { } declared && declared > 0
-                        ? Math.Min(100d, tail.ReceivedBytes(received) * 100d / declared)
-                        : 0d);
+                    Report();
                     // Deliberate delays are neither network stalls nor evidence of a slow route.
                     await pace.YieldAsync(read, cancellationToken).ConfigureAwait(false);
                 }

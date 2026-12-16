@@ -395,6 +395,94 @@ public sealed class UpdateDownloadRoutingTests
         if (mode == "stall") Assert.IsTrue(closed);
     }
 
+    [TestMethod]
+    [DataRow("stalled")]
+    [DataRow("disconnected")]
+    [DataRow("slow-last-mib")]
+    [DataRow("unfillable")]
+    [DataRow("cancel")]
+    public async Task Bug518_SlowPrimaryCannotHoldAResumablePackageHostage(string mode)
+    {
+        // The last range at the front must meet an unaligned, already hashed prefix.
+        const int prefix = 32789;
+        var data = new byte[48 * 1024 * 1024 + 17];
+        new Random(518).NextBytes(data);
+        var asset = new UpdatePackageAsset(Direct.Url, data.Length, Convert.ToHexString(SHA256.HashData(data)));
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var main = new InterruptedDownload(data, prefix, disconnect.Task);
+        int attempts = 0, whole = 0;
+        long firstByte = long.MaxValue;
+        using var client = new HttpClient(new RangeHandler((request, _) =>
+        {
+            if (request.Headers.Range is null)
+            {
+                whole++;
+                var response = Reply(main);
+                response.Headers.ETag = new("\"same\"");
+                return Task.FromResult(response);
+            }
+            Assert.AreEqual("\"same\"", request.Headers.IfRange?.EntityTag?.Tag);
+            var interval = request.Headers.Range.Ranges.Single();
+            int from = (int)interval.From!.Value, to = (int)interval.To!.Value;
+            firstByte = Math.Min(firstByte, from);
+            if (mode == "cancel") cancel.Cancel();
+            if (mode is not ("stalled" or "slow-last-mib")) disconnect.TrySetResult();
+            // A single failed block must not stop the rest. A permanent hole
+            // must not be committed, even with a correct-sized sparse file.
+            var part = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                { Content = new ByteArrayContent(data, from, to - from + 1) };
+            if (to == data.Length - 1)
+            {
+                attempts++;
+                if (mode == "slow-last-mib")
+                {
+                    const int mib = 1024 * 1024;
+                    if (attempts == 1)
+                        part.Content = new StreamContent(new InterruptedDownload(data[from..], 3 * mib, disconnect.Task));
+                    else
+                        Assert.AreEqual(data.Length - mib, from, "Re-request only the remaining bytes.");
+                }
+                else if (attempts == 1 || mode == "unfillable")
+                    part.StatusCode = HttpStatusCode.RequestedRangeNotSatisfiable;
+            }
+            part.Headers.ETag = new("\"same\"");
+            part.Content.Headers.ContentRange = new(from, to, data.Length);
+            return Task.FromResult(part);
+        }));
+
+        var store = new UpdatePackageStore(_directory);
+        var outcome = await new UpdatePackageDownloader(store, client, TimeSpan.FromSeconds(8))
+            .DownloadAsync(Direct, asset, "2.0.9", null, cancel.Token);
+        var success = mode is "stalled" or "disconnected" or "slow-last-mib";
+        Assert.AreEqual(1, whole);
+        Assert.AreEqual(mode == "cancel", outcome.Canceled);
+        Assert.AreEqual(success, outcome.Succeeded);
+        Assert.AreEqual(success, store.ReadPendingRecord() is not null);
+        Assert.IsFalse(Directory.EnumerateFiles(_directory, "*.part").Any());
+        if (mode != "cancel")
+        {
+            Assert.AreEqual(2, attempts);
+            Assert.AreEqual((long)prefix, firstByte);
+        }
+        if (success)
+        {
+            using var file = File.OpenRead(outcome.FilePath!);
+            Assert.AreEqual(asset.Sha256, Convert.ToHexString(SHA256.HashData(file)));
+        }
+    }
+
+    private sealed class InterruptedDownload(byte[] data, int prefix, Task disconnect) : MemoryStream(data)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position < prefix)
+                return await base.ReadAsync(buffer[..Math.Min(prefix - (int)Position, buffer.Length)], token);
+            await disconnect.WaitAsync(token);
+            throw new IOException("Interrupted primary connection");
+        }
+    }
+
     private sealed class RangeHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
         : HttpMessageHandler
     {
