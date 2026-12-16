@@ -1,37 +1,41 @@
 {
-  "version": "V2.0.8",
-  "title": "Melos V2.0.8",
-  "installerFilename": "Melos-Setup-V2.0.8.exe",
-  "portableFilename": "Melos-V2.0.8-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.8-source.zip",
+  "version": "V2.0.9",
+  "title": "Melos V2.0.9",
+  "installerFilename": "Melos-Setup-V2.0.9.exe",
+  "portableFilename": "Melos-V2.0.9-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.9-source.zip",
   "changelog": [
-    "卡片设置的「歌词」页新增「圆点显示在歌词行中」，默认开启。选用圆点样式时，也能在圆点的快捷菜单里切换。关闭后圆点回到中间。",
-    "前奏和间奏的圆点与歌词对齐，快开唱时依次亮起。进入尾奏后，展开卡片保留最后一句歌词，圆点排在下一行。",
-    "从更早版本升级也包含近期修复。首次展开不再重复介绍胶囊配色，原来的底色和旋律样式会保留。",
-    "本机未复现整条任务栏冻结。尚未在 foobar2000 Asion 定制版和 Windows 10 的 Edge 浏览器 Listen 1 扩展上实测。"
+    "鼠标停在任务栏胶囊的歌名或歌词上，就能预览当前歌曲。滚轮调音量时，预览里会显示音量条和百分比。长按文字或封面，朝桌面拖出并松手，即可放置独立卡片。拖回任务栏可以收起，桌面卡片也能单独换材质。",
+    "日文、韩文、俄文等歌名后带括号中文译名时，也会尝试按原名找歌词，保留原来的歌名显示。",
+    "改进酷狗音乐识别、MusicPlayer2 红心同步和网易云播放模式切换。网易云 32 位客户端会显示兼容性提示。",
+    "改进网易云最小化时的跳转。游戏或其他程序在前台时，Melos 不会自动打开播放器重试。遇到已识别的推广遮挡，可以在卡片里选择「关闭网易云推广并跳到…」。部分情况下后台跳转仍可能失败。",
+    "减少长歌名的重复排版，胶囊动画繁忙时优先响应鼠标操作。部分集显设备上的 60 Hz 卡死仍待实机复测，遇到时可暂时切到 30 Hz。",
+    "更新时会参考系统地区和实际下载速度选线路，合并分段后若校验失败，会尝试重新下载整包。安装本版后的下一次更新开始使用新策略。"
   ],
   "englishChangelog": [
-    "In the card’s Lyrics settings, “Show dots in the lyric line” is on by default. When you use Dots, the same switch is available in the style menu. Turn it off to center the dots.",
-    "During intros and interludes, the dots line up with the lyrics and light up in sequence before singing resumes. During the outro, the expanded card keeps the last lyric above the dots.",
-    "Upgrades from older versions include recent fixes. Opening the card after an update no longer repeats the capsule color tip. Your background and melody styles are preserved.",
-    "We could not reproduce the reported taskbar freeze locally. The Asion build of foobar2000 and the Listen 1 extension in Edge on Windows 10 remain untested."
+    "Hover over the song title or lyrics in the taskbar capsule to preview the track. Adjusting volume with the wheel shows a volume bar and percentage. Press and hold the text or cover, drag toward the desktop and release to place a card. Drag the card back to the taskbar to dismiss it. The desktop card has its own material setting.",
+    "For titles in Japanese, Korean, Russian and other languages with a Chinese translation in brackets, Melos also searches for lyrics using the original title. The displayed title stays intact.",
+    "Improved KuGou detection, favorite status updates for MusicPlayer2 and playback mode switching for NetEase Cloud Music. Melos now flags 32-bit NetEase clients.",
+    "Improved seeking when NetEase is minimized. Melos avoids automatically opening the player to retry while a game or another app is in front. If a recognized promotion blocks the seek bar, choose “Close NetEase ad” on the card to dismiss it and seek. Some background seeks can still fail.",
+    "Reduced repeated layout work for long titles. Mouse input takes priority when capsule animations are busy. Freezes at 60 Hz on some integrated GPUs still need verification on affected hardware. Switch to 30 Hz if this happens.",
+    "The updater considers your system region and measured speed when choosing a download source. If a segmented download fails verification, it can retry with a full file. These changes take effect on the next update after installation."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.8/Melos-Setup-V2.0.8.exe",
-      "size": 123775035,
-      "sha256": "371f43153262eecfdcd728ac06d1b36eed12cd6d6db02448eeaa07a995c7d1c9"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-Setup-V2.0.9.exe",
+      "size": 123784534,
+      "sha256": "751c0fc431e547b89dcb12bad0f60e162a340592fc9de0f3f278c4124dcd07f7"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.8/Melos-V2.0.8-win-x64.zip",
-      "size": 147994316,
-      "sha256": "a44db46f3170bc88e58ecc144a8fdef0410eb77dd162b03fb723c58efa9e60b7"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-V2.0.9-win-x64.zip",
+      "size": 148041915,
+      "sha256": "9d9d0ce8cade32394651f89b42daaa06465b9fbbf00183af14687c4a86d76312"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.8/Melos-V2.0.8-source.zip",
-      "size": 78402698,
-      "sha256": "f977186e9312c91631eda91abfb92a3c640c6b88bd0698a78770b7ed5e1262ba"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-V2.0.9-source.zip",
+      "size": 78472583,
+      "sha256": "2fdd83ffc0773d0a76068cc49e70399d753036997e49ed0a55b4194d6376a127"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.8/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/SHA256SUMS.txt"
   }
 }
