@@ -1,41 +1,35 @@
 {
-  "version": "V2.0.9",
-  "title": "Melos V2.0.9",
-  "installerFilename": "Melos-Setup-V2.0.9.exe",
-  "portableFilename": "Melos-V2.0.9-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.9-source.zip",
+  "version": "V2.0.10",
+  "title": "Melos V2.0.10",
+  "installerFilename": "Melos-Setup-V2.0.10.exe",
+  "portableFilename": "Melos-V2.0.10-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.10-source.zip",
   "changelog": [
-    "鼠标停在任务栏胶囊的歌名或歌词上，就能预览当前歌曲。滚轮调音量时，预览里会显示音量条和百分比。长按文字或封面，朝桌面拖出并松手，即可放置独立卡片。拖回任务栏可以收起，桌面卡片也能单独换材质。",
-    "日文、韩文、俄文等歌名后带括号中文译名时，也会尝试按原名找歌词，保留原来的歌名显示。",
-    "改进酷狗音乐识别、MusicPlayer2 红心同步和网易云播放模式切换。网易云 32 位客户端会显示兼容性提示。",
-    "改进网易云最小化时的跳转。游戏或其他程序在前台时，Melos 不会自动打开播放器重试。遇到已识别的推广遮挡，可以在卡片里选择「关闭网易云推广并跳到…」。部分情况下后台跳转仍可能失败。",
-    "减少长歌名的重复排版，胶囊动画繁忙时优先响应鼠标操作。部分集显设备上的 60 Hz 卡死仍待实机复测，遇到时可暂时切到 30 Hz。",
-    "更新时会参考系统地区和实际下载速度选线路，合并分段后若校验失败，会尝试重新下载整包。安装本版后的下一次更新开始使用新策略。"
+    "改善应用内更新下载到一半变慢、快下完时长时间等待的问题。支持分段下载时，Melos 会根据实际速度分配任务，连接中断后优先补齐缺少的部分。",
+    "下载进度会在安装包校验通过后才显示 100%。全屏游戏时仍会限制更新下载占用的带宽。",
+    "安装 V2.0.10 后，下次在应用内更新时即可使用这些改进。"
   ],
   "englishChangelog": [
-    "Hover over the song title or lyrics in the taskbar capsule to preview the track. Adjusting volume with the wheel shows a volume bar and percentage. Press and hold the text or cover, drag toward the desktop and release to place a card. Drag the card back to the taskbar to dismiss it. The desktop card has its own material setting.",
-    "For titles in Japanese, Korean, Russian and other languages with a Chinese translation in brackets, Melos also searches for lyrics using the original title. The displayed title stays intact.",
-    "Improved KuGou detection, favorite status updates for MusicPlayer2 and playback mode switching for NetEase Cloud Music. Melos now flags 32-bit NetEase clients.",
-    "Improved seeking when NetEase is minimized. Melos avoids automatically opening the player to retry while a game or another app is in front. If a recognized promotion blocks the seek bar, choose “Close NetEase ad” on the card to dismiss it and seek. Some background seeks can still fail.",
-    "Reduced repeated layout work for long titles. Mouse input takes priority when capsule animations are busy. Freezes at 60 Hz on some integrated GPUs still need verification on affected hardware. Switch to 30 Hz if this happens.",
-    "The updater considers your system region and measured speed when choosing a download source. If a segmented download fails verification, it can retry with a full file. These changes take effect on the next update after installation."
+    "Improved in-app downloads that slowed down midway or stalled near the end. When the server supports partial downloads, Melos distributes work based on measured speeds and fills in missing parts after a connection drops.",
+    "Progress reaches 100% only after the installer passes verification. Download bandwidth remains limited during full-screen games.",
+    "These improvements apply to the next in-app update after you install V2.0.10."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-Setup-V2.0.9.exe",
-      "size": 123784534,
-      "sha256": "751c0fc431e547b89dcb12bad0f60e162a340592fc9de0f3f278c4124dcd07f7"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.10/Melos-Setup-V2.0.10.exe",
+      "size": 123789658,
+      "sha256": "8c0034924ada4924aca655d0296cb4b633f5c60daa8014a1765b3d02ed8de062"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-V2.0.9-win-x64.zip",
-      "size": 148041915,
-      "sha256": "9d9d0ce8cade32394651f89b42daaa06465b9fbbf00183af14687c4a86d76312"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.10/Melos-V2.0.10-win-x64.zip",
+      "size": 148042563,
+      "sha256": "97c867f2c437170292664376f0a2b35dfd216a87d3790a0f4ae74923e165820e"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/Melos-V2.0.9-source.zip",
-      "size": 78472583,
-      "sha256": "2fdd83ffc0773d0a76068cc49e70399d753036997e49ed0a55b4194d6376a127"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.10/Melos-V2.0.10-source.zip",
+      "size": 78475055,
+      "sha256": "4c517bff1bd9fa24d49d35b61242f06c76d83fcd35d81b1f4f93247b6e020f0d"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.9/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.10/SHA256SUMS.txt"
   }
 }
