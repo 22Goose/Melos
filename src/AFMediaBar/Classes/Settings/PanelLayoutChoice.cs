@@ -19,7 +19,7 @@ internal static class PanelLayoutSelection
         var sections = experience.FullPanel;
         var required = sections with
         {
-            MediaControlsVisible = true,
+            MediaControlsVisible = !lyrics || sections.MediaControlsVisible,
             MediaInfoVisible = !lyrics || sections.MediaInfoVisible
         };
         if (required != sections)

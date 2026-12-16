@@ -115,6 +115,33 @@ public sealed class UpdateDownloadPolicyTests
     }
 
     [TestMethod]
+    public void Bug490_RegionAndVerifiedHostOnlyReorderExistingAlternativesWithinAPackage()
+    {
+        var manifest = UpdateVersionPolicyTests.CreateManifest("1.2.0",
+            packages: [new UpdatePackageAsset(InstallerUrl, 72200000, Sha256A),
+                new UpdatePackageAsset("https://other.example/setup.exe", 72200000, Sha256A)],
+            accelerators: ["https://a.example/", "https://b.example/"]);
+        var plan = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest);
+        Assert.AreEqual(4, plan.Count);
+        void Check(bool cn, string? lastHost, params int[] expected)
+        {
+            var actual = UpdateSourcePlanPolicy.Prioritize(plan, cn, lastHost);
+            CollectionAssert.AreEqual(expected.Select(i => plan[i]).ToArray(), actual.ToArray());
+        }
+        Check(false, null, 0, 1, 2, 3);
+        Check(true, null, 1, 2, 0, 3);
+        Check(true, "B.EXAMPLE", 2, 1, 0, 3);
+        Check(true, "github.com", 0, 1, 2, 3);
+        Check(false, "b.example", 2, 0, 1, 3);
+        Check(true, "retired.example", 1, 2, 0, 3);
+        Check(true, "https://foreign.example/payload", 1, 2, 0, 3);
+        Check(true, "other.example", 1, 2, 0, 3);
+        var disabled = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest with { Accelerators = [] });
+        CollectionAssert.AreEqual(new[] { plan[0], plan[3] },
+            UpdateSourcePlanPolicy.Prioritize(disabled, true, "a.example").ToArray());
+    }
+
+    [TestMethod]
     public void BuildDownloadPlan_IsEmptyWithoutAPackageOrWithAccelerationDisabled()
     {
         Assert.AreEqual(0, UpdateSourcePlanPolicy.BuildDownloadPlan(null).Count);

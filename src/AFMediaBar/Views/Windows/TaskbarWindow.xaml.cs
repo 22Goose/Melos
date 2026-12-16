@@ -254,7 +254,8 @@ public partial class TaskbarWindow : Window
         InitializeCapsuleMotion();
         _mediaSessions = mediaSessions;
         _favorites = favorites;
-        _favoritePress = new PlaybackButtonPress(MediaControl.TaskbarFavoriteHoverSurface, mediaSessions);
+        _favoritePress = new PlaybackButtonPress(MediaControl.TaskbarFavoriteHoverSurface, mediaSessions,
+            favorite: () => MediaControl.DisplayedFavoriteState);
         _favorites.StateChanged += OnFavoriteStateChanged;
         MediaControl.FavoriteRequested += OnFavoriteRequested;
         MediaControl.TaskbarFavoriteHoverSurface.MouseEnter += OnFavoriteHover;
@@ -512,9 +513,11 @@ public partial class TaskbarWindow : Window
 
     /// <summary>任务栏正在自动隐藏/显示，或已经缩进屏幕边缘时，宿主不参与布局与输入。/ While the taskbar is moving or hidden at the screen edge, the host takes no part in layout or input.</summary>
     private bool _capsuleDisabled;
-    // 初始停用时顶层窗口的父句柄可为零。null 表示没有待恢复的本地宿主。
-    // A disabled top-level host can start with a zero parent. Null means no local host to resume.
+    // 记录首次挂接或停放后的本地父窗。零表示桌面，null 表示已停靠。
+    // The original or parked parent can be the desktop (zero). Null means attached.
     private IntPtr? _localParent;
+    private object? _pendingDock;
+    private long _retryDockAfter;
     private CancellationTokenSource? _pendingParking;
     private bool IsTaskbarPresentationSuspended => _capsuleDisabled || _taskbarMotionState.IsMoving || _taskbarMotionState.IsHidden;
 
@@ -525,8 +528,8 @@ public partial class TaskbarWindow : Window
             if (_isClosing || _isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
                 return new(_targetMonitorDeviceId, IntPtr.Zero);
             var parent = GetParent(_windowHandle);
-            // 本地宿主只在停用期间保留屏幕关联。/ A local host counts for topology only while disabled.
-            if (parent == _localParent && _capsuleDisabled && !SettingsManager.Current.TaskbarBarEnabled)
+            // Keep a busy tray's local host for the next timer retry, not a new window on every topology tick.
+            if (parent == _localParent)
                 parent = _lastTaskbarHandle;
             return new(_targetMonitorDeviceId, parent);
         }
@@ -535,6 +538,7 @@ public partial class TaskbarWindow : Window
     // 停用后输入区域立即归零，但挂起的托盘可能延迟 WPF 隐藏，停放后的坐标也会指向隐藏 owner。
     // A suspended tray can delay WPF Hide. Once parked, screen coordinates refer to the hidden owner.
     internal bool CanAnchorPanel => !_capsuleDisabled && !HostUnavailable && SettingsManager.Current.TaskbarBarEnabled &&
+        _localParent is null && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true } &&
         IsVisible && PresentationSource.FromVisual(this) is not null;
 
     private bool HostUnavailable => _isClosing || _isEnvironmentSuspended || _isDetachedFromTaskbar;
@@ -869,7 +873,7 @@ public partial class TaskbarWindow : Window
         if (msg is 0x031A or 0x031E) // WM_THEMECHANGED / WM_DWMCOMPOSITIONCHANGED
             Dispatcher.BeginInvoke(ApplyCapsuleAlphaSurface, DispatcherPriority.ContextIdle);
         // The expanded paint region includes light only. Keep its margin transparent to input.
-        if (msg == 0x0084 && !_isDragging) // WM_NCHITTEST
+        if (msg == 0x0084 && !_isDragging && _cardPhase != CardPhase.Held) // WM_NCHITTEST
         {
             if (!CanPresentCapsule || _lastAppliedPaintRegion is not { HasRect: true } ||
                 PresentationSource.FromVisual(MediaControl) is null ||
@@ -912,6 +916,7 @@ public partial class TaskbarWindow : Window
         }
         if (msg == WM_DESTROY)
         {
+            CancelCardGesture();
             // An external parent teardown need not pass through OnClosing.
             _isClosing = true;
             _coldProbeCheck.Cancel();
@@ -923,6 +928,7 @@ public partial class TaskbarWindow : Window
             // Explorer destroys taskbar child HWNDs before TaskbarCreated reaches MainWindow;
             // block media callbacks immediately so they cannot show an already closed Window.
             _isClosing = true;
+            _pendingDock = null;
             _pendingParking?.Cancel();
             _windowHandle = IntPtr.Zero;
             _isDragging = false;
@@ -1075,6 +1081,7 @@ public partial class TaskbarWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= Window_Loaded;
         SetupWindow();
         _setupComplete = true;
         if (!_capsuleDisabled)
@@ -1083,43 +1090,22 @@ public partial class TaskbarWindow : Window
 
     #region TaskBar Layout&Position
 
-    // 禁用时保留托盘音频菜单的宿主，不与 Explorer 建立输入关联。
-    // Keep the tray audio menu host local until the user enables the capsule.
-    internal static (bool Attached, IntPtr? LocalParent) InitialDock(
-        ITaskbarDockService dock, IntPtr host, IntPtr target, bool enabled) =>
-        enabled ? (dock.DockWindow(host, target), null) : (false, GetParent(host));
-
     private void SetupWindow()
     {
         try
         {
-            var interop = new WindowInteropHelper(this);
-            IntPtr taskbarWindowHandle = interop.Handle;
-
-            IntPtr taskbarHandle = _taskBarService.GetSelectedTaskbarHandle(
-                _targetMonitorDeviceId, out _);
-            _lastTaskbarHandle = taskbarHandle;
-
-            ApplyLayoutSettings(SettingsManager.Current.WindowMode, SettingsManager.Current.LayoutOrientationMode, taskbarHandle);
-
-            // If this window is created faster than the taskbar is loaded, taskbarHandle will be NULL;
-            // UpdatePosition will re-attach once the taskbar appears.
-            (bool attached, _localParent) = InitialDock(_taskBarService, taskbarWindowHandle, taskbarHandle,
-                SettingsManager.Current.TaskbarBarEnabled);
+            _localParent = GetParent(_windowHandle);
+            _lastTaskbarHandle = _taskBarService.GetSelectedTaskbarHandle(_targetMonitorDeviceId, out _);
+            ApplyLayoutSettings(SettingsManager.Current.WindowMode, SettingsManager.Current.LayoutOrientationMode, _lastTaskbarHandle);
             SyncCapsuleVisibility();
             if (_capsuleDisabled)
                 return;
-            RegisterTaskbarLocationHook(taskbarHandle);
-            if (!attached)
-            {
-                SetSafePlacement(false);
-                ApplyMediaBarVisibility();
-                return;
-            }
-            ApplyCapsuleAlphaSurface();
-            ObserveTaskbarMotion();
-            if (!IsTaskbarPresentationSuspended)
-                CalculateAndSetPosition(taskbarHandle, taskbarWindowHandle);
+
+            // Show() creates the HWND before Loaded. It must not act as an anchor or
+            // remain visible on the desktop while Explorer is absent or busy.
+            ApplyMediaBarVisibility();
+            RegisterTaskbarLocationHook(_lastTaskbarHandle);
+            RequestDock(_lastTaskbarHandle);
         }
         catch (Exception ex)
         {
@@ -1127,9 +1113,64 @@ public partial class TaskbarWindow : Window
         }
     }
 
+    // Startup, delayed Explorer creation and re-enabling a parked host share one pending request.
+    // The normal position timer retries a timeout. Media/size notifications must not flood a busy tray.
+    private void RequestDock(IntPtr tray)
+    {
+        if (_pendingDock != null || HostUnavailable || _capsuleDisabled || tray == IntPtr.Zero ||
+            Environment.TickCount64 < _retryDockAfter)
+            return;
+
+        InvalidateNativeTaskbarPlacement();
+        _lastAppliedPaintRegion = null;
+        SetSafePlacement(false);
+        _pendingDock = new object();
+        _ = CompleteDockAsync(_windowHandle, tray, _pendingDock);
+    }
+
+    private async Task CompleteDockAsync(IntPtr child, IntPtr tray, object request)
+    {
+        bool Current() => _pendingDock == request && !HostUnavailable && !_capsuleDisabled &&
+            SettingsManager.Current.TaskbarBarEnabled && _windowHandle == child && _lastTaskbarHandle == tray;
+
+        try
+        {
+            bool attached = await _taskBarService.DockWindowAsync(child, tray, Current);
+            // A replacement might have arrived between the native change and this continuation.
+            if (!Current() || (attached && GetParent(child) != tray))
+                return;
+
+            if (!attached)
+            {
+                _retryDockAfter = Environment.TickCount64 + TaskbarRecoveryPolicy.RetryDelayMilliseconds;
+                ApplyMediaBarVisibility();
+                return;
+            }
+
+            _localParent = null;
+            ApplyCapsuleAlphaSurface();
+            ObserveTaskbarMotion();
+            if (!IsTaskbarPresentationSuspended && !_hostActions.IsEnvironmentRecovering)
+                CalculateAndSetPosition(tray, child);
+        }
+        catch (Exception ex)
+        {
+            if (Current())
+            {
+                _retryDockAfter = Environment.TickCount64 + TaskbarRecoveryPolicy.RetryDelayMilliseconds;
+                AppLogService.Current?.Warn("Taskbar", $"Docking failed: {ex.Message}");
+            }
+        }
+        finally
+        {
+            if (_pendingDock == request)
+                _pendingDock = null;
+        }
+    }
+
     private void UpdatePosition()
     {
-        if (HostUnavailable || _isDragging || IsTaskbarPresentationSuspended || _hostActions.IsEnvironmentRecovering)
+        if (!_setupComplete || HostUnavailable || _isDragging || IsTaskbarPresentationSuspended || _hostActions.IsEnvironmentRecovering)
         {
             // Explorer 正在恢复时不更新旧宿主位置。
             // Do not reposition the old host while Explorer is recovering.
@@ -1146,6 +1187,8 @@ public partial class TaskbarWindow : Window
                 _targetMonitorDeviceId, out _);
             if (taskbarHandle != _lastTaskbarHandle)
             {
+                _pendingDock = null;
+                _retryDockAfter = 0;
                 _taskbarMotionState = default;
                 InvalidateNativeTaskbarPlacement();
                 _hasSafePlacement = false;
@@ -1168,30 +1211,25 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
-            // A live target change must use the host's stability-checked recreation path.
-            // Direct reparenting remains valid only for an initially unattached HWND.
+            // A WPF popup may already have a local owner. Only a real change of
+            // a live attachment needs the host's stability-checked recreation path.
             var currentParent = GetParent(interop.Handle);
-            if (currentParent != IntPtr.Zero && currentParent != taskbarHandle)
+            if (_pendingDock != null)
+                return;
+            if (_localParent is { } local && currentParent == local)
+            {
+                RequestDock(taskbarHandle);
+                return;
+            }
+            if (currentParent != taskbarHandle)
             {
                 Dispatcher.BeginInvoke(_hostActions.RequestTaskbarHostReload, DispatcherPriority.Background);
                 return;
             }
 
-            if (currentParent != taskbarHandle)
-            {
-                InvalidateNativeTaskbarPlacement();
-                _lastAppliedPaintRegion = null;
-                if (!_taskBarService.DockWindow(interop.Handle, taskbarHandle))
-                {
-                    SetSafePlacement(false);
-                    ApplyMediaBarVisibility();
-                    return;
-                }
-                ApplyCapsuleAlphaSurface();
-            }
-
             if (taskbarHandle != IntPtr.Zero && interop.Handle != IntPtr.Zero)
             {
+                _localParent = null;
                 var child = interop.Handle;
                 int revision = _nativePlacement.Revision;
                 Dispatcher.BeginInvoke(() =>
@@ -1458,6 +1496,8 @@ public partial class TaskbarWindow : Window
         bool appearanceChanged = wasConnected != snapshot.IsConnected || sourceChanged ||
                                  !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
         _lastSnapshot = snapshot;
+        if (_peekWindow is not null && (appearanceChanged || trackChanged))
+            RefreshCardPeek();
         if (wasConnected != snapshot.IsConnected || sourceChanged)
         {
             _volume.Reset();
@@ -1600,21 +1640,9 @@ public partial class TaskbarWindow : Window
         if ((!afterRecovery && _capsuleDisabled == disabled) || HostUnavailable)
             return;
 
+        _pendingDock = null;
         _pendingParking?.Cancel();
-        if (!disabled && _localParent is { } localParent)
-        {
-            var target = _taskBarService.GetSelectedTaskbarHandle(_targetMonitorDeviceId, out _);
-            if (target == IntPtr.Zero || target != _lastTaskbarHandle || GetParent(_windowHandle) != localParent ||
-                !_taskBarService.DockWindow(_windowHandle, target))
-            {
-                // 保持隐藏，让原有的稳定性检查替换失效的宿主，保留其他显示器上的窗口。
-                // Remain hidden and let the existing stability check replace stale hosts, preserving other screens.
-                Dispatcher.BeginInvoke(_hostActions.RecreateTaskbarWindow, DispatcherPriority.Background);
-                return;
-            }
-            _localParent = null;
-        }
-
+        _retryDockAfter = 0;
         _capsuleDisabled = disabled;
         _taskbarMotionState = default;
         if (disabled)
@@ -1625,8 +1653,12 @@ public partial class TaskbarWindow : Window
             _fullscreenProbeTimer.Stop();
             // 立即清空命中区。已停靠时等后台确认托盘响应，再请求 WPF 隐藏并暂挂。
             // Clear the input region now. Defer the native hide of a docked host until the tray responds.
-            if (_localParent is null && _lastTaskbarHandle != IntPtr.Zero && GetParent(_windowHandle) == _lastTaskbarHandle)
+            // SetParent can already have succeeded while its async caller still sees the old owner.
+            if (_lastTaskbarHandle != IntPtr.Zero && GetParent(_windowHandle) == _lastTaskbarHandle)
+            {
+                _localParent = null;
                 _ = ParkDisabledHostAsync();
+            }
             ApplyTaskbarPresentationState(default);
             return;
         }
@@ -1999,7 +2031,7 @@ public partial class TaskbarWindow : Window
         }
     }
 
-    /// <summary>安全停止任务栏宿主并解除 Explorer 停靠。/ Safely stops the taskbar host and detaches it from Explorer.</summary>
+    /// <summary>关闭时停止任务栏宿主，避免等待 Explorer。/ Stops the host without waiting on Explorer during close.</summary>
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
@@ -2007,8 +2039,9 @@ public partial class TaskbarWindow : Window
             return;
 
         _isClosing = true;
+        // Direct shutdown and Explorer teardown cannot await a reply. Let WPF destroy
+        // the child without hiding or reparenting it through a synchronous shell probe.
         SuspendForEnvironmentRecovery();
-        DetachFromTaskbar();
     }
 
     /// <summary>
@@ -2021,6 +2054,7 @@ public partial class TaskbarWindow : Window
             return;
 
         _isEnvironmentSuspended = true;
+        _pendingDock = null;
         _pendingParking?.Cancel();
         SuspendTaskbarInput();
         UnregisterTaskbarLocationHook();
@@ -2159,15 +2193,17 @@ public partial class TaskbarWindow : Window
         Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
     }
 
-    internal void DetachFromTaskbar()
+    internal Task<bool> DetachFromTaskbarAsync()
     {
-        if (_isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
-            return;
+        if (_isClosing || _isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
+            return Task.FromResult(false);
 
         _isDetachedFromTaskbar = true;
+        _pendingDock = null;
         _pendingParking?.Cancel();
         InvalidateNativeTaskbarPlacement();
-        _taskBarService.UndockWindow(_windowHandle);
+        var child = _windowHandle;
+        return _taskBarService.UndockWindowAsync(child, () => !_isClosing && _windowHandle == child);
     }
 
     private void MediaControl_SkipPreviousRequested(object? sender, EventArgs e) =>
@@ -2251,6 +2287,7 @@ public partial class TaskbarWindow : Window
         if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
         if (e.IsLeftButtonDown)
         {
+            CancelCardGesture();
             EndTaskbarDrag();
             if (interaction.Modifier == InteractionModifier.LeftMouseButton)
                 _leftWheelPress = _mediaBarLeftPressId;
@@ -3048,6 +3085,7 @@ public partial class TaskbarWindow : Window
             _mediaBarLeftPressId = _mouseInputMonitor.LastLeftButtonPressId;
 
         var nonDraggableHit = e.OriginalSource is DependencyObject source && MediaControl.IsNonDraggableControl(source);
+        BeginCardHold(e.OriginalSource as DependencyObject);
 
         // 临时诊断线：预览阶段看到什么命中、不可拖动控件判定结果、拖动是否开启。定位后撤掉。
         // Temporary diagnostic: what the tunnel phase hit, the non-draggable verdict, and whether a drag starts.
@@ -3113,6 +3151,7 @@ public partial class TaskbarWindow : Window
 
     private void MediaControl_PreviewMouseMove(object sender, MouseEventArgs e)
     {
+        if (TrackCardGesture(e)) return;
         if (_isTaskManagerClickPending && e.LeftButton != MouseButtonState.Pressed)
             _isTaskManagerClickPending = false;
 
@@ -3262,6 +3301,13 @@ public partial class TaskbarWindow : Window
     {
         if (e.ChangedButton != MouseButton.Left)
             return;
+
+        if (ReleaseCardHold())
+        {
+            _mediaBarLeftPressId = 0;
+            e.Handled = true;
+            return;
+        }
 
         _mediaBarLeftReleaseId = _mediaBarLeftPressId;
         _mediaBarLeftPressId = 0;
@@ -3542,12 +3588,15 @@ public partial class TaskbarWindow : Window
 
     private void MediaControl_LostMouseCapture(object sender, MouseEventArgs e)
     {
+        if (_cardPhase == CardPhase.Held && !MediaControl.IsMouseCaptured)
+            CancelCardGesture();
         if (_isDragging || _isDragPending)
             EndTaskbarDrag(releaseCapture: false);
     }
 
     private void ReleaseAllTaskbarPointerCaptures()
     {
+        CancelCardGesture();
         CancelTaskbarDragFromWindowMessage();
         MediaControl.CancelActivePointerCapture();
         if (Mouse.Captured is DependencyObject captured &&
@@ -3632,6 +3681,7 @@ public partial class TaskbarWindow : Window
 
     private void Window_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
+        CancelCardGesture();
         // Keyboard context-menu requests have no cursor location.
         if (e.CursorLeft != -1 && _rightWheelPress != 0 && _rightWheelPress == _mouseInputMonitor.LastRightButtonPressId)
         {
@@ -3689,7 +3739,7 @@ public partial class TaskbarWindow : Window
 
     private async void OnFavoriteRequested(object? sender, QQMusicFavoriteState displayed)
     {
-        if (_isClosing || !_favoritePress.SameRecording || !_lastSnapshot.IsConnected ||
+        if (_isClosing || !_favoritePress.SameFavorite || !_lastSnapshot.IsConnected ||
             _mediaSessions.CurrentSnapshot is not { IsConnected: true } current ||
             PlaybackIdentity.From(_lastSnapshot) != PlaybackIdentity.From(current))
             return;
@@ -3702,7 +3752,7 @@ public partial class TaskbarWindow : Window
                     main.OpenFavoriteSetupSettings();
                 return;
             }
-            await _favorites.ToggleLikeAsync(displayed);
+            await _favorites.InvokeFavoriteAsync(displayed);
         }
         catch (Exception ex)
         {
@@ -3882,6 +3932,7 @@ public partial class TaskbarWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        CancelCardGesture();
         _windowSource?.RemoveHook(WindowProc);
         _windowSource = null;
         _audioMonitorService.DefaultOutputChanged -= OnDefaultOutputChanged;

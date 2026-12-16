@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using AFMediaBar.Classes.Interop;
@@ -52,6 +53,7 @@ public sealed class ShellTrayIconService : IDisposable
     private AppIconService.TrayIcon? _trayIcon;
     private IntPtr _icon;
     private string _tooltipText = "Melos";
+    private string? _trackTitle, _trackArtist, _audioHint;
     private volatile bool _isAdded;
     private volatile bool _disposed;
 
@@ -88,6 +90,18 @@ public sealed class ShellTrayIconService : IDisposable
     public event Action<bool>? LeftClicked;
     public event Action<bool>? ContextMenuRequested;
     public event EventHandler? TooltipOpening;
+    internal event Action? TooltipClosing;
+    internal event Action? AudioHintChanged;
+    internal string? AudioHint { get; private set; }
+    internal PreviewVolume? AudioLevel { get; private set; }
+    private bool _previewEnabled;
+    internal bool HasTrackPreview => _previewEnabled && !string.IsNullOrWhiteSpace(_trackTitle);
+    internal void EnableTrackPreview(bool enabled)
+    {
+        var before = HasTrackPreview;
+        _previewEnabled = enabled;
+        if (before != HasTrackPreview) RefreshTooltip(force: true);
+    }
     public event EventHandler? ShellRestarted;
 
     internal void ReturnKeyboardFocus()
@@ -185,19 +199,71 @@ public sealed class ShellTrayIconService : IDisposable
     /// 规范化并截断提示文本，然后在图标存在时同步更新 Shell 状态。
     /// Normalizes and truncates tooltip text, then updates Shell state when the icon is installed.
     /// </summary>
-    public void UpdateTooltip(string? text)
+    public void UpdateTooltip(string? text) => UpdateTooltip(text, null);
+
+    internal void UpdateTooltip(string? text, PreviewVolume? level, string? previewText = null)
     {
-        var normalized = string.IsNullOrWhiteSpace(text)
-            ? "Melos"
-            : string.Join(" ", text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
-        _tooltipText = normalized.Length <= 127 ? normalized : normalized[..127];
-        if (!_isAdded)
+        if (_audioHint == text && AudioLevel == level && AudioHint == (previewText ?? text)) return;
+        AudioHint = previewText ?? text;
+        AudioLevel = level;
+        _audioHint = text;
+        RefreshTooltip();
+        AudioHintChanged?.Invoke();
+    }
+
+    internal void UpdateTrack(MediaSnapshot? snapshot)
+    {
+        var title = snapshot is { IsConnected: true } ? snapshot.Title : null;
+        var artist = snapshot is { IsConnected: true } ? snapshot.Artist : null;
+        if (_trackTitle == title && _trackArtist == artist) return;
+        var before = HasTrackPreview;
+        _trackTitle = title;
+        _trackArtist = artist;
+        RefreshTooltip(force: before != HasTrackPreview);
+    }
+
+    internal static string FormatTooltip(string? title, string? artist, string? hint)
+    {
+        // szTip holds 128 UTF-16 units including the terminator. Only our own line
+        // break separates song and controls. Never truncate inside an emoji or accent.
+        static string Clean(string? text) => text?.Replace('\0', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim() ?? "";
+        static string Fit(string text, int limit)
+        {
+            if (text.Length <= limit) return text;
+            var end = 0;
+            while (end < text.Length)
+            {
+                var next = end + StringInfo.GetNextTextElementLength(text.AsSpan(end));
+                if (next >= limit) break;
+                end = next;
+            }
+            return text[..end].TrimEnd() + "…";
+        }
+
+        var name = Clean(title);
+        var detail = Clean(hint);
+        if (name.Length == 0) return detail.Length == 0 ? "Melos" : Fit(detail, 127);
+        var credit = Clean(artist);
+        var secondLine = detail is "" or "Melos" ? "" : "\n" + Fit(detail, 56);
+        var available = 127 - secondLine.Length;
+        if (credit.Length == 0 || string.Equals(credit, name, StringComparison.OrdinalIgnoreCase))
+            return Fit(name, available) + secondLine;
+        var by = Fit(credit, Math.Max(available / 3, available - name.Length - 3));
+        return Fit(name, available - by.Length - 3) + " - " + by + secondLine;
+    }
+
+    private void RefreshTooltip(bool force = false)
+    {
+        var text = FormatTooltip(_trackTitle, _trackArtist, _audioHint);
+        if (!force && text == _tooltipText) return;
+        _tooltipText = text;
+        if (!_isAdded || (!force && HasTrackPreview))
         {
             return;
         }
 
         var data = CreateData();
-        data.uFlags = NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
+        data.uFlags = TooltipFlags;
         _ = NativeMethods.ShellNotifyIcon(NativeMethods.NIM_MODIFY, ref data);
     }
 
@@ -215,6 +281,7 @@ public sealed class ShellTrayIconService : IDisposable
 
         if (TaskbarHostMessagePolicy.IsEnvironmentChange(message))
         {
+            TooltipClosing?.Invoke();
             _bounds.Invalidate();
             if (_trayIcon?.PixelSize != AppIconService.GetTrayIconPixelSize())
             {
@@ -228,6 +295,9 @@ public sealed class ShellTrayIconService : IDisposable
         }
 
         var notification = unchecked((int)(lParam.ToInt64() & 0xFFFF));
+        if (notification is NativeMethods.NIN_POPUPCLOSE or NativeMethods.WM_LBUTTONDOWN or
+            NativeMethods.WM_RBUTTONDOWN or NativeMethods.NIN_SELECT or NativeMethods.NIN_KEYSELECT or NativeMethods.WM_CONTEXTMENU)
+            TooltipClosing?.Invoke();
         if (notification == NativeMethods.NIN_POPUPOPEN)
         {
             _bounds.Invalidate();
@@ -309,11 +379,14 @@ public sealed class ShellTrayIconService : IDisposable
         previous?.Dispose();
     }
 
+    // With version 4 the application supplies the popup. Keep the system
+    // tooltip when idle so the regular audio instructions remain available.
+    private uint TooltipFlags => NativeMethods.NIF_TIP | (HasTrackPreview ? 0u : NativeMethods.NIF_SHOWTIP);
+
     private void AddIcon()
     {
         var data = CreateData();
-        data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON |
-            NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
+        data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | TooltipFlags;
         _isAdded = NativeMethods.ShellNotifyIcon(NativeMethods.NIM_ADD, ref data);
         _bounds.Invalidate();
         if (!_isAdded)

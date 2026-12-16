@@ -16,6 +16,27 @@ public sealed class QQMusicLyricsRecordingTests
         new("假贵族（The Guilt）", "门尼", "门尼Ⅲ：贵族", 220.25, null);
 
     [TestMethod]
+    public void Bug499_QQKanjiOnlyTitleRequiresAlbumArtistsAndCloseDuration()
+    {
+        var request = new LyricsRequest("打上花火（烟花）", "DAOKO、米津玄師", "打上花火", 289.334, null);
+        var song = new QQMusicDesktopCatalog.Song(1, "mid", "打上花火", null, 289,
+            [new("DAOKO", null), new("米津玄師", null)], new("打上花火", null));
+        var detail = new QQMusicSearchResult("打上花火", ["DAOKO", "米津玄師"], "打上花火", null, 289000, "1", "mid");
+        Assert.AreEqual("打上花火 DAOKO、米津玄師", QQMusicDesktopCatalog.BuildAlbumFreeQuery(request));
+        Assert.IsNotNull(QQMusicDesktopCatalog.SelectRecording(request, [song]).Candidate);
+        Assert.IsTrue(QQMusicCatalogLookup.MatchesRecording(request, detail));
+        foreach (var invalid in new[] {
+            request with { Album = "" }, request with { Album = "别的专辑" }, request with { Artist = "DAOKO" },
+            request with { Title = "打上花火（伴奏）" }, request with { Title = "烟花" },
+            request with { DurationSeconds = 290.5 }, request with { DurationSeconds = null },
+            request with { MatchStrictness = AFMediaBar.Classes.Settings.LyricsMatchStrictness.Exact } })
+        {
+            Assert.IsNull(QQMusicDesktopCatalog.SelectRecording(invalid, [song]).Candidate);
+            Assert.IsFalse(QQMusicCatalogLookup.MatchesRecording(invalid, detail));
+        }
+    }
+
+    [TestMethod]
     [DataRow("假贵族(The Guilt)", "门尼", "门尼Ⅲ：贵族", 220, true)]
     [DataRow("假贵族（The Guilt） (Live)", "门尼", "门尼Ⅲ：贵族", 220, false)]
     [DataRow("假贵族（The Guilt）", "半凡", "门尼Ⅲ：贵族", 220, false)]

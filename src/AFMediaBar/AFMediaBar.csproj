@@ -14,6 +14,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Only local test builds allow Shift to bypass the seek bar for a single gesture. -->
+    <DefineConstants Condition="'$(MelosSeekTrial)' == 'true'">$(DefineConstants);MELOS_SEEK_TRIAL</DefineConstants>
 
     <!-- Numeric assembly and file versions use Version. The release tag and Windows product text use ReleaseDisplayVersion. -->
     <AssemblyName>AFMediaBar</AssemblyName>
@@ -21,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>2.0.8</Version>
-    <ReleaseDisplayVersion>V2.0.8</ReleaseDisplayVersion>
+    <Version>2.0.9</Version>
+    <ReleaseDisplayVersion>V2.0.9</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>AmorFate</Authors>

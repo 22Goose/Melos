@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Resources;
@@ -71,6 +72,7 @@ public sealed record UnconnectedPlayerDiagnostic(
 public static class RunningPlayerDiagnosticPolicy
 {
     internal const string FilteredByAllowListGuideKey = "Media.SourceFilter.AllowHere";
+    internal const string NetEase32BitGuideKey = "Media.Diagnostic.Guide.NetEase32Bit";
 
     private sealed record KnownPlayerSpec(
         string PlayerId,
@@ -88,7 +90,7 @@ public static class RunningPlayerDiagnosticPolicy
         new("qqmusic", "Service.MediaSource.QQMusic", string.Empty, "Tencent.QQMusic",
             ["QQMusic"], MediaSourceKindPolicy.QQMusicIdFragments, "Media.Diagnostic.Guide.QQMusic"),
         new("kugou", "Service.MediaSource.Kugou", string.Empty, "KuGou.exe",
-            ["KuGou", "KuGouMusic", "kgmusic"], MediaSourceKindPolicy.KugouIdFragments, "Media.Diagnostic.Guide.Kugou"),
+            KugouClientControls.PlayerProcesses, MediaSourceKindPolicy.KugouIdFragments, "Media.Diagnostic.Guide.Kugou"),
         new("bodian", "Service.MediaSource.Bodian", string.Empty, "bodian_pc.exe",
             ["bodian_pc"], MediaSourceKindPolicy.BodianIdFragments, "Media.Diagnostic.Guide.Bodian"),
         new("sodamusic", "Service.MediaSource.SodaMusic", string.Empty, "SodaMusic.exe",
@@ -129,7 +131,8 @@ public static class RunningPlayerDiagnosticPolicy
         IReadOnlyCollection<string> activeSessionSourceIds,
         IReadOnlyCollection<string> discoveredSourceIds,
         SmtcSourceFilterSettings filterSettings,
-        IReadOnlyCollection<string>? emptyTitleSessionSourceIds = null)
+        IReadOnlyCollection<string>? emptyTitleSessionSourceIds = null,
+        bool activeNetEaseIs32Bit = false)
     {
         if (runningProcessNames.Count == 0)
         {
@@ -168,6 +171,11 @@ public static class RunningPlayerDiagnosticPolicy
                     MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens) &&
                     !MediaSourceFilterPolicy.IsAllowed(sourceId, normalizedFilter))
                 : null;
+            // With no Windows session the desktop fallback respects the allow-list
+            // before it ever reads a track. Offer the same unblock action in that case.
+            if (spec.PlayerId == "kugou" && normalizedFilter.Enabled &&
+                !MediaSourceFilterPolicy.IsAllowed(spec.DefaultSourceId, normalizedFilter))
+                filteredSourceId ??= spec.DefaultSourceId;
             var filteredByAllowList = !string.IsNullOrWhiteSpace(filteredSourceId);
 
             var emptyTitleSourceId = emptyTitleIds.FirstOrDefault(sourceId =>
@@ -192,13 +200,21 @@ public static class RunningPlayerDiagnosticPolicy
                 ? spec.BrandName
                 : ResolveLocalizedName(spec.DisplayNameKey, spec.PlayerId);
 
+            var guideKey = filteredByAllowList ? FilteredByAllowListGuideKey : spec.GuideKey;
+            if (activeNetEaseIs32Bit && spec.PlayerId == "netease" && state == PlayerDiagnosticState.PlayingWithoutSmtc &&
+                MediaSourceFilterPolicy.IsAllowed(matchedSourceId, normalizedFilter) &&
+                !discoveredSourceIds.Any(id => MediaSourceKindPolicy.MatchesSourceId(id, spec.SourceTokens)))
+            {
+                guideKey = NetEase32BitGuideKey;
+            }
+
             results.Add(new UnconnectedPlayerDiagnostic(
                 spec.PlayerId,
                 displayName,
                 matchedProcess,
                 filteredByAllowList,
                 hasActiveAudio,
-                filteredByAllowList ? FilteredByAllowListGuideKey : spec.GuideKey,
+                guideKey,
                 state,
                 matchedSourceId));
         }
@@ -285,16 +301,26 @@ public sealed class RunningPlayerDiagnosticService
         }
 
         var audioProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeNetEaseIs32Bit = false;
         if (_audioVolumes is not null)
         {
             try
             {
-                foreach (var processName in _audioVolumes.GetActiveAudioProcessNames())
+                var activeById = runningProcesses.Contains("cloudmusic") ? new Dictionary<uint, string>() : null;
+                foreach (var processName in _audioVolumes.GetActiveAudioProcessNames(activeById))
                 {
                     if (!string.IsNullOrWhiteSpace(processName))
                     {
                         audioProcesses.Add(processName);
                     }
+                }
+
+                // Match the same main window as NetEaseMediaProvider. CEF helpers share the executable name.
+                if (activeById is not null && audioProcesses.Contains("cloudmusic"))
+                {
+                    var host = NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
+                    if (host != 0 && NativeMethods.GetWindowThreadProcessId(host, out var pid) != 0)
+                        activeNetEaseIs32Bit = IsActive32BitNetEaseHost(pid, activeById, AudioProcessInfoService.Is32BitProcess);
                 }
             }
             catch
@@ -309,8 +335,14 @@ public sealed class RunningPlayerDiagnosticService
             activeSessionSourceIds,
             discoveredSourceIds,
             filterSettings,
-            emptyTitleSessionSourceIds);
+            emptyTitleSessionSourceIds,
+            activeNetEaseIs32Bit);
     }
+
+    internal static bool IsActive32BitNetEaseHost(int hostPid, IReadOnlyDictionary<uint, string> activeById,
+        Func<uint, bool?> is32BitProcess) =>
+        hostPid > 0 && activeById.TryGetValue((uint)hostPid, out var processName) &&
+        string.Equals(processName, "cloudmusic", StringComparison.OrdinalIgnoreCase) && is32BitProcess((uint)hostPid) == true;
 
     /// <summary>
     /// 返回当前持有活动（<c>AudioSessionStateActive</c>）WASAPI 音频会话的进程名集合；无音频服务或枚举失败时返回空集合。

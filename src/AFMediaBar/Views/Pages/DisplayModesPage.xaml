@@ -145,6 +145,29 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="DesktopMaterialSample" TargetType="Control" BasedOn="{StaticResource MaterialSample}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Control">
+                        <Border Background="#465268" CornerRadius="6">
+                            <Border Background="{StaticResource MaterialReference}" CornerRadius="6">
+                                <Border Margin="5,4" Background="{TemplateBinding Background}" CornerRadius="4"
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                                    <Grid Margin="4,3">
+                                        <Border HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"
+                                                Width="13" Height="13" CornerRadius="2" Opacity="0.75" />
+                                        <StackPanel Margin="17,0,0,0" VerticalAlignment="Center">
+                                            <Border Background="{TemplateBinding Foreground}" CornerRadius="1" Height="2" />
+                                            <Border Background="{TemplateBinding Foreground}" CornerRadius="1" Height="2" Margin="0,3,6,0" Opacity="0.6" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Border>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="TaskbarSampleOption" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Width" Value="30" />
@@ -1531,6 +1554,72 @@
                                         </RadioButton>
                                     </UniformGrid>
                                 </Border>
+                            </components:SettingsRow>
+                            <components:SettingsRow Stacked="True" Title="{DynamicResource Loc.DesktopCard.Material.Title}"
+                                Description="{DynamicResource Loc.DesktopCard.Material.Description}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
+                                    <UniformGrid x:Name="DesktopMaterials" Columns="5" MouseLeave="DesktopMaterials_Leave"
+                                        MouseMove="DesktopMaterials_Move" LostMouseCapture="DesktopMaterials_Leave">
+                                        <RadioButton GroupName="DesktopMaterial" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="2,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Material.Follow}" Tag="FollowPanel"
+                                            IsChecked="{Binding ViewModel.DesktopMaterial, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FollowPanel}">
+                                            <StackPanel>
+                                                <Control Style="{StaticResource DesktopMaterialSample}" Width="60" Foreground="White" BorderBrush="#42FFFFFF" Background="#394052" />
+                                                <TextBlock Text="{DynamicResource Loc.DesktopCard.Material.Follow}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="DesktopMaterial" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="2,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}" Tag="Transparent"
+                                            IsChecked="{Binding ViewModel.DesktopMaterial, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}">
+                                            <StackPanel>
+                                                <Control Style="{StaticResource DesktopMaterialSample}" Width="60" Foreground="White" BorderBrush="#42FFFFFF" Background="Transparent" />
+                                                <TextBlock Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="DesktopMaterial" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="2,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}" Tag="FrostedGlass"
+                                            IsChecked="{Binding ViewModel.DesktopMaterial, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FrostedGlass}">
+                                            <StackPanel>
+                                                <Control Style="{StaticResource DesktopMaterialSample}" Width="60" Foreground="White" BorderBrush="#42FFFFFF" Background="#C7171B24" />
+                                                <TextBlock Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="DesktopMaterial" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="2,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}" Tag="AlbumColor"
+                                            IsChecked="{Binding ViewModel.DesktopMaterial, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}">
+                                            <StackPanel>
+                                                <Control Style="{StaticResource DesktopMaterialSample}" Width="60" Foreground="White" BorderBrush="#42FFFFFF" Background="#834C58" />
+                                                <TextBlock Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="DesktopMaterial" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="2,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}" Tag="SolidColor"
+                                            IsChecked="{Binding ViewModel.DesktopMaterial, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=SolidColor}">
+                                            <StackPanel>
+                                                <Control Style="{StaticResource DesktopMaterialSample}" Width="60" Foreground="{Binding ViewModel.DesktopSolidInk}" BorderBrush="#42FFFFFF" Background="{Binding ViewModel.DesktopSolidHex}" />
+                                                <TextBlock Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                    </UniformGrid>
+                                    </Border>
+                                    <WrapPanel Margin="3,10,0,0" Visibility="{Binding ViewModel.DesktopSolid, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#171B24" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#171B24" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#344158" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#344158" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#121C2E" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#121C2E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#16382F" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#16382F" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#552738" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#552738" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#BC9F82" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#BC9F82" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#F2F4F8" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#F2F4F8" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" />
+                                    <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#0C0D10" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#0C0D10" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" />
+                                        <TextBlock VerticalAlignment="Center" Text="{Binding ViewModel.DesktopSolidHex}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
+                                    </WrapPanel>
+                                    <ui:ToggleSwitch Margin="3,8,0,0" Style="{StaticResource AfSettingsToggleStyle}"
+                                        Content="{DynamicResource Loc.DesktopCard.Material.DarkText}"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Material.DarkText}"
+                                        Visibility="{Binding ViewModel.DesktopClear, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                        IsChecked="{Binding ViewModel.DesktopDarkText, Mode=TwoWay}" />
+                                </StackPanel>
                             </components:SettingsRow>
                             <components:SettingsRow
                                 Description="{DynamicResource Loc.DesktopCard.Settings.Topmost.Description}"

@@ -82,6 +82,62 @@ public sealed partial class UpdatePackageRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug490_FullscreenUsesTheLastVerifiedHostAndNeverLearnsFromABadCopy()
+    {
+        var path = WriteManifest();
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            product = "melos", version = "91.0",
+            packages = new[] { new { url = "https://github.com/example/repo/releases/download/V91/setup.exe", sha256 = Digest } },
+            accelerators = new[] { "https://bad.example/", "https://good.example/" }
+        }));
+        var previous = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var saved = SettingsManager.Current.Update;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, path);
+            SettingsManager.Current.Update = saved with { LastVerifiedDownloadHost = "bad.example" };
+            var store = new UpdatePackageStore(_directory);
+            using var mutex = new InstallCoordinatorMutex();
+            var attempts = new List<string>();
+            using var client = new HttpClient(new RouteHandler(request =>
+            {
+                var host = request.RequestUri!.Host;
+                attempts.Add(host);
+                return new HttpResponseMessage { Content = new ByteArrayContent(host == "good.example" ? Package : [0, 0, 0]) };
+            }));
+            using var service = new UpdateService(new UpdateManifestClient(),
+                new UpdatePackageDownloader(store, client, TimeSpan.FromSeconds(2), () => true),
+                store, new TestInstallation(_directory), mutex);
+            var check = service.CheckAsync(true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            Assert.AreEqual(0, attempts.Count);
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+            Assert.AreEqual("bad.example", attempts.First());
+            Assert.AreEqual("good.example", attempts.Last());
+            Assert.AreEqual(1, attempts.Count(h => h == "bad.example"));
+            Assert.AreEqual("good.example", SettingsManager.Current.Update.LastVerifiedDownloadHost);
+            var restored = JsonSerializer.Deserialize<UpdateSettings>(JsonSerializer.Serialize(SettingsManager.Current.Update));
+            Assert.AreEqual("good.example", restored.Normalize().LastVerifiedDownloadHost);
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(store.ReadPendingRecord()!.Path));
+        }
+        finally
+        {
+            SettingsManager.Current.Update = saved;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous);
+        }
+    }
+
+    private sealed class RouteHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    [STATestMethod]
     public void RetryAfterAllSourcesFailedDownloadsAgainAndCanRecoverACorruptReadyFile()
     {
         var manifestPath = WriteManifest();

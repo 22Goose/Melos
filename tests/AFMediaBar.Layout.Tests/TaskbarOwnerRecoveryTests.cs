@@ -31,17 +31,13 @@ public sealed class TaskbarOwnerRecoveryTests
                 WindowStyle = WS_POPUP,
                 ParentWindow = parent
             });
-            var disabled = TaskbarWindow.InitialDock(dock, host.Handle, tray.Handle, enabled: false);
-            Assert.IsFalse(disabled.Attached);
-            Assert.AreEqual<IntPtr?>(parent, disabled.LocalParent);
+            Assert.IsFalse(dock.DockAndPump(host.Handle, tray.Handle, () => false));
             Assert.AreEqual(parent, GetParent(host.Handle));
             Assert.AreEqual(0, GetWindowLong(host.Handle, GWL_STYLE) & WS_CHILD);
 
-            var enabled = TaskbarWindow.InitialDock(dock, host.Handle, tray.Handle, enabled: true);
-            Assert.IsTrue(enabled.Attached);
-            Assert.IsNull(enabled.LocalParent);
+            Assert.IsTrue(dock.DockAndPump(host.Handle, tray.Handle));
             Assert.AreEqual(tray.Handle, GetParent(host.Handle));
-            dock.UndockWindow(host.Handle);
+            dock.UndockAndPump(host.Handle);
         }
     }
 
@@ -54,7 +50,7 @@ public sealed class TaskbarOwnerRecoveryTests
         var source = File.ReadAllText(Path.Combine(dir!.FullName, "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
         StringAssert.Contains(source, "ParkDisabledHostAsync(", "The disabled host must retry a busy tray.");
         foreach (var transition in new[] { "private void SyncCapsuleVisibility(", "internal void SuspendForEnvironmentRecovery(",
-                     "internal void DetachFromTaskbar(", "if (msg == WM_NCDESTROY)" })
+                     "internal Task<bool> DetachFromTaskbarAsync(", "if (msg == WM_NCDESTROY)" })
         {
             int start = source.IndexOf(transition, StringComparison.Ordinal);
             Assert.IsTrue(start >= 0);
@@ -75,7 +71,7 @@ public sealed class TaskbarOwnerRecoveryTests
             ParentWindow = owner.Handle
         });
         var dock = new TaskbarDockService(new DisplayMonitorService());
-        Assert.IsTrue(dock.DockWindow(source.Handle, tray.Handle));
+        Assert.IsTrue(dock.DockAndPump(source.Handle, tray.Handle));
         var target = TaskbarDockService.ParkingTarget.Capture(source.Handle, tray.Handle);
         Assert.IsTrue(target.IsCurrent);
         Assert.AreEqual(owner.Handle, target.Owner);
@@ -83,10 +79,10 @@ public sealed class TaskbarOwnerRecoveryTests
         Assert.IsFalse((target with { ThreadId = target.ThreadId + 1 }).IsCurrent);
         Assert.IsFalse((target with { ProcessId = target.ProcessId + 1 }).IsCurrent);
 
-        Assert.IsTrue(dock.DockWindow(source.Handle, other.Handle));
+        Assert.IsTrue(dock.DockAndPump(source.Handle, other.Handle));
         Assert.IsFalse(target.IsCurrent);
         Assert.AreEqual(other.Handle, GetParent(source.Handle));
-        dock.UndockWindow(source.Handle);
+        dock.UndockAndPump(source.Handle);
     }
 
     [TestMethod]
@@ -112,7 +108,7 @@ public sealed class TaskbarOwnerRecoveryTests
         });
         var dock = new TaskbarDockService(new DisplayMonitorService());
         Assert.AreEqual(owner.Handle, GetParent(source.Handle));
-        Assert.IsTrue(dock.DockWindow(source.Handle, tray.Handle));
+        Assert.IsTrue(dock.DockAndPump(source.Handle, tray.Handle));
 
         bool movedLocally = false;
         source.AddHook((IntPtr handle, int message, IntPtr w, IntPtr l, ref bool handled) =>
@@ -121,7 +117,7 @@ public sealed class TaskbarOwnerRecoveryTests
                 movedLocally = true;
             return IntPtr.Zero;
         });
-        dock.UndockWindow(source.Handle);
+        dock.UndockAndPump(source.Handle);
 
         Assert.IsTrue(movedLocally, "The final popup has the same GetParent value even if the local step was skipped.");
         Assert.AreEqual(0, GetWindowLong(source.Handle, GWL_STYLE) & WS_CHILD);
@@ -138,7 +134,7 @@ public sealed class TaskbarOwnerRecoveryTests
         try
         {
             var handle = new WindowInteropHelper(window).EnsureHandle();
-            Assert.IsTrue(dock.DockWindow(handle, tray.Handle));
+            Assert.IsTrue(dock.DockAndPump(handle, tray.Handle));
             Assert.AreEqual(IntPtr.Zero, TaskbarDockService.TryMoveToLocalOwner(handle, IntPtr.Zero));
             Assert.AreEqual(tray.Handle, GetParent(handle));
 
@@ -150,9 +146,9 @@ public sealed class TaskbarOwnerRecoveryTests
             Assert.IsFalse(IsWindowVisible(local));
             Assert.AreEqual(local, GetParent(handle));
             Assert.AreNotEqual(0, GetWindowLong(handle, GWL_STYLE) & WS_CHILD);
-            Assert.IsTrue(dock.DockWindow(handle, tray.Handle));
+            Assert.IsTrue(dock.DockAndPump(handle, tray.Handle));
             Assert.AreEqual(tray.Handle, GetParent(handle));
-            dock.UndockWindow(handle);
+            dock.UndockAndPump(handle);
         }
         finally
         {
@@ -166,10 +162,10 @@ public sealed class TaskbarOwnerRecoveryTests
         using var tray = Hidden("Synthetic tray");
         using var child = Hidden("Ownerless child");
         var dock = new TaskbarDockService(new DisplayMonitorService());
-        Assert.IsTrue(dock.DockWindow(child.Handle, tray.Handle));
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
         Assert.AreEqual(IntPtr.Zero, TaskbarDockService.TryMoveToLocalOwner(child.Handle, tray.Handle));
         Assert.AreEqual(tray.Handle, GetParent(child.Handle));
-        dock.UndockWindow(child.Handle);
+        dock.UndockAndPump(child.Handle);
         Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle));
         Assert.AreEqual(0, GetWindowLong(child.Handle, GWL_STYLE) & WS_CHILD);
     }

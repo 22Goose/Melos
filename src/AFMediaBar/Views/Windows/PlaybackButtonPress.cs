@@ -12,7 +12,9 @@ internal sealed class PlaybackButtonPress
     private readonly AudioMonitorService? _audio;
     internal readonly record struct LyricTargets(double? Previous, double? Next, double? Next2 = null);
     private readonly Func<MediaSnapshot, LyricTargets>? _lyrics;
-    private readonly record struct Target(int SourceVersion, PlaybackIdentity Recording, int OutputVersion, LyricTargets Lyrics);
+    private readonly Func<QQMusicFavoriteState?>? _favorite;
+    private readonly record struct Target(int SourceVersion, PlaybackIdentity Recording, int OutputVersion,
+        LyricTargets Lyrics, QQMusicFavoriteState? Favorite);
     private Target? _space;
     private Target? _pointer;
     private Target? _releasing;
@@ -23,7 +25,7 @@ internal sealed class PlaybackButtonPress
     {
         var selected = Current;
         return new(_media.TransportSourceVersion, PlaybackIdentity.From(selected),
-            _audio?.DefaultOutputVersion ?? 0, _lyrics?.Invoke(selected) ?? default);
+            _audio?.DefaultOutputVersion ?? 0, _lyrics?.Invoke(selected) ?? default, _favorite?.Invoke());
     }
 
     // 保留按下时的时间，包括第 0 秒。松开时只能取消，不能把目标换成滚动后的另一句。
@@ -43,14 +45,18 @@ internal sealed class PlaybackButtonPress
 
     internal bool SamePlayer => _releasing is not { } pressed || pressed.SourceVersion == _media.TransportSourceVersion;
     internal bool SameRecording => _releasing is not { } pressed || SamePlayer && pressed.Recording == PlaybackIdentity.From(Current);
+    // An automatic retry can finish between press and release on the very same track.
+    internal bool SameFavorite => SameRecording &&
+        (_releasing is not { } pressed || ReferenceEquals(pressed.Favorite, _favorite?.Invoke()));
     internal bool SameVolume => _releasing is not { } pressed || SamePlayer && pressed.OutputVersion == (_audio?.DefaultOutputVersion ?? 0);
 
     internal PlaybackButtonPress(UIElement surface, MediaSessionService media, AudioMonitorService? audio = null,
-        Func<MediaSnapshot, LyricTargets>? lyrics = null)
+        Func<MediaSnapshot, LyricTargets>? lyrics = null, Func<QQMusicFavoriteState?>? favorite = null)
     {
         _media = media;
         _audio = audio;
         _lyrics = lyrics;
+        _favorite = favorite;
         // WPF raises Click inside the button's bubbling Up handler. Limit the check to
         // that route so Enter, automation Invoke and a new press never inherit a stale target.
         surface.PreviewKeyDown += (_, e) =>

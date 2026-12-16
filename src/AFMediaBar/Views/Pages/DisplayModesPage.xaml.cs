@@ -312,11 +312,35 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         RefreshCardSample();
     }
 
+    private DesktopCardMaterial? _hoverMaterial;
+
+    private void DesktopMaterials_Move(object sender, MouseEventArgs e)
+    {
+        if (!ViewModel.IsDesktopCardMode || !_previewState.Visible || e.LeftButton == MouseButtonState.Pressed)
+            return;
+        var choice = DesktopMaterials.Children.OfType<RadioButton>().FirstOrDefault(button => button.IsMouseOver);
+        if (Enum.TryParse<DesktopCardMaterial>(choice?.Tag as string, out var material) && _hoverMaterial != material)
+        {
+            _hoverMaterial = material;
+            RefreshCardSample();
+        }
+    }
+
+    private void DesktopMaterials_Leave(object sender, MouseEventArgs e)
+    {
+        if (_hoverMaterial is null) return;
+        _hoverMaterial = null;
+        RefreshCardSample();
+    }
+
     private void RefreshCardSample()
     {
         if (!ViewModel.IsFullPanelMode && !ViewModel.IsDesktopCardMode) return;
         var app = SettingsManager.Current;
-        var settings = app.FullPanelPresentation;
+        var desktop = _hoverMaterial is { } sample && DesktopMaterials.IsMouseOver
+            ? app.DesktopCard with { Material = sample } : app.DesktopCard;
+        var settings = ViewModel.IsDesktopCardMode
+            ? desktop.ResolvePresentation(app.FullPanelPresentation) : app.FullPanelPresentation;
         if (ViewModel.IsFullPanelMode)
             PanelCoverRow.SetResourceReference(SettingsRow.DescriptionProperty, app.TaskbarExperience.FullPanel.MediaInfoVisible
                 ? "Loc.Settings.Panel.CoverHint" : "Loc.Settings.Panel.CoverNeedsInfo");
@@ -340,7 +364,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             ? CardPreviewLayout.ForPanel(app.TaskbarExperience.FullPanel, settings, app.TaskbarExperience.FullLayerEnabled)
             : CardPreviewLayout.ForDesktop(app.DesktopCard);
         CardPreview.Update(layout, settings.VisualTheme, SolidCardSwatch.Background, SolidCardSwatchInk.Background,
-            Preview.PreviewArtwork, Preview.PreviewTitle, Preview.PreviewArtist);
+            Preview.PreviewArtwork, Preview.PreviewTitle, Preview.PreviewArtist,
+            layout.Desktop ? desktop.BackgroundOpacity(SystemParameters.HighContrast) : 1);
     }
 
     private void OnPreviewPropertyChanged(object? sender, PropertyChangedEventArgs e)

@@ -16,6 +16,9 @@ public sealed class KugouClientControlsTests
     [DataRow("kugou", true)]
     [DataRow("KuGou", true)]
     [DataRow("KuGou.exe", true)]
+    [DataRow("酷狗音乐", true)]
+    [DataRow("酷狗概念版", true)]
+    [DataRow("酷狗音乐直播", false)]
     [DataRow(@"C:\Program Files (x86)\KuGou\KGMusic\KuGou.exe", true)]
     [DataRow("kgmusic.exe", true)]
     [DataRow("KuGouMusic.exe", true)]
@@ -30,6 +33,64 @@ public sealed class KugouClientControlsTests
     [DataRow("Kugou.WAVE", false)]
     public void UsesOnlyTheVerifiedNativeKugouSession(string sourceId, bool expected) =>
         Assert.AreEqual(expected, KugouClientControls.IsSource(sourceId));
+
+    [TestMethod]
+    public void Bug488_DiscoverySurvivesEveryCaptionRotationAndRejectsHelpers()
+    {
+        const string caption = "Melos QA - Silent Track - 酷狗音乐 ";
+        for (var i = 0; i < caption.Length; i++)
+        {
+            var rolled = caption[i..] + caption[..i];
+            Assert.IsTrue(KugouClientControls.TryReadCaptionTrack(rolled, out var title, out var artist), rolled);
+            Assert.AreEqual("Silent Track", title, rolled);
+            Assert.AreEqual("Melos QA", artist, rolled);
+        }
+        Assert.IsTrue(KugouClientControls.TryReadCaptionTrack("G-Eazy - Me, Myself & I - 酷狗音乐", out _, out var name));
+        Assert.AreEqual("G-Eazy", name);
+        Assert.IsTrue(KugouClientControls.TryReadCaptionTrack("无名 - 酷狗音乐", out var only, out var missing));
+        Assert.AreEqual("无名", only);
+        Assert.AreEqual("", missing);
+        foreach (var helper in new[] { "酷狗音乐", "桌面歌词 - 酷狗音乐", "歌词 - 酷狗音乐 桌面", "消息中心", "A - 酷狗音乐 B - 酷狗音乐" })
+            Assert.IsFalse(KugouClientControls.TryReadCaptionTrack(helper, out _, out _), helper);
+    }
+
+    [STATestMethod]
+    public void Bug488_StandaloneYieldsToTitledWindowsSessionsAndSurvivesTransientMisses()
+    {
+        using var player = new KugouMusicMediaProvider();
+        var updates = new List<MediaSnapshot?>();
+        player.SnapshotChanged += (_, snapshot) => updates.Add(snapshot);
+        var sample = new KugouClientControls.Track("雨爱", "杨丞琳", true, true, true);
+        player.Observe(sample);
+        player.Observe(sample);
+        player.Observe(null);
+        player.Observe(sample);
+        Assert.AreEqual(1, updates.Count);
+        var track = updates[0]!;
+        Assert.AreEqual("KuGou.exe", track.SourceId);
+        Assert.IsTrue(track.IsPlaying && track.CanPlayPause && track.CanSkipNext);
+        Assert.IsFalse(track.CanSeek);
+        var timed = MediaSessionService.WithKugouTimeline(track,
+            new KugouClientState(18, 253, DateTimeOffset.UtcNow, MediaRepeatMode.All, true));
+        Assert.IsTrue(timed.CanSeek);
+        Assert.AreEqual(18d, timed.Position);
+        player.UpdateSessionSnapshot(track with { SourceId = "酷狗音乐", Title = "" });
+        player.Observe(sample with { Playing = false });
+        Assert.IsFalse(updates[^1]!.IsPlaying);
+        player.UpdateSessionSnapshot(track with { SourceId = "酷狗音乐" });
+        player.Observe(sample);
+        Assert.IsNull(updates[^1]);
+        player.UpdateSessionSnapshot(MediaSnapshot.Disconnected);
+        player.Prune(MemoryPruneLevel.DisplayOff);
+        player.Observe(sample);
+        Assert.IsNull(updates[^1]);
+        player.Prune(MemoryPruneLevel.Idle);
+        player.Observe(sample);
+        Assert.AreEqual(track, updates[^1]);
+        player.Observe(null);
+        player.Observe(null);
+        Assert.IsNull(updates[^1]);
+    }
 
     [DataTestMethod]
     [DataRow("00:17/01:30", 17, 90)]

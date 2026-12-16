@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.9
+
+- Hover over the song title or lyrics in the taskbar capsule to preview the track. Adjusting volume with the wheel shows a volume bar and percentage. Press and hold the text or cover, drag toward the desktop and release to place a card. Drag the card back to the taskbar to dismiss it. The desktop card has its own material setting.
+- For titles in Japanese, Korean, Russian and other languages with a Chinese translation in brackets, Melos also searches for lyrics using the original title. The displayed title stays intact.
+- Improved KuGou detection, favorite status updates for MusicPlayer2 and playback mode switching for NetEase Cloud Music. Melos now flags 32-bit NetEase clients.
+- Improved seeking when NetEase is minimized. Melos avoids automatically opening the player to retry while a game or another app is in front. If a recognized promotion blocks the seek bar, choose “Close NetEase ad” on the card to dismiss it and seek. Some background seeks can still fail.
+- Reduced repeated layout work for long titles. Mouse input takes priority when capsule animations are busy. Freezes at 60 Hz on some integrated GPUs still need verification on affected hardware. Switch to 30 Hz if this happens.
+- The updater considers your system region and measured speed when choosing a download source. If a segmented download fails verification, it can retry with a full file. These changes take effect on the next update after installation.
+
 ## V2.0.8
 
 - In the card’s Lyrics settings, “Show dots in the lyric line” is on by default. When you use Dots, the same switch is available in the style menu. Turn it off to center the dots.

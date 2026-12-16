@@ -25,6 +25,7 @@ public sealed record UpdateDownloadOutcome(
 {
     /// <summary>是否成功。/ Whether the operation succeeded.</summary>
     public bool Succeeded => Record is not null;
+    internal bool RangeDigestMismatch { get; init; }
 
     /// <summary>构造成功结果。/ Creates a success result.</summary>
     /// <param name="record">已通过校验的记录。/ Record that passed verification.</param>
@@ -80,17 +81,24 @@ public sealed class UpdatePackageDownloader
     private readonly UpdatePackageStore _store;
     private readonly HttpClient _client;
     private readonly TimeSpan _idleTimeout;
+    private readonly Func<bool>? _isFullscreen;
 
     /// <summary>创建下载器。/ Creates the downloader.</summary>
     /// <param name="store">更新目录的所有者。/ Owner of the update directory.</param>
     public UpdatePackageDownloader(UpdatePackageStore store)
         : this(store, SharedClient, TimeSpan.FromSeconds(15)) { }
 
-    internal UpdatePackageDownloader(UpdatePackageStore store, HttpClient client, TimeSpan idleTimeout)
+    /// <summary>全屏应用在前台时为它保留带宽。/ Yields bandwidth to a foreground full-screen application.</summary>
+    public UpdatePackageDownloader(UpdatePackageStore store, IDisplayMonitorService display)
+        : this(store, SharedClient, TimeSpan.FromSeconds(15), display.IsForegroundWindowFullscreen) { }
+
+    internal UpdatePackageDownloader(UpdatePackageStore store, HttpClient client, TimeSpan idleTimeout,
+        Func<bool>? isFullscreen = null)
     {
         _store = store;
         _client = client;
         _idleTimeout = idleTimeout;
+        _isFullscreen = isFullscreen;
     }
 
     /// <summary>
@@ -117,40 +125,58 @@ public sealed class UpdatePackageDownloader
         UpdateDownloadOutcome? outcome = null;
         UpdateDownloadSource? first = null;
         UpdateDownloadSource? backup = null;
-        bool retrySlowSourceLast = false;
-        using (var start = await UpdateDownloadStart.SelectAsync(_client, plan, _idleTimeout, token).ConfigureAwait(false))
+        UpdateDownloadSource? retryWhole = null;
+        // Skip parallel route sampling in full screen. A slow transfer can later
+        // request ranges using the same pacing budget.
+        using (var start = _isFullscreen?.Invoke() == true ? null :
+            await UpdateDownloadStart.SelectAsync(_client, plan, _idleTimeout, token).ConfigureAwait(false))
         {
             if (start is not null && !token.IsCancellationRequested)
             {
                 first = start.Source;
                 backup = start.FastBackup;
                 onSource(first);
-                outcome = await DownloadCoreAsync(first, asset, version, progress, token, start).ConfigureAwait(false);
+                outcome = await DownloadCoreAsync(first, asset, version, progress, token, start, plan).ConfigureAwait(false);
                 if (outcome.Succeeded) return outcome;
-                retrySlowSourceLast = start.YieldedToBackup;
+                if (start.YieldedToBackup || outcome.RangeDigestMismatch) retryWhole = first;
             }
         }
 
-        // Try a proven alternative first. A slow but working URL remains a last resort.
-        foreach (var source in plan.OrderBy(s => s == backup ? 0 : s == first ? 2 : 1))
+        // Try a proven alternative first. Reserve at most one last attempt across the whole plan.
+        foreach (var source in plan.OrderByDescending(s => s == backup))
         {
             if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
-            if (source == first && !retrySlowSourceLast) continue;
+            if (source == first) continue;
             onSource(source);
-            outcome = await DownloadAsync(source, asset, version, progress, token).ConfigureAwait(false);
+            // After a bad copy, retry independently without reusing another host's bytes.
+            outcome = await DownloadCoreAsync(source, asset, version, progress, token, null,
+                outcome is null ? plan : null, allowRanges: retryWhole is null).ConfigureAwait(false);
             if (outcome.Succeeded) return outcome;
+            if (outcome.RangeDigestMismatch) retryWhole ??= source;
+        }
+
+        // A bad suffix invalidates the assembled copy, not necessarily the primary URL.
+        // Reuse the slow-route retry slot. Never mix bytes on this final attempt.
+        if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
+        if (retryWhole is not null)
+        {
+            onSource(retryWhole);
+            return await DownloadCoreAsync(retryWhole, asset, version, progress, token, null,
+                allowRanges: false).ConfigureAwait(false);
         }
         return outcome ?? UpdateDownloadOutcome.Failure(Translations.Get("Update.Reason.NoUsableSource"), null);
     }
 
     private async Task<UpdateDownloadOutcome> DownloadCoreAsync(
         UpdateDownloadSource source, UpdatePackageAsset asset, string version,
-        IProgress<double>? progress, CancellationToken cancellationToken, UpdateDownloadStart? start)
+        IProgress<double>? progress, CancellationToken cancellationToken, UpdateDownloadStart? start,
+        IReadOnlyList<UpdateDownloadSource>? plan = null, bool allowRanges = true)
     {
         var target = _store.ResolveInstallerPath(source.Url, version);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(_store.DirectoryPath);
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             idle.CancelAfter(_idleTimeout);
@@ -172,12 +198,13 @@ public sealed class UpdatePackageDownloader
             progress?.Report(0d);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long received = 0;
+            bool usedRanges = false;
             await using (var sourceStream = start?.Stream ??
                 await response!.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
             await using (var destination = new FileStream(
                              temporary,
                              FileMode.Create,
-                             FileAccess.Write,
+                             FileAccess.ReadWrite,
                              FileShare.None,
                              CopyBufferSize,
                              FileOptions.Asynchronous))
@@ -191,11 +218,16 @@ public sealed class UpdatePackageDownloader
 
                 var buffer = new byte[CopyBufferSize];
                 var networkTime = new Stopwatch();
-                while (true)
+                var pace = new DownloadPacing(_isFullscreen);
+                var began = Stopwatch.GetTimestamp();
+                await using var tail = new UpdateRangeDownload(_client, source.Url, allowRanges ? asset.Size : null,
+                    response ?? start!.Response, pace, _idleTimeout, cancellationToken, plan);
+                while (received < tail.PrefixEnd)
                 {
+                    var length = pace.ReadSize((int)Math.Min(buffer.Length, tail.PrefixEnd - received));
                     idle.CancelAfter(_idleTimeout);
                     networkTime.Start();
-                    var read = await sourceStream.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                    var read = await sourceStream.ReadAsync(buffer.AsMemory(0, length), idle.Token).ConfigureAwait(false);
                     networkTime.Stop();
                     idle.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (read == 0)
@@ -204,7 +236,7 @@ public sealed class UpdatePackageDownloader
                     }
 
                     received += read;
-                    if (start?.TryYieldToBackup(received, asset.Size, networkTime.Elapsed) == true)
+                    if (start?.TryYieldToBackup(tail.ReceivedBytes(received), asset.Size, networkTime.Elapsed) == true)
                         throw new IOException("下载线路持续低速，尝试备用线路。");
                     if (received > MaximumDownloadBytes)
                     {
@@ -213,11 +245,35 @@ public sealed class UpdatePackageDownloader
 
                     hash.AppendData(buffer, 0, read);
                     await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    await tail.AdvanceAsync(destination, received, Stopwatch.GetElapsedTime(began)).ConfigureAwait(false);
                     progress?.Report(asset.Size is { } declared && declared > 0
-                        ? Math.Min(100d, received * 100d / declared)
+                        ? Math.Min(100d, tail.ReceivedBytes(received) * 100d / declared)
                         : 0d);
+                    // Deliberate delays are neither network stalls nor evidence of a slow route.
+                    await pace.YieldAsync(read, cancellationToken).ConfigureAwait(false);
                 }
 
+                // The prefix has already been hashed. Hash only the completed
+                // suffix, in file order, before allowing the pending record.
+                if (tail.CompletedBytes > 0)
+                {
+                    if (received != tail.PrefixEnd) throw new EndOfStreamException();
+                    usedRanges = true;
+                    long remaining = tail.CompletedBytes;
+                    while (remaining > 0)
+                    {
+                        int n = await destination.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)),
+                            cancellationToken).ConfigureAwait(false);
+                        if (n == 0) throw new EndOfStreamException();
+                        hash.AppendData(buffer, 0, n);
+                        remaining -= n;
+                        received += n;
+                    }
+                }
+
+                // An out-of-order range can extend the file before the final block
+                // arrives. Never commit bytes outside the sequential digest.
+                if (destination.Length != received) throw new EndOfStreamException();
                 await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
                 destination.Flush(flushToDisk: true);
             }
@@ -228,7 +284,7 @@ public sealed class UpdatePackageDownloader
                 _store.RemoveInstaller(temporary);
                 return UpdateDownloadOutcome.Failure(
                     Translations.Format("Update.Reason.DownloadHashMismatch", received),
-                    source.HostName);
+                    source.HostName) with { RangeDigestMismatch = usedRanges };
             }
 
             cancellationToken.ThrowIfCancellationRequested();

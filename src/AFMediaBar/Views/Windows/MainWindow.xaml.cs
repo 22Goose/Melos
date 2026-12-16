@@ -59,6 +59,7 @@ namespace AFMediaBar.Views.Windows
         private readonly TrackChangeNotificationCoordinator _trackChangeNotificationCoordinator;
         private readonly Func<TrackChangeNotificationWindow> _trackChangeNotificationFactory;
         private readonly ShellTrayIconService _trayIconService;
+        private readonly TrayTrackPreview _trayTrackPreview;
         private readonly UpdateService _updateService;
         private readonly DispatcherTimer _taskbarTopologyTimer;
         private readonly DispatcherTimer _auxiliarySurfaceIdleTimer;
@@ -180,6 +181,7 @@ namespace AFMediaBar.Views.Windows
 
             // 快照事件已在服务内调度到 UI 线程，这里只负责转发给任务栏窗口。
             _mediaSessionService.SnapshotChanged += MediaSessionService_OnSnapshotChanged;
+            _trayTrackPreview = new TrayTrackPreview(_trayIconService, _mediaSessionService);
             _mediaSessionService.SessionsChanged += MediaSessionService_OnSessionsChanged;
 
             // 订阅布局设置变更事件
@@ -308,6 +310,7 @@ namespace AFMediaBar.Views.Windows
             base.OnClosed(e);
 
             _mediaSessionService.SnapshotChanged -= MediaSessionService_OnSnapshotChanged;
+            _trayTrackPreview.Dispose();
             _mediaSessionService.SessionsChanged -= MediaSessionService_OnSessionsChanged;
             SettingsManager.LayoutSettingsChanged -= SettingsManager_OnLayoutSettingsChanged;
             SettingsManager.AppearanceSettingsChanged -= SettingsManager_OnAppearanceSettingsChanged;
@@ -521,18 +524,23 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             foreach (var taskbarWindow in taskbarWindows)
-                CloseTaskbarWindow(taskbarWindow);
+                _ = CloseTaskbarWindowAsync(taskbarWindow);
         }
 
-        private void CloseTaskbarWindow(TaskbarWindow taskbarWindow)
+        private async Task CloseTaskbarWindowAsync(TaskbarWindow taskbarWindow)
         {
             taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
+            taskbarWindow.CardForPull = null;
+            taskbarWindow.HasOpenPanel = null;
             taskbarWindow.SessionsMenuRefreshing -= TaskbarWindow_SessionsMenuRefreshing;
             taskbarWindow.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
             taskbarWindow.CompactFlyoutVisibilityChanged -= TaskbarWindow_CompactFlyoutVisibilityChanged;
             taskbarWindow.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
             taskbarWindow.SuspendForEnvironmentRecovery();
-            taskbarWindow.DetachFromTaskbar();
+            // Shutdown destroys all remaining HWNDs directly. Do not defer it to a dispatcher
+            // continuation which may never run. An ordinary replacement can await a safe detach.
+            if (!_isClosing)
+                await taskbarWindow.DetachFromTaskbarAsync();
             try
             {
                 taskbarWindow.Close();
@@ -891,7 +899,7 @@ namespace AFMediaBar.Views.Windows
                 _fullPanelDismissalPresses.Remove(id);
                 if (_fullPanelWindows.TryGetValue(id, out var panel))
                     panel.Close();
-                CloseTaskbarWindow(previous[i]);
+                _ = CloseTaskbarWindowAsync(previous[i]);
             }
 
             bool needsRefresh = false;
@@ -931,6 +939,8 @@ namespace AFMediaBar.Views.Windows
                 _mediaSessionService,
                 App.Services.GetRequiredService<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>());
             window.OpenFullPanelRequested += TaskbarWindow_OpenFullPanelRequested;
+            window.CardForPull = GetDesktopCardForPull;
+            window.HasOpenPanel = () => _fullPanelWindows.TryGetValue(targetDeviceId, out var panel) && panel.IsVisible;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             window.ConnectionGuideRequested += Player_ConnectionGuideRequested;
             window.CompactFlyoutVisibilityChanged += TaskbarWindow_CompactFlyoutVisibilityChanged;
@@ -1707,6 +1717,14 @@ namespace AFMediaBar.Views.Windows
 
             var card = CreateDesktopMusicCardWindow();
             card.Show();
+        }
+
+        private DesktopMusicCardWindow? GetDesktopCardForPull()
+        {
+            if (_isClosing || _desktopMusicCardWindow is { IsAutoSecondarySession: true } or
+                { IsAutoHideInFlight: true } or { IsCardPullActive: true })
+                return null;
+            return _desktopMusicCardWindow ?? CreateDesktopMusicCardWindow();
         }
 
         private DesktopMusicCardWindow CreateDesktopMusicCardWindow()

@@ -101,7 +101,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _buttonPress = new PlaybackButtonPress(this, mediaSessionService, audioMonitor, lyrics: selected =>
             selected.CanSeek && PanelSeekConfirmation.SameTrack(_snapshot, selected)
                 ? new(_prevLyricSeekSeconds, _nextLyricSeekSeconds, _next2LyricSeekSeconds)
-                : default);
+                : default, favorite: () => _lastFavoriteState);
         _audioInteractionService = audioInteractionService;
         _displayMonitorService = displayMonitorService;
         _displayMonitorService.MonitorsChanged += PanelMonitorsChanged;
@@ -397,8 +397,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var seed = new Rect(dx * _panelPivot.X, dy * _panelPivot.Y, size.Width - dx, size.Height - dy);
         var whole = new Rect(-22, -22, size.Width + 44, size.Height + 48);
         var from = (PanelStack.Clip as RectangleGeometry)?.Rect ?? (opening ? seed : whole);
-        // Let the material reach each baseline before revealing text or icons.
-        // Keep the underlying opacity (e.g. a guide hiding the dock) untouched.
+        // PanelRoot already fades in over the expanding clip. A second delayed fade on
+        // the main content would leave a nearly opaque empty card when artwork is hidden.
         bool reversing = PanelStack.Clip is RectangleGeometry;
         void FadeContent(UIElement element, double delay)
         {
@@ -416,11 +416,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             fade.Freeze();
             element.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
         }
-        FadeContent(MediaTextPanel, 132);
-        FadeContent(PanoramicCaption, 145);
-        FadeContent(CantileverDockHost, 159);
-        FadeContent(TimelineAvailable, 142);
-        FadeContent(LyricTheaterRoot, 170);
+        if (!opening || reversing)
+        {
+            FadeContent(MediaTextPanel, 0);
+            FadeContent(PanoramicCaption, 0);
+            FadeContent(CantileverDockHost, 0);
+            FadeContent(TimelineAvailable, 0);
+            FadeContent(LyricTheaterRoot, 0);
+        }
         FadeContent(PanelMoreButton, 202);
         var clip = new RectangleGeometry(from, 18, 18);
         PanelStack.Clip = clip;
@@ -910,8 +913,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (!settings.AudioControlsVisible) SetAudioDock(false, false);
 
         SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible && !PanelPreferences.HideArtwork);
-        // The audio popup trigger shares a parent with the playback controls.
-        SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible || settings.AudioControlsVisible);
+        // Lyrics, transport and the audio trigger share a container but have independent visibility.
+        SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible || settings.AudioControlsVisible || PanelPreferences.LyricsVisible);
         SetSectionVisibility(TransportButtons, settings.MediaControlsVisible);
         SetSectionVisibility(AudioControlsSection, settings.AudioControlsVisible);
         RefreshHeroDeckLayout();
@@ -1523,7 +1526,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _appliedFavoriteVisual = visualKey;
 
         FavoriteButton.Visibility = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        FavoriteButton.IsEnabled = state.CanToggle || PlaybackFavoritePresentation.OpensSetup(state.Phase, _snapshot.SourceId);
+        FavoriteButton.IsEnabled = PlaybackFavoritePresentation.CanInvoke(state, _snapshot.SourceId);
         FavoriteButton.Opacity = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1;
 
         if ((state.PendingLiked ?? state.Liked) == true)
@@ -1557,7 +1560,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         try
         {
-            if (IsCurrentControlSource && _buttonPress.SameRecording && _lastFavoriteState is { } displayed)
+            if (IsCurrentControlSource && _buttonPress.SameFavorite && _lastFavoriteState is { } displayed)
             {
                 if (PlaybackFavoritePresentation.OpensSetup(displayed.Phase, _snapshot.SourceId))
                 {
@@ -1565,7 +1568,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                     return;
                 }
 
-                await _qqMusicFavorite.ToggleLikeAsync(displayed);
+                await _qqMusicFavorite.InvokeFavoriteAsync(displayed);
             }
         }
         catch (Exception ex)

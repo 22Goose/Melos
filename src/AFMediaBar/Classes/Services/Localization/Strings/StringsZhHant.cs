@@ -151,7 +151,9 @@ internal static class StringsZhHant
         table.Add("Panel.Feedback.TransportFailed", "播放操作未完成，點播放鍵重試");
         table.Add("Panel.Feedback.SwitchedSource", "已切換至 {0}");
         table.Add("Panel.Feedback.SeekFailed", "跳轉失敗，可重試");
-        table.Add("Taskbar.Progress.NetEaseBackground", "網易雲暫不支援背景跳轉");
+        table.Add("Taskbar.Progress.NetEaseBackground", "網易雲背景跳轉未成功，請重試");
+        table.Add("Taskbar.Progress.NetEasePromotion", "網易雲推廣擋住了進度條，請在卡片中重試");
+        table.Add("Panel.Feedback.DismissNetEasePromotion", "關閉網易雲推廣並跳至 {0}");
         table.Add("Panel.Feedback.SeekNetEase", "開啟網易雲並跳至 {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "播放器尚未確認跳轉，可重試");
         table.Add("Panel.Feedback.SessionUnavailable", "目前音訊工作階段已中斷");
@@ -914,10 +916,11 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "請在「來源清單」中允許這個播放器，或關閉「來源允許清單」。");
         table.Add("Media.Diagnostic.Guide.Foobar2000", "在 foobar2000 的「偏好設定 → 進階 → 顯示」開啟「Integrate with Windows Universal Volume Control」。使用預設介面並保留狀態列的播放進度，縮到系統匣後也能同步歌詞。若要拖曳進度、切換循環或隨機播放，可安裝 foo_beefweb（預設連接埠 8880）。");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "請先在播放器中開始播放，並確認其設定中已開啟「系統媒體控制（SMTC）」，然後點擊「重新偵測」。");
-        table.Add("Media.Diagnostic.Guide.Kugou", "請先開始播放歌曲並確保酷狗音樂為較新桌面版（已開啟系統媒體控制），隨後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.Kugou", "請從開始功能表正常開啟酷狗音樂，播放歌曲後按「重新偵測」。仍無歌名時，請檢查酷狗的系統媒體控制。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建議使用洛雪音樂安裝版以原生支援系統媒體控制；免安裝版可在洛雪「設定 → 開放 API」開啟本機服務（預設 23330 連接埠），Melos 將自動接入。");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 預設不向 Windows 回報媒體資訊，請安裝 mb_MediaControl 外掛開啟 SMTC 後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.NetEase", "先在網易雲播放歌曲。若仍無歌名，在 3.x「設定 → 系統」勾選「開啟SMTC」。3.0.x 沒有此項時請先升級。請用一般權限執行網易雲，切歌後點「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.NetEase32Bit", "你正在使用 32 位元網易雲音樂，Melos 還沒收到歌名。建議改用 64 位元版，播放歌曲後點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "請先在 PotPlayer 中開始播放音訊或視訊，並確認已啟用系統媒體鍵/SMTC 支援。");
         table.Add("Media.Diagnostic.Guide.QQMusic", "請在 QQ 音樂「設定 → 一般設定 / 快捷鍵」中開啟「系統媒體控制（SMTC）」，切歌後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "請確認椒鹽音樂為支援 Windows SMTC 的桌面版本並開始播放歌曲，隨後點擊「重新偵測」。");
@@ -1176,7 +1179,7 @@ internal static class StringsZhHant
         table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "網易雲視窗未就緒 · 點擊前往「媒體與通知」掃碼綁定，縮進系統匣也能同步愛心");
         table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "網易雲登入已過期 · 點擊前往「媒體與通知」重新掃碼登入");
         table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "未在網易雲曲庫辨識到此曲目");
-        table.Add("Panel.FullPanel.Favorite.Error", "紅心狀態取得失敗，換歌後自動重試");
+        table.Add("Panel.FullPanel.Favorite.Error", "無法讀取收藏狀態，點一下重試。重試不會變更收藏。");
         table.Add("Panel.FullPanel.Favorite.Like", "加入我喜歡");
         table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音樂登入已過期，點擊前往「媒體與通知」重新掃碼登入");
         table.Add("Panel.FullPanel.Favorite.Matched", "辨識為：{0}");
@@ -1205,7 +1208,7 @@ internal static class StringsZhHant
         table.Add("Panel.Repeat.RadarToOne", "{0} · 點選切換至單曲循環");
         table.Add("Panel.Repeat.Changing", "正在切換播放模式…");
         table.Add("Panel.Repeat.QQUnconfirmed", "QQ 音樂未確認模式切換");
-        table.Add("Panel.Repeat.NetEaseUnavailable", "目前網易雲頁面暫無法切換播放模式（如私人 FM 或視窗未就緒）");
+        table.Add("Panel.Repeat.NetEaseUnavailable", "暫時讀不到網易雲的播放模式，請打開網易雲主視窗後重試");
         table.Add("Panel.Repeat.Unavailable", "播放模式無法使用");
         table.Add("Panel.Volume.CurrentAppVolume", "目前應用程式音量");
         table.Add("Panel.Volume.CurrentMedia", "目前媒體");
@@ -1614,11 +1617,17 @@ internal static class StringsZhHant
         table.Add("DesktopCard.Settings.GroupTitle", "獨立桌面卡片");
         table.Add("DesktopCard.Settings.GroupDescription", "桌面卡片可以與工作列膠囊一起使用。拖曳邊緣或四角即可調整大小。");
         table.Add("DesktopCard.Settings.Open.Title", "顯示獨立桌面卡片");
-        table.Add("DesktopCard.Settings.Open.Description", "桌面卡片可與工作列膠囊同時顯示。");
+        table.Add("DesktopCard.Settings.Open.Description", "也可以長按膠囊上的歌名、歌詞或封面，拖到桌面開啟。拖回工作列即可收起。");
+        table.Add("DesktopCard.Pull.Hint", "長按拖到桌面，展開卡片");
+        table.Add("DesktopCard.Pull.Ready", "拖到桌面放開，按 Esc 取消");
         table.Add("DesktopCard.Settings.Style.Title", "卡片樣式");
         table.Add("DesktopCard.Settings.Style.Description", "可選橫版唱片、直版唱片、寬幅旗艦、極簡歌詞條和方形黑膠，也可在卡片上直接切換。");
         table.Add("DesktopCard.Settings.Size.Title", "卡片尺寸");
         table.Add("DesktopCard.Settings.Size.Description", "依桌面空間與螢幕解析度調整卡片縮放比例（小 / 標準 / 大）。");
+        table.Add("DesktopCard.Material.Title", "桌面卡片材質");
+        table.Add("DesktopCard.Material.Description", "預設跟隨展開卡片，選其他材質可單獨設定。方形黑膠優先顯示封面。");
+        table.Add("DesktopCard.Material.Follow", "跟隨");
+        table.Add("DesktopCard.Material.DarkText", "透明時使用深色文字");
         table.Add("DesktopCard.Settings.Topmost.Title", "始終置頂顯示");
         table.Add("DesktopCard.Settings.Topmost.Description", "讓桌面卡片維持在其他一般視窗上方，邊工作邊看歌詞。");
         table.Add("DesktopCard.Settings.Lyrics.Title", "顯示同步歌詞");
@@ -1649,6 +1658,10 @@ internal static class StringsZhHant
         table.Add("Wheel.Action.MediaSource", "播放來源");
         table.Add("Wheel.Hint.Chord", "{0} + 滾輪：{1}");
         table.Add("Wheel.Hint.Plain", "一般滾輪：{0}");
+        table.Add("Wheel.Preview.Volume", "滾輪調音量");
+        table.Add("Wheel.Preview.Left", "左鍵 + 滾輪");
+        table.Add("Wheel.Preview.Right", "右鍵 + 滾輪");
+        table.Add("Wheel.Preview.Shift", "Shift + 滾輪");
         table.Add("Wheel.Hint.WithValue", "{0}（目前：{1}）");
         table.Add("Wheel.Line.WithValue", "{0}：{1}");
 

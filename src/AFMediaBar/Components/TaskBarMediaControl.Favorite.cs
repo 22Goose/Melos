@@ -10,6 +10,7 @@ public partial class TaskBarMediaControl
 {
     private QQMusicFavoriteState _favoriteState = QQMusicFavoriteState.Disabled;
 
+    internal QQMusicFavoriteState DisplayedFavoriteState => _favoriteState;
     internal event EventHandler<QQMusicFavoriteState>? FavoriteRequested;
 
     internal void ApplyFavoriteState(QQMusicFavoriteState state)
@@ -31,7 +32,7 @@ public partial class TaskBarMediaControl
     {
         var state = _favoriteState;
         TaskbarFavoriteButton.IsEnabled = _isConnected && state.IsVisible &&
-            (state.CanToggle || PlaybackFavoritePresentation.OpensSetup(state.Phase, _snapshot.SourceId));
+            PlaybackFavoritePresentation.CanInvoke(state, _snapshot.SourceId);
         if (!_isConnected || !state.IsVisible)
             return;
 

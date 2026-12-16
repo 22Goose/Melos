@@ -19,6 +19,7 @@ internal sealed class UpdateDownloadStart(
     private const int MaxCandidates = 4;
     private const int MinSample = 16 * 1024;
     internal UpdateDownloadSource Source { get; } = source;
+    internal HttpResponseMessage Response => response;
     internal UpdateDownloadSource? FastBackup { get; private set; }
     internal Stream Stream { get; } = stream;
     internal ReadOnlyMemory<byte> Prefix { get; } = prefix;
@@ -27,16 +28,37 @@ internal sealed class UpdateDownloadStart(
     public void Dispose() => response.Dispose();
 
     internal bool YieldedToBackup { get; private set; }
+    private long _windowBytes;
+    private TimeSpan _windowStart;
 
     // Protect progress on large downloads. Check only the first selected response, never its retries.
     internal bool TryYieldToBackup(long received, long? size, TimeSpan networkTime)
     {
         if (FastBackup is null || size is null || size - received < 8 * 1024 * 1024 ||
-            received > 2 * 1024 * 1024 || networkTime.TotalSeconds < 15)
+            received > Math.Clamp(size.Value / 20, 2 * 1024 * 1024, 6 * 1024 * 1024))
             return false;
 
-        YieldedToBackup = (received - Prefix.Length) / networkTime.TotalSeconds < 64 * 1024;
-        return YieldedToBackup;
+        // A fast first MiB can hide a subsequent trickle for minutes. Measure the
+        // next interval independently; never discard a large partial installer.
+        if (received <= 2 * 1024 * 1024 && networkTime.TotalSeconds >= 15 &&
+            (received - Prefix.Length) / networkTime.TotalSeconds < 64 * 1024)
+            return YieldedToBackup = true;
+        if (_windowBytes == 0)
+        {
+            // Extend the check beyond 2 MiB only after a measured fast start.
+            var body = received - Prefix.Length;
+            if (body < 512 * 1024 || body < 256 * 1024 * networkTime.TotalSeconds) return false;
+        }
+        else
+        {
+            var elapsed = (networkTime - _windowStart).TotalSeconds;
+            if (elapsed < 15) return false;
+            if (received - _windowBytes < 64 * 1024 * elapsed)
+                return YieldedToBackup = true;
+        }
+        _windowBytes = received;
+        _windowStart = networkTime;
+        return false;
     }
 
     internal static async Task<UpdateDownloadStart?> SelectAsync(
@@ -48,7 +70,11 @@ internal sealed class UpdateDownloadStart(
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
         using var race = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-        var attempts = plan.Take(MaxCandidates).Select(s => SampleAsync(client, s, race.Token)).ToArray();
+        // Give a preferred accelerator a short head start. A slow or unreachable
+        // mirror still competes with the origin before the sampling deadline.
+        var attempts = plan.Take(MaxCandidates).Select(s => SampleAsync(client, s, race.Token,
+            plan[0].IsAccelerated && !s.IsAccelerated && GitHubAcceleratorPolicy.CanAccelerate(s.Url)
+                ? TimeSpan.FromMilliseconds(Math.Min(500, timeout.TotalMilliseconds / 4)) : TimeSpan.Zero)).ToArray();
         var pending = attempts.ToList();
         UpdateDownloadStart? winner = null;
         try
@@ -103,11 +129,12 @@ internal sealed class UpdateDownloadStart(
     }
 
     private static async Task<UpdateDownloadStart?> SampleAsync(
-        HttpClient client, UpdateDownloadSource source, CancellationToken token)
+        HttpClient client, UpdateDownloadSource source, CancellationToken token, TimeSpan delay)
     {
         HttpResponseMessage? response = null;
         try
         {
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, token).ConfigureAwait(false);
             // Stream a regular GET so that the winner needs neither a second handshake nor Range support.
             response = await client.GetAsync(source.Url, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);

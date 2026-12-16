@@ -116,12 +116,16 @@ internal static class QQMusicDesktopCatalog
         }
     }
 
+    private static string SearchTitle(LyricsRequest request) =>
+        SearchLabel(request.Title, allowHanOnly: !string.IsNullOrWhiteSpace(request.Album) &&
+            request.MatchStrictness != LyricsMatchStrictness.Exact && LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0);
+
     internal static string BuildQuery(LyricsRequest request) => string.Join(" ",
-        new[] { SearchLabel(request.Title), SearchLabel(request.Artist), SearchLabel(request.Album) }
+        new[] { SearchTitle(request), SearchLabel(request.Artist), SearchLabel(request.Album) }
             .Where(text => text.Length != 0));
 
     internal static string BuildAlbumFreeQuery(LyricsRequest request) => string.Join(" ",
-        new[] { SearchLabel(request.Title), SearchLabel(request.Artist) }
+        new[] { SearchTitle(request), SearchLabel(request.Artist) }
             .Where(text => text.Length != 0));
 
     internal static (QQMusicSearchResult? Candidate, bool Ambiguous) SelectRecording(
@@ -136,7 +140,7 @@ internal static class QQMusicDesktopCatalog
         var allowAlias = duration is > 0 && request.MatchStrictness != LyricsMatchStrictness.Exact;
         var matches = songs.Where(song =>
             song.Id > 0 && song.Interval is >= 0 and <= int.MaxValue / 1000 && !string.IsNullOrWhiteSpace(song.Mid) &&
-            SameLabel(request.Title, song.Title, allowAlias) &&
+            SameTitle(request, song.Title, allowAlias, duration, song.Interval * 1000d) &&
             song.Album is { } album &&
             (SameLabel(request.Album, album.Title, allowAlias) ||
              SameLabel(request.Album, album.Name, allowAlias)) &&
@@ -175,7 +179,13 @@ internal static class QQMusicDesktopCatalog
 
     private static string Normalize(string? text) => (text ?? "").Trim().Normalize(NormalizationForm.FormKC);
 
-    internal static bool SameLabel(string? expected, string? actual, bool allowAlias)
+    // Both callers also verify every artist and the album when the player supplies it.
+    // A Kanji-only title is never evidence for removing a suffix on an artist or album.
+    internal static bool SameTitle(LyricsRequest request, string? title, bool allowAlias, int? expectedMs, double? actualMs) =>
+        SameLabel(request.Title, title, allowAlias, allowHanOnly: !string.IsNullOrWhiteSpace(request.Album) &&
+            expectedMs is > 0 && actualMs is > 0 && Math.Abs(actualMs.Value - expectedMs.Value) < 1500);
+
+    internal static bool SameLabel(string? expected, string? actual, bool allowAlias, bool allowHanOnly = false)
     {
         var left = Normalize(expected);
         var right = Normalize(actual);
@@ -187,28 +197,31 @@ internal static class QQMusicDesktopCatalog
         // Ignore a translated display suffix only if the primary labels agree. Never match
         // merely on a translation, and never strip parenthetical versions like (Live) or
         // (Instrumental) from Korean/Chinese labels.
-        return allowAlias && SearchLabel(left).Equals(SearchLabel(right), StringComparison.OrdinalIgnoreCase) &&
-               !(TranslatedLabel.IsMatch(left) && TranslatedLabel.IsMatch(right));
+        if (!allowAlias) return false;
+        var primaryLeft = SearchLabel(left, allowHanOnly);
+        var primaryRight = SearchLabel(right, allowHanOnly);
+        return primaryLeft.Equals(primaryRight, StringComparison.OrdinalIgnoreCase) &&
+               (primaryLeft == left || primaryRight == right);
     }
 
-    private static string SearchLabel(string? text)
+    private static string SearchLabel(string? text, bool allowHanOnly = false)
     {
         var normalized = Normalize(text);
+        if (LyricsMatchPolicy.WithoutChineseSuffix(normalized, allowHanOnly) is { } original)
+            return original;
         var parts = TranslatedLabel.Match(normalized);
         if (!parts.Success)
             return normalized;
         var primary = parts.Groups[1].Value.TrimEnd();
         var suffix = parts.Groups[2].Value.Trim();
 
-        // QQ presents bilingual Korean/Chinese track and album labels and English/Korean artist
-        // labels in this shape. Only accept the proposed script pair. In particular, a Latin
-        // suffix on a non-Latin track is not treated as a translation (e.g. Live, DJ, Remix).
+        // QQ also presents English/Korean artist labels. Never drop a Latin
+        // suffix on a non-Latin track here (e.g. Live, DJ, Remix).
         var primaryScript = GetScript(primary);
         var suffixScript = GetScript(suffix);
         if (primary.IndexOfAny(['(', ')']) >= 0 || suffixScript == LabelScript.Unknown)
             return normalized;
-        var translated = primaryScript == LabelScript.Korean && suffixScript == LabelScript.Han ||
-                         primaryScript == LabelScript.Latin && suffixScript == LabelScript.Korean;
+        var translated = primaryScript == LabelScript.Latin && suffixScript == LabelScript.Korean;
         if (!translated || VersionWords.Any(word => suffix.Contains(word, StringComparison.OrdinalIgnoreCase)))
             return normalized;
         return primary;

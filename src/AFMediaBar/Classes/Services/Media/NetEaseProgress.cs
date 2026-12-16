@@ -17,6 +17,10 @@ internal readonly record struct NetEaseSeekResult(
     bool IsPaused,
     DateTimeOffset ObservedAt)
 {
+    // Only an uninterrupted readback can show the original clock kept advancing.
+    // Never infer this from a timeout, an unavailable clock or a dropped selection.
+    internal bool FollowedNaturalClock { get; init; }
+    internal bool PromotionBlocked { get; init; }
     internal static NetEaseSeekResult Skipped => default;
     internal static NetEaseSeekResult Unconfirmed => new(true, false, 0, 0, false, default);
     internal static NetEaseSeekResult FromConfirmed(double position, double duration, bool isPaused, DateTimeOffset observedAt) =>
@@ -29,7 +33,7 @@ internal static partial class NetEaseProgress
     private const int GroupingRole = 20;
     private const int SliderRole = 51;
     private const int MaxAccessibleNodes = 1200;
-    private const int ColdStartRetryDelayMs = 350;
+    internal const int ColdStartRetryDelayMs = 350;
     private const int PointerSettleDelayMs = 15;
     private const int ReadbackPollIntervalMs = 20;
     private const int ReadbackPollAttempts = 50;
@@ -140,8 +144,7 @@ internal static partial class NetEaseProgress
         if (!Owns(host, processId))
             return false;
 
-        // When minimized, NetEase reparents its live Chrome_RenderWidgetHostHWND into a hidden Chrome_WidgetWin_0;
-        // allow non-activating background seek whenever a live renderer still reports non-empty client geometry.
+        // A minimized CEF child can be laid out again even when the parked renderer is empty.
         var window = WindowState.Read(processId, host);
         bool warm;
         lock (LocateFailureGate)
@@ -152,7 +155,8 @@ internal static partial class NetEaseProgress
             _observedWindow = window;
         }
         if (warm) PrewarmBarCache(processId);
-        var hostReachable = !window.Minimized || HasSeekableRenderer(host, processId);
+        var hostReachable = !window.Minimized || CollapsedBrowser(host, processId) != 0 ||
+            HasSeekableRenderer(host, processId);
         return ShouldReportSeekable(hostReachable, TryGetCachedBar(host, processId).HasValue, SinceLocateFailure(window));
     }
 
@@ -207,11 +211,20 @@ internal static partial class NetEaseProgress
         Func<bool> stillSelected,
         NetEaseLiveClockReader readClock,
         bool canSendTransport,
-        bool allowPlayerWindow)
+        bool allowPlayerWindow, bool dismissPromotion = false)
     {
+        if (allowPlayerWindow && dismissPromotion) return NetEaseSeekResult.Skipped;
         if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0 || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
+        var original = WindowState.Read(processId, NetEaseTransport.FindHostWindow(processId));
+        bool shield = canSendTransport && !allowPlayerWindow && !dismissPromotion &&
+                      CanShield(original) && MelosHasForeground();
+#if MELOS_SEEK_TRIAL
+        bool forceProtocol = shield && (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+#else
+        const bool forceProtocol = false;
+#endif
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -220,14 +233,18 @@ internal static partial class NetEaseProgress
                 if (!stillSelected())
                     return NetEaseSeekResult.Skipped;
 
-                var result = allowPlayerWindow ? NetEaseSeekResult.Skipped :
+                var result = allowPlayerWindow || forceProtocol ? NetEaseSeekResult.Skipped :
                     await SeekAsync(processId, targetSeconds, durationSeconds, initialPositionSeconds,
-                        stillSelected, readClock, canSendTransport).ConfigureAwait(false);
+                        stillSelected, readClock, canSendTransport, dismissPromotion).ConfigureAwait(false);
+                if (dismissPromotion || result.PromotionBlocked) return result;
                 if (result.Dispatched || !canSendTransport || !stillSelected())
                     return result;
 
-                // --webcmd can restore a hidden or minimized client even with WindowStyle.Hidden.
-                // Only the separate "Open NetEase" action may opt in to a window change.
+                // Never replay an input whose outcome is uncertain, including a natural clock timeout.
+                if (shield)
+                    return await SeekShieldedAsync(original, targetSeconds, stillSelected, readClock, forceProtocol)
+                        .ConfigureAwait(false);
+                // Without a shield, only explicit consent or a foreground player permits --webcmd.
                 if (!allowPlayerWindow && !IsMainWindowForeground(processId))
                     return result;
 
@@ -267,9 +284,12 @@ internal static partial class NetEaseProgress
         NetEaseLiveClockReader readClock,
         int barWidth = 400,
         int maxAttempts = ReadbackPollAttempts,
-        long? dispatchedAtTimestamp = null)
+        long? dispatchedAtTimestamp = null,
+        double? playingDuration = null)
     {
         var dispatchedAt = dispatchedAtTimestamp ?? Stopwatch.GetTimestamp();
+        var natural = playingDuration is > 0 && maxAttempts == ReadbackPollAttempts;
+        var last = initialPosition;
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             await Task.Delay(ReadbackPollIntervalMs).ConfigureAwait(false);
@@ -280,6 +300,9 @@ internal static partial class NetEaseProgress
                 return NetEaseSeekResult.Unconfirmed;
 
             var elapsed = Stopwatch.GetElapsedTime(dispatchedAt);
+            natural = natural && IsNaturalPlaybackSample(initialPosition, targetSeconds, playingDuration.GetValueOrDefault(),
+                last, actualPos, actualDur, actualPaused, elapsed);
+            last = actualPos;
             if (IsSeekReadbackConfirmed(initialPosition, targetSeconds, actualDur, actualPos, actualPaused, elapsed, barWidth))
             {
                 var observedAt = DateTimeOffset.UtcNow;
@@ -289,8 +312,18 @@ internal static partial class NetEaseProgress
             }
         }
 
-        return NetEaseSeekResult.Unconfirmed;
+        return natural && last - initialPosition >= 0.5 && stillSelected()
+            ? NetEaseSeekResult.Unconfirmed with { FollowedNaturalClock = true }
+            : NetEaseSeekResult.Unconfirmed;
     }
+
+    internal static bool IsNaturalPlaybackSample(double origin, double target, double duration,
+        double previous, double position, double actualDuration, bool paused, TimeSpan elapsed) =>
+        !paused && double.IsFinite(target) && target >= 0 && target <= duration &&
+        double.IsFinite(duration) && Math.Abs(duration - actualDuration) < 0.5 &&
+        origin >= 0 && position >= previous && position < duration &&
+        Math.Abs(position - origin - elapsed.TotalSeconds) <= 0.5 &&
+        Math.Abs(position - target) >= 3 && Math.Abs(origin - target) >= 3;
 
     internal static bool IsSeekReadbackConfirmed(
         double initialPosition,
@@ -327,17 +360,20 @@ internal static partial class NetEaseProgress
         double initialPositionSeconds,
         Func<bool> stillSelected,
         NetEaseLiveClockReader readClock,
-        bool canSendTransport)
+        bool canSendTransport, bool dismissPromotion)
     {
         var host = NetEaseTransport.FindHostWindow(processId);
         // Locating or clicking the CEF renderer must never change window visibility.
-        if (!Owns(host, processId) || (NativeMethods.IsIconic(host) && !HasSeekableRenderer(host, processId)) || !stillSelected())
+        if (!Owns(host, processId) || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
         var collapsed = CollapsedBrowser(host, processId);
         if (collapsed != 0)
             return await SeekMinimizedAsync(host, collapsed, processId, targetSeconds, durationSeconds,
-                stillSelected, readClock).ConfigureAwait(false);
+                stillSelected, readClock, dismissPromotion).ConfigureAwait(false);
+        if (dismissPromotion) return NetEaseSeekResult.Skipped;
+        if (NativeMethods.IsIconic(host) && !HasSeekableRenderer(host, processId))
+            return NetEaseSeekResult.Skipped;
 
         var usedCachedBar = false;
         var bar = TryGetCachedBar(host, processId);
@@ -494,32 +530,42 @@ internal static partial class NetEaseProgress
         return Math.Abs(observedPosition - unseekedProjected) < 0.8;
     }
 
+    private static int ClickX(BarTarget targetBar, double targetSeconds, double durationSeconds)
+    {
+        var fraction = Math.Clamp(targetSeconds / durationSeconds, 0, 1);
+        // Keep endpoint clicks just inside the track's hit area.
+        return Math.Clamp(
+            targetBar.X + 1 + (int)Math.Round((targetBar.Width - 2) * fraction),
+            targetBar.X + 1,
+            Math.Min(targetBar.X + targetBar.Width, targetBar.ClientRight) - 1);
+    }
+
     private static async Task<bool?> DispatchBarClickAsync(
         BarTarget targetBar,
         int processId,
         double targetSeconds,
         double durationSeconds,
-        Func<bool> stillSelected)
+        Func<bool> stillSelected,
+        bool primed = false)
     {
         if (!stillSelected() || !Owns(targetBar.Renderer, processId))
             return null;
 
-        var fraction = Math.Clamp(targetSeconds / durationSeconds, 0, 1);
-        // Keep endpoint clicks just inside the track's hit area.
-        var clickX = Math.Clamp(
-            targetBar.X + 1 + (int)Math.Round((targetBar.Width - 2) * fraction),
-            targetBar.X + 1,
-            Math.Min(targetBar.X + targetBar.Width, targetBar.ClientRight) - 1);
-
-        // Prime the 3px unhovered @react-aria/slider track into its hover state before dispatching press/release.
-        _ = SendPointerWithWindowDpi(targetBar.Renderer, 0x200, 0, clickX, targetBar.Y);
-        await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
-        if (!stillSelected() || !Owns(targetBar.Renderer, processId))
-            return null;
+        var clickX = ClickX(targetBar, targetSeconds, durationSeconds);
+        // The minimized path has already hovered and re-read the narrow slider.
+        if (!primed)
+        {
+            _ = SendPointerWithWindowDpi(targetBar.Renderer, 0x200, 0, clickX, targetBar.Y);
+            await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
+            if (!stillSelected() || !Owns(targetBar.Renderer, processId)) return null;
+        }
 
         var down = SendPointerWithWindowDpi(targetBar.Renderer, 0x201, 1, clickX, targetBar.Y);
-        await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
-        var up = SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
+        // The reattached child can take more than one frame to handle the press.
+        // Release on the original renderer even if selection changed, never on a replacement.
+        await Task.Delay(primed ? 65 : PointerSettleDelayMs).ConfigureAwait(false);
+        var up = Owns(targetBar.Renderer, processId) &&
+            SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
         return down && up;
     }
 
@@ -592,6 +638,24 @@ internal static partial class NetEaseProgress
         return null;
     }
 
+    internal static void WakeEmptyDocument(nint renderer, IAccessible document, List<IAccessible> acquired)
+    {
+        var iid = typeof(IAccessible).GUID;
+        // CEF can return an IA2 proxy for a busy, empty document. Query
+        // Chromium's alert object and read the document properties together
+        // to trigger web accessibility. Neither proxy alone was sufficient.
+        const uint chromiumAlertObjectId = 1;
+        _ = AccessibleObjectFromWindow(renderer, chromiumAlertObjectId, ref iid, out var alert);
+        if (alert is not null) acquired.Add(alert);
+        _ = document.get_accRole(0);
+        _ = document.get_accState(0);
+        var ia2 = ChromiumAccessibility.AcquireAccessible2(document);
+        if (ia2 != 0) Marshal.Release(ia2);
+        _ = document.get_accName(0);
+        _ = document.get_accValue(0);
+        document.accLocation(out _, out _, out _, out _, 0);
+    }
+
     private static bool TryFindWidestBarInRenderer(
         nint renderer,
         int processId,
@@ -625,11 +689,8 @@ internal static partial class NetEaseProgress
 
             if (document.accChildCount <= 0)
             {
-                // CEF 91 may expose only a busy MSAA document. Querying the IA2
-                // service requests web accessibility without activating the window.
                 needsColdStartRetry = true;
-                var ia2 = ChromiumAccessibility.AcquireAccessible2(document);
-                if (ia2 != 0) Marshal.Release(ia2);
+                WakeEmptyDocument(renderer, document, acquired);
                 return false;
             }
 
@@ -651,11 +712,16 @@ internal static partial class NetEaseProgress
                 return false;
 
             var found = false;
+            bool promotionBlocked = false;
             // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
             // candidates and pick the widest valid in-bounds bar instead of stopping on a collapsed duplicate.
             foreach (var node in Descendants(document, 18, CancellationToken.None, acquired).Take(MaxAccessibleNodes))
             {
-                if (Role(node) is not (GroupingRole or ClientRole or SliderRole) ||
+                var role = Role(node);
+                if (inputWidget != 0 && role == DialogRole &&
+                    PromotionClose(node, docLeft, docTop, docWidth, docHeight, acquired) is not null)
+                    promotionBlocked = true;
+                if (role is not (GroupingRole or ClientRole or SliderRole) ||
                     !IsProgressBarAccessibleName(Name(node)))
                 {
                     continue;
@@ -673,7 +739,7 @@ internal static partial class NetEaseProgress
 
                 if (!found || mappedWidth > bestBar.Width)
                 {
-                    bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right);
+                    bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right, promotionBlocked, height);
                     found = true;
                     // A named, full-width rail is already the widest possible match.
                     // Avoid enumerating the rest of the library across process boundaries.
@@ -684,10 +750,12 @@ internal static partial class NetEaseProgress
 
             return found;
         }
-        catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidOperationException or
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or InvalidOperationException or
                                    NotSupportedException or ArgumentException or UnauthorizedAccessException)
         {
-            // The renderer can be rebuilt while a command is being prepared.
+            // CEF can return an invalid VARIANT from accRole during a layout change.
+            // Reacquire the document on the next bounded scan, before any button press.
+            needsColdStartRetry = ex is InvalidCastException;
             return false;
         }
         finally
@@ -760,7 +828,7 @@ internal static partial class NetEaseProgress
                mappedY < clientHeight;
     }
 
-    private readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight);
+    private readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight, bool PromotionBlocked = false, int RailHeight = 0);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; }

@@ -755,7 +755,7 @@ public partial class DesktopMusicCardWindow
     private void SyncMultiStyleFavorites(QQMusicFavoriteState state, bool liked, SolidColorBrush activeIconBrush, string tooltip)
     {
         var vis = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        bool enabled = state.CanToggle || PlaybackFavoritePresentation.OpensSetup(state.Phase, _snapshot.SourceId);
+        bool enabled = PlaybackFavoritePresentation.CanInvoke(state, _snapshot.SourceId);
         double op = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1.0;
 
         ApplyStyleFavorite(WideFavoriteButton, WideFavoriteIcon, alwaysLightInk: false);

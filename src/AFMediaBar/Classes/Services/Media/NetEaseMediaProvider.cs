@@ -432,7 +432,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         double positionSeconds,
         Func<bool>? stillSelected = null,
         Action<MediaSnapshot>? onConfirmed = null,
-        bool allowPlayerWindow = false)
+        bool allowPlayerWindow = false, bool dismissPromotion = false)
     {
         var expectedSnapshot = CurrentInfo;
         var currentSnapshot = _snapshots.Current;
@@ -526,10 +526,10 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             IsSameTrack,
             TryReadClock,
             _canSendTransport,
-            allowPlayerWindow).ConfigureAwait(false);
+            allowPlayerWindow, dismissPromotion).ConfigureAwait(false);
 
         if (!seekResult.Confirmed)
-            return UnconfirmedSeekResult(seekResult.Dispatched, _canSendTransport, allowPlayerWindow, IsSameTrack());
+            return UnconfirmedSeekResult(seekResult, _canSendTransport, allowPlayerWindow || dismissPromotion, IsSameTrack());
 
         // The poller owns CurrentInfo. Update only the clock on the latest sample, retaining artwork
         // and lyrics which may have arrived while the player was processing the seek.
@@ -544,11 +544,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         return SeekDispatchResult.Verified;
     }
 
-    internal static SeekDispatchResult UnconfirmedSeekResult(bool dispatched, bool canSendTransport,
-        bool allowPlayerWindow, bool stillSelected) =>
-        !dispatched && canSendTransport && !allowPlayerWindow && stillSelected
+    internal static SeekDispatchResult UnconfirmedSeekResult(NetEaseSeekResult result, bool canSendTransport,
+        bool explicitRetry, bool stillSelected)
+    {
+        if (!stillSelected || explicitRetry || result.Confirmed ||
+            (result.Dispatched && !result.FollowedNaturalClock)) return SeekDispatchResult.Failed;
+        if (result.PromotionBlocked) return SeekDispatchResult.NetEasePromotionBlocked;
+        return canSendTransport
             ? SeekDispatchResult.NetEaseWindowRequired
             : SeekDispatchResult.Failed;
+    }
 
     internal static MediaSnapshot? CommitSeekReadback(
         ProviderSnapshotState samples, MediaSnapshot displayed, PlayerInfo? info, NetEaseSeekResult result, bool disposed)

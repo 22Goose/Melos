@@ -2,7 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Components;
+using AFMediaBar.Resources;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -15,6 +21,85 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class MarqueePolicyTests
 {
+    [STATestMethod]
+    public void Bug514_ReadyAnimationFramesYieldToPendingInput()
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var frames = new[] { 16, 33, 16 }.Select(ms =>
+        {
+            var timer = TaskBarMediaControl.CreateFrameTimer(TimeSpan.FromMilliseconds(ms));
+            Assert.AreEqual(ms, timer.Interval.TotalMilliseconds);
+            timer.Interval = TimeSpan.Zero; // All three callbacks are due before input arrives.
+            return timer;
+        }).ToArray();
+        int drawn = 0, beforeInput = -1;
+        try
+        {
+            foreach (var timer in frames)
+            {
+                timer.Tick += (_, _) => { timer.Stop(); drawn++; };
+                timer.Start();
+            }
+            dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => beforeInput = drawn));
+            dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(0, beforeInput);
+            Assert.AreEqual(3, drawn);
+        }
+        finally { foreach (var timer in frames) timer.Stop(); }
+    }
+
+    [STATestMethod]
+    [DataRow("初夏微风 Home   ")]
+    [DataRow("e\u0301lan 🎵 שלום هنا")]
+    [DataRow("a\tb\u200b world")]
+    public void Bug495_WholeLineAdvancesKeepTheWpfWidthAndMonotoneOffsets(string text)
+    {
+        var label = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 14 };
+        var widths = TaskBarMediaControl.MeasureMarqueePrefixes(text, label);
+        var line = new FormattedText(text, Translations.ActiveCulture, FlowDirection.LeftToRight,
+            new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch),
+            label.FontSize, Brushes.Transparent, VisualTreeHelper.GetDpi(label).PixelsPerDip);
+        Assert.AreEqual(text.Length + 1, widths.Length);
+        Assert.AreEqual(0d, widths[0]);
+        Assert.AreEqual(line.WidthIncludingTrailingWhitespace, widths[^1], 0.001);
+        for (int i = 1; i < widths.Length; i++)
+            Assert.IsTrue(widths[i] >= widths[i - 1], $"Non-monotone advance at {i}.");
+        if (text.StartsWith("初夏", StringComparison.Ordinal))
+        {
+            var first = new FormattedText(text[..1], Translations.ActiveCulture, FlowDirection.LeftToRight,
+                new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch),
+                label.FontSize, Brushes.Transparent, VisualTreeHelper.GetDpi(label).PixelsPerDip);
+            Assert.AreEqual(first.Width, widths[1], 0.1);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug495_EnteringALongLineNearItsEndDoesNotFormatEveryPrefix()
+    {
+        var label = new TextBlock { FontSize = 14 };
+        var line = string.Concat(Enumerable.Repeat("初夏微风 Home ", 128));
+        TaskBarMediaControl.MeasureMarqueePrefixes(line, label); // Warm WPF font discovery.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var widths = TaskBarMediaControl.MeasureMarqueePrefixes(line, label);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.AreEqual(line.Length + 1, widths.Length);
+        Assert.IsTrue(widths[^1] > widths[^2]);
+        Assert.IsTrue(bytes < 8 * 1024 * 1024, $"Formatting allocated {bytes:N0} bytes.");
+    }
+
+    [TestMethod]
+    public void Bug495_RotationCrossesZeroWidthCharactersAndWrapsWithoutDroppingTravel()
+    {
+        double[] widths = [0, 0, 4, 4, 8];
+        double position = 0;
+        for (int frame = 1; frame <= 32; frame++)
+        {
+            position = TaskBarMediaControl.AdvanceRotationPosition(widths, position);
+            var distance = MarqueeFollowPolicy.ResolveWidthAt(widths, widths.Length - 1, position);
+            Assert.AreEqual(frame * MarqueeTiming.DipPerFrame % widths[^1], distance, 0.0001);
+        }
+    }
+
     [TestMethod]
     public void RotationWindowWrapsTheContentAndKeepsTheSeparatorAtTheSeam()
     {

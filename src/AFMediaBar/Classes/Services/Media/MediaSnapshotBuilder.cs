@@ -478,6 +478,18 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
     }
 
+    internal MediaSnapshot EnrichStandaloneTrack(MediaSnapshot track)
+    {
+        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, track.SourceId, null);
+        var key = BuildArtworkKey(track.SourceId, metadata.Title, metadata.Artist);
+        return track with
+        {
+            Artwork = track.Artwork ?? GetOnlineArtwork(key, metadata.Title, metadata.Artist, null),
+            Lyrics = track.Lyrics ?? GetLyrics(track.SourceId, track.SourceId, metadata.Title, metadata.Artist,
+                string.Empty, track.Position, track.Duration, waitingForTrack: false)
+        };
+    }
+
     private ImageSource? GetOnlineArtwork(string key, string title, string artist, string? album)
     {
         if (TryGetOnlineArtworkCached(key, out var cached))
@@ -750,6 +762,8 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         ResetSelectedLyrics();
         _lyricsCache.Clear();
+        CancelOnlineArtworkLookup();
+        ClearOnlineArtworkCache();
     }
 
     private void CancelLyricsLookup()

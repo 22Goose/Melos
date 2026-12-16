@@ -31,7 +31,7 @@ public partial class CardSettingsPreview : UserControl
     }
 
     internal void Update(CardPreviewLayout layout, PlayerVisualTheme theme, Brush solid, Brush ink,
-        ImageSource? artwork, string? title, string? artist)
+        ImageSource? artwork, string? title, string? artist, double backgroundOpacity = 1)
     {
         bool hasArtist = !string.IsNullOrWhiteSpace(artist);
         bool changed = _layout != layout || _hasArtist != hasArtist;
@@ -43,6 +43,9 @@ public partial class CardSettingsPreview : UserControl
         Surface.Background = contrast ? SystemColors.WindowBrush : useSolid ? solid :
             Texture.Source != null ? Brushes.Black : (Brush)FindResource("Charcoal");
         bool squareArt = layout.Desktop && layout.Square;
+        Surface.Opacity = contrast || squareArt ? 1 : backgroundOpacity;
+        DesktopBackdrop.Visibility = Surface.Opacity < 1 ? Visibility.Visible : Visibility.Collapsed;
+        DesktopWallpaper.Opacity = ink is SolidColorBrush { Color.R: < 128 } ? 0.18 : 1;
         TextElement.SetForeground(Body, squareArt ? Brushes.White :
             contrast ? SystemColors.WindowTextBrush : useSolid ? ink : Brushes.White);
         ArtworkBrush.ImageSource = artwork;
@@ -123,7 +126,7 @@ public partial class CardSettingsPreview : UserControl
         Body.Clip = clip;
 
         bool stacked = _layout.Square || (_layout.Portrait && _layout.Cover);
-        bool summary = !_layout.Transport || _layout.Strip;
+        bool summary = _layout.Strip || (!_layout.Transport && !(_layout.Lyrics && _layout.Audio));
         double controls = Math.Min(29, Math.Max(21, h * 0.29));
         double audio = _layout.Audio ? Math.Min(32, w * 0.35) : 0;
         double left = _layout.Cover && !stacked ? Math.Min(h, w * 0.43) : 0;

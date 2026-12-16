@@ -57,6 +57,9 @@ internal static class PlaybackFavoritePresentation
         _ => string.Empty
     };
 
+    internal static bool CanInvoke(QQMusicFavoriteState state, string? sourceId) =>
+        !state.IsBusy && (state.CanToggle || state.Phase == QQMusicFavoritePhase.Error || OpensSetup(state.Phase, sourceId));
+
     internal static bool OpensSetup(QQMusicFavoritePhase phase, string? sourceId) =>
         phase is QQMusicFavoritePhase.Unconfigured
             or QQMusicFavoritePhase.LoginExpired

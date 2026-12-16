@@ -3,6 +3,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Utils;
 using static AFMediaBar.Classes.Interop.NativeMethods;
 
@@ -25,7 +26,7 @@ namespace AFMediaBar.Classes.Services;
 /// 算法 Algorithm:
 /// 1. GetSelectedTaskbarHandle: 根据显示器设备标识查找对应的任务栏 HWND
 ///    Find taskbar HWND for the specified monitor device identifier
-/// 2. DockWindow: 修改窗口样式为 WS_CHILD，并设置父窗口为任务栏
+/// 2. DockWindowAsync: 修改窗口样式为 WS_CHILD，并设置父窗口为任务栏
 ///    Change window style to WS_CHILD and set parent to taskbar
 /// 3. SetWindowPosition: 计算物理像素位置并调用 SetWindowPos
 ///    Calculate physical pixel position and call SetWindowPos
@@ -43,6 +44,7 @@ public class TaskbarDockService : ITaskbarDockService
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const int WS_EX_NOPARENTNOTIFY = 0x00000004;
     private const uint GW_OWNER = 4;
+    private const uint GA_PARENT = 1;
 
     private readonly IDisplayMonitorService _displayMonitorService;
 
@@ -229,23 +231,13 @@ public class TaskbarDockService : ITaskbarDockService
     }
 
     /// <summary>
-    /// 获取任务栏停靠的屏幕边缘；优先按任务栏矩形与所在显示器边界计算，缺失时回退到系统 AppBar 查询。
-    /// Gets the screen edge to which the taskbar is docked, preferring taskbar-vs-monitor geometry with an AppBar query fallback.
+    /// 只读本屏几何，Explorer 重建期间不在界面线程等待主任务栏。
+    /// Use local geometry only. Never wait on the primary shell while Explorer rebuilds a tray.
     /// </summary>
-    public TaskbarEdge GetTaskbarEdge(IntPtr taskbarHandle)
-    {
-        if (taskbarHandle == IntPtr.Zero)
-            return TaskbarEdge.Bottom;
-
-        if (!TryGetTaskbarRect(taskbarHandle, out var rect))
-            return TryQueryPrimaryAppBarEdge() ?? TaskbarEdge.Bottom;
-
-        var monitor = GetTaskbarMonitorBounds(taskbarHandle, rect);
-        TaskbarEdge? appBarFallback = monitor.IsEmpty || monitor.Width <= 0 || monitor.Height <= 0
-            ? TryQueryPrimaryAppBarEdge()
-            : null;
-        return ResolveEdge(rect, monitor, appBarFallback);
-    }
+    public TaskbarEdge GetTaskbarEdge(IntPtr taskbarHandle) =>
+        TryGetTaskbarRect(taskbarHandle, out var rect)
+            ? ResolveEdge(rect, GetTaskbarMonitorBounds(taskbarHandle, rect))
+            : TaskbarEdge.Bottom;
 
     /// <summary>
     /// 根据任务栏物理像素矩形与显示器物理边界解析停靠边缘，同时兼容自动隐藏与第三方竖向/顶部任务栏工具。
@@ -287,26 +279,6 @@ public class TaskbarDockService : ITaskbarDockService
             : TaskbarEdge.Bottom;
     }
 
-    private static TaskbarEdge? TryQueryPrimaryAppBarEdge()
-    {
-        var mainTaskbar = FindWindow("Shell_TrayWnd", null);
-        if (!IsTargetWindowResponsive(mainTaskbar))
-            return null;
-
-        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>() };
-        if (SHAppBarMessage(ABM_GETTASKBARPOS, ref data) == IntPtr.Zero)
-            return null;
-
-        return data.uEdge switch
-        {
-            ABE_LEFT => TaskbarEdge.Left,
-            ABE_TOP => TaskbarEdge.Top,
-            ABE_RIGHT => TaskbarEdge.Right,
-            ABE_BOTTOM => TaskbarEdge.Bottom,
-            _ => null
-        };
-    }
-
     /// <summary>
     /// 根据任务栏停靠边缘判断其是否为左右侧竖向任务栏。
     /// Determines whether the taskbar is docked vertically from its resolved screen edge.
@@ -314,15 +286,66 @@ public class TaskbarDockService : ITaskbarDockService
     public bool IsTaskbarVertical(IntPtr taskbarHandle) =>
         GetTaskbarEdge(taskbarHandle) is TaskbarEdge.Left or TaskbarEdge.Right;
 
-    /// <summary>
-    /// 将顶层媒体窗口转换为 Explorer 任务栏子窗口；跨进程挂靠前校验目标任务栏句柄有效且在超时内响应，调用方仍负责关闭前执行解挂。
-    /// Converts the top-level media window into an Explorer taskbar child after verifying the taskbar handle is valid and responsive within the timeout; the caller remains responsible for undocking before close.
-    /// </summary>
-    public bool DockWindow(IntPtr windowHandle, IntPtr taskbarHandle)
+    /// <inheritdoc />
+    public async Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach)
     {
-        if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle) || !IsTargetWindowResponsive(taskbarHandle))
+        uint thread = GetCurrentThreadId();
+        if (windowHandle == IntPtr.Zero || windowHandle == taskbarHandle || taskbarHandle == IntPtr.Zero ||
+            GetWindowThreadProcessId(windowHandle, out int process) != thread || process != Environment.ProcessId ||
+            !canAttach())
             return false;
 
+        var target = ParkingTarget.Capture(windowHandle, taskbarHandle);
+        if (target.ThreadId == 0)
+            return false;
+
+        // Only the owner may mutate the WPF HWND. A shared input queue can ignore a
+        // SendMessageTimeout timeout, so do not send even WM_NULL from this thread.
+        // GetParent reports a popup's owner, then the actual parent once WS_CHILD is set.
+        // GA_PARENT stays stable across the style change. Capture GW_OWNER separately.
+        IntPtr originalParent = GetAncestor(windowHandle, GA_PARENT);
+        bool Current() => canAttach() && GetAncestor(windowHandle, GA_PARENT) == originalParent &&
+            GetWindowThreadProcessId(windowHandle, out int pid) == thread && pid == process &&
+            target == ParkingTarget.Capture(windowHandle, taskbarHandle);
+
+        return await WithResponsiveTrayAsync(target, Current,
+            valid => CommitDock(windowHandle, taskbarHandle, valid)).ConfigureAwait(false);
+    }
+
+    // Probing a foreign parent from the child's own input queue can block both sides.
+    // Only the probe runs in the pool. Native mutations stay on the original dispatcher.
+    private static async Task<bool> WithResponsiveTrayAsync(ParkingTarget target, Func<bool> current,
+        Func<Func<bool>, bool> commit)
+    {
+        if (target.ThreadId == GetCurrentThreadId())
+            return current() && commit(current);
+
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        long? reply = await Task.Run<long?>(() => IsTargetWindowResponsive(target.Tray)
+            ? Environment.TickCount64 : null).ConfigureAwait(false);
+        if (!reply.HasValue || dispatcher.HasShutdownStarted)
+            return false;
+
+        bool Fresh() => current() && TaskbarRecoveryPolicy.FreshReply(reply, Environment.TickCount64);
+        bool changed = false;
+        var operation = dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (Fresh())
+                changed = commit(Fresh);
+        }));
+        try
+        {
+            await operation.Task.ConfigureAwait(false);
+            return changed;
+        }
+        catch (TaskCanceledException) when (operation.Status == DispatcherOperationStatus.Aborted)
+        {
+            return false;
+        }
+    }
+
+    private bool CommitDock(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> stillCurrent)
+    {
         // The host spans the whole taskbar; never attach an unconfirmed input region.
         // If the initial empty region cannot be installed, leave Explorer untouched and retry later.
         if (!ApplyInputRegion(windowHandle, []))
@@ -330,41 +353,62 @@ public class TaskbarDockService : ITaskbarDockService
 
         int style = GetWindowLong(windowHandle, GWL_STYLE);
         int exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
+        const int guards = WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE;
+        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle | guards);
         SetWindowLong(windowHandle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
-        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle | WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE);
-        SetParent(windowHandle, taskbarHandle);
-        // SetParent can return NULL on success when the previous parent was the desktop.
-        if (GetParent(windowHandle) == taskbarHandle)
-            return true;
+        // Style changes can synchronously re-enter WPF. Never attach on a stale
+        // reply or after a failed style write, even if the probe itself succeeded.
+        if ((GetWindowLong(windowHandle, GWL_EXSTYLE) & guards) == guards &&
+            (GetWindowLong(windowHandle, GWL_STYLE) & (WS_CHILD | WS_POPUP)) == WS_CHILD &&
+            stillCurrent())
+        {
+            SetParent(windowHandle, taskbarHandle);
+            // SetParent can return NULL on success when the previous parent was the desktop.
+            if (GetParent(windowHandle) == taskbarHandle)
+                return true;
+        }
 
         SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle);
         SetWindowLong(windowHandle, GWL_STYLE, style);
         return false;
     }
 
-    /// <summary>
-    /// 异步隐藏并在任务栏响应时解除父子关系，再恢复顶层窗口样式，避免卡死的 Explorer 阻塞 UI 线程。
-    /// Asynchronously hides and detaches the taskbar child while Explorer is responsive, then restores top-level styles without blocking the UI thread on a hung Explorer.
-    /// </summary>
-    public void UndockWindow(IntPtr windowHandle)
+    /// <inheritdoc />
+    public Task<bool> UndockWindowAsync(IntPtr windowHandle, Func<bool> canDetach)
     {
-        if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle))
-            return;
+        // A failed or cancelled first dock may still have a WPF owner, not a tray.
+        uint thread = GetCurrentThreadId();
+        if (windowHandle == IntPtr.Zero || GetWindowThreadProcessId(windowHandle, out int process) != thread ||
+            process != Environment.ProcessId || (GetWindowLong(windowHandle, GWL_STYLE) & WS_CHILD) == 0 ||
+            !canDetach())
+            return Task.FromResult(false);
 
-        SetWindowPos(windowHandle, 0, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS);
+        var target = ParkingTarget.Capture(windowHandle, GetParent(windowHandle));
+        if (target.ThreadId == 0)
+            return Task.FromResult(false);
 
-        IntPtr taskbarHandle = GetParent(windowHandle);
-        if (taskbarHandle != IntPtr.Zero)
-        {
-            if (!IsTargetWindowResponsive(taskbarHandle))
-                return;
+        bool Current() => canDetach() && target.IsCurrent &&
+            GetWindowThreadProcessId(windowHandle, out int pid) == thread && pid == process &&
+            (GetWindowLong(windowHandle, GWL_STYLE) & WS_CHILD) != 0;
 
-            // 直接转成顶层窗后，旧托盘的输入关联可能仍在。没有合适的本地 owner 时沿用原流程。
-            // Moving straight to the desktop can keep the old tray's input link. Fall back if no local owner is usable.
-            TryMoveToLocalOwner(windowHandle, taskbarHandle);
-            SetParent(windowHandle, IntPtr.Zero);
-        }
+        return WithResponsiveTrayAsync(target, Current, valid => CommitUndock(target, valid));
+    }
+
+    private static bool CommitUndock(ParkingTarget target, Func<bool> stillCurrent)
+    {
+        var windowHandle = target.Child;
+        // Hiding can re-enter WPF. Check the attachment and freshness again before SetParent.
+        if (!SetWindowPos(windowHandle, 0, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS) ||
+            !stillCurrent())
+            return false;
+
+        // Move through the local WPF owner when possible to release the shared input queue.
+        var local = TryMoveToLocalOwner(windowHandle, target.Tray);
+        if (local == IntPtr.Zero && !stillCurrent())
+            return false;
+        if (SetParent(windowHandle, IntPtr.Zero) == IntPtr.Zero)
+            return false;
 
         var style = GetWindowLong(windowHandle, GWL_STYLE);
         style = (style & ~WS_CHILD) | WS_POPUP;
@@ -374,6 +418,7 @@ public class TaskbarDockService : ITaskbarDockService
         const int dockedExFlags = WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE;
         if ((exStyle & dockedExFlags) != 0)
             SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle & ~dockedExFlags);
+        return (GetWindowLong(windowHandle, GWL_STYLE) & (WS_CHILD | WS_POPUP)) == WS_POPUP;
     }
 
     // 只对发起停用时的窗口关系重试。等待期间，Explorer 可能重建，WPF 也可能更换 owner。

@@ -294,7 +294,7 @@ public partial class FullPanelPreferencesWindow : Window
                 previous?.SquareSleeve != preferences.SquareSleeve ||
                 previous?.HideArtwork != preferences.HideArtwork || reconcileControls)
             {
-                bool lyrics = preferences.LyricsVisible && sections.MediaControlsVisible;
+                bool lyrics = preferences.LyricsVisible;
                 bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible && !preferences.HideArtwork;
                 LyricsLayoutButton.IsChecked = lyrics;
                 WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
@@ -727,8 +727,8 @@ public partial class FullPanelPreferencesWindow : Window
     {
         // Re-selecting a layout can restore hidden sections or unhide artwork.
         var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
-        if (!sections.MediaControlsVisible ||
-            (sender != LyricsLayoutButton && (!sections.MediaInfoVisible || SettingsManager.Current.FullPanelPresentation.HideArtwork)))
+        if (sender != LyricsLayoutButton && (!sections.MediaControlsVisible ||
+            !sections.MediaInfoVisible || SettingsManager.Current.FullPanelPresentation.HideArtwork))
             Layout_Checked(sender, e);
     }
 

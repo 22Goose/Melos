@@ -138,6 +138,10 @@ internal sealed class SurfaceResetPlan
 
     private void AddDesktopGroups()
     {
+        Add("DesktopCard.Material.Title", (a, b) => a.DesktopCard = a.DesktopCard with
+        {
+            Material = b.DesktopCard.Material, SolidColor = b.DesktopCard.SolidColor, DarkTextOnClear = b.DesktopCard.DarkTextOnClear
+        });
         Add("Settings.Reset.DesktopContent", (a, b) => a.DesktopCard = a.DesktopCard with
         {
             Style = b.DesktopCard.Style, HideArtwork = b.DesktopCard.HideArtwork, LyricsVisible = b.DesktopCard.LyricsVisible

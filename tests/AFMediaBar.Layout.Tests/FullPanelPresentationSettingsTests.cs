@@ -12,6 +12,46 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class FullPanelPresentationSettingsTests
 {
+    [STATestMethod]
+    public void Bug504_OpeningClipIncludesLyricsAndControlsFromTheFirstFrame()
+    {
+        var previous = SettingsManager.Current.FullPanelPresentation;
+        try
+        {
+            SettingsManager.Current.FullPanelPresentation = FullPanelPresentationSettings.Default with { HideArtwork = true };
+            var type = typeof(TaskbarFullPanelWindow);
+            var panel = (TaskbarFullPanelWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+            typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(panel, null);
+            panel.PanelStack = new System.Windows.Controls.StackPanel();
+            panel.PanelStack.Measure(new Size(476, 240));
+            panel.PanelStack.Arrange(new Rect(0, 0, 476, 240));
+            panel.MediaTextPanel = new();
+            panel.PanoramicCaption = new();
+            panel.CantileverDockHost = new();
+            panel.TimelineAvailable = new();
+            panel.LyricTheaterRoot = new();
+            panel.PanelMoreButton = new();
+
+            var motion = MotionPolicy.Resolve(clientAreaAnimation: true, highContrast: false, lowPerformance: false);
+            var reveal = type.GetMethod("RevealPanel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            void Reveal(bool opening) => reveal.Invoke(panel, [opening, motion, TimeSpan.FromMilliseconds(482)]);
+            Reveal(true);
+            Assert.IsNotNull(panel.PanelStack.Clip);
+            Assert.IsFalse(panel.LyricTheaterRoot.HasAnimatedProperties);
+            Assert.IsFalse(panel.CantileverDockHost.HasAnimatedProperties);
+            Assert.IsFalse(panel.PanoramicCaption.HasAnimatedProperties);
+            Assert.IsTrue(panel.PanelMoreButton.HasAnimatedProperties);
+            Reveal(false);
+            Assert.IsTrue(panel.LyricTheaterRoot.HasAnimatedProperties);
+            Reveal(true);
+            Assert.IsTrue(panel.CantileverDockHost.HasAnimatedProperties);
+        }
+        finally
+        {
+            SettingsManager.Current.FullPanelPresentation = previous;
+        }
+    }
+
     [TestMethod]
     public void Bug451_PreferencesAlignPaintedEdgesAcrossTaskbarSidesAndFractionalDpi()
     {
@@ -66,9 +106,16 @@ public sealed class FullPanelPresentationSettingsTests
             Assert.AreEqual(sections.MediaControlsVisible, card.Transport);
             Assert.AreEqual(sections.AudioControlsVisible, card.Audio);
             Assert.AreEqual(sections.MediaControlsVisible || sections.AudioControlsVisible, card.Dock);
-            Assert.AreEqual(sections.MediaControlsVisible && lyrics, card.Lyrics);
+            Assert.AreEqual(lyrics, card.Lyrics);
             Assert.IsTrue(card.Lyrics || card.Cover || card.Caption);
-            if (!card.Transport)
+            if (lyrics)
+            {
+                Assert.AreEqual(PanelLayoutChoice.Lyrics, card.Choice);
+                Assert.IsFalse(card.Caption);
+                Assert.IsTrue(card.Height >= 214);
+                Assert.IsTrue(!card.Cover || card.Width >= 568);
+            }
+            else if (!card.Transport)
             {
                 Assert.AreEqual(PanelLayoutChoice.Custom, card.Choice);
                 Assert.IsTrue(card.Caption);

@@ -37,12 +37,18 @@ public static partial class LyricsMatchPolicy
     private static partial Regex AliasSuffixRegex();
 
     [GeneratedRegex(
-        @"现场|現場|演唱会|演唱會|伴奏|纯音乐|純音樂|翻唱|混音|重制|重製|倍速|版|试听|試聽|カラオケ|\b(?:live|remix|cover|acoustic|instrumental|inst|karaoke|tv\s?size|short|demo|remaster(?:ed)?|ver|version|edit|mix)\b",
+        @"现场|現場|演唱会|演唱會|伴奏|纯音乐|純音樂|翻唱|混音|重制|重製|倍速|版|试听|試聽|加速|降[调調]|合唱|[纯純]享|原唱|カラオケ|ライブ|ライヴ|カバー|リミックス|インスト|라이브|버전|반주|커버|리믹스|연주|\b(?:кавер|версия|ремикс|минусовка|live|remix|cover|acoustic|instrumental|inst|karaoke|tv\s?size|short|demo|remaster(?:ed)?|ver|version|edit|mix)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VersionLabelRegex();
 
     [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]")]
     private static partial Regex CjkRegex();
+
+    [GeneratedRegex(@"^(?=.*[\u3400-\u9FFF])[\u3400-\u9FFF\p{P}\s\d]+$")]
+    private static partial Regex HanLabelRegex();
+
+    [GeneratedRegex(@"(?:\((?<text>[^()]+)\)|\[(?<text>[^\[\]]+)\]|【(?<text>[^【】]+)】|〔(?<text>[^〔〕]+)〕|「(?<text>[^「」]+)」)$")]
+    private static partial Regex ChineseSuffixRegex();
 
     [GeneratedRegex(
         @"演唱[会會]|[现現][场場]|\blive(?=\s*(?:$|[)\]】]|\d{4}\b|\b(?:at|in|from|on|tour|concert|sessions?|album|recordings?|version)\b))|\bunplugged\b",
@@ -112,15 +118,29 @@ public static partial class LyricsMatchPolicy
                 (requestedEdition ?? ReleaseEdition(expectedTitle)) != (foundEdition ?? ReleaseEdition(foundTitle)))
                 return CompareHelper.MatchType.NoMatch;
         }
+        var translationWithoutAlbum = false;
         if (!SameText(TitleKey(expectedTitle), TitleKey(foundTitle)) &&
             !(sameAlbum && requestedEdition == "live" &&
               SameLiveTrackOnAlbum(expectedTitle, foundTitle, playerAlbum, track.Artist)))
         {
             // A translation or a generic edition moved into the album needs corroboration.
             // Named venues, mixes and other specific version details stay in the title.
-            if (!sameAlbum || track.DurationMs is not > 0 || candidate.DurationMs is not > 0 ||
+            // A standalone player may report only the displayed title and a clock.
+            // In that case accept a single verified alias at Balanced, never two
+            // different subtitles or a translation-only catalog entry.
+            var expectedKey = TitleKey(expectedTitle);
+            var foundKey = TitleKey(foundTitle);
+            var expectedPrimary = WithoutChineseSuffix(expectedKey, allowHanOnly: sameAlbum);
+            var foundPrimary = WithoutChineseSuffix(foundKey, allowHanOnly: sameAlbum);
+            if (expectedPrimary is not null && foundPrimary is not null)
+                return CompareHelper.MatchType.NoMatch;
+            translationWithoutAlbum = (playerAlbum.Length == 0 || catalogAlbum.Length == 0) &&
+                (expectedPrimary is not null && SameText(expectedPrimary, foundKey) ||
+                 foundPrimary is not null && SameText(foundPrimary, expectedKey));
+            if ((!sameAlbum && !translationWithoutAlbum) || track.DurationMs is not > 0 || candidate.DurationMs is not > 0 ||
                 Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) >= 1500 ||
-                !SameText(TitleOnRelease(expectedTitle, requestedEdition), TitleOnRelease(foundTitle, foundEdition)))
+                !SameText(TitleOnRelease(expectedPrimary ?? WithoutForeignSuffix(expectedKey) ?? expectedKey, requestedEdition),
+                          TitleOnRelease(foundPrimary ?? WithoutForeignSuffix(foundKey) ?? foundKey, foundEdition)))
                 return CompareHelper.MatchType.NoMatch;
         }
 
@@ -146,7 +166,7 @@ public static partial class LyricsMatchPolicy
         if (string.IsNullOrWhiteSpace(equivalent.Album))
             equivalent.Album = null;
         var score = CompareHelper.CompareTrack(equivalent, candidate);
-        if (ratingUnconfirmed || !sameAlbum && !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(candidate.Album))
+        if (translationWithoutAlbum || ratingUnconfirmed || !sameAlbum && !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(candidate.Album))
         {
             // Compilations can carry an identical recording. A contradictory release alone
             // cannot justify a strict match; a known matching duration still supports Balanced.
@@ -157,13 +177,46 @@ public static partial class LyricsMatchPolicy
         return score;
     }
 
-    internal static string WithoutTitleTranslation(string title)
+    // Kana, Hangul, Cyrillic and other scripts can all occur alongside Han.
+    // Pure Kanji is ambiguous: use it as a search hint, but require the album
+    // as well as the artist credits and duration before accepting a recording.
+    internal static string? WithoutChineseSuffix(string normalized, bool allowHanOnly = false)
     {
-        var match = AliasSuffixRegex().Match(title.Normalize(NormalizationForm.FormKC).Trim());
-        if (match.Success && !VersionLabelRegex().IsMatch(match.Groups[2].Value) &&
-            CjkRegex().IsMatch(match.Groups[1].Value) != CjkRegex().IsMatch(match.Groups[2].Value))
-            return match.Groups[1].Value.Trim();
-        return title;
+        var suffix = ChineseSuffixRegex().Match(normalized);
+        var edition = "";
+        if (suffix.Success && VersionLabelRegex().IsMatch(suffix.Groups["text"].Value))
+        {
+            edition = normalized[suffix.Index..];
+            normalized = normalized[..suffix.Index].TrimEnd();
+            suffix = ChineseSuffixRegex().Match(normalized);
+        }
+        if (!suffix.Success || suffix.Index == 0) return null;
+        var label = suffix.Groups["text"].Value.Trim();
+        if (!HanLabelRegex().IsMatch(label) || VersionLabelRegex().IsMatch(label)) return null;
+        var primary = normalized[..suffix.Index].TrimEnd();
+        if (!primary.Any(char.IsLetter)) return null;
+        if (!allowHanOnly && !primary.Any(ch => char.IsLetter(ch) && ch is not (>= '\u3400' and <= '\u9fff' or '々')))
+            return null;
+        return edition.Length == 0 ? primary : primary + " " + edition;
+    }
+
+    internal static string WithoutTitleTranslation(string title, bool searchHint = false)
+    {
+        var normalized = title.Normalize(NormalizationForm.FormKC).Trim();
+        if (WithoutChineseSuffix(normalized, searchHint) is { } original) return original;
+        return WithoutForeignSuffix(normalized) ?? title;
+    }
+
+    private static string? WithoutForeignSuffix(string normalized)
+    {
+        var match = AliasSuffixRegex().Match(normalized);
+        if (!match.Success) return null;
+        var primary = match.Groups[1].Value.Trim();
+        var suffix = match.Groups[2].Value;
+        if (suffix.Any(char.IsLetter) && !VersionLabelRegex().IsMatch(suffix) &&
+            CjkRegex().IsMatch(primary) && !CjkRegex().IsMatch(suffix))
+            return primary;
+        return null;
     }
 
     /// <summary>
@@ -254,10 +307,9 @@ public static partial class LyricsMatchPolicy
 
     private static string TitleOnRelease(string title, string? edition)
     {
-        var translated = WithoutTitleTranslation(TitleKey(title));
-        var marker = GenericVersionRegex().Match(translated);
+        var marker = GenericVersionRegex().Match(title);
         return marker.Success && ReleaseEdition(marker.Groups["version"].Value) == edition
-            ? translated[..marker.Index] : translated;
+            ? title[..marker.Index] : title;
     }
 
     private static bool SameText(string left, string right) =>

@@ -15,6 +15,108 @@ public sealed class LyricsRecordingSearchTests
         new(title, artists, album, null, ms, "1", "mid");
 
     [TestMethod]
+    [DataRow("冬の花（冬之花）", "冬の花")]
+    [DataRow("冬の花 (冬之花)", "冬の花")]
+    [DataRow("冬の花【冬之花】", "冬の花")]
+    [DataRow("티라미수 케익（提拉米苏蛋糕）", "티라미수 케익")]
+    [DataRow("봄날 春日（春天）", "봄날 春日")]
+    [DataRow("Группа крови（血型）", "Группа крови")]
+    [DataRow("Катюша [喀秋莎]", "Катюша")]
+    [DataRow("Катюша［喀秋莎］", "Катюша")]
+    [DataRow("さよなら（再见，第2次！）", "さよなら")]
+    [DataRow("비의 노래（雨之歌）", "비의 노래")]
+    [DataRow("キセキ〔奇迹〕", "キセキ")]
+    [DataRow("夜に駆ける「向夜晚奔去」", "夜に駆ける")]
+    [DataRow("봄날　（ 春日 ）", "봄날")]
+    [DataRow("Dernière danse（最后一支舞）", "Dernière danse")]
+    [DataRow("Lemon（柠檬）", "Lemon")]
+    public async Task Bug499_UsesTheOriginalTitleForSearchAndScoring(string display, string original)
+    {
+        var track = new TrackMetadata { Title = display, Artist = "A", Album = display, DurationMs = 240599 };
+        var correct = Song(original, ["A"], original, 240599);
+        var other = Song(original, ["A"], original, 244531);
+        Assert.AreEqual(original, LyricsMatchPolicy.WithoutTitleTranslation(display));
+        Assert.IsTrue(QQMusicDesktopCatalog.SameLabel(display, original, allowAlias: true));
+        Assert.IsFalse(QQMusicDesktopCatalog.SameLabel(display, original, allowAlias: false));
+        var hit = await LyricsSearch.FindAsync(track, query => Task.FromResult<List<ISearchResult>?>(
+            query == $"{original} A" ? [other, correct] : []), MatchType.High, default);
+        Assert.AreSame(correct, hit);
+        Assert.AreEqual(display, track.Title);
+    }
+
+    [TestMethod]
+    public void Bug499_MissingAlbumStillRequiresOriginalTitleAllCreditsAndCloseTiming()
+    {
+        var track = new TrackMetadata { Title = "冬の花（冬之花）", Artist = "宮本浩次", DurationMs = 240599 };
+        var hit = Song("冬の花", ["宮本浩次"], "冬の花", 240599);
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(track, hit));
+        Assert.IsNull(LyricsSearch.SelectRecording(track, [hit], MatchType.VeryHigh, out _));
+        foreach (var rejected in new[] { Song("冬之花", ["宮本浩次"], "", 240599),
+            Song("冬の花", ["Other"], "", 240599), Song("冬の花", ["宮本浩次"], "", 242099),
+            Song("冬の花 (Live)", ["宮本浩次"], "", 240599), Song("冬の花（伴奏）", ["宮本浩次"], "", 240599) })
+            Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, rejected));
+        track.DurationMs = null;
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, hit));
+    }
+
+    [TestMethod]
+    public void Bug499_PreserveExistingEnglishAliasAndRejectConflictingDisplayTitles()
+    {
+        Assert.AreEqual("冬の花", LyricsMatchPolicy.WithoutTitleTranslation("冬の花（Winter Flower）"));
+        Assert.AreEqual("冬の花", LyricsMatchPolicy.WithoutTitleTranslation("冬の花（Зимний цветок）"));
+        Assert.AreEqual("冬の花", LyricsMatchPolicy.WithoutTitleTranslation("冬の花（겨울 꽃）"));
+        Assert.IsFalse(QQMusicDesktopCatalog.SameLabel("冬の花【冬之花】", "冬の花（春之花）", true));
+        var track = new TrackMetadata { Title = "冬の花（冬之花）", Artist = "A", Album = "Album", DurationMs = 200000 };
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬の花（春之花）", ["A"])));
+        track.Title = "冬の花（副标题）（冬之花）";
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬の花", ["A"])));
+    }
+
+    [TestMethod]
+    [DataRow("冬の花（冬之花）（Live）")]
+    [DataRow("冬の花 (Live)（冬之花）")]
+    public void Bug499_TranslationCanMoveAroundAnEditionButCannotEraseIt(string display)
+    {
+        var track = new TrackMetadata { Title = display, Artist = "A", Album = "Album", DurationMs = 200000 };
+        Assert.AreEqual(MatchType.Perfect, LyricsMatchPolicy.Evaluate(track, Song("冬の花 (Live)", ["A"])));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬の花", ["A"])));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬の花 (Remix)", ["A"])));
+    }
+
+    [TestMethod]
+    public async Task Bug499_KanjiOnlySearchRequiresAdditionalAlbumEvidence()
+    {
+        var track = new TrackMetadata { Title = "打上花火（烟花）", Artist = "A", Album = "Single", DurationMs = 200000 };
+        var song = Song("打上花火", ["A"], "Single");
+        var hit = await LyricsSearch.FindAsync(track, query => Task.FromResult<List<ISearchResult>?>(
+            query == "打上花火 A" ? [song] : []), MatchType.High, default);
+        Assert.AreSame(song, hit);
+        track.Album = "";
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, song));
+    }
+
+    [TestMethod]
+    [DataRow("冬の花（现场）")]
+    [DataRow("冬の花（钢琴伴奏）")]
+    [DataRow("冬の花（Live）")]
+    [DataRow("冬の花（Remix）")]
+    [DataRow("Катюша（翻唱版）")]
+    [DataRow("Катюша（钢琴伴奏）")]
+    [DataRow("Катюша（Танец）")]
+    [DataRow("Катюша（喀秋莎]")]
+    [DataRow("оригинал（кавер）")]
+    [DataRow("봄날（翻唱）")]
+    [DataRow("冬の花（ライブ）")]
+    [DataRow("冬の花（라이브）")]
+    [DataRow("冬の花（ремикс）")]
+    [DataRow("冬の花（合唱）")]
+    [DataRow("봄날（加速）")]
+    [DataRow("春日（冬之花）")]
+    [DataRow("冬の花（2024）")]
+    public void Bug499_KeepVersionNumbersEditionsAndSameScriptSubtitles(string display) =>
+        Assert.AreEqual(display, LyricsMatchPolicy.WithoutTitleTranslation(display));
+
+    [TestMethod]
     [DataRow("春雪", "春雪 (Live)")]
     [DataRow("春雪 (Live)", "春雪")]
     [DataRow("春雪（伴奏）", "春雪")]

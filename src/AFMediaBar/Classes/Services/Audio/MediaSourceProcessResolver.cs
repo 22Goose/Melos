@@ -14,7 +14,7 @@ public sealed class MediaSourceProcessResolver
         (["cinhimbnkkaeohfgghhklpknlkffjgod", "youtube-music", "youtubemusic", "music.youtube", "ytmdesktop", "pear-desktop"], ["YouTube Music", "ytmdesktop", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["cloudmusic", "netease", "163music", "music.163"], ["cloudmusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["qqmusic", "y.qq.com", "music.qq.com"], ["QQMusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
-        (["kugou", "kgmusic"], ["KuGou", "KuGouMusic", "kgmusic"]),
+        (MediaSourceKindPolicy.KugouIdFragments, KugouClientControls.PlayerProcesses),
         (["kwmusic", "kuwo"], ["KwMusic", "KwService"]),
         (["bodian_pc", "bodian"], ["bodian_pc"]),
         (MediaSourceKindPolicy.SodaMusicIdFragments, ["SodaMusic"]),

@@ -53,7 +53,7 @@ public partial class TaskbarFullPanelWindow
     private void UpdatePanelLyricLine()
     {
         if (_isClosing || _panelLyricMotionDisposed || PanelCurrentLyric is null) return;
-        if (!PanelPreferences.LyricsVisible || !_sections.MediaControlsVisible)
+        if (!PanelPreferences.LyricsVisible)
         {
             _lyricPresenter.Update(null, 0);
             _lastPanelLyric = string.Empty;

@@ -246,7 +246,7 @@ public partial class TaskBarMediaControl
             state.RevealWidth = 0;
             state.Window = state.Base;
             state.PrefixWidths = null;
-            state.PrefixMeasuredCharacters = 0;
+            state.PrefixKey = null;
             state.SungPosition = 0;
             state.SungWidthDip = 0;
             state.WindowWidthDip = 0;
@@ -289,7 +289,13 @@ public partial class TaskBarMediaControl
             return false;
         }
 
-        state.WindowLength = MarqueeRotationPolicy.ResolveWindowLength(state.Base.Length);
+        // Build the table only for overflowing text. Position-only updates reuse the shaped line.
+        if (restart || state.PrefixWidths is null || state.PrefixKey != state.MeasureKey)
+        {
+            state.PrefixKey = state.MeasureKey;
+            state.PrefixWidths = MeasureMarqueePrefixes(
+                following ? state.Base : MarqueeRotationPolicy.BuildSource(state.Base), element);
+        }
         state.ContentWidth = measured;
         if (UsesCapsuleInkEnd(state)) state.DevicePixelScale = ResolveDevicePixelScale(element);
         if (following)
@@ -321,7 +327,7 @@ public partial class TaskBarMediaControl
         }
 
         state.PausedTimelinePosition = null;
-        UpdateMarqueeWindow(state);
+        PresentRotationWindow(state, force: true);
         return true;
     }
 
@@ -348,71 +354,53 @@ public partial class TaskBarMediaControl
     private bool IsLyricMarqueeElement(TextBlock element) =>
         ReferenceEquals(element, SongLyrics) || ReferenceEquals(element, SongLyricsSecondary);
 
-    /// <summary>
-    /// 按当前位置改写窗口：跟随式按亮区求解起点，轮转式按位置轮转字符串。窗口字符串只在整数位置跨过时才变化，
-    /// 小数部分由 <see cref="ApplyMarqueeOffset"/> 写进渲染变换。
-    /// Rewrites the window for the current position: the follow mode solves its start from the reveal and the rotation mode rotates the
-    /// string. The window string only changes when the integer position crosses; the fraction is written into the render transform by
-    /// <see cref="ApplyMarqueeOffset"/>.
-    /// </summary>
-    /// <param name="state">该元素的推进状态。/ Advance state of that element.</param>
-    private void UpdateMarqueeWindow(MarqueeTextState state)
+    // Shape once, rather than reformatting text[..1], text[..2], ... on the UI thread
+    // when playback starts or jumps near the end of a long line. WPF emits one or more
+    // runs for fallback fonts. A cluster can span multiple UTF-16 units or multiple glyphs.
+    internal static double[] MeasureMarqueePrefixes(string text, TextBlock element)
     {
-        state.WindowStart = state.Following
-            ? MarqueeFollowPolicy.SnapStart(
-                state.Base,
-                (int)Math.Floor(state.Position),
-                Math.Max(0, state.Base.Length - 1))
-            : MarqueeRotationPolicy.ResolveWindowStart(state.Base, (int)Math.Floor(state.Position));
-        if (!state.Following)
+        var widths = new double[text.Length + 1];
+        if (text.Length == 0) return widths;
+        var formatted = FormatMarqueeText(text, element);
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open()) context.DrawText(formatted, new Point());
+
+        int index = 0;
+        double width = 0;
+        Visit(drawing);
+        while (index < text.Length) widths[++index] = width;
+        // Glyph advances are rounded separately. Keep the final edge aligned with layout.
+        if (width > 0)
         {
-            UpdateRotationOffset(state);
+            double scale = formatted.WidthIncludingTrailingWhitespace / width;
+            for (int i = 1; i < widths.Length; i++) widths[i] *= scale;
         }
+        return widths;
 
-        WriteMarqueeWindow(state);
-    }
-
-    /// <summary>
-    /// 懒测一段文字的前缀宽度表并返回"已经测到第几个字符"，表按需向前长。
-    ///
-    /// 轮转式按 <c>原文 + 接缝</c> 测（偏移即索引），跟随式按原文测（已唱位置即索引）；两者都从同一张表读出行进速度、
-    /// 小数位移与裁剪宽度，因此三者永远一致。换文字、换字号或换字重时整表重测。
-    /// Lazily measures the prefix-width table of one text and returns how many characters have been measured, growing on demand.
-    ///
-    /// The rotation mode measures `content + separator` so the offset is the index, while the follow mode measures the content so the sung
-    /// position is the index. Both read the travel speed, the fractional offset, and the clip width from that one table, which keeps the three
-    /// consistent. A different text, font size, or font weight re-measures everything.
-    /// </summary>
-    /// <param name="state">该元素的推进状态。/ Advance state of that element.</param>
-    /// <param name="text">要测量的文字。/ The text to measure.</param>
-    /// <param name="requiredCharacters">本次至少需要的字符数。/ Characters needed by this step at the very least.</param>
-    private static int EnsurePrefixWidths(MarqueeTextState state, string text, int requiredCharacters)
-    {
-        var element = state.Element;
-        var textLength = text.Length;
-        var valid = state.PrefixWidths is { } cached &&
-                    cached.Length == textLength + 1 &&
-                    string.Equals(state.PrefixContent, text, StringComparison.Ordinal) &&
-                    Math.Abs(state.PrefixFontSize - element.FontSize) < 0.01 &&
-                    state.PrefixFontWeight == element.FontWeight &&
-                    Equals(state.PrefixFontFamily, element.FontFamily);
-        if (!valid)
+        void Visit(DrawingGroup group)
         {
-            state.PrefixWidths = new double[textLength + 1];
-            state.PrefixMeasuredCharacters = 0;
-            state.PrefixContent = text;
-            state.PrefixFontSize = element.FontSize;
-            state.PrefixFontWeight = element.FontWeight;
-            state.PrefixFontFamily = element.FontFamily;
+            foreach (var part in group.Children)
+            {
+                if (part is DrawingGroup nested) Visit(nested);
+                if (part is not GlyphRunDrawing glyphs) continue;
+                var run = glyphs.GlyphRun;
+                var advances = run.AdvanceWidths;
+                var clusters = run.ClusterMap;
+                int count = clusters?.Count ?? advances.Count;
+                for (int start = 0; start < count && index < text.Length;)
+                {
+                    int glyph = clusters?[start] ?? start;
+                    int end = start + 1;
+                    while (end < count && clusters?[end] == glyph) end++;
+                    int limit = end < count ? clusters?[end] ?? end : advances.Count;
+                    double previous = width;
+                    for (; glyph < limit; glyph++) width += Math.Max(0, advances[glyph]);
+                    for (int i = start; i < end && index < text.Length; i++)
+                        widths[++index] = previous + (width - previous) * (i - start + 1) / (end - start);
+                    start = end;
+                }
+            }
         }
-
-        var widths = state.PrefixWidths!;
-        var target = Math.Clamp(requiredCharacters, state.PrefixMeasuredCharacters, textLength);
-        for (var index = state.PrefixMeasuredCharacters + 1; index <= target; index++)
-            widths[index] = MeasureTextWidthExact(text[..index], element);
-
-        state.PrefixMeasuredCharacters = target;
-        return target;
     }
 
     /// <summary>
@@ -597,18 +585,6 @@ public partial class TaskBarMediaControl
             transform.X = offset;
     }
 
-    /// <summary>把位置按窗口长度回绕到 [0, length)。/ Wraps a position into [0, length) by the window length.</summary>
-    /// <param name="position">连续位置（字符）。/ Continuous position in characters.</param>
-    /// <param name="length">窗口长度。/ Window length.</param>
-    private static double WrapPosition(double position, int length)
-    {
-        if (length <= 0 || !double.IsFinite(position))
-            return 0;
-
-        var wrapped = position % length;
-        return wrapped < 0 ? wrapped + length : wrapped;
-    }
-
     /// <summary>
     /// 读取按歌词时间轴跟随的主歌词行窗口：窗口内已唱段的裁剪宽度与窗口整体宽度。没有启用跟随时返回 false，
     /// 调用方按整行前缀换算擦亮。
@@ -645,14 +621,12 @@ public partial class TaskBarMediaControl
     }
 
     /// <summary>
-    /// 按帧推进每个正在推进的元素：起读停留期间保持原位，之后每帧前进
-    /// <see cref="MarqueeTiming.CharactersPerFrame"/> 个字符。跟随式每帧按亮区重新求解位置，因此唱得快时窗口跟得快。
-    /// Advances every element by one frame: it stays put during the lead-in pause and then moves by
-    /// <see cref="MarqueeTiming.CharactersPerFrame"/> characters per frame. The follow mode re-solves its position from the reveal on every
-    /// frame, so a fast line scrolls just as fast.
+    /// 停留结束后按固定距离轮转，主歌词按演唱进度跟随。
+    /// Rotate by a fixed distance after the lead-in. Follow the sung position on the primary lyric.
     /// </summary>
     private void AdvanceMarqueeStep()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Marquee");
         if (!CanAdvanceMarquee || _marqueeTexts.Any(state => state.Advancing && !IsMarqueeRowVisible(state.Element)))
         {
             _marqueeTimer.Stop();
@@ -699,73 +673,42 @@ public partial class TaskBarMediaControl
             _marqueeTimer.Stop();
     }
 
-    /// <summary>
-    /// 轮转式的一帧：**按像素定速**推进。
-    ///
-    /// 每帧的字符增量 = 每帧像素 ÷ 当前开头字符的步进宽度，因此屏幕上的移动速度恒定；若改成"每个字固定停留多久"，
-    /// 宽字就会走得快、窄字走得慢，每跨一个字符边界速度突变一次，看起来就是"一个字一个字地蹦"。
-    /// 窗口字符串只在整数位置跨过时改写，小数部分由前缀宽度表换算成位移，与行进速度同出一张表。
-    /// One rotation frame, advancing at a **constant pixel speed**.
-    ///
-    /// The per-frame character delta is the per-frame pixel distance divided by the advance of the character at the window's head, which keeps the
-    /// on-screen speed constant. A fixed dwell time per character would instead make wide characters move fast and narrow ones slow, so the speed
-    /// would jump at every character boundary and the text would read as hopping one character at a time. The window string is rewritten only when
-    /// the integer position crosses, and the fractional part becomes a translation read from the same prefix-width table as the travel speed.
-    /// </summary>
-    /// <param name="state">该元素的推进状态。/ Advance state of that element.</param>
     private void AdvanceRotation(MarqueeTextState state)
     {
-        var source = MarqueeRotationPolicy.BuildSource(state.Base);
-        if (source.Length == 0 || state.WindowLength <= 0)
-        {
-            return;
-        }
-
-        // 只需要测到"当前开头字符"再加一个：表随轮转向前长，均摊每跨一个字符测一次。
-        // Only the current head character plus one has to be measured: the table grows with the rotation, amortised to one measurement per
-        // character crossed.
-        var head = MarqueeRotationPolicy.NormalizeOffset((int)Math.Floor(state.Position), state.WindowLength);
-        var measured = EnsurePrefixWidths(state, source, Math.Min(source.Length, head + 2));
         var widths = state.PrefixWidths;
-        var headAdvance = MarqueeFollowPolicy.ResolveWidthAt(widths, measured, head + 1) -
-                          MarqueeFollowPolicy.ResolveWidthAt(widths, measured, head);
-        var step = headAdvance > 0.01 ? MarqueeTiming.DipPerFrame / headAdvance : 0;
-        state.Position = WrapPosition(state.Position + step, state.WindowLength);
-        var windowStart = MarqueeRotationPolicy.ResolveWindowStart(state.Base, (int)Math.Floor(state.Position));
-        if (windowStart != state.WindowStart || !ShowsMarqueeWindow(state))
-        {
-            // 整数位置跨过，或应用改写了文字：改写窗口字符串。
-            // The integer position crossed, or the application rewrote the text: rewrite the window string.
-            state.WindowStart = windowStart;
-            UpdateRotationOffset(state);
-            WriteMarqueeWindow(state);
-            return;
-        }
+        if (widths is null || widths[^1] <= 0) return;
 
-        UpdateRotationOffset(state);
-        ApplyMarqueeOffset(state);
+        // Advance in pixels. A zero-width mark must not pin the timer to the same character forever.
+        state.Position = AdvanceRotationPosition(widths, state.Position);
+        PresentRotationWindow(state, force: false);
     }
 
-    /// <summary>
-    /// 轮转式的位移：位置的小数部分在"当前开头字符"这一段里已经走过多宽。速度与位移同出一张前缀宽度表，
-    /// 因此跨字符边界时位移正好接上（差值为零），不会出现肉眼可见的跳动。
-    /// The rotation offset: how much of the head character's advance the fractional position has already covered. The speed and the offset come
-    /// from the same prefix-width table, so the offset lines up exactly across a character boundary with no visible jump.
-    /// </summary>
-    /// <param name="state">该元素的推进状态。/ Advance state of that element.</param>
-    private static void UpdateRotationOffset(MarqueeTextState state)
+    internal static double AdvanceRotationPosition(double[] widths, double position)
     {
-        var source = MarqueeRotationPolicy.BuildSource(state.Base);
-        if (source.Length == 0)
-        {
-            state.OffsetDip = 0;
-            return;
-        }
+        int length = widths.Length - 1;
+        double previous = MarqueeFollowPolicy.ResolveWidthAt(widths, length, position);
+        double next = (previous + MarqueeTiming.DipPerFrame) % widths[^1];
+        return MarqueeFollowPolicy.ResolvePositionAtWidth(widths, length, next);
+    }
 
-        var required = Math.Min(source.Length, Math.Max(state.WindowStart, (int)Math.Floor(state.Position)) + 2);
-        var measured = EnsurePrefixWidths(state, source, required);
-        state.OffsetDip = -(MarqueeFollowPolicy.ResolveWidthAt(state.PrefixWidths, measured, state.Position) -
-                            MarqueeFollowPolicy.ResolveWidthAt(state.PrefixWidths, measured, state.WindowStart));
+    private void PresentRotationWindow(MarqueeTextState state, bool force)
+    {
+        int start = (int)Math.Floor(state.Position);
+        if (start < state.Base.Length)
+            start = MarqueeTextBoundary.SnapBackward(state.Base, start);
+        var widths = state.PrefixWidths;
+        var measured = state.PrefixMeasuredCharacters;
+        state.OffsetDip = MarqueeFollowPolicy.ResolveWidthAt(widths, measured, start) -
+                          MarqueeFollowPolicy.ResolveWidthAt(widths, measured, state.Position);
+        if (force || start != state.WindowStart || !ShowsMarqueeWindow(state))
+        {
+            state.WindowStart = start;
+            WriteMarqueeWindow(state);
+        }
+        else
+        {
+            ApplyMarqueeOffset(state);
+        }
     }
 
     /// <summary>
@@ -788,10 +731,7 @@ public partial class TaskBarMediaControl
         var sung = progress is null ? 0 : MarqueeFollowPolicy.ResolveSungPosition(progress.Value, contentLength);
         state.SungPosition = sung;
 
-        // 只需要测到"已经唱到的那一个字"：表随演唱向前长，均摊每唱一个字测一次。
-        // Only the characters sung so far have to be measured: the table grows with the singing, which amortises to one measurement per
-        // sung character.
-        var measured = EnsurePrefixWidths(state, state.Base, (int)Math.Ceiling(sung) + 1);
+        var measured = state.PrefixMeasuredCharacters;
         var widths = state.PrefixWidths;
 
         // 播放位置来自播放器上报的时间轴，很多播放器按整秒上报，于是外推值每秒会被修正回退一次。
@@ -810,7 +750,7 @@ public partial class TaskBarMediaControl
     private void PresentFollowWindow(MarqueeTextState state)
     {
         var contentLength = state.Base.Length;
-        var measured = EnsurePrefixWidths(state, state.Base, (int)Math.Ceiling(state.SungPosition) + 1);
+        var measured = state.PrefixMeasuredCharacters;
         var widths = state.PrefixWidths;
         var revealedWidth = state.RevealWidth;
         // Stop once the final ink fits. Its right edge can extend beyond the advance width,
@@ -869,7 +809,7 @@ public partial class TaskBarMediaControl
             state.PausedTimelinePosition = null;
             state.Window = state.Base;
             state.PrefixWidths = null;
-            state.PrefixMeasuredCharacters = 0;
+            state.PrefixKey = null;
             state.SungPosition = 0;
             state.SungWidthDip = 0;
             state.WindowWidthDip = 0;
@@ -1007,9 +947,6 @@ public partial class TaskBarMediaControl
         /// <summary>当前窗口字符串对应的整数位置；-1 表示"还没有写过窗口"。/ Integer position behind the current window string, where minus one means no window written yet.</summary>
         public int WindowStart { get; set; } = -1;
 
-        /// <summary>轮转式窗口的字符数（原文加间隔）。/ Rotation window length in characters: content plus separator.</summary>
-        public int WindowLength { get; set; }
-
         /// <summary>起读停留的剩余时间（只对轮转式有效）。/ Remaining lead-in time, which only the rotation mode uses.</summary>
         public TimeSpan LeadIn { get; set; } = MarqueeTiming.LeadInDuration;
 
@@ -1030,29 +967,10 @@ public partial class TaskBarMediaControl
         /// <summary>设置里配置的对齐方式。/ Alignment configured in the settings.</summary>
         public TextAlignment Alignment { get; set; } = TextAlignment.Left;
 
-        /// <summary>
-        /// 跟随式用的原文前缀宽度表：第 i 项是前 i 个字符的宽度，随演唱按需向前长（<see cref="PrefixMeasuredCharacters"/> 记录已测到哪）。
-        /// 位置、位移与裁剪宽度都从这张表读，因此三者始终一致。
-        /// Prefix-width table of the content used by the follow mode: the i-th entry is the width of the first i characters, and it grows on
-        /// demand with the singing, with <see cref="PrefixMeasuredCharacters"/> telling how far it has been measured. The position, the
-        /// offset, and the clip width are all read from this table, so the three always agree.
-        /// </summary>
+        // The prefix table and the measured line must use the same typeface, culture and DPI.
         public double[]? PrefixWidths { get; set; }
-
-        /// <summary>前缀宽度表已经测过的字符数。/ Characters already measured in the prefix-width table.</summary>
-        public int PrefixMeasuredCharacters { get; set; }
-
-        /// <summary>前缀宽度表对应的原文，换行时整表重测。/ Content the prefix-width table belongs to; a new line re-measures everything.</summary>
-        public string? PrefixContent { get; set; }
-
-        /// <summary>前缀宽度表对应的字号。/ Font size the prefix-width table was measured with.</summary>
-        public double PrefixFontSize { get; set; }
-
-        /// <summary>前缀宽度表对应的字重。/ Font weight the prefix-width table was measured with.</summary>
-        public FontWeight PrefixFontWeight { get; set; }
-
-        /// <summary>前缀宽度表对应的字族。/ Font family the prefix-width table was measured with.</summary>
-        public FontFamily? PrefixFontFamily { get; set; }
+        public int PrefixMeasuredCharacters => (PrefixWidths?.Length ?? 1) - 1;
+        public MarqueeMeasureKey? PrefixKey { get; set; }
 
         /// <summary>原文的整体宽度（DIP），用于换算窗口总宽度。/ Total width of the content in DIP, used for the window's overall width.</summary>
         public double ContentWidth { get; set; }

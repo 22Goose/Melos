@@ -156,8 +156,13 @@ if ($Tag -cne $displayVersion -or ($ExpectedVersion -and $stage.version -cne $Ex
 $assetName = "Melos-Setup-$Tag.exe"
 $assetUrl = "$releaseBase/download/$Tag/$assetName"
 $releaseUrl = "$releaseBase/tag/$Tag"
+# Avoid the shared runner's anonymous API quota. Only the metadata request uses the Actions token.
+$metadataHeaders = @{ Accept = 'application/vnd.github+json' }
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:GH_TOKEN) {
+    $metadataHeaders.Authorization = "Bearer $env:GH_TOKEN"
+}
 $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/tags/$Tag" `
-    -Headers @{ Accept = 'application/vnd.github+json' } -TimeoutSec 30 -MaximumRetryCount 3 -RetryIntervalSec 5
+    -Headers $metadataHeaders -MaximumRedirection 0 -TimeoutSec 30 -MaximumRetryCount 3 -RetryIntervalSec 5
 if ($release.tag_name -cne $Tag -or $release.draft -ne $false -or
     $release.prerelease -ne $false -or $release.html_url -cne $releaseUrl) {
     throw "$Tag must be a publicly available stable Melos release."

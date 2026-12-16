@@ -60,7 +60,9 @@ public sealed class ApplicationVolumeService
     /// 枚举所有处于活动输出状态（<c>AudioSessionStateActive</c>）的音频进程名；不提取图标，避免诊断路径触发 GDI+ 与缓存增长。
     /// Enumerates process names that currently own an active (<c>AudioSessionStateActive</c>) WASAPI render session without extracting icons.
     /// </summary>
-    public IReadOnlyCollection<string> GetActiveAudioProcessNames()
+    public IReadOnlyCollection<string> GetActiveAudioProcessNames() => GetActiveAudioProcessNames(null);
+
+    internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById)
     {
         lock (_gate)
         {
@@ -72,6 +74,7 @@ public sealed class ApplicationVolumeService
                     !string.Equals(processName, SystemSoundsProcessName, StringComparison.OrdinalIgnoreCase))
                 {
                     activeProcesses.Add(processName);
+                    if (activeById is not null) activeById[processId] = processName;
                 }
             });
 

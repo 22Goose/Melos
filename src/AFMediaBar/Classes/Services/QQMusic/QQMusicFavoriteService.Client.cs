@@ -1,4 +1,6 @@
+using System.IO;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services.QQMusic;
 
@@ -11,6 +13,7 @@ public sealed partial class QQMusicFavoriteService
     private long _clientOperation;
     private long _nextClientRead;
     private bool _clientReading;
+    private bool _playlistReadPending;
 
     private void OnSpotifyAuthorizationChanged() => _dispatcher.BeginInvoke(() =>
     {
@@ -26,6 +29,13 @@ public sealed partial class QQMusicFavoriteService
         var applyFavorite = PlayerFavorites.For(snapshot);
         if (!spotify && !netEase && !youtube && applyFavorite is null)
             return false;
+
+        bool musicPlayer2 = applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync;
+        if (musicPlayer2 && _displayOff)
+        {
+            SetInactiveUnlocked(QQMusicFavoritePhase.Disabled);
+            return true;
+        }
 
         // NetEase can report the same recording through SMTC and its desktop player.
         // KuGou SMTC starts at Duration=0 before MSAA timeline hydration fills in the real duration;
@@ -47,8 +57,56 @@ public sealed partial class QQMusicFavoriteService
             return true;
         }
         PublishUnlocked(new(QQMusicFavoritePhase.Resolving) { ClientName = snapshot.SourceName });
-        StartClientFavoriteUnlocked(snapshot, null);
+        if (musicPlayer2)
+        {
+            var token = _resolveCts.Token;
+            _ = Task.Run(() => FollowMusicPlayer2Async(snapshot, token), token);
+        }
+        else StartClientFavoriteUnlocked(snapshot, null);
         return true;
+    }
+
+    // Subscribe before the initial read. A change during an in-flight read or explicit
+    // toggle earns one trailing read, even inside the normal five-second hover throttle.
+    private async Task FollowMusicPlayer2Async(MediaSnapshot track, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var player = MusicPlayer2ClientControls.FindMainWindow(track, token);
+                var path = player is null ? null :
+                    MusicPlayer2ClientControls.ResolveFavouritePlaylistPath(player.ExecutableDirectory);
+                if (path is not null)
+                    await MusicPlayer2ClientControls.WatchFavoritePlaylistAsync(path,
+                        () => OnMusicPlayer2PlaylistChanged(token), token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                                       System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException)
+            {
+                // The player can create the playlist directory late or replace it at runtime.
+            }
+
+            if (token.IsCancellationRequested) return;
+            OnMusicPlayer2PlaylistChanged(token);
+            await Task.Delay(TimeSpan.FromSeconds(10), token);
+        }
+    }
+
+    internal void OnMusicPlayer2PlaylistChanged(CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (token.IsCancellationRequested || _resolveCts?.Token != token ||
+                _clientTrack is not { } track || !MusicPlayer2ClientControls.Supports(track) ||
+                !SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection())
+                return;
+            if (_clientReading || _state.IsBusy)
+                _playlistReadPending = true;
+            else
+                StartClientFavoriteUnlocked(track, null);
+        }
     }
 
     /// <summary>
@@ -139,17 +197,25 @@ public sealed partial class QQMusicFavoriteService
                 if (token.IsCancellationRequested || operation != _clientOperation)
                     return;
                 _clientReading = false;
+                if (applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync &&
+                    (!SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection()))
+                    return;
                 _clientSpotifyTrack = spotifyTrack;
                 _nextClientRead = Environment.TickCount64 + 5_000;
                 var state = new QQMusicFavoriteState(
                     actual.HasValue ? QQMusicFavoritePhase.Ready : QQMusicFavoritePhase.ClientUnavailable,
                     Liked: actual, MatchedTitle: track.Title, MatchedArtist: track.Artist)
                     { ClientName = YouTubeMusicFavorite.Supports(track) ? "YouTube Music" : track.SourceName };
-                if (target.HasValue || state != _state)
+                if ((target.HasValue || state != _state) && applyFavorite != MusicPlayer2ClientControls.ApplyFavoriteAsync)
                     AppLogService.Current?.Info("ClientFavorite",
                         $"{track.SourceName} \"{track.Title}\" target={target?.ToString() ?? "read"} observed={actual?.ToString() ?? "unknown"}");
                 if (state != _state)
                     PublishUnlocked(state);
+                if (_playlistReadPending)
+                {
+                    _playlistReadPending = false;
+                    OnMusicPlayer2PlaylistChanged(token);
+                }
             }
         });
     }

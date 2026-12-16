@@ -778,8 +778,12 @@ public sealed class UpdateService : IDisposable
         {
             if (CurrentState.Phase == UpdatePhase.Verifying)
                 SetPhase(UpdatePhase.Downloading, 0, null);
+            var plan = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest);
+            if (plan.Any(s => s.IsAccelerated))
+                plan = UpdateSourcePlanPolicy.Prioritize(plan, UpdateSourcePlanPolicy.IsMainlandRegion(),
+                    SettingsManager.Current.Update.LastVerifiedDownloadHost);
             outcome = await _downloader.DownloadFromPlanAsync(
-                UpdateSourcePlanPolicy.BuildDownloadPlan(manifest), asset, manifest.Version,
+                plan, asset, manifest.Version,
                 source =>
                 {
                     active = source;
@@ -802,6 +806,12 @@ public sealed class UpdateService : IDisposable
             });
             return;
         }
+
+        // Only a fresh, fully verified transfer can change the next download's first choice.
+        if (active is not null && (active.IsAccelerated || GitHubAcceleratorPolicy.CanAccelerate(active.Url)) &&
+            outcome.SourceHost is { } host && SettingsManager.Current.Update.LastVerifiedDownloadHost != host)
+            await WriteUpdateSettingsAsync(settings => settings with { LastVerifiedDownloadHost = host })
+                .ConfigureAwait(false);
 
         // A successful download of a different package supersedes the record that
         // could not be marked during recovery. Rechecking the same package does not.

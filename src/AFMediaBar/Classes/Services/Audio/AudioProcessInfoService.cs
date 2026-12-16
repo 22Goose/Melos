@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -40,6 +41,22 @@ public sealed class AudioProcessInfoService
         var path = GetExecutablePath(processId);
         return string.IsNullOrWhiteSpace(path) ? null : Path.GetFileNameWithoutExtension(path);
     }
+
+    // IsWow64Process alone cannot distinguish emulated x64 on ARM64 from a 32-bit player.
+    internal static bool? Is32BitProcess(uint processId)
+    {
+        if (processId == 0 || processId > int.MaxValue) return null;
+        using var handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (handle.IsInvalid || !IsWow64Process2(handle, out var process, out var native)) return null;
+        return Is32BitGuest(process, native);
+    }
+
+    internal static bool Is32BitGuest(Machine process, Machine native) =>
+        native is Machine.Amd64 or Machine.Arm64 && process is Machine.I386 or Machine.ArmThumb2;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWow64Process2(SafeProcessHandle process, out Machine processMachine, out Machine nativeMachine);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern SafeProcessHandle OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);

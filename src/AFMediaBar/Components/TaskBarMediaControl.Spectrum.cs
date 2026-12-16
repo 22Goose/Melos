@@ -63,13 +63,9 @@ public partial class TaskBarMediaControl
     private bool _spectrumLifetimeHooked;
 
     /// <summary>
-    /// 逐帧跟随的间隔。取 16 ms（约 60 Hz）而不是跟着频谱刷新率走：采样率最高 30 Hz，直接用采样率驱动会让像素与波形
-    /// 每秒只动三十次，正是"卡卡的"的来源。优先级取 Render，让这一帧排在真正的渲染之前；单次推进只写几十个坐标，
-    /// 不会占住 Dispatcher。
-    /// Interval of the per-frame follower. It is 16 ms (about 60 Hz) rather than the spectrum refresh rate: sampling tops out at
-    /// 30 Hz, and driving the visuals at that rate would move the pixel chart and the waveform only thirty times a second, which
-    /// is exactly where the perceived stutter came from. Render priority places the tick just before the actual render pass, and a
-    /// step writes only a few dozen coordinates, so it never occupies the dispatcher.
+    /// 频谱采样最高 30 Hz。逐帧跟随以 16 ms 为目标，队列忙时先处理输入，再按实际经过时间更新波形。
+    /// Spectrum samples arrive at up to 30 Hz. The follower targets 16 ms, yielding to input
+    /// and using elapsed time when the dispatcher is busy.
     /// </summary>
     private static readonly TimeSpan SpectrumFrameInterval = TimeSpan.FromMilliseconds(16);
 
@@ -442,6 +438,7 @@ public partial class TaskBarMediaControl
     /// </summary>
     private void AdvanceSpectrumFrame()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Spectrum");
         var motion = CurrentMotion;
         if (!motion.UseContinuousMotion)
         {
@@ -509,7 +506,7 @@ public partial class TaskBarMediaControl
         var desiredInterval = ResolveSpectrumFrameInterval(HardwarePerformanceTierPolicy.CurrentTier);
         if (_spectrumFrameTimer is null)
         {
-            _spectrumFrameTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = desiredInterval };
+            _spectrumFrameTimer = CreateFrameTimer(desiredInterval);
             _spectrumFrameTimer.Tick += (_, _) => AdvanceSpectrumFrame();
         }
         else if (_spectrumFrameTimer.Interval != desiredInterval)

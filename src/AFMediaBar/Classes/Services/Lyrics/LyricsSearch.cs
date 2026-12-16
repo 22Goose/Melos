@@ -399,7 +399,7 @@ public static class LyricsSearch
             yield break;
         }
 
-        var title = LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title));
+        var title = LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title), searchHint: true);
         var primary = CleanArtist(track.Artist, separators);
         var cleaned = $"{title} {primary}".Replace(" - ", " ").Trim();
         var firstCredit = ArtistSeparatorPolicy.PrimaryArtist(track.Artist,

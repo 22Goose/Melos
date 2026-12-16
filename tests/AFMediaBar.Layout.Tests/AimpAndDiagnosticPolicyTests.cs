@@ -1,6 +1,13 @@
+using System.Reflection.PortableExecutable;
 using System.Text;
+using AFMediaBar.Classes.Services.Audio;
+using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.Localization.Strings;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.ViewModels.Pages;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -115,6 +122,91 @@ public sealed class AimpAndDiagnosticPolicyTests
         Assert.IsFalse(NetEaseMediaProvider.TryParseWindowCaption("网易云音乐", out _, out _));
         Assert.IsFalse(NetEaseMediaProvider.TryParseWindowCaption("NetEase Cloud Music", out _, out _));
         Assert.IsFalse(NetEaseMediaProvider.TryParseWindowCaption("", out _, out _));
+    }
+
+    [TestMethod]
+    public void Bug488_FilteredKugouWithoutASystemSessionCanBeAllowedFromDiagnostics()
+    {
+        var blocked = RunningPlayerDiagnosticPolicy.Evaluate(["KuGou"], ["KuGou"], [], [],
+            new SmtcSourceFilterSettings(true, ["Spotify.exe"])).Single();
+        Assert.AreEqual(PlayerDiagnosticState.FilteredByAllowList, blocked.State);
+        Assert.AreEqual("KuGou.exe", blocked.SourceId);
+        Assert.AreEqual("kugou", RunningPlayerDiagnosticPolicy.Evaluate(["KuGouConcept"], [], [], [],
+            SmtcSourceFilterSettings.Default).Single().PlayerId);
+        var allowed = new SmtcSourceFilterSettings(true, ["酷狗音乐"]);
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(blocked.SourceId, allowed));
+        Assert.AreEqual(0, RunningPlayerDiagnosticPolicy.Evaluate(["KuGou"], ["KuGou"], ["KuGou.exe"], [], allowed).Count);
+    }
+
+    [TestMethod]
+    public void Bug502_OnlyAnActiveNetEaseMainProcessCanProve32BitPlayback()
+    {
+        var active = new Dictionary<uint, string> { [11] = "CloudMusic", [22] = "other" };
+        bool Check(int windowOwner, bool? result) => RunningPlayerDiagnosticService.IsActive32BitNetEaseHost(
+            windowOwner, active, pid => { Assert.AreEqual(11u, pid); return result; });
+
+        Assert.IsTrue(Check(11, true));
+        Assert.IsFalse(Check(11, false));
+        Assert.IsFalse(Check(11, null)); // Access denied or exited.
+        Assert.IsFalse(Check(12, true)); // Same-name audio helper, different main-window owner.
+        Assert.IsFalse(Check(22, true));
+        Assert.IsFalse(Check(0, true));
+        Assert.IsNull(AudioProcessInfoService.Is32BitProcess(0));
+        Assert.IsTrue(AudioProcessInfoService.Is32BitGuest(Machine.I386, Machine.Amd64));
+        Assert.IsTrue(AudioProcessInfoService.Is32BitGuest(Machine.I386, Machine.Arm64));
+        Assert.IsFalse(AudioProcessInfoService.Is32BitGuest(Machine.Amd64, Machine.Arm64));
+        Assert.IsFalse(AudioProcessInfoService.Is32BitGuest(Machine.Unknown, Machine.Amd64));
+        Assert.IsFalse(AudioProcessInfoService.Is32BitGuest(Machine.I386, Machine.Unknown));
+    }
+
+    [TestMethod]
+    public void Bug502_BitnessAdviceNeverReplacesWorkingSessionsOrSpecificRecoverySteps()
+    {
+        const string key = RunningPlayerDiagnosticPolicy.NetEase32BitGuideKey;
+        var allowed = SmtcSourceFilterSettings.Default;
+        var blocked = new SmtcSourceFilterSettings(true, ["Spotify.exe"]);
+        var missing = RunningPlayerDiagnosticPolicy.Evaluate(["cloudmusic", "Spotify"], ["cloudmusic", "Spotify"],
+            [], [], allowed, activeNetEaseIs32Bit: true);
+        var netEase = missing.Single(player => player.PlayerId == "netease");
+        Assert.AreEqual(PlayerDiagnosticState.PlayingWithoutSmtc, netEase.State);
+        Assert.AreEqual(key, netEase.NextStepKey);
+        var panel = ConnectionPanelStatePolicy.Resolve(MediaSnapshot.Disconnected, missing, [], false, "netease");
+        Assert.AreEqual(ConnectionPanelState.PlayingWithoutSmtc, panel.State);
+        Assert.AreEqual(key, panel.Diagnostic?.NextStepKey);
+        StringAssert.Contains(new RunningPlayerDiagnosticItem(netEase).GuideText, "64");
+        Assert.AreEqual("Media.Diagnostic.Guide.Spotify", missing.Single(player => player.PlayerId == "spotify").NextStepKey);
+        Assert.AreNotEqual(key, RunningPlayerDiagnosticPolicy.Evaluate(["cloudmusic"], [], [], [], allowed,
+            activeNetEaseIs32Bit: true).Single().NextStepKey);
+
+        foreach (var source in new[] { "cloudmusic", "cloudmusic.exe" })
+        {
+            Assert.AreEqual(0, RunningPlayerDiagnosticPolicy.Evaluate(["cloudmusic"], ["cloudmusic"], [source],
+                [source], allowed, activeNetEaseIs32Bit: true).Count);
+            Assert.AreEqual("Panel.Connect.TitlePendingHint", RunningPlayerDiagnosticPolicy.Evaluate(
+                ["cloudmusic"], ["cloudmusic"], [], [source], allowed, [source], true).Single().NextStepKey);
+            Assert.AreNotEqual(key, RunningPlayerDiagnosticPolicy.Evaluate(["cloudmusic"], ["cloudmusic"],
+                [], [source], allowed, activeNetEaseIs32Bit: true).Single().NextStepKey);
+            Assert.AreEqual(RunningPlayerDiagnosticPolicy.FilteredByAllowListGuideKey, RunningPlayerDiagnosticPolicy.Evaluate(
+                ["cloudmusic"], ["cloudmusic"], [], [source], blocked, activeNetEaseIs32Bit: true).Single().NextStepKey);
+        }
+        Assert.AreNotEqual(key, RunningPlayerDiagnosticPolicy.Evaluate(["cloudmusic"], ["cloudmusic"],
+            [], [], blocked, activeNetEaseIs32Bit: true).Single().NextStepKey);
+    }
+
+    [TestMethod]
+    public void Bug502_AllLanguagesOffer64BitOnlyInTheSpecificNetEaseGuide()
+    {
+        foreach (var register in new Action<LanguageTable>[] { StringsZhHans.Register, StringsZhHant.Register, StringsEn.Register })
+        {
+            var table = new LanguageTable();
+            register(table);
+            var strings = table.Build();
+            var advice = strings[RunningPlayerDiagnosticPolicy.NetEase32BitGuideKey];
+            StringAssert.Contains(advice, "32");
+            StringAssert.Contains(advice, "64");
+            StringAssert.Contains(advice, strings["Media.Diagnostic.Refresh"]);
+            Assert.IsFalse(strings["Media.Diagnostic.Guide.NetEase"].Contains("64", StringComparison.Ordinal));
+        }
     }
 
     [TestMethod]

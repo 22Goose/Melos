@@ -106,7 +106,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             return exact;
 
         var primary = LyricsSearch.CleanArtist(artist, request.ArtistSeparators);
-        var searchTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(title));
+        var searchTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(title), searchHint: true);
         var queries = new List<(string Title, string Artist, string? Album)>();
         if (!string.IsNullOrEmpty(album))
             queries.Add((title, artist, album));

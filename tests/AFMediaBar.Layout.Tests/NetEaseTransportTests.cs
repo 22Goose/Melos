@@ -12,6 +12,48 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class NetEaseTransportTests
 {
     [TestMethod]
+    public void Bug517_MinimizedRailMustFinishExpandingBeforePress()
+    {
+        Assert.IsFalse(NetEaseProgress.IsRailHeightStable(6, 15));
+        Assert.IsFalse(NetEaseProgress.IsRailHeightStable(15, 6));
+        Assert.IsFalse(NetEaseProgress.IsRailHeightStable(0, 0));
+        Assert.IsTrue(NetEaseProgress.IsRailHeightStable(14, 15));
+        Assert.IsTrue(NetEaseProgress.IsRailHeightStable(6, 6));
+        var file = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services",
+            "Media", "NetEaseProgress.Minimized.cs");
+        StringAssert.Contains(File.ReadAllText(file), "IsRailHeightStable(prior.RailHeight, bar.RailHeight)");
+    }
+
+    [TestMethod]
+    public void Bug516_ShieldCannotActivateOverAGameOrUnknownForeground()
+    {
+        Assert.IsFalse(NetEaseProgress.CanUseShieldFrom(0));
+        Assert.IsFalse(NetEaseProgress.CanUseShieldFrom(-1));
+        Assert.IsFalse(NetEaseProgress.CanUseShieldFrom(Environment.ProcessId + 1));
+        Assert.IsTrue(NetEaseProgress.CanUseShieldFrom(Environment.ProcessId));
+    }
+
+    [TestMethod]
+    public void Bug515_OnlyCoverAnExistingHiddenOrMinimizedPlayer()
+    {
+        var minimized = new NetEaseProgress.WindowState(42, 123, true, true);
+        Assert.IsTrue(NetEaseProgress.CanShield(minimized));
+        Assert.IsTrue(NetEaseProgress.CanShield(minimized with { Visible = false, Minimized = false }));
+        Assert.IsFalse(NetEaseProgress.CanShield(minimized with { Minimized = false }));
+        Assert.IsFalse(NetEaseProgress.CanShield(minimized with { Host = 0 }));
+        Assert.IsFalse(NetEaseProgress.CanShield(minimized with { Pid = 0 }));
+    }
+
+    [TestMethod]
+    public void Bug515_DoNotMinimizeAPlayerOpenedByTheUser()
+    {
+        Assert.IsTrue(NetEaseProgress.YieldRestoredPlayer(true, true, false));
+        Assert.IsTrue(NetEaseProgress.YieldRestoredPlayer(false, false, true));
+        Assert.IsFalse(NetEaseProgress.YieldRestoredPlayer(false, true, false));
+        Assert.IsFalse(NetEaseProgress.YieldRestoredPlayer(true, false, false));
+    }
+
+    [TestMethod]
     public void NativeSkipPublishesNewTrackEvenIfTheProviderRepeatsThePreviousTrack()
     {
         var old = MediaSnapshot.Disconnected with
@@ -229,6 +271,61 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public void Bug496_ModeIsReadFromTheTransportStripAndNeverFromTheFavoriteButton()
+    {
+        Assert.AreEqual(MediaRepeatMode.All, NetEasePlaybackMode.ResolveMode("loop", "loop"));
+        Assert.AreEqual(MediaRepeatMode.One, NetEasePlaybackMode.ResolveMode("singleLoop", "singleLoop"));
+        Assert.AreEqual(MediaRepeatMode.Radar, NetEasePlaybackMode.ResolveMode("心动模式", "heartbeat"));
+        Assert.AreEqual(MediaRepeatMode.Unavailable, NetEasePlaybackMode.ResolveMode("我喜欢", "heart"));
+        Assert.AreEqual(MediaRepeatMode.Unavailable, NetEasePlaybackMode.ResolveMode("like", "like_number"));
+        Assert.AreEqual(MediaRepeatMode.Unavailable, NetEasePlaybackMode.ResolveMode("loop", "singleLoop"));
+    }
+
+    [TestMethod]
+    public async Task Bug496_ColdModeReadsAndClicksShareDiscoveryButOnlyClicksTakeTheSeekGate()
+    {
+        var dispatched = false;
+        Assert.IsFalse(await NetEaseProgress.WithModeRendererAsync(0, 0, () => false, (_, _) =>
+        {
+            dispatched = true;
+            return Task.FromResult(true);
+        }));
+        Assert.IsFalse(dispatched);
+
+        var dir = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media");
+        var mode = File.ReadAllText(Path.Combine(dir, "NetEasePlaybackMode.cs"));
+        StringAssert.Contains(mode, "NetEaseProgress.WakeEmptyDocument(renderer, document, acquired)");
+        StringAssert.Contains(mode, "FindButton(before.Renderer, pid, keepButton: false");
+        StringAssert.Contains(mode, "ReleaseAccessible(before.Button)");
+        Assert.AreEqual(1, mode.Split("accDoDefaultAction(").Length - 1);
+        var passive = mode[..mode.IndexOf("Task<bool> CycleAsync", StringComparison.Ordinal)];
+        Assert.IsFalse(passive.Contains("WithModeRendererAsync", StringComparison.Ordinal));
+        var minimized = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
+        var cycle = minimized[minimized.IndexOf("Task<bool> WithModeRendererAsync", StringComparison.Ordinal)..];
+        StringAssert.Contains(cycle, "await Gate.WaitAsync()");
+        StringAssert.Contains(cycle, "WithMinimizedRendererAsync(host, browser, pid, Ready");
+        StringAssert.Contains(cycle, "finally { Gate.Release(); }");
+        var service = File.ReadAllText(Path.Combine(dir, "MediaSessionService.cs"));
+        var initial = service[service.IndexOf("_nativeModeSource = snapshot.SourceId;", StringComparison.Ordinal)..];
+        StringAssert.Contains(initial[..initial.IndexOf("_nativeMode = MediaRepeatMode.Unavailable", StringComparison.Ordinal)],
+            "RefreshPlaybackModeAsync()");
+    }
+
+    [TestMethod]
+    public void Bug497_MinimizedFullWidthRailMapsToThePlayersNativePixels()
+    {
+        var layout = NetEaseProgress.MinimizedLayout(1891, 1317, 168);
+        Assert.AreEqual((1891, 1317), layout!.Value);
+        var (width, height) = layout.Value;
+        Assert.IsTrue(NetEaseProgress.TryMapAccessibleBarToClient(0, 3202, 1892, 6,
+            0, 2030, width, height, true, 0, 2030, 1892, 1318, out var x, out var y, out var rail));
+        Assert.AreEqual(0, x);
+        Assert.AreEqual(1174, y);
+        Assert.AreEqual(width, rail);
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(32768, 8192, 768));
+    }
+
+    [TestMethod]
     public void ProgressBarNameMatcherRecognizesLocalizedProgressSlidersAndRejectsVolume()
     {
         Assert.IsTrue(NetEaseProgress.IsProgressBarAccessibleName("播放进度调节"));
@@ -276,8 +373,9 @@ public sealed class NetEaseTransportTests
     {
         var layout = NetEaseProgress.MinimizedLayout(width, height, (uint)dpi);
         Assert.IsNotNull(layout);
-        var (w, h) = layout.Value;
-        Assert.AreEqual((1080, 753), (w, h));
+        // BUG-497: preserve the native size in the player's own DPI context.
+        Assert.AreEqual((width, height), layout.Value);
+        const int w = 1080, h = 753;
 
         // Real 175% trace. The short rail expands on hover and the document
         // origin is offset from the native window by 156 pixels.
@@ -316,6 +414,30 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public void Bug487_RepeatedMinimizedSeeksUseStableRestoreBoundsEvenWithATinyParkedRenderer()
+    {
+        Assert.IsTrue(NetEaseProgress.IsCollapsed(0, 0));
+        Assert.IsTrue(NetEaseProgress.IsCollapsed(100, 40));
+        Assert.IsTrue(NetEaseProgress.IsCollapsed(1081, 0));
+        Assert.IsFalse(NetEaseProgress.IsCollapsed(1081, 753));
+        // Real 175% trace. Re-using the parked dimensions fails by click three.
+        Assert.AreEqual((1891, 1317), NetEaseProgress.MinimizedLayout(1891, 1317, 168)!.Value);
+        Assert.AreEqual((1082, 755), NetEaseProgress.MinimizedLayout(1082, 755, 168)!.Value);
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(620, 433, 168));
+        var dir = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media");
+        var minimized = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
+        StringAssert.Contains(minimized, "GetWindowPlacement(host, ref placement)");
+        StringAssert.Contains(minimized, "placement.NormalPosition");
+        StringAssert.Contains(minimized, "ClientSize(browser) != original");
+        var source = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.cs"));
+        var seek = source[source.IndexOf("Task<NetEaseSeekResult> SeekAsync(", StringComparison.Ordinal)..];
+        Assert.IsTrue(seek.IndexOf("SeekMinimizedAsync(", StringComparison.Ordinal) >= 0 &&
+            seek.IndexOf("SeekMinimizedAsync(", StringComparison.Ordinal) <
+            seek.IndexOf("!HasSeekableRenderer(", StringComparison.Ordinal));
+        StringAssert.Contains(source, "AccessibleObjectFromWindow(renderer, chromiumAlertObjectId");
+    }
+
+    [TestMethod]
     public void Bug478_TheMinimizedPathNeverRestoresOrActivatesTheMainWindow()
     {
         Assert.IsNull(NetEaseProgress.MinimizedLayout(0, 0, 168));
@@ -328,7 +450,7 @@ public sealed class NetEaseTransportTests
         StringAssert.Contains(source, "NativeMethods.GetParent(attached) == widget");
         StringAssert.Contains(source, "PollSeekConfirmationAsync");
         StringAssert.Contains(source, "finally");
-        StringAssert.Contains(source, "ResizeBrowser(browser, 0, 0)");
+        StringAssert.Contains(source, "ResizeBrowser(browser, original.Width, original.Height)");
         StringAssert.Contains(source, "SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(browser))");
         foreach (var forbidden in new[] { "ShowWindow", "SWP_SHOWWINDOW", "SetForegroundWindow", "SetWindowPos(host,", "NetEaseTransport.TrySeekAsync" })
             Assert.IsFalse(source.Contains(forbidden, StringComparison.Ordinal), forbidden);
@@ -430,14 +552,150 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
-    public void OnlyAnUndispatchedCurrentSeekCanOfferToOpenNetEaseOnce()
+    public void Bug513_MinimizingDuringStartupUsesAStableWorkspaceBoundedViewport()
     {
-        Assert.AreEqual(SeekDispatchResult.NetEaseWindowRequired,
-            NetEaseMediaProvider.UnconfirmedSeekResult(false, true, false, true));
-        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(true, true, false, true));
-        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, false, false, true));
-        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, true, true, true));
-        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(false, true, false, false));
+        // The 175% client launches at 32×32. After one use the parked renderer is 1792×1262.
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(32, 32, 168));
+        Assert.IsNull(NetEaseProgress.MinimizedLayout(34, 34, 168));
+        Assert.AreEqual((1792, 1260), NetEaseProgress.StartupLayout(2560, 1356, 168)!.Value);
+        Assert.AreEqual((1024, 720), NetEaseProgress.StartupLayout(1920, 1040, 96)!.Value);
+        Assert.AreEqual((1280, 672), NetEaseProgress.StartupLayout(1280, 672, 120)!.Value);
+        Assert.AreEqual((1920, 1000), NetEaseProgress.StartupLayout(1920, 1000, 192)!.Value);
+        Assert.IsNull(NetEaseProgress.StartupLayout(0, 900, 144));
+        Assert.IsNull(NetEaseProgress.StartupLayout(1280, 600, 192));
+        Assert.IsNull(NetEaseProgress.StartupLayout(1920, 1080, 0));
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media",
+            "NetEaseProgress.Minimized.cs"));
+        StringAssert.Contains(source, "width is > 0 and <= 100 && height is > 0 and <= 40");
+        StringAssert.Contains(source, "MonitorFromWindow(host, NativeMethods.MONITOR_DEFAULTTONEAREST)");
+        Assert.IsTrue(source.IndexOf("return StartupLayout(", StringComparison.Ordinal) <
+            source.IndexOf("return Renderers(host, pid)", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug510_PromotionNeedsTheCenteredDialogAndAnUnambiguousActionPair()
+    {
+        // 175%: the large blocking feature promotion and the unrelated corner pet tip coexist.
+        Assert.IsTrue(NetEaseProgress.IsCenteredPromotion(538, 277, 774, 764, 1850, 1318, 0x100000, ""));
+        Assert.IsTrue(NetEaseProgress.IsCenteredPromotion(559, 277, 774, 764, 1892, 1318, 0x100000, ""));
+        Assert.IsFalse(NetEaseProgress.IsCenteredPromotion(1323, 94, 494, 527, 1850, 1318, 0x100000, ""));
+        Assert.IsFalse(NetEaseProgress.IsCenteredPromotion(538, 277, 774, 764, 1850, 1318, 0x108000, ""));
+        Assert.IsFalse(NetEaseProgress.IsCenteredPromotion(538, 277, 774, 764, 1850, 1318, 0x100000, "登录"));
+        Assert.IsTrue(NetEaseProgress.IsPromotionActionSet(["去体验", "close"]));
+        Assert.IsFalse(NetEaseProgress.IsPromotionActionSet(["close"]));
+        Assert.IsFalse(NetEaseProgress.IsPromotionActionSet(["去领养", "close"]));
+        Assert.IsFalse(NetEaseProgress.IsPromotionActionSet(["去体验", "close", "允许"]));
+        Assert.IsFalse(NetEaseProgress.IsPromotionActionSet(["去体验", "close", "close"]));
+    }
+
+    [TestMethod]
+    public void Bug510_PromotionRetryMustBeExplicitAndNeverOpensAWindow()
+    {
+        var blocked = NetEaseSeekResult.Skipped with { PromotionBlocked = true };
+        var raced = NetEaseSeekResult.Unconfirmed with { PromotionBlocked = true, FollowedNaturalClock = true };
+        foreach (var sample in new[] { blocked, raced })
+        {
+            Assert.AreEqual(SeekDispatchResult.NetEasePromotionBlocked,
+                NetEaseMediaProvider.UnconfirmedSeekResult(sample, false, false, true));
+            Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(sample, true, true, true));
+            Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(sample, true, false, false));
+        }
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(
+            raced with { FollowedNaturalClock = false }, true, false, true));
+        var dir = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media");
+        var source = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
+        StringAssert.Contains(source, "if (!dismissPromotion) return NetEaseSeekResult.Skipped with { PromotionBlocked = true }");
+        StringAssert.Contains(source, "result.FollowedNaturalClock && Ready()");
+        StringAssert.Contains(source, "latest.PromotionBlocked && !dismissPromotion && Ready()");
+        var dialog = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Promotion.cs"));
+        StringAssert.Contains(dialog, "if (close is null || !ready()) return false;");
+        Assert.AreEqual(1, dialog.Split("close.accDoDefaultAction(0)").Length - 1);
+        foreach (var input in new[] { "SendPointer(", "SendInput(", "ShowWindow(", "SetForegroundWindow(" })
+            Assert.IsFalse(dialog.Contains(input, StringComparison.Ordinal));
+        var progress = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.cs"));
+        StringAssert.Contains(progress, "if (dismissPromotion || result.PromotionBlocked) return result;");
+        StringAssert.Contains(progress, "needsColdStartRetry = ex is InvalidCastException;");
+    }
+
+    [TestMethod]
+    public void Bug509_AForegroundRetryRequiresTheSameTrackAndClearEvidence()
+    {
+        var ignored = NetEaseSeekResult.Unconfirmed with { FollowedNaturalClock = true };
+        foreach (var result in new[] { NetEaseSeekResult.Skipped, ignored })
+        {
+            Assert.AreEqual(SeekDispatchResult.NetEaseWindowRequired,
+                NetEaseMediaProvider.UnconfirmedSeekResult(result, true, false, true));
+            Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(result, false, false, true));
+            Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(result, true, true, true));
+            Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(result, true, false, false));
+        }
+        Assert.AreEqual(SeekDispatchResult.Failed,
+            NetEaseMediaProvider.UnconfirmedSeekResult(NetEaseSeekResult.Unconfirmed, true, false, true));
+        Assert.AreEqual(SeekDispatchResult.Failed, NetEaseMediaProvider.UnconfirmedSeekResult(
+            NetEaseSeekResult.FromConfirmed(105, 300, false, DateTimeOffset.UtcNow), true, false, true));
+    }
+
+    [TestMethod]
+    public void Bug509_OnlyContinuousPlaybackFarFromTheTargetCountsAsNaturalMotion()
+    {
+        static bool Natural(double observed, double previous = 6.3, double target = 105.015,
+            double duration = 300.042, bool paused = false) =>
+            NetEaseProgress.IsNaturalPlaybackSample(5.32, target, 300.042, previous, observed, duration, paused,
+                TimeSpan.FromSeconds(1.29));
+
+        Assert.IsTrue(Natural(6.61));
+        Assert.IsFalse(Natural(6.61, paused: true));
+        Assert.IsFalse(Natural(6.61, previous: 6.71));
+        Assert.IsFalse(Natural(6.61, duration: 280));
+        Assert.IsFalse(Natural(6.61, target: 8.9));
+        Assert.IsFalse(Natural(6.61, target: 2.4));
+        Assert.IsFalse(Natural(6.61, target: double.NaN));
+        Assert.IsFalse(Natural(5.32, previous: 5.32));
+        Assert.IsFalse(Natural(12.4));
+        Assert.IsFalse(Natural(double.NaN));
+    }
+
+    [TestMethod]
+    public async Task Bug509_AnUninterruptedReadbackCanOfferARetryButNeverClaimsSuccess()
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool Read(out double position, out double duration, out bool paused)
+        {
+            position = 5.32 + System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
+            duration = 300.042;
+            paused = false;
+            return true;
+        }
+
+        var ignored = await NetEaseProgress.PollSeekConfirmationAsync(5.32, 105.015, () => true, Read,
+            dispatchedAtTimestamp: started, playingDuration: 300.042);
+        Assert.IsTrue(ignored.Dispatched && !ignored.Confirmed && ignored.FollowedNaturalClock);
+        var interrupted = await NetEaseProgress.PollSeekConfirmationAsync(5.32, 105.015, () => false, Read,
+            dispatchedAtTimestamp: started, playingDuration: 300.042);
+        Assert.IsFalse(interrupted.FollowedNaturalClock);
+        var shortened = await NetEaseProgress.PollSeekConfirmationAsync(5.32, 105.015, () => true, Read,
+            maxAttempts: 1, dispatchedAtTimestamp: started, playingDuration: 300.042);
+        Assert.IsFalse(shortened.FollowedNaturalClock);
+    }
+
+    [TestMethod]
+    public void Bug509_MinimizedSeekChecksTheHoveredRailBeforeItsOnlyPress()
+    {
+        var dir = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media");
+        var source = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
+        var seek = source[source.IndexOf("Task<NetEaseSeekResult> SeekMinimizedAsync(", StringComparison.Ordinal)..
+            source.IndexOf("Task<bool> WithModeRendererAsync(", StringComparison.Ordinal)];
+        StringAssert.Contains(seek, "prior.X == bar.X && prior.Width == bar.Width");
+        StringAssert.Contains(seek, "Math.Abs(prior.Y - bar.Y)");
+        StringAssert.Contains(seek, "SendPointerWithWindowDpi(renderer, 0x200");
+        StringAssert.Contains(seek, "primed: true");
+        var locate = seek.IndexOf("await LocateMinimizedBarAsync(", StringComparison.Ordinal);
+        var clock = seek.IndexOf("!readClock(out var from", StringComparison.Ordinal);
+        var press = seek.IndexOf("DispatchBarClickAsync(", StringComparison.Ordinal);
+        Assert.IsTrue(locate >= 0 && clock > locate && press > clock);
+        Assert.AreEqual(press, seek.LastIndexOf("DispatchBarClickAsync(", StringComparison.Ordinal));
+        StringAssert.Contains(File.ReadAllText(Path.Combine(dir, "NetEaseProgress.cs")),
+            "if (result.Dispatched || !canSendTransport || !stillSelected())");
     }
 
     private static string FindRepoRoot()

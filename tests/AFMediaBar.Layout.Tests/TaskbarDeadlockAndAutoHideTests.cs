@@ -36,7 +36,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         try
         {
             Assert.AreEqual(0, GetWindowRgn(host.Handle, region), "An untouched HWND has no clipping.");
-            Assert.IsTrue(service.DockWindow(host.Handle, mockShell.Handle));
+            Assert.IsTrue(service.DockAndPump(host.Handle, mockShell.Handle));
             Assert.AreEqual(mockShell.Handle, GetParent(host.Handle));
             Assert.AreEqual(1, GetWindowRgn(host.Handle, region), "An attached host without a laid-out capsule must remain click-through.");
             Assert.IsTrue(service.ApplyInputRegion(host.Handle, [RectOf(10, 0, 75, 39)]));
@@ -62,7 +62,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     {
         var root = ResolveRepositoryRoot();
         var dock = File.ReadAllText(Path.Combine(root, "src", "AFMediaBar", "Classes", "Services", "Taskbar", "TaskbarDockService.cs"));
-        var dockStart = dock.IndexOf("public bool DockWindow(", StringComparison.Ordinal);
+        var dockStart = dock.IndexOf("private bool CommitDock(", StringComparison.Ordinal);
         Assert.IsTrue(dockStart >= 0);
         var gate = dock.IndexOf("if (!ApplyInputRegion(windowHandle, []))", dockStart, StringComparison.Ordinal);
         var reparent = dock.IndexOf("SetParent(windowHandle, taskbarHandle);", dockStart, StringComparison.Ordinal);
@@ -311,7 +311,14 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [STATestMethod]
-    public void Bug479_AttachedHostCanProcessWorkWhileTheTrayIsUnresponsive()
+    public void Bug479_AttachedHostCanProcessWorkWhileTheTrayIsUnresponsive() =>
+        CheckBusyParent(undock: false);
+
+    [STATestMethod]
+    public void Bug494_UndockYieldsToInputAndIgnoresTimeoutOrRetiredHost() =>
+        CheckBusyParent(undock: true);
+
+    private static void CheckBusyParent(bool undock)
     {
         using var ready = new ManualResetEventSlim();
         using var entered = new ManualResetEventSlim();
@@ -345,10 +352,15 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         var dock = new TaskbarDockService(new DisplayMonitorService());
         try
         {
-            Assert.IsTrue(dock.DockWindow(child.Handle, parent));
+            Assert.IsTrue(dock.DockAndPump(child.Handle, parent));
             var target = TaskbarDockService.ParkingTarget.Capture(child.Handle, parent);
             Volatile.Write(ref delay, 1);
-            var probe = target.GetResponseTickAsync(CancellationToken.None);
+            var style = GetWindowLong(child.Handle, GWL_STYLE);
+            var exStyle = GetWindowLong(child.Handle, GWL_EXSTYLE);
+            async Task<bool> ProbeVisibilityAsync() =>
+                await target.GetResponseTickAsync(CancellationToken.None).ConfigureAwait(false) is not null;
+            var probe = undock ? dock.UndockWindowAsync(child.Handle, () => true) : ProbeVisibilityAsync();
+            Assert.IsFalse(probe.IsCompleted, "A delayed parent must not be probed from the owner thread.");
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(3)));
             // Work posted to the actual owner's WPF dispatcher still runs before the tray resumes.
             var frame = new System.Windows.Threading.DispatcherFrame();
@@ -360,18 +372,34 @@ public sealed class TaskbarDeadlockAndAutoHideTests
             });
             System.Windows.Threading.Dispatcher.PushFrame(frame);
             Assert.IsTrue(processed);
-            Assert.IsTrue(SpinWait.SpinUntil(() => probe.IsCompleted, 2000));
-            Assert.IsTrue(probe.IsCompletedSuccessfully);
-            Assert.IsNull(probe.Result);
+            Assert.IsFalse(TestTrayDocking.Pump(probe));
+            Assert.IsTrue(target.IsCurrent);
+            Assert.AreEqual(style, GetWindowLong(child.Handle, GWL_STYLE));
+            Assert.AreEqual(exStyle, GetWindowLong(child.Handle, GWL_EXSTYLE));
             release.Set();
             Assert.IsTrue(finished.Wait(TimeSpan.FromSeconds(2)));
-            Assert.IsTrue(TaskbarDockService.IsTargetWindowResponsive(parent));
             Assert.IsTrue(target.IsCurrent);
+            if (undock)
+            {
+                bool current = true;
+                var pending = dock.UndockWindowAsync(child.Handle, () => current);
+                current = false;
+                Assert.IsFalse(TestTrayDocking.Pump(pending));
+                Assert.IsTrue(target.IsCurrent);
+                Assert.AreEqual(style, GetWindowLong(child.Handle, GWL_STYLE));
+                Assert.IsTrue(dock.UndockAndPump(child.Handle));
+                Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle));
+                Assert.AreEqual(0, GetWindowLong(child.Handle, GWL_STYLE) & WS_CHILD);
+            }
+            else
+            {
+                Assert.IsTrue(TestTrayDocking.Pump(ProbeVisibilityAsync()));
+            }
         }
         finally
         {
             release.Set();
-            dock.UndockWindow(child.Handle);
+            dock.UndockAndPump(child.Handle);
             remote?.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);
             Assert.IsTrue(worker.Join(3000));
         }

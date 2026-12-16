@@ -7,27 +7,48 @@ using AFMediaBar.Resources;
 namespace AFMediaBar.Components;
 
 /// <summary>
-/// 仅在用户点击时允许网易云打开窗口并跳到本次目标。切歌或新的跳转会使目标失效。
-/// Offers a one-use foreground seek for the same NetEase recording and request.
+/// 仅在点击时允许打开网易云或关闭挡住进度条的推广，两项操作互斥且仅限本次跳转。
+/// Offers one explicit action for this seek, either opening NetEase or dismissing its blocking promotion.
 /// </summary>
 public partial class NetEaseSeekButton : Button
 {
     private MediaSnapshot? _track;
     private MediaSeekCoordinator.Request? _intent;
-    private double _seconds;
+    internal const int OfferMilliseconds = 10000;
+    internal readonly record struct Target(double Seconds, SeekDispatchResult Reason)
+    {
+        internal bool AllowNetEaseWindow => Reason == SeekDispatchResult.NetEaseWindowRequired;
+        internal bool DismissNetEasePromotion => Reason == SeekDispatchResult.NetEasePromotionBlocked;
+    }
+
+    private Target _target;
+    private long _expiresAt;
 
     public NetEaseSeekButton() => InitializeComponent();
 
-    internal void Offer(MediaSnapshot track, MediaSeekCoordinator.Request intent, double seconds)
+    internal void Offer(MediaSnapshot track, MediaSeekCoordinator.Request intent, double seconds,
+        SeekDispatchResult reason = SeekDispatchResult.NetEaseWindowRequired)
     {
+        // A held button must not change meaning before release.
+        if (IsPressed || IsMouseCaptured || !intent.IsCurrent ||
+            reason is not (SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked) ||
+            !track.IsConnected || !track.CanSeek || !NetEaseTransport.IsSource(track.SourceId) ||
+            string.IsNullOrWhiteSpace(track.NetEaseRecordingId) || !double.IsFinite(seconds) ||
+            !double.IsFinite(track.Duration) || track.Duration <= 0)
+        {
+            Dismiss();
+            return;
+        }
         _track = track;
         _intent = intent;
-        _seconds = Math.Clamp(seconds, 0, track.Duration);
-        long total = (long)_seconds;
+        _expiresAt = Environment.TickCount64 + OfferMilliseconds;
+        _target = new(Math.Clamp(seconds, 0, track.Duration), reason);
+        long total = (long)_target.Seconds;
         var time = total >= 3600
             ? $"{total / 3600}:{total / 60 % 60:00}:{total % 60:00}"
             : $"{total / 60}:{total % 60:00}";
-        Content = Translations.Format("Panel.Feedback.SeekNetEase", time);
+        Content = Translations.Format(_target.DismissNetEasePromotion
+            ? "Panel.Feedback.DismissNetEasePromotion" : "Panel.Feedback.SeekNetEase", time);
         Visibility = Visibility.Visible;
     }
 
@@ -38,13 +59,13 @@ public partial class NetEaseSeekButton : Button
         Visibility = Visibility.Collapsed;
     }
 
-    internal double? TakeTarget(MediaSnapshot displayed, MediaSnapshot? selected)
+    internal Target? TakeTarget(MediaSnapshot displayed, MediaSnapshot? selected)
     {
-        bool valid = _intent?.IsCurrent == true && _track is { CanSeek: true } track &&
-            !string.IsNullOrEmpty(track.NetEaseRecordingId) && NetEaseTransport.IsSource(track.SourceId) &&
+        bool valid = Visibility == Visibility.Visible && Environment.TickCount64 < _expiresAt &&
+            _intent?.IsCurrent == true && _track is { } track &&
             displayed.CanSeek && selected is { CanSeek: true } &&
             PanelSeekConfirmation.SameTrack(track, displayed) && PanelSeekConfirmation.SameTrack(track, selected);
         Dismiss();
-        return valid ? _seconds : null;
+        return valid ? _target : null;
     }
 }

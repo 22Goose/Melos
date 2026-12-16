@@ -41,6 +41,7 @@ internal readonly record struct PercentFallbackAnchor(
 internal static partial class KugouClientControls
 {
     private const string WindowClass = "kugou_ui";
+    internal static readonly string[] PlayerProcesses = ["KuGou", "KuGouMusic", "kgmusic", "KuGouConcept"];
     private const int SliderRole = 51;
     private const int LinkRole = 30;
     private const int TextRole = 41;
@@ -76,7 +77,8 @@ internal static partial class KugouClientControls
         var trimmed = sourceId.Trim();
         if (MediaSourceKindPolicy.IsBrowser(trimmed))
             return false;
-        if (string.Equals(trimmed, "kugou", StringComparison.OrdinalIgnoreCase) ||
+        if (trimmed is "酷狗音乐" or "酷狗概念版" ||
+            string.Equals(trimmed, "kugou", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(trimmed, "kgmusic", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(trimmed, "kugoumusic", StringComparison.OrdinalIgnoreCase))
             return true;
@@ -1037,7 +1039,8 @@ internal static partial class KugouClientControls
         int maxDepth,
         int maxNodes,
         CancellationToken token,
-        ICollection<IAccessible> acquired)
+        ICollection<IAccessible> acquired,
+        bool visibleOnly = false)
     {
         var yielded = 0;
         var queue = new Queue<(IAccessible Node, int Depth)>();
@@ -1051,6 +1054,7 @@ internal static partial class KugouClientControls
         {
             token.ThrowIfCancellationRequested();
             var (current, depth) = queue.Dequeue();
+            if (visibleOnly && (State(current) & StateInvisible) != 0) continue;
             yield return current;
             yielded++;
 
@@ -1260,23 +1264,25 @@ internal static partial class KugouClientControls
         }
     }
 
-    private static (nint Window, int ProcessId) FindWindow(MediaSnapshot snapshot)
+    private static (nint Window, int ProcessId) FindWindow(MediaSnapshot? snapshot)
     {
+        if (NativeMethods.FindWindow(WindowClass, null) == 0) return default;
         var candidates = new List<WindowCandidate>();
+        bool MatchesTrack(string caption) => snapshot is null
+            ? TryReadCaptionTrack(caption, out _, out _)
+            : MatchesCaption(caption, snapshot.Title, snapshot.Artist);
         NativeMethods.EnumWindows((hwnd, _) =>
         {
             var className = new StringBuilder(32);
             if (NativeMethods.GetClassName(hwnd, className, className.Capacity) == 0 || className.ToString() != WindowClass ||
-                !MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist) ||
+                !MatchesTrack(ReadCaption(hwnd)) ||
                 NativeMethods.GetWindowThreadProcessId(hwnd, out var pid) == 0)
                 return true;
 
             try
             {
                 using var process = Process.GetProcessById(pid);
-                if (!process.ProcessName.Equals("KuGou", StringComparison.OrdinalIgnoreCase) &&
-                    !process.ProcessName.Equals("KuGouMusic", StringComparison.OrdinalIgnoreCase) &&
-                    !process.ProcessName.Equals("kgmusic", StringComparison.OrdinalIgnoreCase))
+                if (!PlayerProcesses.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
                     return true;
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)

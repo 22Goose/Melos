@@ -167,7 +167,9 @@ public sealed class UiFreezeWatchdog : IDisposable
         {
             try
             {
-                _ = dispatcher.BeginInvoke(DispatcherPriority.Normal, _ackCallback);
+                // A Normal callback can keep running while frames starve clicks.
+                // Measure the same queue priority as the input we are diagnosing.
+                _ = dispatcher.BeginInvoke(DispatcherPriority.Input, _ackCallback);
             }
             catch (Exception)
             {
@@ -182,7 +184,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             string counters = _trimmer.Capture().Describe();
             _log.WarnImmediate(
                 "Watchdog",
-                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, operation={operation ?? "unknown"}): {counters}");
+                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, operation={operation ?? "unknown"}): {counters}");
         }
     }
 

@@ -4,8 +4,11 @@ using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Windows;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -16,6 +19,155 @@ public sealed class TrayInteractionBoundsTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static T Detached<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    [TestMethod]
+    public void Bug506_HoverDoesNotReplacePendingAudioReadsAtPointerPollRate()
+    {
+        Assert.IsFalse(AudioControlViewModel.ShouldRefreshTrayValue(false, false, true, true));
+        Assert.IsFalse(AudioControlViewModel.ShouldRefreshTrayValue(false, false, false, false));
+        Assert.IsFalse(AudioControlViewModel.ShouldRefreshTrayValue(false, true, false, true));
+        Assert.IsTrue(AudioControlViewModel.ShouldRefreshTrayValue(false, false, false, true));
+        Assert.IsTrue(AudioControlViewModel.ShouldRefreshTrayValue(true, true, true, false));
+    }
+
+    [STATestMethod]
+    public void Bug512_TrackPreviewReservesTheVolumeReadoutAndClearsItOnGestureChange()
+    {
+        var before = Translations.ActiveLanguage;
+        try
+        {
+            foreach (var lang in Enum.GetValues<LocalizationLanguage>())
+            {
+                Translations.SetActiveLanguage(lang);
+                VerifyVolumePreview();
+            }
+        }
+        finally { Translations.SetActiveLanguage(before); }
+    }
+
+    private static void VerifyVolumePreview()
+    {
+        var shell = Detached<ShellTrayIconService>();
+        var card = new TrayPreviewContent();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, Title = "洗澡时唱的歌", Artist = "莫文蔚" };
+        var tip = "普通滚轮：调节当前媒体音量（当前：播放列表 30% - " + new string('X', 80) + " 100%）";
+        foreach (var modifier in new InteractionModifier?[] { null, InteractionModifier.Shift,
+                     InteractionModifier.LeftMouseButton, InteractionModifier.RightMouseButton })
+        {
+            shell.UpdateTooltip(tip, new PreviewVolume(100, Modifier: modifier));
+            card.Update(song, shell.AudioHint, shell.AudioLevel);
+            card.Measure(new System.Windows.Size(card.Width, card.Height));
+            card.Arrange(new System.Windows.Rect(0, 0, card.Width, card.Height));
+            card.UpdateLayout();
+            Assert.AreEqual("100%", card.Level.Text);
+            Assert.AreEqual(1d, card.FillScale.ScaleX);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Hint.Visibility);
+            Assert.IsTrue(card.Meter.ActualWidth > 18);
+            Assert.IsTrue(card.Level.TranslatePoint(new System.Windows.Point(card.Level.ActualWidth, card.Level.ActualHeight), card).X < card.Width);
+            card.UpdateHint(tip, new PreviewVolume(0));
+            Assert.AreEqual("0%", card.Level.Text);
+            Assert.AreEqual(0d, card.FillScale.ScaleX);
+            card.UpdateHint(tip, new PreviewVolume(72, Muted: true));
+            Assert.AreNotEqual("72%", card.Level.Text);
+            Assert.AreEqual(0d, card.FillScale.ScaleX);
+            card.UpdateHint(tip, new PreviewVolume(null));
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Meter.Visibility);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Level.Visibility);
+        }
+        shell.UpdateTooltip("输出设备");
+        Assert.IsNull(shell.AudioLevel);
+        card.Update(song with { IsPlaying = false }, shell.AudioHint, shell.AudioLevel);
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, card.VolumeRow.Visibility);
+        Assert.AreEqual(System.Windows.Visibility.Visible, card.Paused.Visibility);
+        card.UpdateHint(null);
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Footer.Visibility);
+    }
+
+    [STATestMethod]
+    public void Bug505_PreviewKeepsItsOwnSizeAndNeverActivates()
+    {
+        var content = new TrayPreviewContent();
+        var window = TrayTrackPreview.CreateWindow(content);
+        try
+        {
+            Assert.IsTrue(window.ReadLocalValue(System.Windows.FrameworkElement.StyleProperty) is null);
+            Assert.AreEqual(content.Width, window.Width);
+            Assert.AreEqual(content.Height, window.Height);
+            Assert.IsTrue(window.MinWidth <= content.Width && window.MinHeight <= content.Height);
+            Assert.IsFalse(window.ShowActivated || window.Focusable || window.IsHitTestVisible || window.ShowInTaskbar);
+        }
+        finally { window.Close(); }
+    }
+
+    [STATestMethod]
+    public void TrayPreviewFollowsPlaybackAndReplacesOnlyTheConnectedShellTip()
+    {
+        var shell = Detached<ShellTrayIconService>();
+        var media = Detached<MediaSessionService>();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, Title = "冬の花", Artist = "宮本浩次" };
+        shell.UpdateTrack(song);
+        Assert.IsFalse(shell.HasTrackPreview);
+        using (var host = new TrayTrackPreview(shell, media))
+        {
+            Assert.IsTrue(shell.HasTrackPreview);
+            var content = new TrayPreviewContent();
+            content.Update(song, "音量 58%");
+            Assert.AreEqual("冬の花", content.Track.Text);
+            Assert.AreEqual("宮本浩次", content.Artist.Text);
+            Assert.AreEqual("音量 58%", content.Hint.Text);
+            var artwork = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
+                System.Windows.Media.PixelFormats.Bgra32, null, new[] { -1 }, 4);
+            content.Update(song with { Title = "Катюша", Artwork = artwork }, null);
+            Assert.AreEqual("Катюша", content.Track.Text);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, content.Hint.Visibility);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, content.Fallback.Visibility);
+            content.Update(song, null);
+            Assert.IsNull(content.Cover.ImageSource);
+            Assert.AreEqual(System.Windows.Visibility.Visible, content.Fallback.Visibility);
+            shell.UpdateTrack(MediaSnapshot.Disconnected);
+            Assert.IsFalse(shell.HasTrackPreview);
+            shell.UpdateTrack(song);
+        }
+        Assert.IsFalse(shell.HasTrackPreview);
+    }
+
+    [TestMethod]
+    public void TooltipFollowsSamePlayerWhileKeepingWheelFeedbackIndependent()
+    {
+        var shell = Detached<ShellTrayIconService>();
+        var view = Detached<AudioControlViewModel>();
+        Set(view, "_trayIconService", shell);
+        Set(view, "_tooltipSourceId", "player");
+        Set(view, "_tooltipSourceName", "Player");
+        var update = typeof(AudioControlViewModel).GetMethod("OnMediaSnapshotChanged", Private)!;
+        string Text() => (string)typeof(ShellTrayIconService).GetField("_tooltipText", Private)!.GetValue(shell)!;
+        var song = MediaSnapshot.Disconnected with
+            { IsConnected = true, SourceId = "player", SourceName = "Player", Title = "冬の花（冬之花）", Artist = "宮本浩次" };
+        update.Invoke(view, [null, song]);
+        Assert.AreEqual("冬の花（冬之花） - 宮本浩次", Text());
+        shell.UpdateTooltip("音量 70%");
+        update.Invoke(view, [null, song with { Title = "Группа крови", Artist = "Кино" }]);
+        Assert.AreEqual("Группа крови - Кино\n音量 70%", Text());
+        var before = Text();
+        update.Invoke(view, [null, song with { Title = "Группа крови", Artist = "Кино", Position = 4 }]);
+        Assert.AreSame(before, Text());
+        shell.UpdateTooltip(null);
+        Assert.AreEqual("Группа крови - Кино", Text());
+        update.Invoke(view, [null, song with { IsConnected = false }]);
+        Assert.AreEqual("Melos", Text());
+    }
+
+    [TestMethod]
+    public void TooltipReservesArtistAndHintWithoutSplittingTextElements()
+    {
+        var text = ShellTrayIconService.FormatTooltip(string.Concat(Enumerable.Repeat("👩‍🎤", 80)),
+            "  歌手\0A ", new string('x', 200));
+        Assert.IsTrue(text.Length <= 127);
+        StringAssert.Contains(text, "👩‍🎤… - 歌手 A\n");
+        Assert.AreEqual("曲名", ShellTrayIconService.FormatTooltip("曲名", "", null));
+        Assert.AreEqual("音箱", ShellTrayIconService.FormatTooltip(null, "旧歌手", "音箱"));
+        Assert.AreEqual("夜 空 - 音乐人", ShellTrayIconService.FormatTooltip("夜\n空", "音乐人", "Melos"));
+    }
     private static void Set(object obj, string field, object value) =>
         obj.GetType().GetField(field, Private)!.SetValue(obj, value);
 

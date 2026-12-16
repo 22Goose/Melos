@@ -377,7 +377,7 @@ internal static class NetEaseTransport
         {
             throw;
         }
-        catch (Exception ex) when (ex is COMException or InvalidComObjectException or NotImplementedException or
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or NotImplementedException or
                                    NotSupportedException or InvalidOperationException or Win32Exception or
                                    ArgumentException or UnauthorizedAccessException)
         {

@@ -260,6 +260,7 @@ public partial class TaskBarMediaControl
 
     private void AdvanceLyricHighlight()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.LyricHighlight");
         var presentation = ResolveLyricHighlightPresentation();
         if (!presentation.AdvanceTimeline)
         {

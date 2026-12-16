@@ -182,7 +182,7 @@ public sealed partial class MediaSessionService
             }
             var changed = MediaRepeatAvailability.IsQQMusic(displayedSource)
                 ? await QQMusicPlaybackMode.CycleAsync()
-                : await NetEasePlaybackMode.CycleAsync();
+                : await NetEasePlaybackMode.CycleAsync(StillSelected);
             if (!StillSelected()) return;
             var mode = await ReadNativeModeAsync(displayedSource);
             AppLogService.Current?.Info("Transport", $"playback mode source={displayedSource} changed={changed} mode={mode}");

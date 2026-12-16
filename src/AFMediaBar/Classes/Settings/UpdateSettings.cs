@@ -33,6 +33,10 @@ public readonly record struct UpdateSettings(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PendingInstallNeedsReview { get; init; }
 
+    // A hint for ordering the next manifest's existing choices, never a download URL.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal string? LastVerifiedDownloadHost { get; init; }
+
     // Normally the single reminder below also covers the pending package. A second
     // reminder for a newer offer must not release that package before its own deadline.
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -65,6 +69,8 @@ public readonly record struct UpdateSettings(
         return this with
         {
             SkippedVersion = skipped,
+            LastVerifiedDownloadHost = LastVerifiedDownloadHost is { Length: > 0 and <= 253 } host &&
+                Uri.CheckHostName(host) != UriHostNameType.Unknown ? host : null,
             LastSeenVersion = lastSeen,
             SnoozedVersion = snoozed,
             SnoozedUntilUtc = snoozed is null ? null : SnoozedUntilUtc,

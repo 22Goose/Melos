@@ -40,6 +40,7 @@ public sealed class DesktopSecondaryLyricTests
         var type = typeof(DesktopMusicCardWindow);
         var card = (DesktopMusicCardWindow)RuntimeHelpers.GetUninitializedObject(type);
         typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(card, null);
+        DesktopCardAvailabilityTests.AttachMaterialLayers(card);
         foreach (var f in type.GetFields(Members))
             if (f.FieldType == typeof(GradientStop) || f.FieldType == typeof(SolidColorBrush) ||
                 f.FieldType == typeof(Button) && f.Name.StartsWith("Pop", StringComparison.Ordinal))

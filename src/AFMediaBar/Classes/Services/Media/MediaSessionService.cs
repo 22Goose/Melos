@@ -26,6 +26,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private readonly MediaSessionSelectionService _selection;
     private readonly MediaSnapshotBuilder _snapshotBuilder;
     private readonly IReadOnlyList<IMediaSourceProvider> _sourceProviders;
+    private readonly KugouMusicMediaProvider? _kugouProvider;
     private readonly MediaSourceActivationService _sourceActivator;
     private readonly RunningPlayerDiagnosticService? _diagnosticService;
     private readonly Dispatcher _dispatcher;
@@ -214,6 +215,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             recoveryCaption: () => _qqOwner.Generation > 0 ? _qqOwner.ReadCaption() : null);
         _qqPlayback.NativeStateChanged += OnQQNativeStateChanged;
         _sourceProviders = sourceProviders.ToArray();
+        _kugouProvider = _sourceProviders.OfType<KugouMusicMediaProvider>().FirstOrDefault();
         _sourceActivator = sourceActivator;
         _diagnosticService = diagnosticService;
         _dispatcher = Application.Current.Dispatcher;
@@ -596,12 +598,16 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     if (nativeReadback && expectedPlaying is { } desired && intent == _playbackIntent)
                         ArmPlaybackExpectation(displayed, desired);
                     route = $"provider:{directProvider.PrimarySourceId}";
-                    if (directProvider is SodaMusicMediaProvider soda)
+                    if (directProvider is SodaMusicMediaProvider or KugouMusicMediaProvider)
                     {
                         // Only read versions on the MSAA thread. Full selection checks stay on the dispatcher.
                         bool CanSend() => !_isDisposed && sourceVersion == _transportSourceVersion &&
                             (command is MediaTransportCommand.Previous or MediaTransportCommand.Next ||
                              intent == Volatile.Read(ref _playbackIntent));
+                        if (!StillSelected()) return false;
+                        if (directProvider is KugouMusicMediaProvider kugou)
+                            return await kugou.TryExecuteCommandAsync(command, CanSend).ConfigureAwait(false);
+                        var soda = (SodaMusicMediaProvider)directProvider;
                         return await soda.TryExecuteCommandAsync(command, StillSelected, CanSend).ConfigureAwait(false);
                     }
                     return await directProvider.TryExecuteCommandAsync(command).ConfigureAwait(false);
@@ -754,20 +760,21 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
     internal Task<SeekDispatchResult> SeekWithReadbackAsync(double positionSeconds, Func<bool>? isCurrentRequest = null,
         MediaSeekCoordinator.Request? request = null, CancellationToken cancellation = default,
-        bool allowNetEaseWindow = false)
+        bool allowNetEaseWindow = false, bool dismissNetEasePromotion = false)
     {
-        if (!double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed ||
+        if ((allowNetEaseWindow && dismissNetEasePromotion) ||
+            !double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed ||
             cancellation.IsCancellationRequested || isCurrentRequest?.Invoke() == false || _isDisposed)
             return Task.FromResult(SeekDispatchResult.Failed);
 
         return _seekRequests.RunAsync(request ?? BeginSeekRequest(), isCurrentRequest,
-            current => DispatchSeekAsync(displayed, positionSeconds, current, allowNetEaseWindow), cancellation);
+            current => DispatchSeekAsync(displayed, positionSeconds, current, allowNetEaseWindow, dismissNetEasePromotion), cancellation);
     }
 
     private async Task<SeekDispatchResult> DispatchSeekAsync(MediaSnapshot displayed, double positionSeconds,
-        Func<bool> isCurrentRequest, bool allowNetEaseWindow)
+        Func<bool> isCurrentRequest, bool allowNetEaseWindow, bool dismissNetEasePromotion)
     {
-        if ((allowNetEaseWindow && !NetEaseTransport.IsSource(displayed.SourceId)) ||
+        if (((allowNetEaseWindow || dismissNetEasePromotion) && !NetEaseTransport.IsSource(displayed.SourceId)) ||
             !isCurrentRequest() || CurrentSnapshot is not { CanSeek: true } selected ||
             !PanelSeekConfirmation.SameTrack(displayed, selected))
             return SeekDispatchResult.Failed;
@@ -817,14 +824,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     : SeekDispatchResult.PendingAsync;
             }
         }
-        if (KugouClientControls.IsSource(displayed.SourceId) && !_sessionSnapshot.CanSeek)
+        if (KugouClientControls.IsSource(displayed.SourceId) &&
+            (standaloneProvider is KugouMusicMediaProvider || !_sessionSnapshot.CanSeek))
         {
             if (!TryAcquireKugouToken(out var kugouContext, out var kugouToken))
                 return SeekDispatchResult.Failed;
             bool StillSelectedFast() => !_isDisposed && !_dispatcher.HasShutdownStarted &&
                 !kugouToken.IsCancellationRequested &&
                 isCurrentRequest() &&
-                connectionVersion == _catalog.ConnectionVersion &&
+                (standaloneProvider is not null || connectionVersion == _catalog.ConnectionVersion) &&
                 string.Equals(key, _selection.SelectedKey, StringComparison.Ordinal);
             KugouClientState? confirmed;
             try
@@ -856,7 +864,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (standaloneProvider is NetEaseMediaProvider standaloneNetEase)
         {
-            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected, allowNetEaseWindow);
+            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected, allowNetEaseWindow, dismissNetEasePromotion);
         }
         if (standaloneProvider is not null)
         {
@@ -872,7 +880,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             // 时间轴仍是 0:00 / 0:00，播放位置原样不动），所以跳转必须用播放器的实际时钟确认。
             // NetEase 3.1.44 accepts SMTC seeks without moving. Only a verified player clock can confirm one.
             return netEasePlayer is not null && StillSelected()
-                ? await TrySeekNetEaseAsync(netEasePlayer, displayed, positionSeconds, StillSelected, allowNetEaseWindow)
+                ? await TrySeekNetEaseAsync(netEasePlayer, displayed, positionSeconds, StillSelected, allowNetEaseWindow, dismissNetEasePromotion)
                 : SeekDispatchResult.Failed;
         }
         if (!StillSelected()) return SeekDispatchResult.Failed;
@@ -920,7 +928,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         MediaSnapshot displayed,
         double positionSeconds,
         Func<bool> stillSelected,
-        bool allowNetEaseWindow)
+        bool allowNetEaseWindow, bool dismissNetEasePromotion)
     {
         MediaSnapshot? confirmedSnapshot = null;
         var result = await player.TrySeekAsync(
@@ -928,7 +936,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             positionSeconds,
             stillSelected,
             confirmed => confirmedSnapshot = confirmed,
-            allowNetEaseWindow);
+            allowNetEaseWindow, dismissNetEasePromotion);
         AppLogService.Current?.Info("Transport",
             $"NetEase seek target={positionSeconds:F2} native={result} " +
             $"readback={(confirmedSnapshot is { } readback ? readback.Position.ToString("F2") : "none")}");
@@ -2801,11 +2809,16 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (_nativeModeSource != snapshot.SourceId)
         {
             _nativeModeSource = snapshot.SourceId;
+            // Standalone desktop cards do not run the expanded panel's playback-mode timer.
+            if (_pruneLevel < MemoryPruneLevel.DisplayOff && snapshot.IsConnected && NetEaseTransport.IsSource(snapshot.SourceId))
+                _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
             _nativeMode = MediaRepeatMode.Unavailable;
         }
         if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
             snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
         if (kugou) snapshot = WithKugouTimeline(snapshot, _kugouState);
+        if (_kugouProvider is not null)
+            snapshot = _kugouProvider.EnrichSelected(snapshot);
         if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
             snapshot = snapshot with
             {

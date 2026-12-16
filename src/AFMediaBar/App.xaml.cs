@@ -99,6 +99,7 @@ namespace AFMediaBar
                 services.AddSingleton<LxMusicMediaProvider>();
                 services.AddSingleton<FoobarBeefwebProvider>();
                 services.AddSingleton<SodaMusicMediaProvider>();
+                services.AddSingleton<KugouMusicMediaProvider>();
                 services.AddSingleton<KuwoMusicMediaProvider>();
                 services.AddSingleton<BodianMusicMediaProvider>();
                 services.AddSingleton<YouTubeMusicWebProvider>();
@@ -108,6 +109,7 @@ namespace AFMediaBar
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<FoobarBeefwebProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<KugouMusicMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<BodianMusicMediaProvider>());
                 services.AddSingleton<RunningPlayerDiagnosticService>();
@@ -121,6 +123,7 @@ namespace AFMediaBar
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<FoobarBeefwebProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<KugouMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<BodianMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<YouTubeMusicWebProvider>());

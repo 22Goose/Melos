@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 
@@ -107,6 +108,32 @@ public static class MusicPlayer2ClientControls
         !string.IsNullOrWhiteSpace(track.Title) &&
         IsMusicPlayer2Source(track.SourceId, track.SourceName);
 
+    // One bounded signal for a burst of create/truncate/write/rename notifications.
+    // Do not walk playlists, touch the player window, or read on a file callback thread.
+    internal static async Task WatchFavoritePlaylistAsync(string path, Action read, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+        };
+        var changes = Channel.CreateBounded<bool>(1);
+        void Signal(object sender, FileSystemEventArgs args) => changes.Writer.TryWrite(true);
+        watcher.Changed += Signal;
+        watcher.Created += Signal;
+        watcher.Deleted += Signal;
+        watcher.Renamed += Signal;
+        watcher.Error += (_, _) => changes.Writer.TryComplete();
+        watcher.EnableRaisingEvents = true;
+        read();
+        while (await changes.Reader.WaitToReadAsync(token).ConfigureAwait(false))
+        {
+            await Task.Delay(150, token).ConfigureAwait(false);
+            changes.Reader.TryRead(out _);
+            read();
+        }
+    }
+
     /// <summary>
     /// 读取或切换 MusicPlayer2 当前曲目的收藏状态；<paramref name="target"/> 为 <see langword="null"/> 时只读不写。
     /// Reads or toggles MusicPlayer2's favorite state for the active track; a <see langword="null"/> <paramref name="target"/> performs a read-only check.
@@ -135,7 +162,7 @@ public static class MusicPlayer2ClientControls
                     return null;
                 }
 
-                var beforeLines = ReadPlaylistLines(playlistPath);
+                var beforeLines = await ReadPlaylistLinesAsync(playlistPath, token).ConfigureAwait(false);
                 var currentlyLiked = IsTrackInPlaylist(beforeLines, track, player.Caption);
                 if (!target.HasValue || target.Value == currentlyLiked)
                 {
@@ -168,7 +195,7 @@ public static class MusicPlayer2ClientControls
                         return null;
                     }
 
-                    var afterLines = ReadPlaylistLines(playlistPath);
+                    var afterLines = await ReadPlaylistLinesAsync(playlistPath, token).ConfigureAwait(false);
                     var (added, removed) = ComputePlaylistDiff(beforeLines, afterLines);
                     if (added.Count == 1 && removed.Count == 0)
                     {
@@ -871,32 +898,34 @@ public static class MusicPlayer2ClientControls
         }
     }
 
-    private static string[] ReadPlaylistLines(string playlistPath)
+    // Never block the player's save. A sharing violation is not proof of an empty library.
+    internal static async Task<string[]> ReadPlaylistLinesAsync(string playlistPath, CancellationToken token)
     {
-        if (!File.Exists(playlistPath))
+        for (int attempt = 0; ; attempt++)
         {
-            return [];
-        }
-
-        try
-        {
-            var lines = new List<string>();
-            using var stream = new FileStream(playlistPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            while (reader.ReadLine() is { } line)
+            token.ThrowIfCancellationRequested();
+            try
             {
-                var trimmed = line.Trim();
-                if (trimmed.Length > 0)
+                var lines = new List<string>();
+                using var stream = new FileStream(playlistPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                while (reader.ReadLine() is { } line)
                 {
-                    lines.Add(trimmed);
+                    token.ThrowIfCancellationRequested();
+                    var trimmed = line.Trim();
+                    if (trimmed.Length > 0)
+                        lines.Add(trimmed);
                 }
+                return lines.ToArray();
             }
-
-            return lines.ToArray();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
+            catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return [];
+            }
+            catch (IOException) when (attempt < 3)
+            {
+                await Task.Delay(100, token).ConfigureAwait(false);
+            }
         }
     }
 

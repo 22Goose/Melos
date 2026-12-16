@@ -57,6 +57,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     // Saved-login checks can outlive a track and may run with no active playback at all.
     private int _libraryRevision;
     private bool _disposed;
+    private bool _displayOff;
 
     /// <summary>当前去重键上已安排过的 NoMatch 延迟再搜次数；换键时清零。/ Deferred NoMatch retries already scheduled for the current dedup key; reset when the key changes.</summary>
     private string? _noMatchDeferredKey;
@@ -118,17 +119,21 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     /// <inheritdoc />
     public void Prune(MemoryPruneLevel level)
     {
-        if (level < MemoryPruneLevel.Idle)
-        {
-            return;
-        }
-
         lock (_gate)
         {
             if (_disposed)
-            {
                 return;
-            }
+
+            var wasOff = _displayOff;
+            _displayOff = level >= MemoryPruneLevel.DisplayOff;
+            if (_displayOff && _clientTrack is { } track && MusicPlayer2ClientControls.Supports(track))
+                SetInactiveUnlocked(QQMusicFavoritePhase.Disabled);
+            else if (wasOff && !_displayOff && _mediaSessions.CurrentSnapshot is { } current &&
+                     MusicPlayer2ClientControls.Supports(current))
+                EvaluateNow();
+
+            if (level < MemoryPruneLevel.Idle)
+                return;
 
             _likedMids.Clear();
             _likedIds.Clear();
@@ -395,7 +400,13 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     /// <summary>按最新快照发起一轮评估（fire-and-forget；异常只进日志，不得打断媒体管线）。/ Starts one evaluation against the latest snapshot (fire-and-forget; exceptions only log and must not break the media pipeline).</summary>
     private void EvaluateNow() => _ = EvaluateAsync();
 
-    private async Task EvaluateAsync()
+    // An error click can only request another read, even if a queued response just made the heart actionable.
+    internal Task InvokeFavoriteAsync(QQMusicFavoriteState displayed) =>
+        displayed.Phase == QQMusicFavoritePhase.Error ? EvaluateCurrentAsync(displayed) : ToggleLikeAsync(displayed);
+
+    private Task EvaluateAsync() => EvaluateCurrentAsync(null);
+
+    private async Task EvaluateCurrentAsync(QQMusicFavoriteState? retry)
     {
         QQMusicCookieCredentials credentials;
         LyricsRequest request;
@@ -413,6 +424,31 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
 
             var snapshot = _mediaSessions.CurrentSnapshot ?? MediaSnapshot.Disconnected;
             var settings = SettingsManager.Current;
+            if (retry is not null)
+            {
+                // A snapshot can change before its notification. Never retry a different recording,
+                // and never restart the per-track budget of scheduled QQ lookups.
+                if (!ReferenceEquals(retry, _state) || retry.IsBusy || _displayOff || _resolveCts is null ||
+                    !settings.QQMusicFavorite.Enabled || !snapshot.IsConnected)
+                    return;
+
+                if (NetEaseTransport.IsSource(snapshot.SourceId))
+                {
+                    if (!settings.NetEaseFavorite.Enabled || _resolvedTrackKey != NetEaseCloudKey(snapshot))
+                        return;
+                    ClearNetEaseCloudCacheUnlocked();
+                }
+                else
+                {
+                    if (!MediaRepeatAvailability.IsQQMusic(snapshot.SourceId) ||
+                        _resolvedTrackKey != QQMusicFavoriteResolveKey.Build(snapshot))
+                        return;
+                    // Revalidate the library revision before reusing the cached song list.
+                    _lastCacheRefreshUtc = DateTime.MinValue;
+                }
+                _resolvedTrackKey = null;
+            }
+
             if (!settings.QQMusicFavorite.Enabled || !snapshot.IsConnected || string.IsNullOrWhiteSpace(snapshot.Title))
             {
                 SetInactiveUnlocked(QQMusicFavoritePhase.Disabled);
@@ -941,6 +977,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         _nextClientRead = 0;
         _clientSpotifyTrack = null;
         _clientReading = false;
+        _playlistReadPending = false;
         _qqClientTrack = null;
         _qqRequireTrackNumber = false;
         _resolvedNetEaseSongId = null;

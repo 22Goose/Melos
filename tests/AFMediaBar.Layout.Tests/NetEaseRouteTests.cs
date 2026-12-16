@@ -7,6 +7,8 @@ using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Resources;
 using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -74,6 +76,10 @@ public sealed class NetEaseRouteTests
             bar.CompleteProgressSeek(latest, SeekDispatchResult.NetEaseWindowRequired);
             Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
 
+            var blocked = bar.BeginProgressSeek(135, requests.Begin(), DateTimeOffset.UtcNow);
+            bar.CompleteProgressSeek(blocked, SeekDispatchResult.NetEasePromotionBlocked);
+            Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
+
             var expired = bar.BeginProgressSeek(112, requests.Begin(),
                 DateTimeOffset.UtcNow - PanelSeekConfirmation.ConfirmationTimeout);
             bar.CompleteProgressSeek(expired, SeekDispatchResult.PendingAsync);
@@ -96,7 +102,9 @@ public sealed class NetEaseRouteTests
         var queue = new MediaSeekCoordinator();
         action.Offer(track, queue.Begin(), 65.11);
         StringAssert.Contains(action.Content.ToString(), "1:05");
-        Assert.AreEqual(65.11, action.TakeTarget(track, track));
+        var open = action.TakeTarget(track, track);
+        Assert.AreEqual(65.11, open?.Seconds);
+        Assert.IsTrue(open is { AllowNetEaseWindow: true, DismissNetEasePromotion: false });
         Assert.IsNull(action.TakeTarget(track, track));
 
         action.Offer(track, queue.Begin(), 65.11);
@@ -111,6 +119,66 @@ public sealed class NetEaseRouteTests
         Assert.IsNull(action.TakeTarget(track, track));
         action.Offer(track, queue.Begin(), 65.11);
         Assert.IsNull(action.TakeTarget(track, track with { CanSeek = false }));
+    }
+
+    [STATestMethod]
+    public void Bug510_OnlyAnExplicitCurrentPromotionOfferCanDismissWithoutOpeningNetEase()
+    {
+        var track = Sample(Info("first"));
+        var next = Sample(Info("second"));
+        var queue = new MediaSeekCoordinator();
+        var action = new NetEaseSeekButton();
+        void Offer() => action.Offer(track, queue.Begin(), 105.25, SeekDispatchResult.NetEasePromotionBlocked);
+
+        Offer();
+        var accepted = action.TakeTarget(track, track);
+        Assert.IsTrue(accepted is { Seconds: 105.25, AllowNetEaseWindow: false, DismissNetEasePromotion: true });
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, action.Visibility);
+        Assert.IsNull(action.TakeTarget(track, track));
+        Offer();
+        Assert.IsNull(action.TakeTarget(track, next));
+        Offer();
+        Assert.IsNull(action.TakeTarget(next, track));
+        Offer();
+        queue.Begin();
+        Assert.IsNull(action.TakeTarget(track, track));
+        Offer();
+        action.Dismiss();
+        Assert.IsNull(action.TakeTarget(track, track));
+        Offer();
+        typeof(NetEaseSeekButton).GetField("_expiresAt", Members)!.SetValue(action, Environment.TickCount64 - 1);
+        Assert.IsNull(action.TakeTarget(track, track));
+        Offer();
+        action.Offer(track, queue.Begin(), 77, SeekDispatchResult.NetEaseWindowRequired);
+        Assert.IsTrue(action.TakeTarget(track, track) is { Seconds: 77, AllowNetEaseWindow: true, DismissNetEasePromotion: false });
+        action.Offer(track, queue.Begin(), 77, SeekDispatchResult.Failed);
+        Assert.IsNull(action.TakeTarget(track, track));
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, action.Visibility);
+    }
+
+    [STATestMethod]
+    public void Bug510_ExplicitPromotionAndTimeFitTheDesktopCardAt192Dpi()
+    {
+        var before = Translations.ActiveLanguage;
+        try
+        {
+            foreach (var language in Enum.GetValues<LocalizationLanguage>())
+            {
+                Translations.SetActiveLanguage(language);
+                var track = Sample(Info("first")) with { Duration = 4000 };
+                var action = new NetEaseSeekButton { Padding = new System.Windows.Thickness(10, 5, 10, 5) };
+                System.Windows.Media.VisualTreeHelper.SetRootDpi(action, new System.Windows.DpiScale(2, 2));
+                action.Offer(track, new MediaSeekCoordinator().Begin(), 3705, SeekDispatchResult.NetEasePromotionBlocked);
+                action.Measure(new System.Windows.Size(double.PositiveInfinity, 44));
+                StringAssert.Contains(action.Content.ToString(), "1:01:45");
+                Assert.AreEqual(2d, System.Windows.Media.VisualTreeHelper.GetDpi(action).DpiScaleX);
+                Assert.IsTrue(action.DesiredSize.Width is > 100 and <= 224, $"{language}: {action.DesiredSize.Width}");
+                Assert.AreNotEqual(Translations.Format("Panel.Feedback.SeekNetEase", "1:01:45"), action.Content);
+                Assert.AreNotEqual(Translations.Get("Taskbar.Progress.NetEasePromotion"),
+                    Translations.Get("Taskbar.Progress.NetEaseBackground"));
+            }
+        }
+        finally { Translations.SetActiveLanguage(before); }
     }
 
     private static MediaSnapshot SystemClock(double duration) => MediaSnapshot.Disconnected with

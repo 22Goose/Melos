@@ -19,6 +19,54 @@ public sealed class SurfaceEditHistoryTests
     private const SettingsResetScope Panel = SettingsResetScope.FullPanel;
     private const SettingsResetScope Desktop = SettingsResetScope.DesktopCard;
 
+    [STATestMethod]
+    public void DesktopMaterialIsIndependentReversibleAndSurvivesSaving()
+    {
+        var panel = FullPanelPresentationSettings.Default with { VisualTheme = PlayerVisualTheme.Aurora, UseFocusPalette = true };
+        SettingsManager.SetFullPanelPresentationSettings(panel);
+        var capsule = SettingsManager.Current.TaskbarExperience;
+        var vm = new DisplayModesViewModel(new DisplayMonitorService(), new TaskbarLengthConstraintsService(), new LocalizationService());
+        vm.DesktopMaterial = DesktopCardMaterial.SolidColor;
+        Assert.AreEqual(DesktopCardMaterial.FollowPanel, vm.DesktopMaterial);
+        vm.SwitchToDesktopCardModeCommand.Execute(null);
+        Assert.AreEqual(panel, SettingsManager.Current.DesktopCard.ResolvePresentation(panel));
+        vm.DesktopMaterial = DesktopCardMaterial.SolidColor;
+        vm.SetDesktopSolidColorCommand.Execute("#F2F4F8");
+        Assert.AreEqual("#F2F4F8", vm.DesktopSolidHex);
+        var copy = System.Text.Json.JsonSerializer.Deserialize<DesktopCardSettings>(
+            System.Text.Json.JsonSerializer.Serialize(SettingsManager.Current.DesktopCard))!.Normalize();
+        Assert.AreEqual(copy, SettingsManager.Current.DesktopCard);
+        var presentation = copy.ResolvePresentation(panel);
+        Assert.AreEqual(PlayerVisualTheme.SolidColor, presentation.VisualTheme);
+        Assert.IsFalse(presentation.SolidFollowArtwork);
+        Assert.AreEqual("#F2F4F8", presentation.SolidBackgroundColor);
+        vm.DesktopMaterial = DesktopCardMaterial.Transparent;
+        vm.DesktopDarkText = true;
+        Assert.IsTrue(vm.DesktopClear);
+        var clear = SettingsManager.Current.DesktopCard;
+        Assert.IsTrue(clear.BackgroundOpacity(false) is > 0 and < .01);
+        Assert.AreEqual(1d, clear.BackgroundOpacity(true));
+        Assert.IsTrue(vm.Edits.Reset(new SurfaceResetPlan(Desktop)));
+        Assert.AreEqual(DesktopCardMaterial.FollowPanel, vm.DesktopMaterial);
+        vm.Edits.Undo(Desktop);
+        Assert.AreEqual(clear, SettingsManager.Current.DesktopCard);
+        Assert.AreEqual(panel, SettingsManager.Current.FullPanelPresentation);
+        Assert.AreEqual(capsule, SettingsManager.Current.TaskbarExperience);
+    }
+
+    [TestMethod]
+    public void MaterialPreviewNeverEditsTheSavedCardOrThePlayer()
+    {
+        var saved = SettingsManager.Current.DesktopCard;
+        var panel = SettingsManager.Current.FullPanelPresentation;
+        var sample = saved with { Material = DesktopCardMaterial.FrostedGlass };
+        Assert.IsTrue(sample.BackgroundOpacity(false) is > 0.5 and < 1);
+        Assert.AreEqual(PlayerVisualTheme.SolidColor, sample.ResolvePresentation(panel).VisualTheme);
+        Assert.AreEqual(saved, SettingsManager.Current.DesktopCard);
+        Assert.AreEqual(DesktopCardMaterial.FollowPanel, (sample with { Material = (DesktopCardMaterial)999 }).Normalize().Material);
+        Assert.AreEqual(DesktopCardMaterial.FollowPanel, System.Text.Json.JsonSerializer.Deserialize<DesktopCardSettings>("{}")!.Material);
+    }
+
     [TestInitialize]
     public void Initialize()
     {
@@ -270,8 +318,21 @@ public sealed class SurfaceEditHistoryTests
     }
 
     [TestMethod]
+    public void Bug503_LyricsLayoutDoesNotRestoreHiddenPlaybackControls()
+    {
+        var bar = SettingsManager.Current.TaskbarExperience;
+        var sections = bar.FullPanel with { MediaControlsVisible = false, AudioControlsVisible = false, MediaInfoVisible = true };
+        SettingsManager.SetTaskbarExperienceSettings(bar with { FullPanel = sections });
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { LyricsVisible = false });
+        PanelLayoutSelection.Select(PanelLayoutChoice.Lyrics);
+        Assert.AreEqual(sections, SettingsManager.Current.TaskbarExperience.FullPanel);
+        Assert.AreEqual(PanelLayoutChoice.Lyrics, PanelLayoutSelection.Read(SettingsManager.Current));
+    }
+
+    [TestMethod]
     public void SleeveRestoresRequiredSectionsAndUndoReturnsToCustom()
     {
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { LyricsVisible = false });
         var bar = SettingsManager.Current.TaskbarExperience;
         SettingsManager.SetTaskbarExperienceSettings(bar with
         {

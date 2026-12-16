@@ -2,6 +2,9 @@ using AFMediaBar.Classes.Services.Layout;
 
 namespace AFMediaBar.Classes.Settings;
 
+/// <summary>独立桌面卡片的背景材质。 / Background material for the standalone desktop card.</summary>
+public enum DesktopCardMaterial { FollowPanel, Transparent, FrostedGlass, AlbumColor, SolidColor }
+
 /// <summary>
 /// 独立桌面音乐卡片的视觉样式家族：全部沿用 Melos 专辑色场、无色带光晕与无缝播控基因。
 /// Visual style family for the standalone desktop music card, all extending Melos's living album color-field and frameless transport DNA.
@@ -68,6 +71,38 @@ public sealed record DesktopCardSettings(
     /// <summary>是否隐藏桌面音乐卡片的专辑封面，仅保留歌词与播控（方形黑胶样式以封面为主体，自动保留封面）。 / Whether to hide album artwork on the desktop music card for a lyrics-and-controls layout (SquareSleeve always retains its cover).</summary>
     public bool HideArtwork { get; init; }
 
+    public DesktopCardMaterial Material { get; init; } = DesktopCardMaterial.FollowPanel;
+    public string SolidColor { get; init; } = FullPanelPresentationSettings.DefaultSolidBackgroundColorHex;
+    public bool DarkTextOnClear { get; init; }
+
+    // The original desktop card inherited the expanded player's palette. Keep this
+    // default for existing profiles, including users with custom album colour settings.
+    internal FullPanelPresentationSettings ResolvePresentation(FullPanelPresentationSettings panel) => Material switch
+    {
+        DesktopCardMaterial.FollowPanel => panel,
+        DesktopCardMaterial.AlbumColor => panel with { VisualTheme = PlayerVisualTheme.Default, UseFocusPalette = false },
+        _ => panel with
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = false,
+            UseFocusPalette = false,
+            SolidBackgroundColor = Material switch
+            {
+                DesktopCardMaterial.SolidColor => SolidColor,
+                DesktopCardMaterial.Transparent when DarkTextOnClear => "#F2F4F8",
+                _ => FullPanelPresentationSettings.DefaultSolidBackgroundColorHex
+            }
+        }
+    };
+
+    internal double BackgroundOpacity(bool highContrast) => highContrast ? 1 : Material switch
+    {
+        // Keep a single alpha step so empty areas of a layered window remain draggable.
+        DesktopCardMaterial.Transparent => 1d / 255,
+        DesktopCardMaterial.FrostedGlass => 0.78,
+        _ => 1
+    };
+
     /// <summary>主屏全屏时在副屏工作区自动弹出桌面卡片的目标角落（默认右下角）。 / Target corner of the secondary monitor work area where the desktop card auto-shows during primary fullscreen (default BottomRight).</summary>
     public SecondaryMonitorCorner AutoShowSecondaryCorner { get; init; } = SecondaryMonitorCorner.BottomRight;
 
@@ -93,6 +128,9 @@ public sealed record DesktopCardSettings(
         Left = Left is { } left && double.IsFinite(left) ? left : null,
         Top = Top is { } top && double.IsFinite(top) ? top : null,
         Style = Enum.IsDefined(Style) ? Style : DesktopCardStyle.PortraitVinyl,
+        Material = Enum.IsDefined(Material) ? Material : DesktopCardMaterial.FollowPanel,
+        SolidColor = Classes.Utils.ColorHex.TryParse(SolidColor, out var color)
+            ? Classes.Utils.ColorHex.Format(color) : FullPanelPresentationSettings.DefaultSolidBackgroundColorHex,
         Size = Enum.IsDefined(Size) ? Size : DesktopCardSize.Medium,
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, MinimumScale, MaximumScale) : DefaultScale,
         AutoShowSecondaryCorner = Enum.IsDefined(AutoShowSecondaryCorner)

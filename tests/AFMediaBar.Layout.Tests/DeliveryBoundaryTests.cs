@@ -58,6 +58,19 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug511_UseActionsQuotaOnlyForReleaseMetadata()
+    {
+        string script = Read("installer/publish-update-manifest.ps1");
+        Before(script, "$env:GITHUB_ACTIONS -eq 'true' -and $env:GH_TOKEN", "$metadataHeaders.Authorization = \"Bearer $env:GH_TOKEN\"");
+        Before(script, "$metadataHeaders.Authorization =", "https://api.github.com/repos/$repository/releases/tags/$Tag");
+        Before(script, "-Headers $metadataHeaders -MaximumRedirection 0", "Invoke-WebRequest -Uri $assetUrl");
+        var publicDownload = script[script.IndexOf("Invoke-WebRequest -Uri $assetUrl", StringComparison.Ordinal)..];
+        Assert.IsFalse(publicDownload.Contains("$metadataHeaders", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(publicDownload.Contains("GH_TOKEN", StringComparison.OrdinalIgnoreCase));
+        Before(publicDownload, "$downloadedHash -ne $assetSha256", "Publish-Manifest $manifestFile");
+    }
+
+    [TestMethod]
     public void Bug450_ManifestJobsCanRequestPagesBuilds()
     {
         var workflow = Read(".github/workflows/release.yml").ReplaceLineEndings("\n");

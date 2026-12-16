@@ -93,22 +93,16 @@ public interface ITaskbarDockService
     bool IsTaskbarVertical(IntPtr taskbarHandle);
 
     /// <summary>
-    /// 将窗口转换为任务栏的子窗口（WS_CHILD + SetParent）。
-    /// Turns the window into a WS_CHILD of the taskbar (SetParent).
-    ///
-    /// 实现 Implementation:
-    /// 1. 修改窗口样式为 WS_CHILD（移除 WS_POPUP）
-    ///    Modify window style to WS_CHILD (remove WS_POPUP)
-    /// 2. 调用 SetParent 将窗口设为任务栏的子窗口
-    ///    Call SetParent to set window as child of taskbar
+    /// 在窗口所属线程发起。后台检查任务栏响应，回到原线程确认请求仍有效后再挂接。
+    /// Start on the window's owning thread. Probe the tray off-thread and recheck the request on the owner before attaching.
     /// </summary>
-    bool DockWindow(IntPtr windowHandle, IntPtr taskbarHandle);
+    Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach);
 
     /// <summary>
-    /// 在关闭前将应用窗口从 Explorer 任务栏解挂，避免进程退出期间保留跨进程父子关系。
-    /// Detaches the app window from Explorer before closing, avoiding a cross-process parent relationship during shutdown.
+    /// 关闭旧宿主前异步检查任务栏。超时或宿主已销毁时不再改动窗口。
+    /// Probe before detaching a retired host. Leave the HWND alone on timeout or if already destroyed.
     /// </summary>
-    void UndockWindow(IntPtr windowHandle);
+    Task<bool> UndockWindowAsync(IntPtr windowHandle, Func<bool> canDetach);
 
     /// <summary>
     /// 定位并调整子窗口的大小，覆盖整个任务栏。

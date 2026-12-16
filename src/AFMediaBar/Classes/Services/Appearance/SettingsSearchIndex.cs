@@ -234,6 +234,8 @@ public static class SettingsSearchIndex
             "显示出来", "顯示出來", "show again");
         Row("DesktopCard.Settings.Style.Title", "形态", "尺寸", "size", "style", "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片",
             "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip", "方形黑胶", "方形黑膠", "square", "sleeve");
+        Row("DesktopCard.Material.Title", "桌面卡片材质", "桌面卡片背景", "桌面卡片透明", "磨砂", "封面取色", "桌面卡片纯色",
+            "桌面卡片材質", "桌面卡片純色", "desktop card material", "desktop card background", "clear", "matte", "solid");
         Row("DesktopCard.Settings.Topmost.Title", "置顶", "topmost");
         Row("DesktopCard.Settings.Lyrics.Title", "桌面歌词", "桌面歌詞");
         Row("DesktopCard.Settings.HideArtwork.Title", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "仅歌词", "僅歌詞",

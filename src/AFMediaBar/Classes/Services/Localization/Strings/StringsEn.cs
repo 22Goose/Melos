@@ -151,7 +151,9 @@ internal static class StringsEn
         table.Add("Panel.Feedback.TransportFailed", "Playback failed. Press play to retry.");
         table.Add("Panel.Feedback.SwitchedSource", "Switched to {0}");
         table.Add("Panel.Feedback.SeekFailed", "Couldn’t seek. Try again");
-        table.Add("Taskbar.Progress.NetEaseBackground", "NetEase cannot seek in the background");
+        table.Add("Taskbar.Progress.NetEaseBackground", "NetEase didn’t seek in the background. Try again");
+        table.Add("Taskbar.Progress.NetEasePromotion", "A NetEase ad blocked seeking. Retry in the card");
+        table.Add("Panel.Feedback.DismissNetEasePromotion", "Close NetEase ad → {0}");
         table.Add("Panel.Feedback.SeekNetEase", "Open NetEase at {0}");
         table.Add("Panel.Feedback.SeekUnconfirmed", "The player hasn’t confirmed the seek. Try again");
         table.Add("Panel.Feedback.SessionUnavailable", "The current audio session disconnected");
@@ -914,10 +916,11 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player in Source list, or turn off the source allow list.");
         table.Add("Media.Diagnostic.Guide.Foobar2000", "In foobar2000, open Preferences → Advanced → Display and enable \"Integrate with Windows Universal Volume Control\". Keep the playback time in the Default UI status bar to sync lyrics even in the system tray. For seeking, repeat and shuffle, install foo_beefweb (default port 8880).");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "Start playback in the player and ensure System Media Transport Controls (SMTC) are enabled in its settings, then click Re-scan.");
-        table.Add("Media.Diagnostic.Guide.Kugou", "Start playback in a recent KuGou desktop build with system media controls enabled, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Kugou", "Open KuGou from Start, play a song and click Re-scan. If the title is still missing, check system media controls in KuGou.");
         table.Add("Media.Diagnostic.Guide.LxMusic", "Use the installed build of LX Music for native SMTC, or enable Open API (default port 23330) in LX Music Settings so Melos connects automatically.");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee does not emit Windows SMTC by default — install the mb_MediaControl plugin, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.NetEase", "Play a song in NetEase. If the title is missing, enable SMTC in Settings → System (3.x). Update first if 3.0.x lacks this option. Run NetEase without administrator rights, skip a track and click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.NetEase32Bit", "The 32-bit NetEase app is playing, but Melos hasn’t received a song title. Try the 64-bit app, play a song and click Re-scan.");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "Start playing audio or video in PotPlayer and ensure system media-key / SMTC integration is enabled.");
         table.Add("Media.Diagnostic.Guide.QQMusic", "Enable System Media Transport Controls (SMTC) in QQ Music Settings → General / Hotkeys, skip a track, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
@@ -1176,7 +1179,7 @@ internal static class StringsEn
         table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "NetEase window unavailable — click to open Media & alerts and scan QR for cloud sync");
         table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "NetEase sign-in expired — click to open Media & alerts and scan QR code again");
         table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "No trusted NetEase match for this track");
-        table.Add("Panel.FullPanel.Favorite.Error", "Heart state unavailable, retries on the next track");
+        table.Add("Panel.FullPanel.Favorite.Error", "Couldn’t check favorites. Click to retry without changing your favorites.");
         table.Add("Panel.FullPanel.Favorite.Like", "Add to “I like”");
         table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ Music sign-in expired — click to open Media & alerts and scan QR code again");
         table.Add("Panel.FullPanel.Favorite.Matched", "Matched: {0}");
@@ -1205,7 +1208,7 @@ internal static class StringsEn
         table.Add("Panel.Repeat.RadarToOne", "{0} · Click to repeat this track");
         table.Add("Panel.Repeat.Changing", "Changing playback mode…");
         table.Add("Panel.Repeat.QQUnconfirmed", "QQ Music hasn’t confirmed the mode change");
-        table.Add("Panel.Repeat.NetEaseUnavailable", "Playback mode isn’t available on this NetEase view (e.g. Private FM or window not ready)");
+        table.Add("Panel.Repeat.NetEaseUnavailable", "Can’t read the playback mode. Open the main NetEase window and try again.");
         table.Add("Panel.Repeat.Unavailable", "Playback mode unavailable");
         table.Add("Panel.Volume.CurrentAppVolume", "Current app volume");
         table.Add("Panel.Volume.CurrentMedia", "Current media");
@@ -1614,11 +1617,17 @@ internal static class StringsEn
         table.Add("DesktopCard.Settings.GroupTitle", "Floating Desktop Card");
         table.Add("DesktopCard.Settings.GroupDescription", "Use the desktop card alongside the taskbar capsule. Drag any edge or corner to resize it.");
         table.Add("DesktopCard.Settings.Open.Title", "Show floating desktop card");
-        table.Add("DesktopCard.Settings.Open.Description", "Show the card alongside the taskbar capsule.");
+        table.Add("DesktopCard.Settings.Open.Description", "Hold the title, lyrics or cover and drag to the desktop. Drag the card back to the taskbar to close it.");
+        table.Add("DesktopCard.Pull.Hint", "Hold and drag to the desktop");
+        table.Add("DesktopCard.Pull.Ready", "Drop on desktop · Esc to cancel");
         table.Add("DesktopCard.Settings.Style.Title", "Card style");
         table.Add("DesktopCard.Settings.Style.Description", "Choose Landscape Vinyl, Portrait Vinyl, Widescreen, Lyric Strip or Square Sleeve here or on the card itself.");
         table.Add("DesktopCard.Settings.Size.Title", "Card size");
         table.Add("DesktopCard.Settings.Size.Description", "Scale the floating card to suit your desk space and display resolution (Small / Medium / Large).");
+        table.Add("DesktopCard.Material.Title", "Desktop card material");
+        table.Add("DesktopCard.Material.Description", "Match uses the expanded player’s background. Other choices apply here only. Square sleeve keeps its cover.");
+        table.Add("DesktopCard.Material.Follow", "Match");
+        table.Add("DesktopCard.Material.DarkText", "Dark text on clear");
         table.Add("DesktopCard.Settings.Topmost.Title", "Always on top");
         table.Add("DesktopCard.Settings.Topmost.Description", "Keep the desktop card floating above ordinary windows while you work.");
         table.Add("DesktopCard.Settings.Lyrics.Title", "Show synced lyrics");
@@ -1649,6 +1658,10 @@ internal static class StringsEn
         table.Add("Wheel.Action.MediaSource", "Media source");
         table.Add("Wheel.Hint.Chord", "{0} + wheel: {1}");
         table.Add("Wheel.Hint.Plain", "Plain wheel: {0}");
+        table.Add("Wheel.Preview.Volume", "Scroll for volume");
+        table.Add("Wheel.Preview.Left", "Left + scroll");
+        table.Add("Wheel.Preview.Right", "Right + scroll");
+        table.Add("Wheel.Preview.Shift", "Shift + scroll");
         table.Add("Wheel.Hint.WithValue", "{0} (now: {1})");
         table.Add("Wheel.Line.WithValue", "{0}: {1}");
 

@@ -563,6 +563,35 @@ public sealed class FixedWidthLyricLayoutTests
         });
     }
 
+    [STATestMethod]
+    public void Bug495_JoiningAnOverflowingLineNearItsEndShowsTheTailWithoutQuadraticWork()
+    {
+        if (!MotionPolicy.ResolveCurrent().UseContinuousMotion)
+            return; // The reduced motion path never starts the marquee.
+        ConfigureSettings(TaskbarLengthMode.Fixed, 475, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, spectrumVisible: false, mediaControlsVisible: true);
+        SettingsManager.Current.LyricsSyllableHighlightEnabled = false;
+        WithHostedControl(475, (control, host) =>
+        {
+            void Play(int repeats)
+            {
+                var line = string.Concat(Enumerable.Repeat("初夏微风 Home ", repeats)) + "尾声";
+                var lyrics = CreateLyrics(new LyricLine(0, 200, line));
+                control.UpdateSongInfo(CreateSnapshot("First light", "依晨", lyrics, 185, 220, true, DateTimeOffset.UtcNow));
+                host.UpdateLayout();
+            }
+
+            Play(4); // Warm the font and layout caches.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Play(128);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            var text = GetElement<TextBlock>(control, "SongLyrics").Text;
+            Assert.IsTrue(text.EndsWith("尾声", StringComparison.Ordinal));
+            Assert.IsTrue(text.Length < 300, "The viewport should follow the current playback position.");
+            Assert.IsTrue(allocated < 24 * 1024 * 1024, $"Joining the line allocated {allocated:N0} bytes.");
+        });
+    }
+
     private static void ConfigureSettings(
         TaskbarLengthMode lengthMode,
         double fixedLengthDip,

@@ -63,6 +63,26 @@ public sealed class CapsuleFavoriteTests
     }
 
     [STATestMethod]
+    public void Bug501_CapsuleForwardsTheDisplayedErrorOnlyOnceWhileResolving()
+    {
+        WithCapsule(bar =>
+        {
+            bar.UpdateSongInfo(Track with { SourceId = "Tencent.QQMusic", SourceName = "QQ Music" });
+            var requested = new List<QQMusicFavoriteState>();
+            var error = new QQMusicFavoriteState(QQMusicFavoritePhase.Error);
+            bar.FavoriteRequested += (_, state) => requested.Add(state);
+            bar.ApplyFavoriteState(error);
+            Assert.IsTrue(bar.TaskbarFavoriteButton.IsEnabled);
+            Assert.AreSame(Brushes.Transparent, bar.TaskbarFavoriteIcon.Fill);
+            bar.TaskbarFavoriteButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            bar.ApplyFavoriteState(new QQMusicFavoriteState(QQMusicFavoritePhase.Resolving));
+            Assert.IsFalse(bar.TaskbarFavoriteButton.IsEnabled);
+            bar.TaskbarFavoriteButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.AreSame(error, requested.Single());
+        });
+    }
+
+    [STATestMethod]
     public void Bug474_MusicPlayer2HeartRequestsTheDisplayedStateAndWaitsForReadback()
     {
         Assert.IsNotNull(PlayerFavorites.For(Track));
@@ -172,6 +192,40 @@ public sealed class CapsuleFavoriteTests
                 }
             }
         }, thickness, density, scale);
+    }
+
+    [STATestMethod]
+    [DataRow(1.0)]
+    [DataRow(1.25)]
+    [DataRow(1.75)]
+    [DataRow(2.0)]
+    public void Bug507_CapsuleSongTextTakesPreviewAndHoldWithoutTakingPlayerControls(double dpi)
+    {
+        WithCapsule(bar =>
+        {
+            SettingsManager.Current.TaskbarBarPositionLocked = true;
+            bar.ApplyFavoriteState(Ready);
+            var size = new Size(380, 56);
+            bar.Measure(size);
+            bar.Arrange(new Rect(size));
+            bar.UpdateLayout();
+            var text = bar.SongInfoSurface;
+            var center = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), bar);
+            var hit = bar.InputHitTest(center) as DependencyObject;
+            Assert.IsTrue(bar.IsCardPullTarget(hit, false), $"Text area hit {(hit as FrameworkElement)?.Name}");
+            Assert.IsTrue(bar.IsCardPullTarget(bar.SongTitle, true));
+            Assert.IsTrue(bar.IsCardPullTarget(bar.SongImageBorder, true));
+            Assert.IsFalse(bar.IsCardPullTarget(bar.SongImageBorder, false));
+            foreach (var control in new FrameworkElement[] { bar.TaskbarRestProgressHitRail,
+                bar.TaskbarFavoriteButton, bar.TaskbarRestPlayPauseButton, bar.TaskbarOutputDeviceSurface,
+                bar.TaskbarDirectFullPanelHandle, bar.TaskbarVolumeSurface, bar.TaskbarPerformanceHoverSurface })
+                Assert.IsFalse(bar.IsCardPullTarget(control, true), control.Name);
+            var original = bar.SongInfoStackPanel.ToolTip;
+            bar.SetCardPeekVisible(true);
+            bar.RefreshWheelTooltip();
+            bar.SetCardPeekVisible(false);
+            Assert.AreSame(original, bar.SongInfoStackPanel.ToolTip);
+        }, scale: dpi);
     }
 
     // 给 WPF 命中测试提供可见的视觉树，不挂接任务栏或打开窗口。 / Exercise WPF hit testing without a desktop window.

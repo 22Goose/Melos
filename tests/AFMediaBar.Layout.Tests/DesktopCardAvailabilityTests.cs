@@ -30,6 +30,7 @@ public sealed class DesktopCardAvailabilityTests
         var type = typeof(DesktopMusicCardWindow);
         var card = (DesktopMusicCardWindow)RuntimeHelpers.GetUninitializedObject(type);
         typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(card, null);
+        AttachMaterialLayers(card);
         foreach (var field in type.GetFields(Members))
         {
             if (typeof(Button).IsAssignableFrom(field.FieldType) || field.FieldType == typeof(TextBlock) ||
@@ -41,6 +42,15 @@ public sealed class DesktopCardAvailabilityTests
         }
 
         return card;
+    }
+
+    internal static void AttachMaterialLayers(DesktopMusicCardWindow card)
+    {
+        var type = typeof(DesktopMusicCardWindow);
+        type.GetField("_desktopAppearance", Members)!.SetValue(card, DesktopCardSettings.Default);
+        foreach (var field in type.GetFields(Members))
+            if (field.Name is "ColorFieldBaseBrush" or "CardContourGlow" || field.Name.StartsWith("ShadowLayer", StringComparison.Ordinal))
+                field.SetValue(card, Activator.CreateInstance(field.FieldType));
     }
 
     [STATestMethod]

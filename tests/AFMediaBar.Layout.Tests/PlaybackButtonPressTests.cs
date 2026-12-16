@@ -113,6 +113,29 @@ public sealed class PlaybackButtonPressTests
     }
 
     [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug501_RetryCannotBecomeAToggleBetweenPressAndRelease(bool pointer)
+    {
+        var media = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        Show(media, 1, First);
+        var root = new Grid();
+        var button = new Button();
+        root.Children.Add(button);
+        var state = new QQMusicFavoriteState(QQMusicFavoritePhase.Error);
+        var guard = new PlaybackButtonPress(root, media, favorite: () => state);
+        var allowed = new List<bool>();
+        button.AddHandler(Mouse.MouseUpEvent, new MouseButtonEventHandler((_, _) => allowed.Add(guard.SameFavorite)), true);
+        button.AddHandler(Keyboard.KeyUpEvent, new KeyEventHandler((_, _) => allowed.Add(guard.SameFavorite)), true);
+        PreviewDown(button, pointer);
+        state = new QQMusicFavoriteState(QQMusicFavoritePhase.Ready, Liked: true);
+        Release(button, pointer);
+        PreviewDown(button, pointer);
+        Release(button, pointer);
+        CollectionAssert.AreEqual(new[] { false, true }, allowed);
+    }
+
+    [STATestMethod]
     public void Bug262_HandledSliderReleaseDoesNotBlockAnUnrelatedCommandAfterAPlayerChange()
     {
         var media = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));

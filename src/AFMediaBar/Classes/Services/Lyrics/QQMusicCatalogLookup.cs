@@ -60,7 +60,7 @@ internal static class QQMusicCatalogLookup
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1500));
-        var cleanedTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(request.Title));
+        var cleanedTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(request.Title), searchHint: true);
         var primaryArtist = LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators);
         var queries = BuildSmartboxQueries(request, cleanedTitle, primaryArtist);
 
@@ -134,10 +134,6 @@ internal static class QQMusicCatalogLookup
         return list.ToArray();
     }
 
-    private static bool AllowsBilingualAlias(LyricsRequest request) =>
-        LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0 &&
-        request.MatchStrictness != LyricsMatchStrictness.Exact;
-
     private static (string[] Mids, bool ExactTitleMatches) SelectSuggestionMids(
         LyricsRequest request, string cleanedTitle, Suggestion[] items)
     {
@@ -154,7 +150,8 @@ internal static class QQMusicCatalogLookup
         // QQ Smartbox returns base song names (e.g. omitting "(Live)" or bilingual translation suffixes);
         // allow cleaned/bilingual pre-filtering only as a fetch hint—every returned MID still undergoes
         // full GetSong() detail verification via MatchesRecording / LyricsMatchPolicy.Evaluate.
-        var allowAlias = AllowsBilingualAlias(request);
+        var allowAlias = LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0 &&
+            request.MatchStrictness != LyricsMatchStrictness.Exact;
         var hasCleanedHint = !string.IsNullOrWhiteSpace(cleanedTitle) && !SameText(request.Title, cleanedTitle);
         if (!hasCleanedHint && !allowAlias)
             return ([], false);
@@ -177,12 +174,12 @@ internal static class QQMusicCatalogLookup
     internal static bool MatchesRecording(
         LyricsRequest request, string? title, string[]? artists, string? album, double? durationMs)
     {
-        var allowAlias = AllowsBilingualAlias(request);
-        return QQMusicDesktopCatalog.SameLabel(request.Title, title, allowAlias) &&
+        var expectedMs = LyricsSearch.ToDurationMilliseconds(request.DurationSeconds);
+        var allowAlias = expectedMs is > 0 && request.MatchStrictness != LyricsMatchStrictness.Exact;
+        return QQMusicDesktopCatalog.SameTitle(request, title, allowAlias, expectedMs, durationMs) &&
             SameArtists(request, artists, allowAlias) &&
             (string.IsNullOrWhiteSpace(request.Album) || QQMusicDesktopCatalog.SameLabel(request.Album, album, allowAlias)) &&
-            (LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is not { } expectedMs ||
-             durationMs is > 0 && Math.Abs(durationMs.Value - expectedMs) <= 2000);
+            (expectedMs is null || durationMs is > 0 && Math.Abs(durationMs.Value - expectedMs.Value) <= 2000);
     }
 
     // Keep version suffixes and all credited singers. QQ song detail reports whole seconds.

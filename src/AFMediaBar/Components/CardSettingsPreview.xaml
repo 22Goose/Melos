@@ -47,6 +47,17 @@
             </Grid.ColumnDefinitions>
             <Grid x:Name="Stage" Height="96" VerticalAlignment="Center" SizeChanged="OnStageSizeChanged" ClipToBounds="True">
                 <Grid x:Name="Body" TextElement.Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border x:Name="DesktopBackdrop" Visibility="Collapsed" IsHitTestVisible="False" Background="#EEF2F7">
+                    <Border x:Name="DesktopWallpaper">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0.1,1" EndPoint="0.9,0">
+                                <GradientStop Color="#403850" Offset="0"/>
+                                <GradientStop Color="#345774" Offset="0.45"/>
+                                <GradientStop Color="#576F70" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    </Border>
                     <Border x:Name="Surface" Background="#191919" />
                     <Image x:Name="Texture" Stretch="UniformToFill" Opacity="0.56" RenderOptions.BitmapScalingMode="HighQuality" />
                     <Canvas>

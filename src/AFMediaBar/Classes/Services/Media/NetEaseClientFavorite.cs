@@ -154,7 +154,7 @@ internal static class NetEaseClientFavorite
                 }
             }
         }
-        catch (Exception ex) when (ex is COMException or InvalidComObjectException or
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or
                                    InvalidOperationException or Win32Exception or ArgumentException)
         {
             // The player may be closing or CEF may have replaced the current track.

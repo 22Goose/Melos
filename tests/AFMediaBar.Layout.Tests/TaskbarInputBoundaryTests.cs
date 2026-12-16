@@ -57,7 +57,7 @@ public sealed class TaskbarInputBoundaryTests
         using var parent = new HwndSource(new HwndSourceParameters("Test parent", 800, 48) { WindowStyle = WS_POPUP });
         using var child = new HwndSource(new HwndSourceParameters("Test host", 800, 48) { WindowStyle = WS_POPUP });
         var dock = new TaskbarDockService(new DisplayMonitorService());
-        Assert.IsTrue(dock.DockWindow(child.Handle, parent.Handle));
+        Assert.IsTrue(dock.DockAndPump(child.Handle, parent.Handle));
         var body = new RECT { Left = 20, Top = 2, Right = 200, Bottom = 46 };
         var region = CreateRectRgn(0, 0, 0, 0);
         Assert.AreNotEqual(IntPtr.Zero, region);

@@ -60,6 +60,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _trayTooltipTimer;
     private WheelGestureSlot? _appliedTrayWheelSlot;
     private bool _trayWheelResultShown;
+    private Task? _trayHintRead;
+    private long _nextTrayValueRead;
     private bool _disposed;
 
     public ObservableCollection<AudioDeviceOption> OutputDevices { get; } = [];
@@ -114,7 +116,6 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _localization.LanguageChanged += OnLanguageChanged;
         _trayIconService.LeftClicked += OnTrayLeftClicked;
         _trayIconService.ContextMenuRequested += OnTrayContextMenuRequested;
-        _trayIconService.TooltipOpening += OnTrayTooltipOpening;
         ConfigureTrayWheel();
         _mouseInputMonitor.WheelChanged += OnTrayWheelChanged;
         _mediaSessionService.SnapshotChanged += OnMediaSnapshotChanged;
@@ -124,8 +125,11 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         // show up in the tooltip immediately.
         _trayTooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _trayTooltipTimer.Tick += OnTrayTooltipTimerTick;
+        _trayIconService.TooltipOpening += OnTrayTooltipOpening;
+        _trayIconService.TooltipClosing += EndTrayHover;
         _audioInteraction.OutputMonitor.DefaultOutputChanged += OnDefaultOutputChanged;
         _mouseInputMonitor.Start();
+        _trayIconService.UpdateTrack(_mediaSessionService.CurrentSnapshot);
         ApplyLightweightTrayHint();
     }
 
@@ -518,7 +522,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 if (result.VolumePercent is int next)
                     Applications.FirstOrDefault(item => string.Equals(item.ProcessName, result.ProcessName,
                         StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
-                SetTrayTooltip(result.Message, wheelFeedback: true);
+                SetTrayTooltip(result.Message, wheelFeedback: true, volumePercent: result.VolumePercent);
             }
         }
         catch (Exception exception)
@@ -650,6 +654,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnMediaSnapshotChanged(object? sender, MediaSnapshot snapshot)
     {
+        if (_disposed) return;
+        _trayIconService.UpdateTrack(snapshot);
         if (string.Equals(_tooltipSourceId, snapshot.SourceId, StringComparison.Ordinal) &&
             string.Equals(_tooltipSourceName, snapshot.SourceName, StringComparison.Ordinal))
         {
@@ -686,6 +692,14 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         QueueTrayTooltipRefresh();
     }
 
+    private void EndTrayHover()
+    {
+        if (!_trayTooltipTimer.IsEnabled) return;
+        _trayTooltipTimer.Stop();
+        _tooltipRefreshVersion++;
+        _trayHintRead = null;
+    }
+
     private void OnInteractionSettingsChanged(object? sender, EventArgs e)
     {
         if (!_trayTooltipTimer.Dispatcher.CheckAccess())
@@ -706,7 +720,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         if (!TrayWheelHintsEnabled)
         {
             _trayTooltipTimer.Stop();
-            _trayIconService.UpdateTooltip(null); // Ordinary app label, not a wheel instruction.
+            _trayIconService.UpdateTooltip(null); // Keep the song, omit wheel instructions.
         }
         else if (_trayTooltipTimer.IsEnabled)
             QueueTrayTooltipRefresh();
@@ -730,7 +744,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             WheelGestureSlot.Primary,
             settings.Modifier,
             WheelTooltipPolicy.BuildActionName(settings.TrayPrimaryWheelAction));
-        _trayIconService.UpdateTooltip(WheelTooltipPolicy.BuildHintWithValue(hint, null));
+        _trayIconService.UpdateTooltip(hint, settings.TrayPrimaryWheelAction == TrayWheelBehavior.AdjustVolume
+            ? new PreviewVolume(null) : null);
     }
 
     private void OnTrayTooltipTimerTick(object? sender, EventArgs e) => _ = AdvanceTrayTooltipPoll();
@@ -741,7 +756,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             return;
 
         var version = ++_tooltipRefreshVersion;
-        _ = RefreshTrayTooltipAsync(version);
+        _nextTrayValueRead = Environment.TickCount64 + 1000;
+        _trayHintRead = RefreshTrayTooltipAsync(version);
     }
 
     private async Task RefreshTrayTooltipAsync(int version)
@@ -786,7 +802,11 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
             if (!_disposed && version == _tooltipRefreshVersion && TrayWheelHintsEnabled)
             {
-                _trayIconService.UpdateTooltip(text);
+                _trayIconService.UpdateTooltip(text, behavior == TrayWheelBehavior.AdjustVolume
+                    ? new PreviewVolume(application?.VolumePercent, application?.IsMuted == true,
+                        slot == WheelGestureSlot.Chord ? settings.Modifier : null)
+                    : null, device is not null && slot == WheelGestureSlot.Primary
+                        ? AudioTooltipPolicy.BuildOutputDevice(device) : null);
             }
         }
         catch (Exception exception)
@@ -833,11 +853,20 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         try { over = await _mouseInputMonitor.IsPointerOverTrayAsync(); }
         finally { _checkingTrayPointer = false; }
         if (_disposed || version != _tooltipRefreshVersion || !_trayTooltipTimer.IsEnabled) return;
-        if (over) QueueTrayTooltipRefresh();
-        else _trayTooltipTimer.Stop();
+        if (!over) { EndTrayHover(); return; }
+
+        // Sample the modifier promptly, but don't restart a device read every
+        // 120 ms. On a slow endpoint every result used to expire before display.
+        var slot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
+        if (ShouldRefreshTrayValue(slot != _appliedTrayWheelSlot, _trayWheelResultShown,
+            _trayHintRead is { IsCompleted: false }, Environment.TickCount64 >= _nextTrayValueRead))
+            QueueTrayTooltipRefresh();
     }
 
-    private void SetTrayTooltip(string text, bool wheelFeedback = false)
+    internal static bool ShouldRefreshTrayValue(bool slotChanged, bool showingResult, bool busy, bool due) =>
+        slotChanged || (!showingResult && !busy && due);
+
+    private void SetTrayTooltip(string text, bool wheelFeedback = false, int? volumePercent = null)
     {
         if (wheelFeedback && !TrayWheelHintsEnabled)
             return;
@@ -848,7 +877,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         // replace it with the hint 120 ms later.
         _appliedTrayWheelSlot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
         _trayWheelResultShown = true;
-        _trayIconService.UpdateTooltip(text);
+        _trayIconService.UpdateTooltip(text, volumePercent is int level
+            ? new PreviewVolume(level, Modifier: _appliedTrayWheelSlot == WheelGestureSlot.Chord
+                ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
+            : null);
     }
 
     /// <summary>
@@ -866,6 +898,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.LeftClicked -= OnTrayLeftClicked;
         _trayIconService.ContextMenuRequested -= OnTrayContextMenuRequested;
         _trayIconService.TooltipOpening -= OnTrayTooltipOpening;
+        _trayIconService.TooltipClosing -= EndTrayHover;
         _mouseInputMonitor.WheelChanged -= OnTrayWheelChanged;
         _mediaSessionService.SnapshotChanged -= OnMediaSnapshotChanged;
         SettingsManager.InteractionSettingsChanged -= OnInteractionSettingsChanged;

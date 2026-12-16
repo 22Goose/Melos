@@ -7,6 +7,43 @@ namespace AFMediaBar.Classes.Services.Updates;
 /// </summary>
 public static class UpdateSourcePlanPolicy
 {
+    // Windows' home region is independent of the app's UI language. No network lookup.
+    internal static bool IsMainlandRegion()
+    {
+        try
+        {
+            return string.Equals(Windows.System.UserProfile.GlobalizationPreferences.HomeGeographicRegion,
+                "CN", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static IReadOnlyList<UpdateDownloadSource> Prioritize(
+        IReadOnlyList<UpdateDownloadSource> plan, bool mainland, string? lastVerifiedHost)
+    {
+        // Keep the publisher's package order. A remembered host can only move an
+        // existing entry inside its own GitHub group, never supply a URL.
+        if (plan.Count < 2 || (!mainland && string.IsNullOrEmpty(lastVerifiedHost))) return plan;
+        var ordered = new List<UpdateDownloadSource>(plan.Count);
+        for (int i = 0; i < plan.Count;)
+        {
+            int first = i++;
+            while (i < plan.Count && plan[i].IsAccelerated) i++;
+            if (i == first + 1 || !GitHubAcceleratorPolicy.CanAccelerate(plan[first].Url))
+            {
+                for (int j = first; j < i; j++) ordered.Add(plan[j]);
+                continue;
+            }
+            ordered.AddRange(plan.Skip(first).Take(i - first)
+                .OrderByDescending(s => string.Equals(s.HostName, lastVerifiedHost, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(s => mainland && s.IsAccelerated));
+        }
+        return ordered;
+    }
+
     /// <summary>
     /// 按清单顺序展开完整尝试序列：每条直链后面紧跟它自己的加速候选。
     ///

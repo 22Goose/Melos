@@ -92,9 +92,14 @@ public static class MediaSourceKindPolicy
     {
         if (sourceId is null) return false;
 
-        // 汽水桌面版以中文全名注册系统会话。只在匹配时映射，播控仍使用原标识。
+        // 中文全名只在来源匹配时映射，播控仍使用原标识。
         // Match the exact localized desktop ID without changing the native session key used for transport.
-        var matchId = sourceId == "汽水音乐" ? "SodaMusic.exe" : sourceId;
+        var matchId = sourceId switch
+        {
+            "汽水音乐" => "SodaMusic.exe",
+            "酷狗音乐" or "酷狗概念版" => "KuGou.exe",
+            _ => sourceId
+        };
         foreach (var fragment in fragments)
         {
             if (matchId.Contains(fragment, StringComparison.OrdinalIgnoreCase)) return true;

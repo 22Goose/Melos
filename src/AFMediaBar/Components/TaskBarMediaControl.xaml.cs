@@ -91,6 +91,11 @@ namespace AFMediaBar.Components
         private Color _displayArtworkAccent;
         private (Color Primary, Color Secondary, bool IsChromatic)? _displayArtworkProgressColors;
 
+        // Long lyrics, highlighting and spectrum ticks can all become due together.
+        // Leave pending input ahead of decorative frames, without lowering the refresh setting.
+        internal static DispatcherTimer CreateFrameTimer(TimeSpan interval) =>
+            new(DispatcherPriority.Background) { Interval = interval };
+
         /// <summary>
         /// 初始化共享媒体控件及其组件级悬停、文本覆盖层和尺寸测量状态。
         /// Initializes the shared media control and its component hover, text-overlay, and size-measurement state.
@@ -145,15 +150,12 @@ namespace AFMediaBar.Components
             AddMarqueeText(SongArtist);
             AddMarqueeText(SongLyrics);
             AddMarqueeText(SongLyricsSecondary);
-            _marqueeTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = MarqueeTiming.FrameInterval };
+            _marqueeTimer = CreateFrameTimer(MarqueeTiming.FrameInterval);
             _marqueeTimer.Tick += (_, _) => AdvanceMarqueeStep();
             // 擦亮视觉层按帧推进；歌词时间轴与跟随滚动独立于开关，关闭擦亮只停这支 33 ms 计时器，不改变滚动轨迹。
             // The visual highlight layer advances frame by frame. The lyric timeline and follow scroll are independent of the switch,
             // so hiding the highlight stops only this 33 ms timer without changing the scrolling trajectory.
-            _lyricHighlightTimer = new DispatcherTimer(DispatcherPriority.Render)
-            {
-                Interval = TimeSpan.FromMilliseconds(LyricHighlightFrameIntervalMilliseconds)
-            };
+            _lyricHighlightTimer = CreateFrameTimer(TimeSpan.FromMilliseconds(LyricHighlightFrameIntervalMilliseconds));
             _lyricHighlightTimer.Tick += (_, _) => AdvanceLyricHighlight();
             // 程序内的全局滚轮提示各挂在一个全局滚轮面上：文字区与封面。两个 ToolTip 实例不能共用（一个实例只属于一个元素），
             // 因此实例各自独立、**内容**由同一处写入，随手势与结果实时改写。
@@ -164,6 +166,7 @@ namespace AFMediaBar.Components
             _artworkWheelTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
             SongInfoStackPanel.ToolTip = _wheelTooltip;
             SongInfoStackPanel.ToolTipOpening += GuardTooltipOwnerOpening;
+            SongInfoStackPanel.ToolTipOpening += (_, e) => { if (CardPeekVisible) e.Handled = true; };
             SongImageBorder.ToolTipOpening += GuardTooltipOwnerOpening;
             // 无媒体时的高频动作是"在音符上滚轮挑播放器"，因此音符另持一个自己的提示实例：只有实例固定，
             // 内容才能在不关闭气泡的情况下改写（见 SetQuickLaunchPreview）。
@@ -811,7 +814,7 @@ namespace AFMediaBar.Components
         /// </summary>
         private void ReassertChordWheelTooltip()
         {
-            if (!CanShowWheelHint || !ChordWheelHeld || ResolveGlobalWheelSurface() is not { } surface)
+            if (CardPeekVisible || !CanShowWheelHint || !ChordWheelHeld || ResolveGlobalWheelSurface() is not { } surface)
                 return;
 
             surface.Tooltip.PlacementTarget = surface.Surface;
@@ -877,6 +880,34 @@ namespace AFMediaBar.Components
         /// </summary>
         private bool IsTextSurfaceHovered =>
             SongInfoStackPanel.IsMouseOver || HoverRevealHost.IsMouseOver || TaskbarDirectFullPanelHandle.IsMouseOver;
+
+        internal bool IsCardPullTarget(DependencyObject? source, bool includeCover)
+        {
+            if (IsNonDraggableControl(source)) return false;
+            while (source is not null && source != this)
+            {
+                if (source == SongInfoStackPanel || source == HoverRevealHost ||
+                    (includeCover && source == SongImageBorder)) return true;
+                source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
+            }
+            return false;
+        }
+
+        internal bool CardPeekVisible { get; private set; }
+        internal string? CardPeekWheelHint => CanShowWheelHint && (_wheelResultShown || ChordWheelHeld)
+            ? _wheelTooltip.Content as string : null;
+
+        internal PreviewVolume? CardPeekVolume =>
+            CanShowWheelHint && _wheelResultShown && _wheelResult is { VolumePercent: int level }
+                ? new PreviewVolume(level, Modifier: _appliedWheelSlot == WheelGestureSlot.Chord
+                    ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
+                : null;
+
+        internal void SetCardPeekVisible(bool visible)
+        {
+            CardPeekVisible = visible;
+            if (visible) CloseWheelTooltips();
+        }
 
         /// <summary>
         /// 指针当前所在的全局滚轮面，以及这个面自己的提示实例；指针不在任何一个面上时为 null。
@@ -4828,13 +4859,14 @@ namespace AFMediaBar.Components
         {
             // A verified snapshot can still be waiting for its dispatcher callback.
             // Failed replies may retire only their own preview, never a more recent click.
-            if (result is SeekDispatchResult.Failed or SeekDispatchResult.NetEaseWindowRequired)
+            if (result is SeekDispatchResult.Failed or SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked)
             {
                 bool current = _capsuleSeek.Fail(request);
                 // Reuse the pointer's existing time label. Never open a window or a new tooltip.
-                if (current && result == SeekDispatchResult.NetEaseWindowRequired &&
-                    _progressSeekTooltip.IsOpen && _isProgressRailHovered)
-                    _progressSeekTooltip.Content = Translations.Get("Taskbar.Progress.NetEaseBackground");
+                if (current && _progressSeekTooltip.IsOpen && _isProgressRailHovered &&
+                    (result != SeekDispatchResult.Failed || NetEaseTransport.IsSource(_snapshot.SourceId)))
+                    _progressSeekTooltip.Content = Translations.Get(result == SeekDispatchResult.NetEasePromotionBlocked
+                        ? "Taskbar.Progress.NetEasePromotion" : "Taskbar.Progress.NetEaseBackground");
             }
             UpdateTaskbarProgress(advanceLyrics: false, forceVisualSync: true);
             UpdateProgressTimerState();

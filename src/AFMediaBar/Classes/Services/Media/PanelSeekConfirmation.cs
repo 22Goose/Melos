@@ -6,7 +6,7 @@ namespace AFMediaBar.Classes.Services;
 public enum PanelSeekOutcome { None, Waiting, Confirmed, TimedOut, ContextChanged }
 
 /// <summary>向底层播放器派发跳转指令后的同步结果分类。 / Synchronous dispatch result returned after issuing a seek to the active player.</summary>
-internal enum SeekDispatchResult { Verified, PendingAsync, Failed, NetEaseWindowRequired }
+internal enum SeekDispatchResult { Verified, PendingAsync, Failed, NetEaseWindowRequired, NetEasePromotionBlocked }
 
 /// <summary>面板显示的播放位置、保持状态和确认结果。 / Playback position, hold state, and seek outcome shown by the panel.</summary>
 public readonly record struct PanelSeekPresentation(double Position, bool IsHolding, PanelSeekOutcome Outcome);

@@ -87,6 +87,45 @@ public partial class DisplayModesViewModel : ObservableObject
     internal TaskbarPreviewDirection PreviewDirection { get; private set; } = new(LayoutOrientationMode.Horizontal, false, false, false);
     public bool CanHideCapsuleArtwork => EffectiveOrientation != LayoutOrientationMode.Vertical;
     public bool CanHideDesktopArtwork => DesktopLayout != DesktopCardStyle.SquareSleeve;
+    public DesktopCardMaterial DesktopMaterial
+    {
+        get => SettingsManager.Current.DesktopCard.Material;
+        set
+        {
+            if (value != DesktopMaterial && Enum.IsDefined(value))
+                EditDesktop(SettingsManager.Current.DesktopCard with { Material = value });
+        }
+    }
+    public bool DesktopClear => DesktopMaterial == DesktopCardMaterial.Transparent;
+    public bool DesktopSolid => DesktopMaterial == DesktopCardMaterial.SolidColor;
+    public bool DesktopDarkText
+    {
+        get => SettingsManager.Current.DesktopCard.DarkTextOnClear;
+        set
+        {
+            if (value != DesktopDarkText) EditDesktop(SettingsManager.Current.DesktopCard with { DarkTextOnClear = value });
+        }
+    }
+    public string DesktopSolidHex => SettingsManager.Current.DesktopCard.SolidColor;
+    public Brush DesktopSolidInk => SolidCardThemePalette.ResolvePrimaryInk(
+        SolidCardThemePalette.ParseSolidColor(DesktopSolidHex)).R < 128 ? Brushes.Black : Brushes.White;
+
+    [RelayCommand]
+    private void SetDesktopSolidColor(string? hex)
+    {
+        if (DesktopSolid && ColorHex.TryParse(hex, out var color) && ColorHex.Format(color) != DesktopSolidHex)
+            EditDesktop(SettingsManager.Current.DesktopCard with { SolidColor = ColorHex.Format(color) });
+    }
+
+    private void RefreshDesktopMaterial()
+    {
+        OnPropertyChanged(nameof(DesktopMaterial));
+        OnPropertyChanged(nameof(DesktopClear));
+        OnPropertyChanged(nameof(DesktopSolid));
+        OnPropertyChanged(nameof(DesktopDarkText));
+        OnPropertyChanged(nameof(DesktopSolidHex));
+        OnPropertyChanged(nameof(DesktopSolidInk));
+    }
     public DesktopCardStyle DesktopLayout
     {
         get => SettingsManager.Current.DesktopCard.Style;
@@ -1309,6 +1348,7 @@ public partial class DisplayModesViewModel : ObservableObject
     private void OnDesktopCardSettingsChanged(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(DesktopLayout));
+        RefreshDesktopMaterial();
         OnPropertyChanged(nameof(CanHideDesktopArtwork));
         OnPropertyChanged(nameof(DesktopCardHideArtwork));
         OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
@@ -1541,6 +1581,7 @@ public partial class DisplayModesViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CanHideCapsuleArtwork));
             OnPropertyChanged(nameof(DesktopLayout));
+            RefreshDesktopMaterial();
             OnPropertyChanged(nameof(CanHideDesktopArtwork));
             OnPropertyChanged(nameof(CurrentWindowMode)); OnPropertyChanged(nameof(IsTaskbarMode)); OnPropertyChanged(nameof(IsDynamicIslandMode));
             OnPropertyChanged(nameof(IsDesktopCardMode)); OnPropertyChanged(nameof(IsFloatingBallMode)); OnPropertyChanged(nameof(IsUnimplementedMode));

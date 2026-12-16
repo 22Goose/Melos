@@ -3,6 +3,9 @@ using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services;
 
+// Keep the level typed. A player name or translated tooltip may contain digits and percent signs.
+internal readonly record struct PreviewVolume(int? Percent, bool Muted = false, InteractionModifier? Modifier = null);
+
 /// <summary>滚轮手势的两个槽位：普通滚轮与按住共用按键后的组合滚轮。 / The two wheel slots: the plain wheel and the chord wheel held together with the shared modifier.</summary>
 public enum WheelGestureSlot
 {

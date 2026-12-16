@@ -65,6 +65,7 @@ public static partial class NativeMethods
     /// <summary>气泡通知被点击。/ The balloon notification was clicked.</summary>
     public const int NIN_BALLOONUSERCLICK = 0x0405;
     public const int NIN_POPUPOPEN = 0x0406;
+    public const int NIN_POPUPCLOSE = 0x0407;
     public const int WH_MOUSE_LL = 14;
     public const int VK_SHIFT = 0x10;
     internal const uint ErrorSuccess = 0;

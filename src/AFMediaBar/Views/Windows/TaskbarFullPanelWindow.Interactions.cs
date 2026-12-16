@@ -314,7 +314,7 @@ public partial class TaskbarFullPanelWindow
     }
 
     private async Task CommitSeekAsync(double position, bool fromKeyboard = false,
-        MediaSeekCoordinator.Request? pointerIntent = null, bool allowNetEaseWindow = false)
+        MediaSeekCoordinator.Request? pointerIntent = null, bool allowNetEaseWindow = false, bool dismissNetEasePromotion = false)
     {
         if (_isClosing) return;
         if (pointerIntent?.IsCurrent == false)
@@ -380,7 +380,8 @@ public partial class TaskbarFullPanelWindow
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
             bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
-            var result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest, intent, token, allowNetEaseWindow)
+            var result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest, intent, token,
+                    allowNetEaseWindow, dismissNetEasePromotion)
                 .WaitAsync(token);
             if (!intent.IsCurrent || !CurrentRequest())
                 return;
@@ -400,12 +401,13 @@ public partial class TaskbarFullPanelWindow
                     ApplySnapshot(confirmed);
                 }
             }
-            else if (result == SeekDispatchResult.NetEaseWindowRequired && _seekConfirmation.Fail(request))
+            else if (result is SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked &&
+                     _seekConfirmation.Fail(request))
             {
                 HideAudioFeedback();
-                NetEaseSeekAction.Offer(track, intent, position);
+                NetEaseSeekAction.Offer(track, intent, position, result);
                 _seekFeedbackActive = true;
-                _ = ExpireAudioFeedbackAsync(_feedbackVersion, 10000);
+                _ = ExpireAudioFeedbackAsync(_feedbackVersion, Components.NetEaseSeekButton.OfferMilliseconds);
                 UpdateProgress();
                 UpdateLyrics();
             }
@@ -441,8 +443,9 @@ public partial class TaskbarFullPanelWindow
     {
         var target = NetEaseSeekAction.TakeTarget(_snapshot, _mediaSessionService.CurrentSnapshot);
         HideAudioFeedback();
-        if (target.HasValue)
-            await CommitSeekAsync(target.Value, allowNetEaseWindow: true);
+        if (target is { } action)
+            await CommitSeekAsync(action.Seconds, allowNetEaseWindow: action.AllowNetEaseWindow,
+                dismissNetEasePromotion: action.DismissNetEasePromotion);
     }
 
     private async Task RefreshAudioCoreAsync(bool force = false)
@@ -937,8 +940,8 @@ public partial class TaskbarFullPanelWindow
             _timer.Stop();
             return;
         }
-        var activeTimeline = _sections.MediaControlsVisible &&
-            (_snapshot.IsPlaying || _isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending);
+        var activeTimeline = (_snapshot.IsPlaying && (_sections.MediaControlsVisible || PanelPreferences.LyricsVisible)) ||
+            (_sections.MediaControlsVisible && (_isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending));
         if (!activeTimeline && !_toggleLatched && _anchorTaskbar is null)
         {
             if (_timer.IsEnabled)

@@ -158,8 +158,13 @@ public partial class TaskbarFullPanelWindow
             }
             if (densityChanged || themeChanged || drumChanged || (scaleChanged && !_isResizing && !_isSpringResetting))
             {
-                ApplyPanelDensity();
-                if (layoutChanged && IsVisible) RevealReadingLayout(next.LyricsVisible);
+                if (layoutChanged)
+                {
+                    ApplyFullPanelSettings(animate: false);
+                    ConfigureProgressTimer();
+                    if (IsVisible) RevealReadingLayout(next.LyricsVisible);
+                }
+                else ApplyPanelDensity();
                 UpdateLayout();
                 if (IsVisible && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
                     PositionNear(anchor, monitor);
@@ -237,7 +242,7 @@ public partial class TaskbarFullPanelWindow
         ArtworkImage.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
         PanoramicCaption.Visibility = content.Caption ? Visibility.Visible : Visibility.Collapsed;
         if (CompactTrackHeader is not null)
-            CompactTrackHeader.Visibility = !infoVisible && lyricsOn && content.Transport ? Visibility.Visible : Visibility.Collapsed;
+            CompactTrackHeader.Visibility = content.ShowTrackHeader(_snapshot.Lyrics?.Document.Lines.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = compact ? 15.5 : 16.5;
         TitleViewport.Height = TitleText.MaxHeight = 24;
         RefreshGearInk();
@@ -252,11 +257,13 @@ public partial class TaskbarFullPanelWindow
         ArrangeAlbumLights(coverInset, rightWidth, cardHeight);
         ArrangePlaybackTime(_showSquareSleeve, panoramic);
 
-        ReadingArea.Visibility = content.Transport ? Visibility.Visible : Visibility.Collapsed;
+        ReadingArea.Visibility = content.Transport || lyricsOn ? Visibility.Visible : Visibility.Collapsed;
         SyncSleeveCaptionVisibility();
-        TimelineRow.Visibility = PlaybackTimeHost.Visibility = PanelLyricsToggle.Visibility = ReadingArea.Visibility;
-        LyricTheaterRoot.Visibility = lyricsOn && content.Transport ? Visibility.Visible : Visibility.Collapsed;
-        double readingBottom = lyricsOn ? (compact ? 64 : 68) : _showSquareSleeve ? 54 : Math.Max(5, cardHeight / 2 - 40);
+        TimelineRow.Visibility = PlaybackTimeHost.Visibility = PanelLyricsToggle.Visibility =
+            content.Transport ? Visibility.Visible : Visibility.Collapsed;
+        LyricTheaterRoot.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+        double readingBottom = !content.Dock ? (compact ? 12 : 14)
+            : lyricsOn ? (compact ? 64 : 68) : _showSquareSleeve ? 54 : Math.Max(5, cardHeight / 2 - 40);
         double readingLeft = panoramic ? Math.Round(cardWidth * 0.52) : 24;
         ReadingArea.Margin = new Thickness(readingLeft, compact ? 12 : 14, 22, readingBottom);
         LiveLyricsCard.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
