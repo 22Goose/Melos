@@ -96,7 +96,7 @@ public interface ITaskbarDockService
     /// 在窗口所属线程发起。后台检查任务栏响应，回到原线程确认请求仍有效后再挂接。
     /// Start on the window's owning thread. Probe the tray off-thread and recheck the request on the owner before attaching.
     /// </summary>
-    Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach);
+    Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach, bool independent = false);
 
     /// <summary>
     /// 关闭旧宿主前异步检查任务栏。超时或宿主已销毁时不再改动窗口。

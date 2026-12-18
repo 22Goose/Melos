@@ -200,7 +200,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             string counters = _trimmer.Capture().Describe();
             _log.WarnImmediate(
                 "Watchdog",
-                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, operation={operation ?? "unknown"}{RecentPanelPhase(Environment.TickCount64)}): {counters}");
+                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, tier={HardwarePerformanceTierPolicy.CurrentTier}, prune={MemoryPruneCoordinator.Current?.CurrentLevel}, operation={operation ?? "unknown"}{RecentPanelPhase(Environment.TickCount64)}): {counters}");
         }
     }
 

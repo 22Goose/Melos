@@ -32,6 +32,45 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    [DataRow("next", false, true)]
+    [DataRow("pause", false, true)]
+    [DataRow("next", true, false)]
+    public async Task Bug562_Preflight401RefreshesOnceAndRechecksDeviceBeforeAnyWrite(
+        string action, bool remote, bool accepted)
+    {
+        Seed();
+        var player = new PlayerState { Device = remote ? Device("other") : Local };
+        int reads = 0, grants = 0, writes = 0;
+        using var http = new HttpClient(new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/token")
+                return Task.FromResult(Json(new { access_token = "token" + ++grants, expires_in = 3600 }));
+            if (path == "/v1/me/player")
+                return Task.FromResult(++reads == 1 ? new HttpResponseMessage(HttpStatusCode.Unauthorized) : player.Read());
+            Assert.AreEqual("/v1/me/player/" + action, path);
+            Assert.AreEqual("token2", request.Headers.Authorization!.Parameter);
+            writes++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }));
+        Assert.AreEqual(accepted, await Create(http).SendAsync(action, () => true, Song));
+        Assert.AreEqual(2, grants);
+        Assert.AreEqual(2, reads);
+        Assert.AreEqual(accepted ? 1 : 0, writes);
+    }
+
+    [TestMethod]
+    public async Task Bug562_SecondUnauthorizedReadStopsWithoutSendingOrFallingBack()
+    {
+        Seed();
+        int reads = 0;
+        using var http = PlayerHttp(() => { reads++; return new(HttpStatusCode.Unauthorized); },
+            _ => throw new AssertFailedException("No verified playback"));
+        Assert.AreEqual(false, await Create(http).SendAsync("next", () => true, Song));
+        Assert.AreEqual(2, reads);
+    }
+
+    [TestMethod]
     public async Task LibraryCommands_UseThePlayingUriAndVerifiedState_AfterSuccessAndRejection()
     {
         Seed(scope: SpotifyAuthorization.Scope);

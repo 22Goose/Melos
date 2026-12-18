@@ -928,7 +928,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.NetEase", "Play a song in NetEase. If the title is missing, enable SMTC in Settings → System (3.x). Update first if 3.0.x lacks this option. Run NetEase without administrator rights, skip a track and click Re-scan.");
         table.Add("Media.Diagnostic.Guide.NetEase32Bit", "The 32-bit NetEase app is playing, but Melos hasn’t received a song title. Try the 64-bit app, play a song and click Re-scan.");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "Start playing audio or video in PotPlayer and ensure system media-key / SMTC integration is enabled.");
-        table.Add("Media.Diagnostic.Guide.QQMusic", "Enable System Media Transport Controls (SMTC) in QQ Music Settings → General / Hotkeys, skip a track, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "In QQ Music, go to Settings → General → Notifications and enable Show System Media Transport Controls (SMTC). Skip a track, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "Play a song in Soda Music, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Spotify", "In Spotify Settings → Display, enable “Show desktop overlay when using media keys”. Already on? Quit Spotify from the system tray, reopen it, change tracks and select Re-scan.");

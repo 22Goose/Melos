@@ -48,7 +48,8 @@ internal static class NativeMediaTransport
         var source = selected.SourceAppUserModelId;
         if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return false;
         var apple = IsAppleMusic(source);
-        var matches = await FindCurrentAsync(source);
+        using var discovery = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var matches = await FindCurrentAsync(source, discovery.Token);
         var session = SelectTarget(matches, apple ? null : selected);
         if (session is null || !stillSelected()) return false;
         if (matches.Length > 1)
@@ -89,7 +90,9 @@ internal static class NativeMediaTransport
         var source = session.SourceAppUserModelId;
         if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return (false, false, null);
         bool skip = name is "previous" or "next";
-        var before = skip ? await session.TryGetMediaPropertiesAsync() : null;
+        // Bound reads on the serialized transport queue. A stalled metadata provider
+        // must not strand every later button press. Never time out and replay a write.
+        var before = skip ? await MediaSessionGuard.ReadNativePropertiesAsync(session) : null;
         var position = skip ? session.GetTimelineProperties()?.Position : null;
         var playback = session.GetPlaybackInfo();
         var target = name switch
@@ -101,11 +104,12 @@ internal static class NativeMediaTransport
         };
         if (!stillSelected()) return (false, false, null);
         bool accepted = await send(session);
+        using var readback = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var deadline = Stopwatch.StartNew();
         do
         {
             if (accepted) await Task.Delay(50);
-            var fresh = SelectTarget(await FindCurrentAsync(source), null);
+            var fresh = SelectTarget(await FindCurrentAsync(source, readback.Token), null);
             if (fresh is null || !stillSelected()) return (accepted, false, null);
             var status = fresh.GetPlaybackInfo()?.PlaybackStatus;
             var confirmed = target switch
@@ -116,7 +120,7 @@ internal static class NativeMediaTransport
             };
             if (skip && accepted)
             {
-                var after = await fresh.TryGetMediaPropertiesAsync();
+                var after = await MediaSessionGuard.ReadNativePropertiesAsync(fresh);
                 // Previous can restart the same recording.
                 confirmed = after is not null && (before?.Title != after.Title || before?.Artist != after.Artist ||
                     before?.AlbumTitle != after.AlbumTitle || before?.AlbumArtist != after.AlbumArtist ||

@@ -10,6 +10,102 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class ArtworkRecoveryTests
 {
+    [STATestMethod]
+    public void Bug566_AppleMusicCanCorrectTheCoverWithoutChangingTheSongAgain()
+    {
+        var coverA = new DrawingImage();
+        var coverB = new DrawingImage();
+        ImageSource? shown = null;
+        (string? Title, string? Artist, string? Album) previous = default;
+        void Receive(string title, ImageSource? thumbnail)
+        {
+            var current = (title, "Artist", "Album");
+            if (MediaSessionService.ShouldRefreshArtworkAfterMetadata(
+                    AppleMusicTimeline.SourceId, previous, current, shown is not null))
+                shown = MediaSnapshotBuilder.SelectRetainedArtworkAfterDecode(shown, thumbnail);
+            previous = current;
+        }
+
+        Receive("A", coverA);
+        Receive("B", coverA);
+        Receive("B", coverB);
+        Assert.AreSame(coverB, shown, "The later B-only artwork update must replace A.");
+        Receive("B", null);
+        Assert.AreSame(coverB, shown);
+        Receive("A", coverB);
+        Receive("A", coverA);
+        Assert.AreSame(coverA, shown, "Returning to A must also accept a delayed correction.");
+        Receive("C", coverA);
+        Assert.AreSame(coverA, shown, "Two songs may legitimately share a cover.");
+
+        Assert.IsFalse(MediaSessionService.ShouldRefreshArtworkAfterMetadata("cloudmusic.exe", previous, previous, true));
+        Assert.IsTrue(MediaSessionService.ShouldRefreshArtworkAfterMetadata("cloudmusic.exe", previous, previous, false));
+        Assert.IsTrue(MediaSessionService.ShouldRefreshArtworkAfterMetadata("cloudmusic.exe", previous, ("C", "Artist", "Other"), true));
+    }
+
+    [TestMethod]
+    public void Bug566_AppleArtworkVerificationOnlyFollowsTrackChangesAndRejectsLateReadback()
+    {
+        var a = MediaSnapshot.Disconnected with
+        {
+            SourceId = AppleMusicTimeline.SourceId, IsConnected = true, Title = "A", Artist = "Artist"
+        };
+        var b = a with { Title = "B" };
+        var other = b with { SourceId = "other.exe" };
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(a, b));
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(b, a));
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(a, a with { Artist = "Other" }));
+        Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(a, other));
+        Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(other, a));
+        Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(a, a with { Title = "" }));
+        for (var i = 0; i < 3600; ++i)
+            Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(b, b with { Position = i }));
+
+        Assert.IsTrue(MediaSessionService.MatchesAppleArtworkReadback(b, "B", "Artist"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(a, "B", "Artist"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(b, "B", "Other"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(other, "B", "Artist"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(b, null, null));
+
+        // A -> B -> A: matching titles alone must not let a read from the first A win.
+        var state = new SessionMetadataRead<string>();
+        var first = state.Revision;
+        state.Invalidate();
+        state.Invalidate();
+        Assert.IsFalse(state.SeedFromExternalRead("first A", DateTimeOffset.UnixEpoch, first));
+        var reads = new NativeSnapshotReads();
+        var check = reads.TryBeginSnapshot(state, refreshMetadata: true, appleTimerPoll: true);
+        Assert.IsNotNull(check);
+        Assert.IsNull(reads.TryBeginSnapshot(state, refreshMetadata: true, appleTimerPoll: true));
+        var command = reads.Begin(state);
+        Assert.IsFalse(reads.IsCurrent(check.Value));
+        Assert.IsTrue(reads.IsCurrent(command));
+    }
+
+    [TestMethod]
+    public void Bug566_ArtworkCheckIsOneShotAndCannotSeedStaleMetadata()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "AFMediaBar.slnx")))
+            root = root.Parent;
+        Assert.IsNotNull(root);
+        var directory = Path.Combine(root.FullName, "src", "AFMediaBar", "Classes", "Services", "Media");
+        var source = File.ReadAllText(Path.Combine(directory, "MediaSessionService.cs"));
+        var tick = source[source.IndexOf("private void OnAppleArtworkTick", StringComparison.Ordinal)..
+            source.IndexOf("private void OnAppleSnapshotTick", StringComparison.Ordinal)];
+        StringAssert.Contains(tick, "_appleArtworkTimer?.Stop()");
+        StringAssert.Contains(tick, "appleTimerPoll: true, verifyArtwork: true");
+        StringAssert.Contains(source, "artworkTimer.Tick -= OnAppleArtworkTick");
+        StringAssert.Contains(source, "NeedsAppleArtworkCheck(_sessionSnapshot, snapshot)");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(directory, "MediaSessionService.Metadata.cs")),
+            "ShouldRefreshArtworkAfterMetadata(session.Id");
+        var refresh = source[source.IndexOf("private async Task RefreshNativeSnapshotAsync", StringComparison.Ordinal)..
+            source.IndexOf("private async Task PublishNetEaseReadbackAsync", StringComparison.Ordinal)];
+        int check = refresh.IndexOf("!MatchesAppleArtworkReadback(", StringComparison.Ordinal);
+        Assert.IsTrue(check > 0 && check < refresh.IndexOf("metadata.SeedFromExternalRead(", StringComparison.Ordinal));
+        StringAssert.Contains(refresh, "BuildNativeSnapshot(selected, current, cachedProperties)");
+    }
+
     private sealed class Clock : TimeProvider
     {
         private long _milliseconds;

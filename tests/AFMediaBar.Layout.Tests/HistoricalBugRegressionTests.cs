@@ -382,6 +382,18 @@ public sealed class HistoricalBugRegressionTests
         Assert.AreEqual(LyricsSourceCatalog.QQMusic, LyricsSourcePolicy.ResolvePreferredSourceName("KwMusic.exe"));
     }
 
+    [TestMethod]
+    public void Bug565_RestartEvidenceDoesNotExportMessagesOrChangeTheSystem()
+    {
+        var script = ReadRepoFile("tools", "read-restart-evidence.ps1");
+        foreach (var expected in new[] { "Get-WinEvent", "Kernel-Power/41", "User32/1074", "BugCheck/1001",
+            "Display/4101", "WHEA-Logger/18", "Exhaustion-Detector/2004" })
+            StringAssert.Contains(script, expected);
+        foreach (var forbidden in new[] { ".Message", "FormatDescription", "Invoke-WebRequest", "Invoke-RestMethod",
+            "Set-ItemProperty", "wevtutil", "Restart-Computer", "Stop-Computer", "shutdown.exe" })
+            Assert.IsFalse(script.Contains(forbidden, StringComparison.OrdinalIgnoreCase));
+    }
+
     private sealed class StubProvider(string sourceName) : ILyricsProvider
     {
         public string SourceName => sourceName;

@@ -40,6 +40,16 @@ internal static class DesktopCardPlacementPolicy
     }
 
     // Preserve the local edge when swapping card shapes, including portrait screens left of the primary.
+    internal static bool IsTemporarilyOffscreen(double left, double top, uint systemDpi,
+        double widthDip, double heightDip, IReadOnlyList<DesktopCardWorkArea> monitors)
+    {
+        if (Restore(left, top, systemDpi, monitors) is not { } origin) return false;
+        if (monitors.Count == 0) return true;
+        var saved = new PixelRect(origin.X, origin.Y, (int)Math.Round(widthDip * Scale(systemDpi)),
+            (int)Math.Round(heightDip * Scale(systemDpi)));
+        return FindRecoveryPosition(saved, widthDip, heightDip, monitors) is not null;
+    }
+
     internal static PixelPoint Reflow(PixelRect window, double widthDip, double heightDip, DesktopCardWorkArea monitor)
     {
         var work = monitor.Bounds;

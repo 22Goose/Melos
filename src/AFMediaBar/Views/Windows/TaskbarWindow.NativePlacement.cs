@@ -39,7 +39,7 @@ public partial class TaskbarWindow
     private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
         _confirmedTaskbarViewport = null;
-        if (!_nativePlacement.TryMeasure(_taskBarService, parent, child, outerBefore, dpiScale, out var viewport) ||
+        if (!_nativePlacement.TryMeasure(_taskBarService, parent, child, outerBefore, dpiScale, out var viewport, _independentDock) ||
             HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
             return false;
 
@@ -62,26 +62,37 @@ public partial class TaskbarWindow
         }
 
         internal bool TryMeasure(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore,
-            double dpiScale, out RECT viewport)
+            double dpiScale, out RECT viewport, TaskbarDockService.ParkingTarget? independent = null)
         {
             viewport = default;
             var revision = Revision;
-            if (!TryReadTaskbarPlacement(service, parent, child, outerBefore, out var area, out var childBounds) ||
+            if (!TryReadTaskbarPlacement(service, parent, child, outerBefore, independent, out var area, out var childBounds) ||
                 revision != Revision)
                 return false;
 
-            if (!IsChildRectAlignedWithTaskbar(childBounds, area))
+            bool move = !IsChildRectAlignedWithTaskbar(childBounds, area);
+            if (!move && independent is { } aligned && !TaskbarDockService.AlignIndependent(aligned, area, false))
+                return false;
+            if (move)
             {
                 long now = Stopwatch.GetTimestamp();
                 if (now < _nextRequest)
                     return false;
 
                 _nextRequest = now + HostSettleSpacing;
-                service.SetWindowPosition(child, parent, outerBefore,
-                    area.Right - area.Left, area.Bottom - area.Top);
+                if (independent is { } popup)
+                {
+                    if (!TaskbarDockService.AlignIndependent(popup, area, true))
+                        return false;
+                }
+                else
+                {
+                    service.SetWindowPosition(child, parent, outerBefore,
+                        area.Right - area.Left, area.Bottom - area.Top);
+                }
 
                 if (revision != Revision ||
-                    !TryReadTaskbarPlacement(service, parent, child, outerBefore, out area, out childBounds) ||
+                    !TryReadTaskbarPlacement(service, parent, child, outerBefore, independent, out area, out childBounds) ||
                     !IsChildRectAlignedWithTaskbar(childBounds, area))
                     return false;
             }
@@ -95,11 +106,15 @@ public partial class TaskbarWindow
         }
     }
 
-    private static bool TryReadTaskbarPlacement(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore, out RECT viewport, out RECT childBounds)
+    private static bool TryReadTaskbarPlacement(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore,
+        TaskbarDockService.ParkingTarget? independent, out RECT viewport, out RECT childBounds)
     {
         viewport = default;
         childBounds = default;
-        if (GetParent(child) != parent || !ReadTaskbarClientRect(parent, out var area) ||
+        bool Attached() => independent is { } popup
+            ? popup.Independent && popup.Child == child && popup.Tray == parent && popup.IsCurrent
+            : GetParent(child) == parent;
+        if (!Attached() || !ReadTaskbarClientRect(parent, out var area) ||
             area.Right <= area.Left || area.Bottom <= area.Top)
         {
             return false;
@@ -111,7 +126,7 @@ public partial class TaskbarWindow
         if ((delta == 0 && Marshal.GetLastPInvokeError() != 0) ||
             !GetWindowRect(child, out childBounds) ||
             !service.TryGetTaskbarRect(parent, out var outerAfter) ||
-            !outerBefore.Equals(outerAfter) || GetParent(child) != parent)
+            !outerBefore.Equals(outerAfter) || !Attached())
         {
             return false;
         }

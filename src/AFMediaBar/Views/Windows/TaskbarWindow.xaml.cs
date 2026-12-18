@@ -516,6 +516,12 @@ public partial class TaskbarWindow : Window
     // 记录首次挂接或停放后的本地父窗。零表示桌面，null 表示已停靠。
     // The original or parked parent can be the desktop (zero). Null means attached.
     private IntPtr? _localParent;
+    private TaskbarDockService.ParkingTarget? _independentDock;
+    internal bool HasIndependentDock => _independentDock.HasValue;
+    internal static bool NeedsIndependentDock(int build) => build is >= 10240 and < 22000;
+
+    private TaskbarDockService.ParkingTarget CurrentDock =>
+        _independentDock ?? TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
     private object? _pendingDock;
     private long _retryDockAfter;
     private CancellationTokenSource? _pendingParking;
@@ -527,6 +533,8 @@ public partial class TaskbarWindow : Window
         {
             if (_isClosing || _isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
                 return new(_targetMonitorDeviceId, IntPtr.Zero);
+            if (_independentDock is { } dock)
+                return new(_targetMonitorDeviceId, dock.IsCurrent ? dock.Tray : IntPtr.Zero);
             var parent = GetParent(_windowHandle);
             // Keep a busy tray's local host for the next timer retry, not a new window on every topology tick.
             if (parent == _localParent)
@@ -753,6 +761,20 @@ public partial class TaskbarWindow : Window
     {
         if (HostUnavailable || _capsuleDisabled || _lastTaskbarHandle == IntPtr.Zero)
             return;
+        if (_independentDock is { } dock && (!dock.IsCurrent || !IsWindowVisible(dock.Tray)))
+        {
+            // A popup does not inherit its tray's hide or destruction.
+            _taskbarMotionSettleTimer.Stop();
+            if (!_taskbarMotionState.IsHidden || _taskbarMotionState.IsMoving)
+            {
+                var previous = _taskbarMotionState;
+                _taskbarMotionState = previous with { IsHidden = true, IsMoving = false };
+                ApplyTaskbarPresentationState(previous);
+            }
+            if (!dock.IsCurrent && !_hostActions.IsEnvironmentRecovering)
+                Dispatcher.BeginInvoke(_hostActions.RequestTaskbarHostReload, DispatcherPriority.Background);
+            return;
+        }
         if (!_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var taskbarRect))
         {
             // A suspended host skips UpdatePosition, so a vanished parent cannot be recovered
@@ -1088,6 +1110,8 @@ public partial class TaskbarWindow : Window
 
         if (_fullscreenGameFocused && _hasSafePlacement && _pendingSizeRequest is null)
         {
+            if (_independentDock is { } dock && IsVisible && !_isDragging)
+                TaskbarDockService.AlignIndependent(dock, default, move: false);
             if (!_isDragging && CanPresentCapsule && _lastAppliedPaintRegion is not { HasRect: true })
                 UpdatePosition();
             return;
@@ -1183,9 +1207,11 @@ public partial class TaskbarWindow : Window
 
         try
         {
-            bool attached = await _taskBarService.DockWindowAsync(child, tray, Current);
+            bool independent = NeedsIndependentDock(Environment.OSVersion.Version.Build);
+            var target = TaskbarDockService.ParkingTarget.Capture(child, tray, independent);
+            bool attached = await _taskBarService.DockWindowAsync(child, tray, Current, independent);
             // A replacement might have arrived between the native change and this continuation.
-            if (!Current() || (attached && GetParent(child) != tray))
+            if (!Current() || (attached && (independent ? !target.IsCurrent : GetParent(child) != tray)))
                 return;
 
             if (!attached)
@@ -1195,7 +1221,10 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
+            _independentDock = independent ? target : null;
             _localParent = null;
+            if (independent)
+                AppLogService.Current?.Info("Taskbar", "Win10 independent input host ready.");
             ApplyCapsuleAlphaSurface();
             ObserveTaskbarMotion();
             if (!IsTaskbarPresentationSuspended && !_hostActions.IsEnvironmentRecovering)
@@ -1240,6 +1269,12 @@ public partial class TaskbarWindow : Window
                 _taskbarMotionState = default;
                 InvalidateNativeTaskbarPlacement();
                 _hasSafePlacement = false;
+                if (_independentDock.HasValue)
+                {
+                    ApplyMediaBarVisibility();
+                    _independentDock = null;
+                    _localParent = GetParent(_windowHandle);
+                }
                 RegisterTaskbarLocationHook(taskbarHandle);
             }
             _lastTaskbarHandle = taskbarHandle;
@@ -1269,7 +1304,7 @@ public partial class TaskbarWindow : Window
                 RequestDock(taskbarHandle);
                 return;
             }
-            if (currentParent != taskbarHandle)
+            if (_independentDock is { } dock ? !dock.IsCurrent : currentParent != taskbarHandle)
             {
                 Dispatcher.BeginInvoke(_hostActions.RequestTaskbarHostReload, DispatcherPriority.Background);
                 return;
@@ -1299,7 +1334,7 @@ public partial class TaskbarWindow : Window
         if (HostUnavailable || IsTaskbarPresentationSuspended ||
             taskbarHandle == IntPtr.Zero || taskbarWindowHandle == IntPtr.Zero ||
             taskbarHandle != _lastTaskbarHandle || taskbarWindowHandle != _windowHandle ||
-            GetParent(taskbarWindowHandle) != taskbarHandle)
+            (_independentDock is { } dock ? !dock.IsCurrent : GetParent(taskbarWindowHandle) != taskbarHandle))
             return;
         // Prevent overlapping updates - if a previous update is still running, skip this tick.
         if (_positionUpdateInProgress)
@@ -2101,7 +2136,7 @@ public partial class TaskbarWindow : Window
         // A shell change can hide the docked child while WPF still considers it visible.
         // Only check its own WS_VISIBLE bit on the slow tick, not the parent's visibility.
         bool repair = Visibility == target && target == Visibility.Visible && verifyNative &&
-            IsHiddenDockedChild(_windowHandle, _lastTaskbarHandle);
+            (_independentDock.HasValue ? !IsWindowVisible(_windowHandle) : IsHiddenDockedChild(_windowHandle, _lastTaskbarHandle));
         if (Visibility == target && !repair)
             return;
 
@@ -2109,13 +2144,17 @@ public partial class TaskbarWindow : Window
         var hwnd = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
         {
-            var parent = GetParent(hwnd);
+            // Hiding an independent popup only touches our own queue. Do it immediately,
+            // even while Explorer is unresponsive or has already replaced the tray.
+            var parent = _independentDock is { } independent
+                ? target == Visibility.Visible ? independent.Tray : IntPtr.Zero
+                : GetParent(hwnd);
             if (parent != IntPtr.Zero && verified is null)
             {
                 if (!_visibilityProbePending)
                 {
                     _visibilityProbePending = true;
-                    _ = ProbeVisibilityAsync(TaskbarDockService.ParkingTarget.Capture(hwnd, parent));
+                    _ = ProbeVisibilityAsync(_independentDock ?? TaskbarDockService.ParkingTarget.Capture(hwnd, parent));
                 }
                 return;
             }
@@ -2127,6 +2166,9 @@ public partial class TaskbarWindow : Window
         {
             return;
         }
+        if (target == Visibility.Visible && _independentDock is { } popup &&
+            (!popup.IsCurrent || !IsWindowVisible(popup.Tray)))
+            return;
         if (repair)
         {
             if (verified is { } tray && tray.Tray == _lastTaskbarHandle &&
@@ -2139,6 +2181,8 @@ public partial class TaskbarWindow : Window
             ApplyCapsulePaintRegion(hwnd, default, 1.0);
         }
         Visibility = target;
+        if (target == Visibility.Visible && _independentDock is { } shown)
+            TaskbarDockService.AlignIndependent(shown, default, move: false);
         // 运动期间不请求背景采样：那一刻窗口正在被父窗口带着走，采样矩形没有意义，恢复后由位置计时器补一次。
         // No background sampling is requested while the taskbar moves: the window is being carried by its parent at that moment, the sample
         // rectangle means nothing, and the position timer asks for one after the motion settles.
@@ -2156,7 +2200,10 @@ public partial class TaskbarWindow : Window
     }
 
     internal static bool RevealDockedChild(TaskbarDockService.ParkingTarget binding) =>
-        binding.IsCurrent && IsHiddenDockedChild(binding.Child, binding.Tray) &&
+        binding.IsCurrent && (binding.Independent
+            ? IsWindowVisible(binding.Tray) && !IsWindowVisible(binding.Child) &&
+              TaskbarDockService.AlignIndependent(binding, default, move: false)
+            : IsHiddenDockedChild(binding.Child, binding.Tray)) &&
         NativeMethods.SetWindowPos(binding.Child, 0, 0, 0, 0, 0,
             SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
 
@@ -2337,6 +2384,13 @@ public partial class TaskbarWindow : Window
         _pendingParking?.Cancel();
         InvalidateNativeTaskbarPlacement();
         var child = _windowHandle;
+        if (_independentDock.HasValue)
+        {
+            ApplyCapsulePaintRegion(child, default, 1.0);
+            Hide();
+            _independentDock = null;
+            return Task.FromResult(true);
+        }
         return _taskBarService.UndockWindowAsync(child, () => !_isClosing && _windowHandle == child);
     }
 
@@ -2373,7 +2427,7 @@ public partial class TaskbarWindow : Window
             if (!CanAnchorPanel)
                 return;
 
-            var binding = TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
+            var binding = CurrentDock;
             bool Current() => version == _panelRequestVersion && CanAnchorPanel &&
                 binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle;
             if (await CanDispatchPanelAsync(binding, Current))
@@ -2387,7 +2441,7 @@ public partial class TaskbarWindow : Window
     {
         if (!CanAnchorPanel) return Task.FromResult(false);
         long version = _panelRequestVersion;
-        var binding = TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
+        var binding = CurrentDock;
         return CanDispatchPanelAsync(binding, () => version == _panelRequestVersion && CanAnchorPanel &&
             binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle);
     }
@@ -4107,6 +4161,8 @@ public partial class TaskbarWindow : Window
             return;
 
         _fullscreenGameFocused = focused;
+        if (_independentDock is { } dock && IsVisible && !_isDragging)
+            TaskbarDockService.AlignIndependent(dock, default, move: false);
         UpdateAudioSampling();
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
         if (focused && (_readingExpanded || _readingOpensAt.HasValue || _capsuleResize.IsAnimating || _capsuleResize.HasPending))

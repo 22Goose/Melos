@@ -64,6 +64,7 @@ internal static class QQMusicProgress
                     version.FileVersion,
                     version.OriginalFilename,
                     version.CompanyName);
+                AppLogService.Current?.Info("QQMusic", $"Client {version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart} supported={supported}");
                 _support = (owner, supported);
                 return supported;
             }
@@ -263,11 +264,14 @@ internal static class QQMusicProgress
         if (owner.Pid != processId || !HasTrack()) return Unconfirmed("window or recording changed");
         bool Responsive() => QQMusicFooterReader.Responsive(window, processId);
         if (!Responsive()) return Unconfirmed("window unresponsive before layout");
-        // Hover cancellation stops at the next UIA boundary. Give it one short
-        // time slice, never queue behind a provider that stopped responding.
-        if (Footer.IsBusy && Volatile.Read(ref _prewarmRunning) != 0)
-            await Task.Delay(24).ConfigureAwait(false);
-        if (Footer.IsBusy || !stillSelected() || !HasTrack())
+        AppLogService.Current?.Info("QQSeek",
+            $"Window visible={NativeMethods.IsWindowVisible(window)} minimized={NativeMethods.IsIconic(window)} dpi={GetDpiForWindow(window)} prewarm={Volatile.Read(ref _prewarmRunning)}");
+        // A single in-flight TXGui call can outlast a quick press/release. Cancel the
+        // hover at its next boundary and resume immediately when it actually returns.
+        if (Footer.IsBusy && Volatile.Read(ref _prewarmRunning) != 0 &&
+            !await Footer.WaitForReleaseAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false))
+            return Unconfirmed("cancelled hover still in provider");
+        if (Footer.IsBusy || !stillSelected() || !HasTrack() || !IsOwner(process, owner) || !Responsive())
             return Unconfirmed("previous footer lookup busy or selection changed");
 
         using var background = TryOpen(window, processId);
@@ -336,7 +340,8 @@ internal static class QQMusicProgress
         var point = bar.PositionAt(target / duration);
         if (!CanSend()) return Unconfirmed("selection changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
-        AppLogService.Current?.Info("QQSeek", $"Click cached={usedCachedBar} down={pressed} up={released}");
+        AppLogService.Current?.Info("QQSeek",
+            $"Click cached={usedCachedBar} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
         if (!pressed || !released) return Unconfirmed("incomplete pointer dispatch");
         var effectivePreviousUpdate = snapshotNewerThanSmtc ? snapshot.TimelineUpdatedAt : timeline.LastUpdatedTime;
 
@@ -581,8 +586,7 @@ internal static class QQMusicProgress
             if (!ClientToScreen(window, ref origin) || !GetClientRect(window, out var client)) return null;
             var element = AutomationElement.FromHandle(window);
             if (!shouldContinue()) return null;
-            var total = FormatClock(duration);
-            return TryFindBarInFooterSubtree(element, total, origin, client, window, duration, shouldContinue);
+            return TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
         }
         finally
         {
@@ -590,7 +594,7 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Bar? TryFindBarInFooterSubtree(AutomationElement root, string total,
+    private static Bar? TryFindBarInFooterSubtree(AutomationElement root,
         Point origin, NativeMethods.RECT client, nint window, double duration, Func<bool> shouldContinue)
     {
         // Fetch each direct sibling group together. Per-property Current calls
@@ -616,11 +620,11 @@ internal static class QQMusicProgress
                 var child = children[i];
                 var type = child.Cached.ControlType;
                 var rect = child.Cached.BoundingRectangle;
-                if (type == ControlType.Text && i >= 2 && children[i - 1].Cached.ControlType == ControlType.Pane &&
+                if (type == ControlType.Text && i >= 2 && IsSliderHost(children[i - 1].Cached.ControlType) &&
                     children[i - 2].Cached.ControlType == ControlType.Text)
                 {
                     if (rect.IsEmpty || rect.Bottom < origin.Y + client.Bottom * .75 || !shouldContinue() ||
-                        child.Current.Name?.Trim() != total) continue;
+                        !MatchesDuration(child.Current.Name, duration) || !shouldContinue()) continue;
                     var candidate = TryBuildBarFromClockNode(children[i - 2], children[i - 1], child,
                         cache, origin, client, window, duration);
                     if (!candidate.HasValue) continue;
@@ -645,16 +649,21 @@ internal static class QQMusicProgress
         bounds.Bottom >= top + height * .9 && bounds.Top < top + height &&
         (bounds.Height < height * .5 || bounds.Width >= width * .35);
 
+    internal static bool IsSliderHost(ControlType type) =>
+        type == ControlType.Pane || type == ControlType.Slider;
+
     private static Bar? TryBuildBarFromClockNode(AutomationElement elapsed, AutomationElement group,
         AutomationElement clock, CacheRequest cache, Point origin, NativeMethods.RECT client,
         nint window, double duration)
     {
-        // The TXGui slider is an anonymous pane between two clock texts.
-        if (group.Cached.ControlType != ControlType.Pane || elapsed.Cached.ControlType != ControlType.Text ||
-            !TryParseClock(elapsed.Current.Name, out var seconds) || seconds > duration)
+        if (!TryParseClock(elapsed.Current.Name, out var seconds) || seconds > Math.Ceiling(duration))
             return null;
-        var control = TreeWalker.ControlViewWalker.GetFirstChild(group, cache);
-        if (control?.Cached.ControlType != ControlType.Pane || !string.IsNullOrEmpty(control.Current.Name) ||
+        // Accept an explicit Slider or the older anonymous Pane. Both still need
+        // two aligned clocks, a unique footer row and a matching recording.
+        var control = group.Cached.ControlType == ControlType.Slider
+            ? group : TreeWalker.ControlViewWalker.GetFirstChild(group, cache);
+        if (control is null || !IsSliderHost(control.Cached.ControlType) ||
+            (control.Cached.ControlType == ControlType.Pane && !string.IsNullOrEmpty(control.Current.Name)) ||
             control.Current.IsOffscreen)
             return null;
         var bounds = control.Cached.BoundingRectangle;
@@ -788,16 +797,23 @@ internal static class QQMusicProgress
         return false;
     }
 
-    private static string FormatClock(double seconds) => string.Create(CultureInfo.InvariantCulture,
-        $"{(int)seconds / 60:00}:{(int)seconds % 60:00}");
+    internal static bool MatchesDuration(string? value, double duration) =>
+        double.IsFinite(duration) && duration > 0 && TryParseClock(value, out int seconds) &&
+        (seconds == Math.Floor(duration) || seconds == Math.Round(duration, MidpointRounding.AwayFromZero));
 
-    private static bool TryParseClock(string value, out int seconds)
+    private static bool TryParseClock(string? value, out int seconds)
     {
-        var parts = value.Trim().Split(':');
         seconds = 0;
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var minutes) || minutes is < 0 or > 1440 ||
-            !int.TryParse(parts[1], out var remainder) || remainder is < 0 or >= 60) return false;
-        seconds = minutes * 60 + remainder;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var parts = value.Trim().Split(':');
+        static bool Number(string part, out int result) =>
+            int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out result);
+        int hours = 0;
+        if (parts.Length is not (2 or 3) ||
+            (parts.Length == 3 && (!Number(parts[0], out hours) || hours > 24)) ||
+            !Number(parts[^2], out int minutes) || minutes > (parts.Length == 3 ? 59 : 1440) ||
+            parts[^1].Length != 2 || !Number(parts[^1], out int remainder) || remainder >= 60) return false;
+        seconds = hours * 3600 + minutes * 60 + remainder;
         return true;
     }
 

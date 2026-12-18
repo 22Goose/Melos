@@ -358,8 +358,10 @@ public sealed class AppSettings : INotifyPropertyChanged
         result.LayoutLengthScalePercent = Math.Clamp(result.LayoutLengthScalePercent, 70, 125);
         result.LayoutThicknessScalePercent = Math.Clamp(result.LayoutThicknessScalePercent, 70, 125);
         result.TaskbarBarCrossAxisOffsetDip = Math.Clamp(result.TaskbarBarCrossAxisOffsetDip, -20, 20);
-        if (result.DynamicIslandLeft is not null && (!double.IsFinite(result.DynamicIslandLeft.Value) || result.DynamicIslandLeft < 0)) result.DynamicIslandLeft = null;
-        if (result.DynamicIslandTop is not null && (!double.IsFinite(result.DynamicIslandTop.Value) || result.DynamicIslandTop < 0)) result.DynamicIslandTop = null;
+        // The virtual desktop extends left and above the primary monitor.
+        if (result.DynamicIslandLeft is not { } x || !double.IsFinite(x) ||
+            result.DynamicIslandTop is not { } y || !double.IsFinite(y))
+            result.DynamicIslandLeft = result.DynamicIslandTop = null;
         return result;
     }
 

@@ -45,6 +45,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private MediaSnapshot _lastSnapshot = MediaSnapshot.Disconnected;
     private readonly DispatcherTimer _systemResyncTimer;
     private readonly DispatcherTimer _appleSnapshotTimer;
+    private DispatcherTimer? _appleArtworkTimer;
     private DateTimeOffset _lastAppleNativeEventAt;
     private static readonly TimeSpan[] SystemRetryDelays =
         [TimeSpan.FromMilliseconds(1200), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6)];
@@ -526,7 +527,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         bool netEase = standaloneProvider is NetEaseMediaProvider || NetEaseTransport.IsSource(sourceId);
         var netEaseSessionId = netEase && _selectedProviderKey is null && NetEaseTransport.IsSource(_selection.SelectedSourceId)
             ? _selection.SelectedSourceId : null;
-        if (!TryGetSelectedControlSession(out var controlSession) && !standaloneMode && !netEase) return false;
+        if (!TryGetSelectedControlSession(out var controlSession) && !standaloneMode && !netEase)
+        {
+            if (SpotifyTransport.IsDesktopSource(sourceId)) ScheduleSessionsRefresh(refreshArtwork: false);
+            return false;
+        }
         bool qq = !standaloneMode && sourceId == QQMusicPlaybackMonitor.SourceId;
         bool apple = !standaloneMode && NativeMediaTransport.IsAppleMusic(sourceId);
         bool nativeReadback = !standaloneMode && !qq && !netEase &&
@@ -689,6 +694,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or
                                    OperationCanceledException or System.IO.IOException)
         {
+            if (SpotifyTransport.IsDesktopSource(sourceId))
+            {
+                AppLogService.Current?.Warn("Transport", $"Spotify {name} interrupted route={route} error={ex.GetType().Name}");
+                ScheduleSessionsRefresh(refreshArtwork: false);
+            }
             Debug.WriteLine($"[MediaSessionService] {name}: {ex.Message}");
         }
         if (!StillSelected()) return false;
@@ -1042,6 +1052,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _sessionMetadata.Clear();
         _appleSnapshotTimer.Stop();
         _appleSnapshotTimer.Tick -= OnAppleSnapshotTick;
+        if (_appleArtworkTimer is { } artworkTimer)
+        {
+            artworkTimer.Stop();
+            artworkTimer.Tick -= OnAppleArtworkTick;
+            _appleArtworkTimer = null;
+        }
         _playbackConfirmationTimer.Stop();
         _playbackConfirmationTimer.Tick -= OnPlaybackConfirmationTimeout;
         _kugouTimelineTimer.Stop();
@@ -1221,6 +1237,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || !IsAppleMusic(snapshot.SourceId))
         {
             _appleSnapshotTimer.Stop();
+            _appleArtworkTimer?.Stop();
             return;
         }
         var interval = ResolveAppleSnapshotPollInterval(
@@ -1231,6 +1248,40 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         // Timeline-only publishes can arrive every second. They must not restart
         // the watchdog. Only metadata activity suppresses its next read.
         if (!_appleSnapshotTimer.IsEnabled) _appleSnapshotTimer.Start();
+    }
+
+    internal static bool NeedsAppleArtworkCheck(MediaSnapshot previous, MediaSnapshot current) =>
+        IsAppleMusic(previous.SourceId) && IsAppleMusic(current.SourceId) &&
+        !string.IsNullOrWhiteSpace(current.Title) &&
+        (previous.Title != current.Title || previous.Artist != current.Artist);
+
+    internal static bool MatchesAppleArtworkReadback(MediaSnapshot current, string? title, string? artist) =>
+        IsAppleMusic(current.SourceId) && !string.IsNullOrWhiteSpace(title) &&
+        current.Title == title && current.Artist == (artist ?? string.Empty);
+
+    // BUG-566: some players silently update the thumbnail after a track notification.
+    // Verify once after the last skip. Timeline ticks never start or postpone this check.
+    private void ScheduleAppleArtworkCheck()
+    {
+        if (_appleArtworkTimer is null)
+        {
+            _appleArtworkTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+                { Interval = TimeSpan.FromMilliseconds(1200) };
+            _appleArtworkTimer.Tick += OnAppleArtworkTick;
+        }
+        _appleArtworkTimer.Stop();
+        _appleArtworkTimer.Start();
+    }
+
+    private void OnAppleArtworkTick(object? sender, EventArgs args)
+    {
+        _appleArtworkTimer?.Stop();
+        if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || !_catalog.IsStarted ||
+            _snapshotSession is not { } selected || !IsAppleMusic(selected.Id) ||
+            _selection.SelectedKey != selected.Id || !MediaSessionGuard.IsUsable(selected)) return;
+
+        // Coalesce with outstanding reads. A track event or a newer command still wins.
+        _ = RefreshNativeSnapshotAsync(selected, refreshMetadata: true, appleTimerPoll: true, verifyArtwork: true);
     }
 
     private void OnAppleSnapshotTick(object? sender, EventArgs args)
@@ -1881,7 +1932,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
     }
 
-    private async Task RefreshNativeSnapshotAsync(MediaSession selected, bool refreshMetadata, bool appleTimerPoll)
+    private async Task RefreshNativeSnapshotAsync(MediaSession selected, bool refreshMetadata, bool appleTimerPoll,
+        bool verifyArtwork = false)
     {
         // 严格遵守 RULE-01：被动刷新与时间轴回调绝不调用 RequestAsync()，始终复用 _catalog 长生命周期会话句柄。
         // RULE-01: passive refreshes and timeline callbacks must never call RequestAsync(); reuse the long-lived catalog session handle.
@@ -1916,6 +1968,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 _selection.SelectedKey != selected.Id ||
                 !_sessionMetadata.TryGetValue(selected, out var live) || !ReferenceEquals(live, metadata) ||
                 !metadata.IsCurrent(revision)) return;
+            // A thumbnail check is not a track change. Reject a stale native response
+            // before it can overwrite even the cached metadata (including on display-off).
+            if (verifyArtwork && (properties is null || _pruneLevel >= MemoryPruneLevel.DisplayOff ||
+                !ReferenceEquals(_snapshotSession, selected) ||
+                !MatchesAppleArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist))) return;
             if (properties is not null)
             {
                 var readAt = DateTimeOffset.UtcNow;
@@ -1923,7 +1980,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 if (IsAppleMusic(selected.Id))
                     _lastAppleNativeEventAt = readAt;
             }
-            if (properties is null || !BuildNativeSnapshot(selected, current, properties))
+            if (properties is null || !BuildNativeSnapshot(selected, current, properties, verifyArtwork))
             {
                 _catalog.InvalidateNativeSessionCache();
                 _catalog.TryRecoverReplacedSession(selected);
@@ -1997,8 +2054,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 return true;
             }
             bool accepted = metadata.SeedFromExternalRead(properties, DateTimeOffset.UtcNow, revision);
-            if (netEase && !accepted) return false;
-            return BuildNativeSnapshot(selected, fresh, properties);
+            var apple = IsAppleMusic(selected.Id);
+            if (!accepted && (netEase || apple)) return false;
+            return BuildNativeSnapshot(selected, fresh, properties, verifyArtwork: apple);
         }
         finally { _nativeSnapshotReads.End(read); }
     }
@@ -2006,9 +2064,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private bool BuildNativeSnapshot(
         MediaSession selected,
         GlobalSystemMediaTransportControlsSession fresh,
-        GlobalSystemMediaTransportControlsSessionMediaProperties properties)
+        GlobalSystemMediaTransportControlsSessionMediaProperties properties, bool verifyArtwork = false)
     {
-        bool artwork = Interlocked.Exchange(ref _artworkRefreshNeeded, 0) != 0;
+        bool artwork = Interlocked.Exchange(ref _artworkRefreshNeeded, 0) != 0 || verifyArtwork;
         if (_snapshotBuilder.Build(selected, _catalog.IsStarted, properties, fresh, artwork) is not { } snapshot) return false;
         if (NetEaseTransport.IsSource(snapshot.SourceId))
         {
@@ -2434,6 +2492,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             _qqOwner.LostSession(_sessionSnapshot, DateTimeOffset.UtcNow);
         else if (snapshot.IsConnected && snapshot.SourceId != QQMusicPlaybackMonitor.SourceId)
             _qqOwner.Complete();
+        if (!ReferenceEquals(_snapshotSession, selected) || !IsAppleMusic(snapshot.SourceId))
+            _appleArtworkTimer?.Stop();
+        else if (!_isDisposed && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+                 NeedsAppleArtworkCheck(_sessionSnapshot, snapshot))
+            ScheduleAppleArtworkCheck();
         _snapshotSession = selected;
         _sessionSnapshot = snapshot;
         if (_observedAlternate != null || NetEaseTransport.IsSource(snapshot.SourceId))

@@ -47,10 +47,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <summary>上一次深度回收的时间点，用于同一档位下的冷却。/ When the last deep reclaim ran, used for the cooldown within one level.</summary>
     private readonly Stopwatch _sinceLastDeepAction = Stopwatch.StartNew();
 
-    /// <summary>上一次"按需回收"的时间点、强度与后台串行回收工作状态，共同保证同一时刻只跑一次回收且绝不阻塞 UI 线程。/ When the last on-demand reclaim ran, its strength, and the serialized background worker state, keeping only one reclaim running at a time off the UI thread.</summary>
+    /// <summary>上一次"按需回收"的时间点与后台串行回收工作状态，共同保证同一时刻只跑一次回收且绝不阻塞 UI 线程。/ When the last on-demand reclaim ran, and the serialized background worker state, keeping only one reclaim running at a time off the UI thread.</summary>
     private readonly object _trimGate = new();
     private DateTime _lastTrimUtc;
-    private MemoryTrimStrength _lastTrimStrength;
     private bool _trimWorkerActive;
     private (MemoryPruneLevel Level, string Reason, int Generation)? _pendingReclaim;
     private int _levelGeneration;
@@ -220,7 +219,6 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
 
             _lastTrimUtc = now;
-            _lastTrimStrength = strength;
             _trimWorkerActive = true;
         }
 
@@ -229,11 +227,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 在所有浮层与辅助弹出窗口关闭且持续空闲到期后，先通知参与者将封面、歌词与图标等缓存裁剪至仅保留当前在播曲目，
-    /// 再触发一次 <see cref="MemoryTrimTrigger.PanelIdleExpired"/> 深度回收（含大对象堆压缩与工作集交还）。
-    /// Trims participant caches (keeping only the active track's artwork and lyrics while dropping historical bitmaps, inactive provider caches,
-    /// and cached icons) once all panels and flyouts stay closed past the idle timeout, then requests a <see cref="MemoryTrimTrigger.PanelIdleExpired"/>
-    /// deep reclaim (including LOH compaction and working-set trim).
+    /// 释放历史缓存，保留随时可能再次展开卡片所需的工作集。
+    /// Drop historical caches without evicting the working set used on the next click.
     /// </summary>
     public void PruneAfterPanelIdle()
     {
@@ -261,18 +256,6 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
         }
 
-        // 若此前 5 秒节流窗口内恰好发生过一次温和回收（例如任务栏自动隐藏或刚关闭时的通知浮层），
-        // 不让温和回收吞掉本次空闲到期的深度工作集交还；连续两次深度回收仍照常遵守最小间隔。
-        // Do not let a preceding gentle GC within the 5-second window swallow this post-idle deep working-set reclaim;
-        // back-to-back deep reclaims still obey the minimum interval.
-        lock (_trimGate)
-        {
-            if (_lastTrimStrength == MemoryTrimStrength.Gentle)
-            {
-                _lastTrimUtc = default;
-            }
-        }
-
         RequestTrim(MemoryTrimTrigger.PanelIdleExpired);
     }
 
@@ -288,7 +271,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             MemoryTrimTrigger.SettingsWindowClosed => "设置窗口关闭 settings window closed",
             MemoryTrimTrigger.FocusWindowClosed => "专注窗口关闭 focus window closed",
             MemoryTrimTrigger.PanelClosed => "浮层关闭 panel closed",
-            MemoryTrimTrigger.PanelIdleExpired => "浮层空闲到期深度回收 panel idle expired",
+            MemoryTrimTrigger.PanelIdleExpired => "浮层空闲到期 panel idle expired",
             MemoryTrimTrigger.ManualRequest => "用户手动请求 manual request",
             MemoryTrimTrigger.StartupSettled => "启动已安定 post-startup",
             MemoryTrimTrigger.TaskbarHidden => "任务栏持续自动隐藏 taskbar stayed auto-hidden",
@@ -435,7 +418,6 @@ public sealed class MemoryPruneCoordinator : IDisposable
             // The level path is scheduling a deep reclaim, so the on-demand throttle has to move with it; otherwise closing a panel right afterwards
             // would collect all over again.
             _lastTrimUtc = DateTime.UtcNow;
-            _lastTrimStrength = MemoryTrimStrength.Deep;
             _pendingReclaim = (level, reason, generation);
             startWorker = !_trimWorkerActive;
             if (startWorker)
@@ -756,7 +738,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
         _startupTrimPending = false;
         StopStartupTrimTimer();
-        RequestTrim(MemoryTrimTrigger.StartupSettled);
+        // The media cache already tells us about active playback. Do not do a synchronous
+        // cross-process session query here or empty an actively rendering player's pages.
+        if (!DetectPlaybackActive(Volatile.Read(ref _playbackActivityProvider), static () => false, LogStandalonePlaybackError))
+            RequestTrim(MemoryTrimTrigger.StartupSettled);
     }
 
     private void StopStartupTrimTimer()

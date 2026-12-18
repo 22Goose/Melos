@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -165,35 +164,40 @@ public sealed class NetEaseTransportTests
         }, () => throw new AssertFailedException("The selected source changed before fallback dispatch."), () => selected));
     }
 
-    [DataRow("play", "resume")]
-    [DataRow("pause", "pause")]
-    [DataRow("previous", "previous")]
-    [DataRow("next", "next")]
     [TestMethod]
-    public void UsesTheClientProtocolForAbsolutePlaybackAndSkips(string action, string protocolCommand)
-    {
-        var url = NetEaseTransport.GetProtocolUrl(action);
-        Assert.IsNotNull(url);
-        const string scheme = "orpheus://";
-        StringAssert.StartsWith(url, scheme);
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(url[scheme.Length..]));
-        Assert.AreEqual($$"""{"cmd":"{{protocolCommand}}"}""", json);
-    }
-
-    [TestMethod]
-    public async Task UnspecifiedPlaybackTargetDoesNotStartAClient()
-    {
-        Assert.IsNull(await NetEaseTransport.TrySendAsync("toggle", 0));
-    }
-
-    [DataRow("next")]
     [DataRow("previous")]
+    [DataRow("next")]
     [DataRow("play")]
     [DataRow("pause")]
-    [TestMethod]
-    public async Task BackgroundPlaybackNeverLaunchesTheProtocol(string action)
+    [DataRow("toggle")]
+    public async Task Bug561_UnavailablePlaybackButtonsCannotSpawnAnotherClient(string command)
     {
-        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetProtocolUrl(action),
+        Assert.IsNull(await NetEaseTransport.TrySendAsync(command, 0));
+        var file = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/NetEaseTransport.cs"));
+        var code = File.ReadAllText(file);
+        var playback = code[code.IndexOf("Task<bool?> TrySendAsync(", StringComparison.Ordinal)..
+            code.IndexOf("internal static async Task<bool?> TrySendForegroundProtocolAsync", StringComparison.Ordinal)];
+        StringAssert.Contains(playback, "TrySendBackgroundAccessibleAsync(command, playerId)");
+        Assert.IsFalse(playback.Contains("ProtocolAsync("));
+        Assert.IsFalse(playback.Contains("Process.Start("));
+    }
+
+    [TestMethod]
+    public void Bug561_RecognizesTransportIconsWithoutButtonText()
+    {
+        (string, string?)[] buttons = [("", "prev_song"), ("", "pause_icon"), ("", "next_song")];
+        Assert.AreEqual(0, NetEaseTransport.ResolveTargetButtonIndex(buttons, "previous", out _));
+        Assert.AreEqual(1, NetEaseTransport.ResolveTargetButtonIndex(buttons, "pause", out _));
+        Assert.AreEqual(2, NetEaseTransport.ResolveTargetButtonIndex(buttons, "next", out _));
+        Assert.AreEqual(-1, NetEaseTransport.ResolveTargetButtonIndex(buttons, "play", out var already));
+        Assert.IsTrue(already);
+    }
+
+    [TestMethod]
+    public async Task BackgroundSeekNeverLaunchesTheProtocol()
+    {
+        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetSeekProtocolUrl(10),
             () => false, () => throw new AssertFailedException("A background command reached the protocol launcher.")));
     }
 
@@ -201,7 +205,7 @@ public sealed class NetEaseTransportTests
     public async Task ReturningToAnotherAppDuringLookupCancelsTheProtocol()
     {
         var foreground = true;
-        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetProtocolUrl("next"),
+        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetSeekProtocolUrl(10),
             () => foreground, () =>
             {
                 foreground = false;

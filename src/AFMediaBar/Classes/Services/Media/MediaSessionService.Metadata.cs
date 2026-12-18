@@ -106,19 +106,22 @@ public sealed partial class MediaSessionService
         if (failure is not null) LogRefreshError("metadata", failure);
         if (_selection.SelectedKey == session.Id)
         {
-            bool trackOrArtworkChanged =
-                oldTitle is null ||
-                !string.Equals(oldTitle, properties?.Title, StringComparison.Ordinal) ||
-                !string.Equals(oldArtist, properties?.Artist, StringComparison.Ordinal) ||
-                !string.Equals(oldAlbum, properties?.AlbumTitle, StringComparison.Ordinal) ||
-                _lastSnapshot.Artwork is null;
-            if (trackOrArtworkChanged)
+            if (ShouldRefreshArtworkAfterMetadata(session.Id,
+                    (oldTitle, oldArtist, oldAlbum), (properties?.Title, properties?.Artist, properties?.AlbumTitle),
+                    _lastSnapshot.Artwork is not null))
                 Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             ScheduleRefresh();
         }
         else if (oldTitle != properties?.Title) ScheduleSessionsRefresh(refreshArtwork: false);
         state.NotifyTitleReaders();
     }
+
+    internal static bool ShouldRefreshArtworkAfterMetadata(string sourceId,
+        (string? Title, string? Artist, string? Album) previous,
+        (string? Title, string? Artist, string? Album) current, bool hasArtwork) =>
+        // BUG-566: Apple Music can publish the new title with the old thumbnail, then
+        // correct just the thumbnail. This runs on metadata reads, not timeline ticks.
+        IsAppleMusic(sourceId) || previous.Title is null || previous != current || !hasArtwork;
 
     private static Task<bool> HasNoTrackClockAsync(GlobalSystemMediaTransportControlsSession control) =>
         Task.Run(() =>

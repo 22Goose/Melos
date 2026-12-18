@@ -1023,3 +1023,93 @@
 - **根因**　悬浮窗口沿用任务栏实际宽度，脱离任务栏后仍受挤压，且没有独立缩放入口。
 - **修复**　手动拖出时用独立宽度等比展开，默认 384，拖动左右端调整，双击边缘复原。按显示器工作区临时限制大小，不改写偏好。游戏自动显示仍穿透鼠标。
 - **回归锚点**　CapsuleFlightTests.Bug557_* 覆盖默认、保存、工作区与缩放锚点。另在隔离桌面检查中英文、播放按钮命中及取消。
+
+### BUG-558｜Win10 再次点开卡片时，任务栏可能跟随 Melos 一起失去响应
+
+- **版本 / 提交**　基于 V2.0.11 的 Win10 验证包，P0，待原机复测。
+- **来源**　延续 BUG-532、553、556。Win10 用户反馈 V2.0.10 首次打开正常，收起后第二次卡住。另一位用户报告仅 30 帧可用，其他档位卡住时任务栏也无法点击，后者系统版本未确认。
+- **涉及文件**　ITaskbarDockService.cs、TaskbarDockService.cs、TaskbarWindow.xaml.cs、TaskbarWindow.NativePlacement.cs、TaskbarFullPanelWindow.xaml.cs、TaskbarFullPanelWindow.Preferences.cs、TaskbarDockRequestTests.cs。
+- **根因**　已确认一种连带阻塞条件。跨进程父子窗口共享输入队列，任务栏试图取回子窗口持有的焦点时会等待对方。Win11 隔离桌面运行双进程探针，给应用线程注入 650 ms 停顿，旧挂接实测对侧 SetFocus 用时 656 ms，独立窗口在计时精度内为 0 ms。没有复现反馈机的永久卡死，最初停顿的触发点尚未确诊。
+- **修复**　Win10 各屏胶囊使用本进程独立、不激活的工具窗口，保留任务栏响应探测和空输入区保护，按实际客户区与窗口层级对齐。原生显隐与自动隐藏走同一套恢复流程，任务栏更换时旧区域失效。展开卡片不主动转移焦点，首帧后继续使用轻量动效。保留全局帧率和 Win11 原停靠路径。
+- **回归锚点**　TaskbarDockRequestTests.Bug558_* 覆盖版本分流、窗口归属、输入区、句柄失效、重入回滚和隐藏后恢复。另在 Win11 隔离桌面用模拟任务栏运行 WPF 卡片 30/60/120/240 帧开合，检查 175% 主屏、负坐标 100% 副屏及恢复后的窗口命中。上线前仍需 Win10 现场复测第二次打开与任务栏响应。
+
+### BUG-559｜静置后再次打开卡片卡住、任务栏可能受牵连
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P0，接 BUG-558。
+- **来源**　V2.0.11 用户反馈 60 帧立即打开正常，静置后仍可能卡住，30 帧正常。此人系统版本待确认。另有 Win10 再开卡住与 Win11 任务栏冻结报告，分别跟踪。
+- **涉及文件**　MemoryPruneCoordinator.cs、MemoryTrimPolicy.cs、MainWindow.xaml.cs、TaskbarFullPanelWindow.xaml.cs、UiFreezeWatchdog.cs。
+- **根因**　确认收起浮层 15 秒后，即使音乐在播也会强制压缩并交还工作集。它独立于需要用户和媒体均空闲的 Idle 档。隔离测试可见工作集陡降，未复现原机永久卡死，不能将内存回收或帧率定为唯一原因。
+- **修复**　保留缓存清理、正常节流和温和回收，播放中跳过启动后的深度回收。任务栏点击展开及收起中反向打开不主动转移焦点，卡片内部点击仍可激活。无响应日志附加档位、回收级别及重新开始渲染的阶段。Win11 仍沿用原挂接方式。
+- **回归锚点**　PerformanceAndStabilityRemediationTests.Bug559、TaskbarDeadlockAndAutoHideTests.Bug559。模拟宿主和真实 WPF 卡片四档开合、首次等待 15 秒后触发回收，反馈机长时间静置仍待验。
+
+### BUG-560｜QQ 音乐拖动进度未确认、隐藏且最小化的窗口恢复不完整
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P0，跳转未闭环。
+- **来源**　胶囊和展开卡片均有报告。最新客户端版本号和另一个 22.93 案例的 Melos 版本需分别核实。
+- **涉及文件**　QQMusicProgress.cs、QQMusicFooterReader.cs、BackgroundPlayerWindow.cs。
+- **根因**　预热中的单次跨进程调用超过 24 毫秒时，快速松手会过早失败。原查找只接受一种容器和截断到整数的总时长。另在 22.92 暂停、隐藏并最小化时，实测定位正确且按下和抬起均送达，底栏及系统进度仍保持原值，原因未明。仅隐藏还会丢掉原最小化标记。
+- **修复**　等待已取消预热的当前调用结束，上限 250 毫秒，不并发扫描。兼容显式滑块和时钟取整差异，仍要求同进程、同曲、唯一底栏及真实方向位移。恢复原有最小化和隐藏状态，记录客户端版本、窗口状态和点击前时钟。失败仍显示未确认。
+- **回归锚点**　QQMusicFooterReaderTests.Bug560、Bug526 及 QQMusicSeekConfirmationTests。实机恢复窗口状态已核对。未在 22.93 完成真实跳转。
+
+### BUG-561｜网易云前台切歌可能再次启动客户端并触发插件冲突
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P1。
+- **来源**　BetterNCM 环境反馈 Shift 加滚轮切歌报多实例和拒绝访问，桌面卡片控制无响应。
+- **涉及文件**　NetEaseTransport.cs。
+- **根因**　系统会话及现有按钮不可用时，前台播放控制会启动另一个客户端转发命令。确认代码路径可达，未在插件原机复现。
+- **修复**　移除播放、暂停、上一首和下一首的协议启动路径。系统会话查询失败时仍可查找现有窗口，兼容只有子图标带名称的按钮。已接收的切歌不重复提交。进度跳转为单独路径，仍可能调用协议。
+- **回归锚点**　NetEaseTransportTests.Bug561，覆盖普通播放控制不得创建进程、图标识别和幂等暂停。待插件用户复测。
+
+### BUG-562｜Spotify 暂停与切歌可能同时失效
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P1。
+- **来源**　用户反馈两个入口无响应，重启可恢复。未确认使用本机系统会话还是已连接的 Spotify 设备。
+- **涉及文件**　SpotifyTransport.cs、NativeMediaTransport.cs、MediaSessionService.cs。
+- **根因**　系统会话发现和切歌前后的元数据读取没有等待上限，可能占住命令队列。已连接设备的首次只读请求返回 401 时，原流程会放弃当前操作。后者已模拟，现场触发条件待核。
+- **修复**　限制只读等待，会话失效时刷新来源。只读预检收到 401 后允许一次刷新并复核设备、曲目和选择。不因写入超时重发。
+- **回归锚点**　SpotifyTransportTests.Bug562，覆盖暂停、切歌、设备变化和连续 401。另保留写入失败不重复切歌的回归。
+
+### BUG-563｜副屏负坐标丢失，桌面卡片临时回到主屏后未归位
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P1。
+- **来源**　用户反馈副屏位置丢失，具体窗口和壁纸软件影响未确认。
+- **涉及文件**　SettingsManager.cs、DesktopMusicCardWindow.xaml.cs、DesktopMusicCardWindow.Pull.cs、DesktopCardPlacementPolicy.cs。
+- **根因**　灵动岛归一化会清除合法负坐标。手动桌面卡片在副屏缺席时可能将避让位置写回，显示器恢复时只检查当前窗口是否可见。
+- **修复**　保留成对且有限的坐标。手动卡片暂时移回主屏时保留原设置，屏幕恢复后重新定位，用户重新拖动时接受新位置。全屏自动副屏会话保留选角行为。
+- **回归锚点**　SettingsPersistenceServiceTests.Bug563、DesktopCardPlacementPolicyTests.Bug563。隔离桌面在主屏 175%、左副屏 100% 下模拟显示变化，未物理拔插屏幕。
+
+### BUG-564｜QQ 音乐引导仍指向热键
+
+- **版本 / 提交**　V2.0.11 后续本地测试版，P2。
+- **来源**　用户提供新版设置路径，另核对 [Lyricify 文档](https://docs.lyricify.app/lyricify-lite/app-faq/qq-music/)。
+- **涉及文件**　StringsZhHans.cs、StringsZhHant.cs、StringsEn.cs、README.md、README.en-US.md。
+- **根因**　旧路径和开关名称与现有说明不一致。未打开 22.93 设置页核验。
+- **修复**　引导改为常规设置下的通知及「显示系统媒体传输控件（SMTC）」。
+- **回归锚点**　ConnectionFeedbackTests.Bug564、Bug400 核对三语路径与重新检测按钮。
+
+### BUG-565｜运行约三小时后整机重启，待归因
+
+- **版本 / 提交**　报告版本未知，P0 现场排查。
+- **来源**　单台电脑自述启动后出现整机重启，暂无停止代码、驱动记录或资源曲线。
+- **涉及文件**　tools/read-restart-evidence.ps1。
+- **根因**　未确定。应用、安装与工具代码检查未发现直接请求整机重启的调用。不能排除资源压力或系统故障，也不能据此判定驱动、硬件或应用为原因。
+- **修复**　仅提供只读诊断工具，查看已有系统事件的时间、类别和停止代码。无需复现，未改系统设置。事件 41 本身不足以定因，见[微软说明](https://learn.microsoft.com/en-us/windows/client-management/troubleshoot-event-id-41-restart)。
+- **回归锚点**　HistoricalBugRegressionTests.Bug565 及本地模拟事件检查，覆盖无停止代码、非零停止代码、主动重启来源和不输出原始消息。待反馈机结果。
+
+### BUG-566｜Apple Music 切歌后仍显示相邻曲目的封面
+
+- **版本 / 提交**　V2.0.11，[Issue #25](https://github.com/Yourkaikai/Melos/issues/25)，本地 test.3。
+- **来源**　Windows 11 上 Apple Music 1.7.3.57 手动及自动切歌时偶发，切回上一首也可能错位。
+- **涉及文件**　MediaSessionService.Metadata.cs、MediaSessionService.cs、ArtworkRecoveryTests.cs。
+- **根因**　当 B 的标题先带着 A 的图片发布，随后仅更新图片时，旧逻辑因 B 的标题、歌手和专辑未变且已有图，跳过第二次读取。该顺序已在旧判定中重现，尚未取得反馈机事件序列。
+- **修复**　Apple Music 的媒体属性更新允许单独换图。曲目或歌手改变后合并连续操作，约 1.2 秒后再核对一次。沿用原会话与读取序号，过期、退出、息屏或曲目不匹配的回读不能改写缓存。普通时间轴更新不启动核对。
+- **回归锚点**　ArtworkRecoveryTests.Bug566 覆盖 A → B → A、补发封面、同图、空图、过期及并发回读和 3,600 次进度更新。真实播放器的快速连切和自动切歌仍需回测。
+
+### BUG-567｜构建和发布工作流触发 Node.js 20 弃用警告
+
+- **版本 / 提交**　V2.0.11 发布和主分支构建，工作流维护。
+- **来源**　GitHub Actions 的运行注释。构建和发布均成功。
+- **涉及文件**　.github/workflows/build.yml、.github/workflows/release.yml、tests/release-consistency.test.mjs。
+- **根因**　原 checkout、setup-dotnet 和 github-script 声明使用已弃用的 Node.js 20，运行器自动改用 Node.js 24。
+- **修复**　六处引用改为支持 Node.js 24 的发行版，按完整提交固定，保留版本注释。触发器、权限、令牌、构建和发布步骤不变。GitHub 托管 Pages 的 upload-artifact 不在这两份工作流中。
+- **回归锚点**　release-consistency.test.mjs 的 BUG-567 检查工作流版本。另通过上游 action.yml 核对提交、运行时和输入，模拟已发布、草稿、404 和服务异常。线上结果以推送后的新运行记录为准。

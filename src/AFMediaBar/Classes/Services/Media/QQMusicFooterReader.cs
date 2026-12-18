@@ -7,12 +7,22 @@ namespace AFMediaBar.Classes.Services;
 // read-only walk runs on the worker. Never let it publish, click or retry.
 internal sealed class QQMusicFooterReader
 {
-    private int _reading;
-    internal bool IsBusy => Volatile.Read(ref _reading) != 0;
+    private TaskCompletionSource? _reading;
+    internal bool IsBusy => Volatile.Read(ref _reading) is not null;
+
+    // Wait for the cancelled hover's current provider call, never for a new traversal.
+    internal async Task<bool> WaitForReleaseAsync(TimeSpan budget)
+    {
+        if (Volatile.Read(ref _reading) is not { } pending) return true;
+        try { await pending.Task.WaitAsync(budget).ConfigureAwait(false); }
+        catch (TimeoutException) { return false; }
+        return !IsBusy;
+    }
 
     internal async Task<T> ReadAsync<T>(Func<Func<bool>, T> read, Func<bool> current, TimeSpan budget)
     {
-        if (Interlocked.CompareExchange(ref _reading, 1, 0) != 0)
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _reading, completion, null) is not null)
             throw new TimeoutException("footer reader busy");
 
         var started = Stopwatch.GetTimestamp();
@@ -29,7 +39,11 @@ internal sealed class QQMusicFooterReader
                 if (!Continue()) return default;
                 return read(Continue);
             }
-            finally { Volatile.Write(ref _reading, 0); }
+            finally
+            {
+                Volatile.Write(ref _reading, null);
+                completion.TrySetResult();
+            }
         });
 
         try

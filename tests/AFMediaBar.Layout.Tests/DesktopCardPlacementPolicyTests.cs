@@ -185,6 +185,20 @@ public sealed class DesktopCardPlacementPolicyTests
     }
 
     [TestMethod]
+    public void Bug563_TemporaryFallbackMustNotReplaceTheSavedSecondaryScreen()
+    {
+        var saved = DesktopCardPlacementPolicy.Capture(new Point(-1200, 590), 168);
+        bool Missing(params DesktopCardWorkArea[] screens) =>
+            DesktopCardPlacementPolicy.IsTemporarilyOffscreen(saved.Left, saved.Top, 168, 350, 220, screens);
+        Assert.IsFalse(Missing(Primary, OffsetLeft));
+        Assert.IsTrue(Missing(Primary));
+        Assert.IsTrue(Missing());
+        Assert.IsFalse(Missing(OffsetLeft, Primary));
+        Assert.AreEqual(new Point(-1200, 590),
+            DesktopCardPlacementPolicy.Restore(saved.Left, saved.Top, 168, [OffsetLeft, Primary]));
+    }
+
+    [TestMethod]
     public void Bug140_DragAndResizeCaptureTheNativeWindowBeforePersisting()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

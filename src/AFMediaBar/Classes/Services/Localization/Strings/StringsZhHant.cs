@@ -928,7 +928,7 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Guide.NetEase", "先在網易雲播放歌曲。若仍無歌名，在 3.x「設定 → 系統」勾選「開啟SMTC」。3.0.x 沒有此項時請先升級。請用一般權限執行網易雲，切歌後點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.NetEase32Bit", "你正在使用 32 位元網易雲音樂，Melos 還沒收到歌名。建議改用 64 位元版，播放歌曲後點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "請先在 PotPlayer 中開始播放音訊或視訊，並確認已啟用系統媒體鍵/SMTC 支援。");
-        table.Add("Media.Diagnostic.Guide.QQMusic", "請在 QQ 音樂「設定 → 一般設定 / 快捷鍵」中開啟「系統媒體控制（SMTC）」，切歌後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "在 QQ 音樂「設定 → 一般設定 → 通知」中開啟「顯示系統媒體傳輸控制項（SMTC）」，切歌後點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "請確認椒鹽音樂為支援 Windows SMTC 的桌面版本並開始播放歌曲，隨後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "在汽水音樂播放一首歌，然後點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.Spotify", "在 Spotify「設定 → 顯示」中開啟「使用媒體鍵時顯示桌面疊加層」。已開啟？從系統匣結束 Spotify，重開後切歌，再點「重新偵測」。");

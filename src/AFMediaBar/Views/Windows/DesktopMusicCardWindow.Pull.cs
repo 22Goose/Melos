@@ -210,7 +210,7 @@ public partial class DesktopMusicCardWindow
                 MovePulledCard(hwnd, target);
             }
             EnsurePlacementOnVisibleWorkArea();
-            PersistLayout(SettingsManager.Current.DesktopCard with { IsOpen = true, Style = _activeStyle });
+            PersistLayout(SettingsManager.Current.DesktopCard with { IsOpen = true, Style = _activeStyle }, userMoved: true);
         }
     }
 

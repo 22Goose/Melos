@@ -115,6 +115,14 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (token is null) return snapshot is null ? LocalFallback : false;
             expectedTrack ??= snapshot is null ? null : LastObservedTrack(snapshot);
             var playback = await ReadLocalPlayerAsync(token, pinned).ConfigureAwait(false);
+            // A 401 on the preflight GET invalidates the cached token. Refresh once
+            // and verify the very same device and track before the first write.
+            if (playback is null && _accessToken is null && stillSelected() && _connection?.DeviceId == pinned)
+            {
+                token = await AccessTokenAsync(CancellationToken.None).ConfigureAwait(false);
+                if (token is null || !stillSelected() || _connection?.DeviceId != pinned) return false;
+                playback = await ReadLocalPlayerAsync(token, pinned).ConfigureAwait(false);
+            }
             if (playback is null) return snapshot is null ? LocalFallback : false;
             if (snapshot is not null)
             {

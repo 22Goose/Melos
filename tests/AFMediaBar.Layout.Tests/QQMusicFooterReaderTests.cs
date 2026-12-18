@@ -9,6 +9,50 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class QQMusicFooterReaderTests
 {
     [TestMethod]
+    public async Task Bug560_QuickReleaseWaitsOnlyForTheLastCancelledHoverCall()
+    {
+        var reader = new QQMusicFooterReader();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int hover = 1;
+        var read = reader.ReadAsync<int?>(_ =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(3));
+            return 12;
+        }, () => Volatile.Read(ref hover) == 1, TimeSpan.FromSeconds(3));
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(2)));
+        Volatile.Write(ref hover, 0);
+        Assert.IsFalse(await reader.WaitForReleaseAsync(TimeSpan.FromMilliseconds(30)));
+        Assert.IsTrue(reader.IsBusy);
+        var ready = reader.WaitForReleaseAsync(TimeSpan.FromSeconds(1));
+        release.Set();
+        Assert.IsTrue(await ready);
+        Assert.IsNull(await read);
+        Assert.AreEqual(42, await reader.ReadAsync(_ => 42, () => true, TimeSpan.FromSeconds(1)));
+    }
+
+    [TestMethod]
+    [DataRow("03:07", 187.72, true)]
+    [DataRow("3:08", 187.72, true)]
+    [DataRow("01:03:08", 3788.0, true)]
+    [DataRow("03:09", 187.72, false)]
+    [DataRow("03:08", 187.1, false)]
+    [DataRow("03:60", 240.0, false)]
+    [DataRow("3:8", 188.0, false)]
+    [DataRow("03:08 / 04:02", 188.0, false)]
+    public void Bug560_RequireMatchingFooterClock(string clock, double duration, bool expected) =>
+        Assert.AreEqual(expected, QQMusicProgress.MatchesDuration(clock, duration));
+
+    [TestMethod]
+    public void Bug560_DirectSliderAndLegacyPaneAreTheOnlySupportedHosts()
+    {
+        Assert.IsTrue(QQMusicProgress.IsSliderHost(System.Windows.Automation.ControlType.Slider));
+        Assert.IsTrue(QQMusicProgress.IsSliderHost(System.Windows.Automation.ControlType.Pane));
+        Assert.IsFalse(QQMusicProgress.IsSliderHost(System.Windows.Automation.ControlType.Button));
+    }
+
+    [TestMethod]
     public async Task Bug526_HungProviderTimesOutWithoutASecondWalkOrLateResult()
     {
         var reader = new QQMusicFooterReader();
@@ -80,6 +124,18 @@ public sealed class QQMusicFooterReaderTests
             release.Set();
             Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(3)));
         }
+    }
+
+    [TestMethod]
+    public void Bug560_HiddenMinimizedClientIsMinimizedBeforeTheTemporaryWindowIsHidden()
+    {
+        var code = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/BackgroundPlayerWindow.cs")));
+        StringAssert.Contains(code, "!visible && minimized");
+        int start = code.IndexOf("if (wasHiddenMinimized", StringComparison.Ordinal);
+        int minimize = code.IndexOf("ShowWindow(window, 7)", start, StringComparison.Ordinal);
+        int hide = code.IndexOf("ShowWindow(window, restoreCommand)", start, StringComparison.Ordinal);
+        Assert.IsTrue(start > 0 && minimize > start && hide > minimize);
     }
 
     [TestMethod]

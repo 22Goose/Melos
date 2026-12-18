@@ -928,7 +928,7 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.NetEase", "先在网易云播放歌曲。若仍无歌名，在 3.x「设置 → 系统」勾选「开启SMTC」。3.0.x 没有此项时请先升级。请用普通权限运行网易云，切歌后点「重新检测」。");
         table.Add("Media.Diagnostic.Guide.NetEase32Bit", "你正在使用 32 位网易云音乐，Melos 还没收到歌名。建议改用 64 位版，播放歌曲后点「重新检测」。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "请先在 PotPlayer 中开始播放音频或视频，并确认已启用系统媒体键/SMTC 支持。");
-        table.Add("Media.Diagnostic.Guide.QQMusic", "请在 QQ 音乐「设置 → 常规设置 / 热键」中开启「系统媒体控制（SMTC）」，切歌后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "在 QQ 音乐「设置 → 常规设置 → 通知」中开启「显示系统媒体传输控件（SMTC）」，切歌后点“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "请确认椒盐音乐为支持 Windows SMTC 的桌面版本并开始播放歌曲，随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "在汽水音乐播放一首歌，然后点「重新检测」。");
         table.Add("Media.Diagnostic.Guide.Spotify", "在 Spotify「设置 → 显示」中开启「使用媒体键时显示桌面叠加层」。已开启？从托盘退出 Spotify，重开后切歌，再点「重新检测」。");

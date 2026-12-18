@@ -37,3 +37,21 @@ test('BUG-448: use the installer display tag for a numeric manifest version', ()
   }
   assert.throws(() => verify('V2.0.0', '2.0.0'), /disagree/);
 });
+
+test('BUG-567: build and release use Node 24 capable GitHub actions', async () => {
+  const minimum = new Map([['checkout', 5], ['setup-dotnet', 5], ['github-script', 8]]);
+  for (const workflow of ['build', 'release']) {
+    const yaml = await readFile(new URL(`../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8');
+    const found = new Set();
+    for (const [, name, ref] of yaml.matchAll(/uses:\s*actions\/([\w-]+)@([^\r\n]+)/g)) {
+      if (!minimum.has(name)) continue;
+      // A full commit pin carries its release tag in the same line for review.
+      const version = ref.match(/^(?:[0-9a-f]{40}\s+#\s*)?v(\d+)\b/);
+      assert.ok(version && Number(version[1]) >= minimum.get(name), `${workflow}: actions/${name}@${ref}`);
+      found.add(name);
+    }
+    for (const name of minimum.keys()) {
+      if (workflow === 'release' || name !== 'github-script') assert.ok(found.has(name), `${workflow}: missing ${name}`);
+    }
+  }
+});

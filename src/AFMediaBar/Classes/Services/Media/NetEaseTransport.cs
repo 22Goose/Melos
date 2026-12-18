@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security;
-using System.Text;
 using System.Text.Json;
 using Accessibility;
 using AFMediaBar.Classes.Interop;
@@ -47,10 +46,22 @@ internal static class NetEaseTransport
         Func<Session, Task<bool>> send, Func<bool> canDispatch, Func<Session, Task> publish)
     {
         // The catalog wrapper can continue reporting Paused after the player resumed.
-        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-        var matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
-            (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
-                StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+        Session[] matches;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                .AsTask(timeout.Token).WaitAsync(timeout.Token);
+            matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
+                (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
+                    StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            // Discovery failed before any command. Preserve the existing-window fallback.
+            AppLogService.Current?.Warn("Transport", $"NetEase session unavailable before dispatch ({ex.GetType().Name})");
+            return null;
+        }
         if (matches is not [var match])
             return null;
 
@@ -131,21 +142,6 @@ internal static class NetEaseTransport
             ? status is Status.Opened or Status.Paused or Status.Stopped
             : status == Status.Playing);
 
-    internal static string? GetProtocolUrl(string command)
-    {
-        var protocolCommand = command switch
-        {
-            "play" => "resume",
-            "pause" or "previous" or "next" => command,
-            _ => null
-        };
-        if (protocolCommand is null)
-            return null;
-
-        // The Orpheus Windows protocol uses standard Base64, including padding.
-        return FormatProtocolUrl(Encoding.UTF8.GetBytes($$"""{"cmd":"{{protocolCommand}}"}"""));
-    }
-
     internal static string? GetSeekProtocolUrl(double positionSeconds) =>
         double.IsFinite(positionSeconds) && positionSeconds >= 0
             ? FormatProtocolUrl(JsonSerializer.SerializeToUtf8Bytes(new { cmd = "seek", value = positionSeconds }))
@@ -163,27 +159,12 @@ internal static class NetEaseTransport
             () => (allowPlayerWindow || NetEaseProgress.IsMainWindowForeground(playerId)) && canDispatch(),
             () => FindRunningClient(playerId));
 
-    // Null means the direct path did not dispatch anything. Once the helper starts,
-    // an uncertain result must not repeat the command through SMTC.
-    internal static async Task<bool?> TrySendAsync(string command, int playerId)
-    {
-        var url = GetProtocolUrl(command);
-        if (url is null)
-            return null;
-
-        // Prefer non-activating MSAA transport buttons before foreground --webcmd to avoid process spawns
-        // and NetEase's activeWindow({from:"webmsg"}) showWindow side effect.
-        var accessibleResult = await TrySendBackgroundAccessibleAsync(command, playerId).ConfigureAwait(false);
-        if (accessibleResult.HasValue)
-            return accessibleResult;
-
-        return await TrySendProtocolAsync(url, playerId).ConfigureAwait(false);
-    }
-
-    private static Task<bool?> TrySendProtocolAsync(string? url, int playerId, Func<bool>? canDispatch = null) =>
-        TrySendForegroundProtocolAsync(url,
-            () => (canDispatch?.Invoke() ?? true) && NetEaseProgress.IsMainWindowForeground(playerId),
-            () => FindRunningClient(playerId));
+    // Starting cloudmusic.exe for ordinary playback can initialize BetterNCM twice.
+    // The caller already tried the system session. Only use the existing window now.
+    internal static Task<bool?> TrySendAsync(string command, int playerId) =>
+        command is "play" or "pause" or "previous" or "next"
+            ? TrySendBackgroundAccessibleAsync(command, playerId)
+            : Task.FromResult<bool?>(null);
 
     private static async Task<bool?> TrySendBackgroundAccessibleAsync(string command, int playerId)
     {
@@ -318,7 +299,7 @@ internal static class NetEaseTransport
                         var anchor = NetEaseClientFavorite.Descendants(document, 18, token, acquired).Take(900)
                             .FirstOrDefault(node =>
                                 IsTransportButtonRole(NetEaseClientFavorite.Role(node)) &&
-                                ClassifyTransportButton(NetEaseClientFavorite.Name(node)) is NetEaseTransportButtonKind.Previous or NetEaseTransportButtonKind.Next);
+                                IsTransportAnchor(node, token, acquired));
                         if (anchor?.accParent is not IAccessible transport)
                             break;
                         acquired.Add(transport);
@@ -409,6 +390,20 @@ internal static class NetEaseTransport
         catch (ObjectDisposedException)
         {
         }
+    }
+
+    private static bool IsTransportAnchor(IAccessible button, CancellationToken token, List<IAccessible> acquired)
+    {
+        // Some skins expose the command on the nested icon only. Limit this to
+        // unnamed buttons and reuse the same COM ownership list as the outer walk.
+        var name = NetEaseClientFavorite.Name(button);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            var icon = NetEaseClientFavorite.Descendants(button, 3, token, acquired)
+                .FirstOrDefault(node => NetEaseClientFavorite.Role(node) == ImageRole);
+            if (icon is not null) name = NetEaseClientFavorite.Name(icon);
+        }
+        return ClassifyTransportButton(name) is NetEaseTransportButtonKind.Previous or NetEaseTransportButtonKind.Next;
     }
 
     internal static NetEaseTransportButtonKind ClassifyTransportButton(string? name)

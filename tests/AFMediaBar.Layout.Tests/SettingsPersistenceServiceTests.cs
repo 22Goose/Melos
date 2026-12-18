@@ -32,6 +32,34 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
+    [DataRow(-1340.5, 200.0)]
+    [DataRow(360.0, -895.5)]
+    [DataRow(-794.5, -112.5)]
+    public void Bug563_SecondaryMonitorCoordinatesSurviveRestart(double x, double y)
+    {
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            SettingsManager.Current.DynamicIslandLeft = x;
+            SettingsManager.Current.DynamicIslandTop = y;
+            SettingsManager.SetDesktopCardSettings(DesktopCardSettings.Default with { Left = x, Top = y });
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.AreEqual(x, SettingsManager.Current.DynamicIslandLeft);
+        Assert.AreEqual(y, SettingsManager.Current.DynamicIslandTop);
+        Assert.AreEqual(x, SettingsManager.Current.DesktopCard.Left);
+        Assert.AreEqual(y, SettingsManager.Current.DesktopCard.Top);
+        var invalid = new AppSettings { DynamicIslandLeft = double.NaN, DynamicIslandTop = double.NegativeInfinity }.Normalize();
+        Assert.IsNull(invalid.DynamicIslandLeft);
+        Assert.IsNull(invalid.DynamicIslandTop);
+        var incomplete = new AppSettings { DynamicIslandTop = 45 }.Normalize();
+        Assert.IsNull(incomplete.DynamicIslandTop);
+    }
+
+    [TestMethod]
     public void Bug135_ManualGapSurvivesRestartAndResetsWithItsSurface()
     {
         using (var writer = new SettingsPersistenceService(_directory))

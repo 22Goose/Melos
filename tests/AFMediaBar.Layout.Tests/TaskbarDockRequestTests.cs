@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static AFMediaBar.Classes.Interop.NativeMethods;
 
@@ -149,6 +150,90 @@ public sealed class TaskbarDockRequestTests
         Assert.AreEqual(exStyle, GetWindowLong(child.Handle, GWL_EXSTYLE));
         service.UndockAndPump(child.Handle);
         Assert.AreEqual(owner.Handle, GetParent(child.Handle));
+    }
+
+    [TestMethod]
+    public void Bug558_IndependentInputIsScopedToWindows10()
+    {
+        Assert.IsTrue(TaskbarWindow.NeedsIndependentDock(17763));
+        Assert.IsTrue(TaskbarWindow.NeedsIndependentDock(19045));
+        Assert.IsFalse(TaskbarWindow.NeedsIndependentDock(22000));
+        Assert.IsFalse(TaskbarWindow.NeedsIndependentDock(26100));
+    }
+
+    [STATestMethod]
+    public void Bug558_PopupKeepsLocalOwnerAndCannotOutliveItsTray()
+    {
+        using var owner = Hidden("Local owner");
+        using var popup = Hidden("Standalone capsule", owner.Handle);
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        TaskbarDockService.ParkingTarget binding;
+        using (var tray = Hidden("Simulated shell"))
+        {
+            binding = TaskbarDockService.ParkingTarget.Capture(popup.Handle, tray.Handle, independent: true);
+            Assert.IsTrue(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => true, independent: true)));
+            Assert.AreEqual(owner.Handle, GetParent(popup.Handle));
+            Assert.AreEqual(0, GetWindowLong(popup.Handle, GWL_STYLE) & WS_CHILD);
+            Assert.AreNotEqual(0, GetWindowLong(popup.Handle, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+            Assert.AreEqual(1, GetWindowRgnBox(popup.Handle, out _), "An unplaced popup must have an empty region.");
+            Assert.IsTrue(binding.IsCurrent);
+            Assert.IsFalse(TaskbarDockService.ParkingTarget.Capture(popup.Handle, tray.Handle).IsCurrent);
+            Assert.IsFalse(TaskbarDockService.AlignIndependent(binding, default, false), "Hidden shell cannot reveal a popup.");
+            Assert.IsFalse(service.UndockAndPump(popup.Handle), "Never unparent a local popup on teardown.");
+        }
+        Assert.IsFalse(binding.IsCurrent);
+        Assert.AreEqual(owner.Handle, GetParent(popup.Handle));
+        Assert.IsFalse(TestTrayDocking.Pump(TaskbarWindow.CanDispatchPanelAsync(binding, () => true)));
+    }
+
+    [STATestMethod]
+    public void Bug558_IndependentDockRejectsShellOwnershipAndRollsBackOnReentry()
+    {
+        using var tray = Hidden("Simulated shell");
+        using var owned = Hidden("Invalid shell-owned window", tray.Handle);
+        using var popup = Hidden("Local popup");
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(owned.Handle, tray.Handle, () => true, independent: true)));
+        int style = GetWindowLong(popup.Handle, GWL_STYLE);
+        int extended = GetWindowLong(popup.Handle, GWL_EXSTYLE);
+        bool current = true;
+        popup.AddHook((nint h, int msg, nint _, nint _, ref bool handled) =>
+        {
+            if (msg == 0x007d) current = false; // WM_STYLECHANGED
+            return 0;
+        });
+        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => current, independent: true)));
+        Assert.IsFalse(current);
+        Assert.AreEqual(style, GetWindowLong(popup.Handle, GWL_STYLE));
+        Assert.AreEqual(extended, GetWindowLong(popup.Handle, GWL_EXSTYLE));
+        Assert.AreEqual(0, GetParent(popup.Handle));
+    }
+
+    [TestMethod]
+    public void Bug558_ShellVisibilityWithoutMotionStillRestoresInput()
+    {
+        var rect = new RECT { Left = -1080, Top = 2235, Right = 0, Bottom = 2283 };
+        var screen = new System.Windows.Rect(-1080, 363, 1080, 1920);
+        var shown = TaskbarMotionPolicy.Observe(default, rect, screen);
+        var hidden = shown with { IsHidden = true, IsMoving = false };
+        Assert.IsTrue(TaskbarMotionPolicy.ShouldAdvanceObservation(hidden, rect, fromSettleTimer: false));
+        Assert.AreEqual(shown, TaskbarMotionPolicy.Observe(hidden, rect, screen));
+
+        // A native hide must take the same suspension/reveal path as edge auto-hide,
+        // or the WPF window returns with WS_EX_TRANSPARENT still set.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "src", "AFMediaBar.slnx")))
+            root = root.Parent;
+        var windows = Path.Combine(root!.FullName, "src", "AFMediaBar", "Views", "Windows");
+        string host = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        int nativeHide = host.IndexOf("!IsWindowVisible(dock.Tray)", StringComparison.Ordinal);
+        int motion = host.IndexOf("previous with { IsHidden = true, IsMoving = false }", nativeHide, StringComparison.Ordinal);
+        int suspend = host.IndexOf("ApplyTaskbarPresentationState(previous);", motion, StringComparison.Ordinal);
+        Assert.IsTrue(nativeHide >= 0 && motion > nativeHide && suspend > motion);
+        StringAssert.Contains(host, "DockWindowAsync(child, tray, Current, independent)");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.xaml.cs")), "!taskbar.HasIndependentDock &&");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.Preferences.cs")),
+            "_anchorTaskbar?.HasIndependentDock == true");
     }
 
     [TestMethod]

@@ -267,10 +267,10 @@ public sealed class PerformanceAndStabilityRemediationTests
     }
 
     [TestMethod]
-    public void MemoryTrimPolicy_PanelIdleExpired_MapsToDeepWhilePanelClosedStaysGentle()
+    public void Bug559_PanelIdleAndCloseKeepTheWorkingSetForTheNextClick()
     {
         Assert.AreEqual(7, (int)MemoryTrimTrigger.PanelIdleExpired);
-        Assert.AreEqual(MemoryTrimStrength.Deep, MemoryTrimPolicy.ResolveStrength(MemoryTrimTrigger.PanelIdleExpired));
+        Assert.AreEqual(MemoryTrimStrength.Gentle, MemoryTrimPolicy.ResolveStrength(MemoryTrimTrigger.PanelIdleExpired));
         Assert.AreEqual(MemoryTrimStrength.Gentle, MemoryTrimPolicy.ResolveStrength(MemoryTrimTrigger.PanelClosed));
         Assert.IsFalse(MemoryTrimPolicy.IsManual(MemoryTrimTrigger.PanelIdleExpired));
     }

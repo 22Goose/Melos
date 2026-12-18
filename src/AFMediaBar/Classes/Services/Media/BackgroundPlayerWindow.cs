@@ -8,7 +8,8 @@ internal sealed class BackgroundPlayerWindow(
     int processId,
     int temporaryStyle,
     int restoreCommand,
-    HashSet<nint>? preExistingVisible = null) : IDisposable
+    HashSet<nint>? preExistingVisible = null,
+    bool wasHiddenMinimized = false) : IDisposable
 {
     private const int ExtendedStyle = -20;
     private const int Layered = 0x80000;
@@ -21,7 +22,8 @@ internal sealed class BackgroundPlayerWindow(
         if (!Owns(window, processId) || !IsWindowEnabled(window)) return null;
 
         var visible = NativeMethods.IsWindowVisible(window);
-        if (visible && !NativeMethods.IsIconic(window)) return new(window, processId, 0, 0);
+        bool minimized = NativeMethods.IsIconic(window);
+        if (visible && !minimized) return new(window, processId, 0, 0);
 
         // The player may report geometry but drop pointer messages while minimized.
         // Resume its window layout with a transparent, nonactivated window.
@@ -38,7 +40,7 @@ internal sealed class BackgroundPlayerWindow(
         var existingVisible = SnapshotVisibleOwnedWindows(processId);
         DwmFlush();
         NativeMethods.ShowWindow(window, 4); // SW_SHOWNOACTIVATE
-        return new(window, processId, changes, visible ? 7 : 0, existingVisible); // SW_SHOWMINNOACTIVE / SW_HIDE
+        return new(window, processId, changes, visible ? 7 : 0, existingVisible, !visible && minimized); // SW_SHOWMINNOACTIVE / SW_HIDE
     }
 
     public void Dispose()
@@ -46,6 +48,10 @@ internal sealed class BackgroundPlayerWindow(
         if (temporaryStyle == 0 || !Owns(window, processId)) return;
         if (!Owns(NativeMethods.GetForegroundWindow(), processId))
         {
+            // QQ can be both iconic and hidden in the tray. SW_HIDE alone leaves
+            // it restored. Re-minimize it while it is still transparent.
+            if (wasHiddenMinimized && !NativeMethods.IsIconic(window))
+                NativeMethods.ShowWindow(window, 7); // SW_SHOWMINNOACTIVE
             NativeMethods.ShowWindow(window, restoreCommand);
             HideNewlyVisibleAuxiliaryWindows(window, processId, preExistingVisible);
             DwmFlush();

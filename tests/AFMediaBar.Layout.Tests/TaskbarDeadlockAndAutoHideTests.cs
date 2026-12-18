@@ -458,6 +458,18 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
+    public void Bug559_CapsuleClicksLeaveFocusWithExplorerUntilTheCardIsPressed()
+    {
+        string panel = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.xaml.cs"));
+        int start = panel.IndexOf("protected override void OnContentRendered", StringComparison.Ordinal);
+        var firstFrame = panel[start..panel.IndexOf("private async Task<bool> ActivatePanelAsync", start, StringComparison.Ordinal)];
+        StringAssert.Contains(firstFrame, "_passiveForeground = foreground");
+        Assert.IsFalse(firstFrame.Contains("ActivatePanelAsync("));
+        Assert.IsFalse(firstFrame.Contains("Activate()"));
+        StringAssert.Contains(firstFrame, "Panel.ResumeMotion");
+    }
+
+    [TestMethod]
     public void Bug553_PassivePanelDismissalIsArmedUntilRealActivation()
     {
         string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");

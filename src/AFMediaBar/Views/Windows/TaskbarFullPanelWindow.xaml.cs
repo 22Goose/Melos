@@ -209,12 +209,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         UiFreezeWatchdog.MarkPanel("FirstFrame");
         if (_clickForeground is not { } foreground) return;
         long exit = _panelExitVersion;
-        Dispatcher.BeginInvoke(async () =>
+        Dispatcher.BeginInvoke(() =>
         {
             bool Retired() => _surfaceDisposed || _isClosing || !IsVisible || exit != _panelExitVersion;
             if (Retired()) return;
-            if (!IsActive) await ActivatePanelAsync(foreground);
-            if (Retired()) return;
+            // A click on the capsule is a request to show the card. Never transfer
+            // Explorer's focus from a shared input queue, even if its last probe was fast.
+            if (!IsActive) _passiveForeground = foreground;
             _clickForeground = null;
             // The user may have switched apps while we painted the non-activating window.
             if (!IsActive && NativeMethods.GetForegroundWindow() != foreground && !KeepsPanelOpen && !_quickLaunchMenuOpen)
@@ -223,18 +224,19 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 return;
             }
             // Let the first input turn finish before starting continuous render callbacks.
+            using var operation = new UiFreezeWatchdog.Operation("Panel.ResumeMotion");
             UpdatePlaybackMotion();
             RefreshPanelLyricRendering();
+            UiFreezeWatchdog.MarkPanel("MotionResumed");
             ScheduleDeferredOpenRefresh();
         }, DispatcherPriority.Background);
     }
 
-    private async Task<bool> ActivatePanelAsync(nint? expectedForeground = null)
+    private async Task<bool> ActivatePanelAsync()
     {
         long exit = _panelExitVersion;
         bool Current() => exit == _panelExitVersion && !_isClosing && !_surfaceDisposed &&
-            IsVisible && _panelPreferencesWindow is null && !Dispatcher.HasShutdownStarted &&
-            (expectedForeground == null || IsActive || NativeMethods.GetForegroundWindow() == expectedForeground);
+            IsVisible && _panelPreferencesWindow is null && !Dispatcher.HasShutdownStarted;
         if (!Current()) return false;
         if (IsActive) return true;
 
@@ -248,7 +250,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             // Arm outside dismissal before the call too: Windows can deny a foreground request.
             // OnActivated clears the marker only when focus has actually arrived.
             _passiveForeground = NativeMethods.GetForegroundWindow();
-            bool activated = TryActivateTaskbarPanel(ready, SettingsActivationGuard.Capture(), ActivateCurrent);
+            bool activated = !taskbar.HasIndependentDock &&
+                TryActivateTaskbarPanel(ready, SettingsActivationGuard.Capture(), ActivateCurrent);
             if (!IsActive && Current()) UiFreezeWatchdog.MarkPanel("ShownWithoutActivation");
             return activated;
         }
@@ -426,7 +429,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         UpdatePlaybackMotion();
         RefreshPanelLyricRendering();
         ScheduleDeferredOpenRefresh();
-        _ = ActivatePanelAsync();
+        if (_anchorTaskbar is null) _ = ActivatePanelAsync();
+        else if (!IsActive) _passiveForeground = NativeMethods.GetForegroundWindow();
     }
 
     // While coupled to the taskbar, keep the transparent surface at its final

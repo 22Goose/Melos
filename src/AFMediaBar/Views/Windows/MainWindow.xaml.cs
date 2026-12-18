@@ -2148,8 +2148,10 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
+            using var operation = new UiFreezeWatchdog.Operation("Panel.IdlePrune");
             ReleaseHiddenAuxiliaryFlyouts();
             _memoryPruneCoordinator.PruneAfterPanelIdle();
+            UiFreezeWatchdog.MarkPanel("IdlePruned");
         }
 
         /// <summary>

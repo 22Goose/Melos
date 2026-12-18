@@ -287,7 +287,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (msg == NativeMethods.WM_DISPLAYCHANGE && !_isClosing && !_isAutoSecondarySession)
             Dispatcher.InvokeAsync(() =>
             {
-                if (IsVisible && !_isAutoHideInFlight)
+                if (_isClosing || !IsVisible || _isAutoHideInFlight || _isAutoSecondarySession ||
+                    IsCardPullActive || WindowState != WindowState.Normal) return;
+                var saved = SettingsManager.Current.DesktopCard;
+                if (saved.Left.HasValue && saved.Top.HasValue &&
+                    !SavedDisplayMissing(saved))
+                    RestorePosition(saved);
+                else
                     EnsurePlacementOnVisibleWorkArea();
             }, DispatcherPriority.Background);
 
@@ -873,12 +879,22 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private static DesktopCardWorkArea[] CurrentWorkAreas() => MonitorUtil.GetMonitors().Select(ToWorkArea).ToArray();
 
-    private void PersistLayout(DesktopCardSettings updated)
+    private bool SavedDisplayMissing(DesktopCardSettings settings) =>
+        settings.Left is { } left && settings.Top is { } top &&
+        DesktopCardPlacementPolicy.IsTemporarilyOffscreen(left, top, NativeMethods.GetDpiForSystem(),
+            _activeSpec.WindowWidth, _activeSpec.WindowHeight, CurrentWorkAreas());
+
+    private void PersistLayout(DesktopCardSettings updated, bool userMoved = false)
     {
         _settingsUpdateInFlight = true;
         try
         {
-            SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession ? updated : CapturePosition(updated));
+            // A temporary fallback on the primary screen must not overwrite the
+            // preferred monitor on a close, a resize or a style change.
+            if (!_isAutoSecondarySession && !userMoved && SavedDisplayMissing(updated))
+                SettingsManager.SetDesktopCardSettings(updated);
+            else
+                SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession ? updated : CapturePosition(updated));
         }
         finally
         {
@@ -1752,7 +1768,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             bool knownOrigin = NativeMethods.GetWindowRect(handle, out var before);
             DragMove();
             if (knownOrigin && TryReturnToTaskbar(handle, before)) return;
-            PersistCurrentPosition();
+            if (knownOrigin && NativeMethods.GetWindowRect(handle, out var after) &&
+                (before.Left != after.Left || before.Top != after.Top))
+                PersistCurrentPosition();
         }
         catch (InvalidOperationException)
         {
@@ -1765,7 +1783,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (_isClosing || _isAutoSecondarySession)
             return;
 
-        PersistLayout(SettingsManager.Current.DesktopCard);
+        PersistLayout(SettingsManager.Current.DesktopCard, userMoved: true);
     }
 
     private bool IsInsideInteractiveControl(DependencyObject? source)
@@ -2084,7 +2102,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             return;
         }
 
-        PersistCurrentPosition();
+        PersistLayout(SettingsManager.Current.DesktopCard);
         _settingsUpdateInFlight = true;
         try
         {

@@ -206,6 +206,17 @@ public sealed class ConnectionFeedbackTests
         }
     }
 
+    [TestMethod]
+    public void Bug564_QqGuidePointsToNotificationsInEveryLanguage()
+    {
+        const string key = "Media.Diagnostic.Guide.QQMusic";
+        var zh = Translations.Get(key, LocalizationLanguage.SimplifiedChinese);
+        StringAssert.Contains(zh, "常规设置 → 通知");
+        StringAssert.Contains(zh, "显示系统媒体传输控件（SMTC）");
+        StringAssert.Contains(Translations.Get(key, LocalizationLanguage.TraditionalChinese), "一般設定 → 通知");
+        StringAssert.Contains(Translations.Get(key, LocalizationLanguage.English), "General → Notifications");
+    }
+
     [STATestMethod]
     public void Bug400_PlayerInstructionsNameTheActionThatIsActuallyShown()
     {
