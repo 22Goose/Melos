@@ -18,6 +18,13 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class FullscreenSuspensionPolicy
 {
+    // Physical screen coordinates, including negative monitor origins. Treat
+    // unknown geometry and spanning fullscreen games as covered.
+    internal static bool IsUncoveredTaskbar(int left, int top, int right, int bottom,
+        int trayLeft, int trayTop, int trayRight, int trayBottom) =>
+        right > left && bottom > top && trayRight > trayLeft && trayBottom > trayTop &&
+        (right <= trayLeft || left >= trayRight || bottom <= trayTop || top >= trayBottom);
+
     /// <summary>覆盖比阈值：满屏判定线。普通最大化窗口连越界边框一起算也显著超过它，但被
     /// 标题栏排除项拦下；无边框全屏恰好等于 1。/ Coverage threshold for "fills the monitor". A normal
     /// maximized window (borders overflowing off-screen) also clears it but is caught by the caption

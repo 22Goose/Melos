@@ -71,7 +71,7 @@ public partial class TaskbarFullPanelWindow
     private void TriggerColorFieldTrackSwell()
     {
         var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
-        if (_surfaceDisposed || _isClosing || !IsVisible ||
+        if (_surfaceDisposed || _isClosing || _clickForeground.HasValue || !IsVisible ||
             PanelPreferences.VisualTheme != PlayerVisualTheme.Default ||
             !perfBudget.AllowAmbientOrbDrift || perfBudget.AmbientOrbTargetFps <= 0 ||
             !ResolvePanelMotion().UseContinuousMotion || PanelMotionStrength <= 0 ||
@@ -147,7 +147,7 @@ public partial class TaskbarFullPanelWindow
     {
         var motion = ResolvePanelMotion();
         var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
-        bool activeSurface = !_surfaceDisposed && !_isClosing && IsVisible &&
+        bool activeSurface = !_surfaceDisposed && !_isClosing && !_clickForeground.HasValue && IsVisible &&
                              PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool wanted = activeSurface && motion.UseContinuousMotion && PanelMotionStrength > 0 &&

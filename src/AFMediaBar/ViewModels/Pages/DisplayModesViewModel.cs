@@ -268,7 +268,7 @@ public partial class DisplayModesViewModel : ObservableObject
 
     // WPF's enum orders Center and Right differently. Bind by name, never by integer value.
     public string PreviewTextAlignment => MediaTextAlignment.ToString();
-    public double PreviewTitleSize => 19 * SettingsManager.Current.TaskbarExperience.MediaFontSizePercent / 100d;
+    public double PreviewTitleSize => Math.Min(31, 19 * SettingsManager.Current.TaskbarExperience.MediaFontSizePercent / 100d);
 
     /// <summary>
     /// 静置层与悬停层是否提供进入完整层的入口（文字区顶部细杠与悬停层按钮）。界面开关在本页静置层分区，
@@ -426,11 +426,24 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleRimLightEnabled = value });
     }
 
+    /// <summary>在省电档单独启用边缘反光。 / Enable capsule reflection separately in efficiency mode.</summary>
+    public bool CapsuleRimLightInEfficiency
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleRimLightInEfficiency;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleRimLightInEfficiency = value });
+    }
+
     /// <summary>是否允许在任务栏胶囊底部进度条上直接拖拽跳转进度。 / Whether direct dragging/clicking on the bottom progress rail seeks playback.</summary>
     public bool CapsuleProgressSeekEnabled
     {
         get => SettingsManager.Current.TaskbarExperience.CapsuleProgressSeekEnabled;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleProgressSeekEnabled = value });
+    }
+
+    public bool FullscreenCapsuleEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FullscreenCapsuleEnabled = value });
     }
 
     /// <summary>主屏全屏时是否在副屏自动弹出桌面音乐卡片。 / Whether to automatically show the desktop music card on a secondary monitor when the primary monitor enters fullscreen.</summary>
@@ -1628,6 +1641,8 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleSolidOpacityPercent));
         OnPropertyChanged(nameof(CapsuleSolidOpacityText));
         OnPropertyChanged(nameof(CapsuleRimLightEnabled));
+        OnPropertyChanged(nameof(CapsuleRimLightInEfficiency));
+        OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
         OnPropertyChanged(nameof(CapsuleProgressSeekEnabled));
         OnPropertyChanged(nameof(CapsuleMotionMode));
         OnPropertyChanged(nameof(IsKineticStageMode));

@@ -765,13 +765,47 @@ public partial class TaskbarWindow : Window
         ObserveTaskbarMotion(taskbarRect, fromSettleTimer);
     }
 
+    private static void PauseMotionSamples(ref TaskbarMotionState state, DispatcherTimer timer)
+    {
+        timer.Stop();
+        if (state.IsMoving)
+            state = state with { StableSamples = 0 };
+    }
+
+    internal static bool PrepareTaskbarMotionSample(ref TaskbarMotionState state, RECT rect,
+        bool fromSettleTimer, DispatcherTimer timer)
+    {
+        if (TaskbarMotionPolicy.ShouldAdvanceObservation(state, rect, fromSettleTimer))
+            return true;
+
+        // A successful GetWindowRect can still report an empty rectangle. Stop 50 ms
+        // sampling while unavailable. The slow position tick and WinEvents keep running.
+        if (!TaskbarMotionPolicy.IsValid(rect))
+        {
+            PauseMotionSamples(ref state, timer);
+        }
+        else if (state.IsMoving && !timer.IsEnabled)
+        {
+            // A returning tray may have the exact last rectangle. A non-timer observation
+            // restarts verification but cannot count toward the two timed stable samples.
+            timer.Start();
+        }
+        return false;
+    }
+
     private void ObserveTaskbarMotion(RECT taskbarRect, bool fromSettleTimer)
     {
-        var previous = _taskbarMotionState;
-        if (!TaskbarMotionPolicy.ShouldAdvanceObservation(previous, taskbarRect, fromSettleTimer))
+        if (IsBackgroundPruned || !PrepareTaskbarMotionSample(ref _taskbarMotionState, taskbarRect,
+                fromSettleTimer, _taskbarMotionSettleTimer))
             return;
 
+        var previous = _taskbarMotionState;
         var monitorBounds = _taskBarService.GetTaskbarMonitorBounds(_lastTaskbarHandle, taskbarRect);
+        if (monitorBounds.Width <= 0 || monitorBounds.Height <= 0)
+        {
+            PauseMotionSamples(ref _taskbarMotionState, _taskbarMotionSettleTimer);
+            return;
+        }
         _taskbarMotionState = TaskbarMotionPolicy.Observe(previous, taskbarRect, monitorBounds);
 
         if (_taskbarMotionState.IsMoving)
@@ -917,6 +951,7 @@ public partial class TaskbarWindow : Window
         if (msg == WM_DESTROY)
         {
             CancelCardGesture();
+            DismissCapsuleGuide();
             // An external parent teardown need not pass through OnClosing.
             _isClosing = true;
             _coldProbeCheck.Cancel();
@@ -942,6 +977,8 @@ public partial class TaskbarWindow : Window
             StopSizeAnimation();
             _spectrumTimer.Stop();
             _fullscreenProbeTimer?.Stop();
+            DismissGameCapsule();
+            CloseFloatingCapsule();
             _taskbarMotionSettleTimer.Stop();
             _taskbarPostRevealVerifyTimer.Stop();
             _taskbarButtonsSettleTimer.Stop();
@@ -1040,10 +1077,21 @@ public partial class TaskbarWindow : Window
         if (IsTaskbarPresentationSuspended)
             return;
 
-        // 全屏游戏在前台且任务栏胶囊已稳定定位时，跳过周期性重排与桌面截色，避免与游戏争抢 DWM 合成预算。
-        // Skip periodic repositioning and desktop sampling while a fullscreen game owns the foreground and placement is already settled.
+        // Check the real region before the fullscreen shortcut. A safe slot can outlive
+        // an empty or replaced clip, including on the monitor next to a fullscreen game.
+        if (!_isDragging && _lastAppliedPaintRegion is { } cached && cached.WindowHandle == _windowHandle &&
+            !MatchesNativePaintRegion(cached))
+            _lastAppliedPaintRegion = null;
+
+        if (!_isDragging && _lastAppliedPaintRegion is { HasRect: true } && CanPresentCapsule)
+            ApplyMediaBarVisibility(verifyNative: true);
+
         if (_fullscreenGameFocused && _hasSafePlacement && _pendingSizeRequest is null)
+        {
+            if (!_isDragging && CanPresentCapsule && _lastAppliedPaintRegion is not { HasRect: true })
+                UpdatePosition();
             return;
+        }
 
         if (!_isDragging &&
             DateTime.UtcNow >= _skipOccupiedAreaProbeUntilUtc &&
@@ -1302,6 +1350,40 @@ public partial class TaskbarWindow : Window
         }
     }
 
+    internal static bool MatchesNativePaintRegion(
+        (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom) cached)
+    {
+        int shape = NativeMethods.GetWindowRgnBox(cached.WindowHandle, out var bounds);
+        const int empty = 1, rectangle = 2;
+        return !cached.HasRect ? shape == empty :
+            shape == rectangle && bounds.Left == cached.Left && bounds.Top == cached.Top &&
+            bounds.Right == cached.Right && bounds.Bottom == cached.Bottom;
+    }
+
+    // The layout engine sizes MainBorder in monitor DIPs. Scaling just the host width
+    // clips that fixed-width child when Explorer and WPF have different DPI contexts.
+    internal static void ApplyCapsuleDpi(FrameworkElement control, int width, int height,
+        double monitor, double canvasX, double canvasY)
+    {
+        double sx = monitor / canvasX, sy = monitor / canvasY;
+        var current = control.LayoutTransform.Value;
+        if (Math.Abs(current.M11 - sx) > .00001 || Math.Abs(current.M22 - sy) > .00001)
+        {
+            if (sx == 1 && sy == 1) control.ClearValue(LayoutTransformProperty);
+            else
+            {
+                var scale = new ScaleTransform(sx, sy);
+                scale.Freeze();
+                control.LayoutTransform = scale;
+            }
+        }
+        double targetWidth = width / monitor, targetHeight = height / monitor;
+        if (!double.IsFinite(control.Width) || Math.Abs(control.Width - targetWidth) > .001)
+            control.Width = targetWidth;
+        if (!double.IsFinite(control.Height) || Math.Abs(control.Height - targetHeight) > .001)
+            control.Height = targetHeight;
+    }
+
     private RECT PositionBar(bool animationFrame = false)
     {
         // Resize/replay frames cannot mark a safe layout or reveal stale geometry on their own.
@@ -1416,21 +1498,16 @@ public partial class TaskbarWindow : Window
         var controlTopPx = isVertical ? primaryPos : crossPos;
         double targetLeft = controlLeftPx / canvasDpiX;
         double targetTop = controlTopPx / canvasDpiY;
-        double targetWidth = physicalWidth / canvasDpiX;
-        double targetHeight = physicalHeight / canvasDpiY;
+        ApplyCapsuleDpi(MediaControl, physicalWidth, physicalHeight, dpiScale, canvasDpiX, canvasDpiY);
         if (!double.IsFinite(Canvas.GetLeft(MediaControl)) || Math.Abs(Canvas.GetLeft(MediaControl) - targetLeft) > 0.001)
             Canvas.SetLeft(MediaControl, targetLeft);
         if (!double.IsFinite(Canvas.GetTop(MediaControl)) || Math.Abs(Canvas.GetTop(MediaControl) - targetTop) > 0.001)
             Canvas.SetTop(MediaControl, targetTop);
-        if (!double.IsFinite(MediaControl.Width) || Math.Abs(MediaControl.Width - targetWidth) > 0.001)
-            MediaControl.Width = targetWidth;
-        if (!double.IsFinite(MediaControl.Height) || Math.Abs(MediaControl.Height - targetHeight) > 0.001)
-            MediaControl.Height = targetHeight;
         var targetExteriorBounds = new Rect(
-            -controlLeftPx / canvasDpiX,
-            -controlTopPx / canvasDpiY,
-            taskbarWidth / canvasDpiX,
-            taskbarHeight / canvasDpiY);
+            -controlLeftPx / dpiScale,
+            -controlTopPx / dpiScale,
+            taskbarWidth / dpiScale,
+            taskbarHeight / dpiScale);
         if (_lastExteriorPaintBounds != targetExteriorBounds)
         {
             _lastExteriorPaintBounds = targetExteriorBounds;
@@ -1496,6 +1573,17 @@ public partial class TaskbarWindow : Window
         bool appearanceChanged = wasConnected != snapshot.IsConnected || sourceChanged ||
                                  !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
         _lastSnapshot = snapshot;
+        if (!snapshot.IsConnected)
+        {
+            DismissGameCapsule();
+            CloseFloatingCapsule();
+        }
+        else
+        {
+            _gameCapsule?.Update(snapshot);
+            _floating?.Update(snapshot);
+            _pulling?.Update(snapshot);
+        }
         if (_peekWindow is not null && (appearanceChanged || trackChanged))
             RefreshCardPeek();
         if (wasConnected != snapshot.IsConnected || sourceChanged)
@@ -1651,6 +1739,8 @@ public partial class TaskbarWindow : Window
             _taskbarMotionSettleTimer.Stop();
             _timer.Stop();
             _fullscreenProbeTimer.Stop();
+            DismissGameCapsule();
+            CloseFloatingCapsule();
             // 立即清空命中区。已停靠时等后台确认托盘响应，再请求 WPF 隐藏并暂挂。
             // Clear the input region now. Defer the native hide of a docked host until the tray responds.
             // SetParent can already have succeeded while its async caller still sees the old owner.
@@ -1886,8 +1976,8 @@ public partial class TaskbarWindow : Window
         return new Rect(
             point.X / dpi.DpiScaleX,
             point.Y / dpi.DpiScaleY,
-            active.ActualWidth,
-            active.ActualHeight);
+            active.ActualWidth * active.LayoutTransform.Value.M11,
+            active.ActualHeight * active.LayoutTransform.Value.M22);
     }
 
     internal static TaskbarClickReport CheckPointerAccess()
@@ -1931,12 +2021,29 @@ public partial class TaskbarWindow : Window
     {
         var active = GetActiveControl();
         var point = active.PointToScreen(new Point(0, 0));
-        var dpi = VisualTreeHelper.GetDpi(active);
+        var end = active.PointToScreen(new Point(active.ActualWidth, active.ActualHeight));
         return new TrayIconBounds(
             (int)Math.Round(point.X),
             (int)Math.Round(point.Y),
-            (int)Math.Round(point.X + active.ActualWidth * dpi.DpiScaleX),
-            (int)Math.Round(point.Y + active.ActualHeight * dpi.DpiScaleY));
+            (int)Math.Round(end.X),
+            (int)Math.Round(end.Y));
+    }
+
+    internal Rect? GetNotificationAnchor(DisplayMonitorInfo monitor)
+    {
+        if (!IsVisible || !CanPresentCapsule || _lastAppliedPaintRegion is not { HasRect: true } ||
+            PresentationSource.FromVisual(MediaControl) is null) return null;
+        try
+        {
+            var bounds = GetMediaBarScreenPhysicalBounds().ToRect();
+            var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+            return bounds.Width > 0 && bounds.Height > 0 && monitor.MonitorArea.Contains(center) ? bounds : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // The shell can detach the visual during a display change.
+            return null;
+        }
     }
 
     public void ApplyExperienceSettings()
@@ -1969,7 +2076,7 @@ public partial class TaskbarWindow : Window
         {
             _visibilityProbePending = false;
             if (!HostUnavailable && binding.IsCurrent && TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64))
-                ApplyMediaBarVisibility(verified: binding);
+                ApplyMediaBarVisibility(verified: binding, verifyNative: true);
         }, DispatcherPriority.Normal);
     }
 
@@ -1980,7 +2087,8 @@ public partial class TaskbarWindow : Window
     /// stably visible. <see cref="TaskbarHostVisibilityPolicy"/> is the sole authority: the host remains hidden while the taskbar hides, reveals, or
     /// stays auto-hidden, and returns only after the visible rectangle settles.
     /// </summary>
-    private void ApplyMediaBarVisibility(bool parking = false, TaskbarDockService.ParkingTarget? verified = null)
+    private void ApplyMediaBarVisibility(bool parking = false, TaskbarDockService.ParkingTarget? verified = null,
+        bool verifyNative = false)
     {
         if (_isClosing || _isEnvironmentSuspended || (_capsuleDisabled && _pendingParking != null && !parking))
         {
@@ -1990,10 +2098,12 @@ public partial class TaskbarWindow : Window
         var target = CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
-        if (Visibility == target)
-        {
+        // A shell change can hide the docked child while WPF still considers it visible.
+        // Only check its own WS_VISIBLE bit on the slow tick, not the parent's visibility.
+        bool repair = Visibility == target && target == Visibility.Visible && verifyNative &&
+            IsHiddenDockedChild(_windowHandle, _lastTaskbarHandle);
+        if (Visibility == target && !repair)
             return;
-        }
 
         var wasHidden = Visibility != Visibility.Visible;
         var hwnd = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
@@ -2017,6 +2127,13 @@ public partial class TaskbarWindow : Window
         {
             return;
         }
+        if (repair)
+        {
+            if (verified is { } tray && tray.Tray == _lastTaskbarHandle &&
+                _lastAppliedPaintRegion is { HasRect: true } region && MatchesNativePaintRegion(region))
+                RevealDockedChild(tray);
+            return;
+        }
         if (target == Visibility.Collapsed && hwnd != IntPtr.Zero)
         {
             ApplyCapsulePaintRegion(hwnd, default, 1.0);
@@ -2030,6 +2147,18 @@ public partial class TaskbarWindow : Window
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
         }
     }
+
+    internal static bool IsHiddenDockedChild(nint child, nint parent)
+    {
+        const int visible = 0x10000000; // WS_VISIBLE
+        return child != 0 && parent != 0 && (GetWindowLong(child, GWL_STYLE) & (WS_CHILD | visible)) == WS_CHILD &&
+            GetParent(child) == parent;
+    }
+
+    internal static bool RevealDockedChild(TaskbarDockService.ParkingTarget binding) =>
+        binding.IsCurrent && IsHiddenDockedChild(binding.Child, binding.Tray) &&
+        NativeMethods.SetWindowPos(binding.Child, 0, 0, 0, 0, 0,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
 
     /// <summary>关闭时停止任务栏宿主，避免等待 Explorer。/ Stops the host without waiting on Explorer during close.</summary>
     protected override void OnClosing(CancelEventArgs e)
@@ -2059,6 +2188,8 @@ public partial class TaskbarWindow : Window
         SuspendTaskbarInput();
         UnregisterTaskbarLocationHook();
         _fullscreenProbeTimer.Stop();
+        DismissGameCapsule();
+        CloseFloatingCapsule();
         _timer.Stop();
         StopSizeAnimation();
         _spectrumTimer.Stop();
@@ -2149,6 +2280,7 @@ public partial class TaskbarWindow : Window
         // The control's own timers are passed down by the host; the control never queries the power state, which keeps ownership and dependency
         // direction as IMPLEMENTATION_CONSTRAINTS requires.
         MediaControl.ApplyBackgroundPruneLevel(level);
+        _floating?.Controls.ApplyBackgroundPruneLevel(level);
 
         if (!IsBackgroundPruned)
         {
@@ -2158,11 +2290,13 @@ public partial class TaskbarWindow : Window
         }
 
         _fullscreenProbeTimer.Stop();
+        DismissGameCapsule();
         StopSizeAnimation();
         _foregroundSamplingSession.Invalidate(clearDecision: false);
         _timer.Stop();
         _spectrumTimer.Stop();
         _coldProbeCheck.Cancel();
+        PauseMotionSamples(ref _taskbarMotionState, _taskbarMotionSettleTimer);
         _taskbarPostRevealVerifyTimer.Stop();
         DisposeMetricsSubscription();
     }
@@ -2224,20 +2358,55 @@ public partial class TaskbarWindow : Window
     private void MediaControl_OpenFullPanelRequested(object? sender, EventArgs e) =>
         ScheduleOpenFullPanelRequested(_mediaBarLeftReleaseId);
 
+    private long _panelRequestVersion;
+
     private void ScheduleOpenFullPanelRequested(long releaseId)
     {
         if (_isClosing || _isEnvironmentSuspended)
             return;
 
-        // 将完整面板的 Show/Activate 延后到鼠标消息返回 Explorer 之后，避免在 WS_CHILD 鼠标回调内跨进程抢占焦点引发死锁。
-        // Dispatch panel Show/Activate after the Win32 mouse message returns to Explorer so a WS_CHILD input callback never deadlocks focus activation.
-        Dispatcher.BeginInvoke(() =>
+        // The active/focused window need not be Explorer after the last card closed. Check the
+        // actual parent before another Show, after returning the WS_CHILD mouse message.
+        long version = ++_panelRequestVersion;
+        Dispatcher.BeginInvoke(async () =>
         {
             if (!CanAnchorPanel)
                 return;
 
-            OpenFullPanelRequested?.Invoke(this, releaseId);
+            var binding = TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
+            bool Current() => version == _panelRequestVersion && CanAnchorPanel &&
+                binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle;
+            if (await CanDispatchPanelAsync(binding, Current))
+                OpenFullPanelRequested?.Invoke(this, releaseId);
         }, DispatcherPriority.Background);
+    }
+
+    // Constructing a first panel can outlast the 120 ms Explorer reply.
+    // Check the actual parent again at the native Show / activation boundary.
+    internal Task<bool> CheckPanelHostAsync()
+    {
+        if (!CanAnchorPanel) return Task.FromResult(false);
+        long version = _panelRequestVersion;
+        var binding = TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
+        return CanDispatchPanelAsync(binding, () => version == _panelRequestVersion && CanAnchorPanel &&
+            binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle);
+    }
+
+    internal static async Task<bool> CanDispatchPanelAsync(TaskbarDockService.ParkingTarget binding, Func<bool> current)
+    {
+        // Reuse the activation guard's single bounded retry, and reject a reply that
+        // sat in the dispatcher queue too long even if the original click is still current.
+        long? reply = null;
+        bool Responsive()
+        {
+            if (!binding.IsCurrent || !TaskbarDockService.IsTargetWindowResponsive(binding.Tray))
+                return false;
+            reply = Environment.TickCount64;
+            return true;
+        }
+
+        return await SettingsActivationGuard.CanActivateAsync(() => current() && binding.IsCurrent, Responsive)
+            && TaskbarRecoveryPolicy.FreshReply(reply, Environment.TickCount64);
     }
 
     private void MediaControl_ProgressSeekPrewarmRequested(object? sender, EventArgs e)
@@ -3347,6 +3516,12 @@ public partial class TaskbarWindow : Window
         e.Handled = true;
     }
 
+    private void FullscreenLyricsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        PlayerMenu.IsOpen = false;
+        MediaControl.RequestFullscreenLyrics();
+    }
+
     private void OpenFullPanelMenuItem_Click(object sender, RoutedEventArgs e)
     {
         PlayerMenu.IsOpen = false;
@@ -3828,6 +4003,7 @@ public partial class TaskbarWindow : Window
             QuickOpenMenuItem.Items.Add(item);
         }
 
+        Grid.SetColumnSpan(FullscreenLyricsMenuItem, QuickOpenMenuItem.Items.Count == 0 ? 4 : 2);
         QuickOpenMenuItem.Visibility = QuickOpenMenuItem.Items.Count == 0
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -3850,6 +4026,7 @@ public partial class TaskbarWindow : Window
             var hwnd = NativeMethods.GetForegroundWindow();
             if (hwnd == IntPtr.Zero)
             {
+                SyncGameCapsule(0);
                 SetFullscreenGameFocused(false);
                 return;
             }
@@ -3865,6 +4042,7 @@ public partial class TaskbarWindow : Window
             var isToolWindow = (exStyle & 0x0000_0080) != 0;                // WS_EX_TOOLWINDOW
 
             var suspended = false;
+            var gameOnOtherMonitor = false;
             if (NativeMethods.GetWindowRect(hwnd, out var windowRect))
             {
                 var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
@@ -3885,13 +4063,21 @@ public partial class TaskbarWindow : Window
                         className,
                         coverage,
                         IsExclusiveFullscreenReported());
+                    if (suspended && _lastTaskbarHandle != IntPtr.Zero &&
+                        NativeMethods.GetWindowRect(_lastTaskbarHandle, out var tray))
+                        gameOnOtherMonitor = FullscreenSuspensionPolicy.IsUncoveredTaskbar(
+                            windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
+                            tray.Left, tray.Top, tray.Right, tray.Bottom);
                 }
             }
 
-            SetFullscreenGameFocused(suspended);
+            SetFullscreenGameFocused(suspended, gameOnOtherMonitor);
+            SyncGameCapsule(suspended && !isOwnProcess && !isToolWindow ? hwnd : 0);
+            CheckCapsuleGuide(suspended);
         }
         catch
         {
+            DismissGameCapsule();
             // 探测失败保持现状：挂起态多留 2 秒无害，恢复态少探测一拍也无害。
             // A failed probe keeps the previous state: a 2-second-stale suspension is harmless, so is a
             // skipped detection beat.
@@ -3914,13 +4100,13 @@ public partial class TaskbarWindow : Window
 
     /// <summary>只在状态变化时传达，控件侧同样有去重；两侧去重保证多任务栏窗口互不干扰。
     /// Forwards only on change; the control deduplicates too, so multiple taskbar windows never fight.</summary>
-    private void SetFullscreenGameFocused(bool focused)
+    private void SetFullscreenGameFocused(bool focused, bool gameOnOtherMonitor = false)
     {
+        MediaControl.SetFullscreenGameSuspension(focused, gameOnOtherMonitor);
         if (_fullscreenGameFocused == focused)
             return;
 
         _fullscreenGameFocused = focused;
-        MediaControl.SetFullscreenGameSuspension(focused);
         UpdateAudioSampling();
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
         if (focused && (_readingExpanded || _readingOpensAt.HasValue || _capsuleResize.IsAnimating || _capsuleResize.HasPending))
@@ -3932,6 +4118,7 @@ public partial class TaskbarWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        DismissCapsuleGuide();
         CancelCardGesture();
         _windowSource?.RemoveHook(WindowProc);
         _windowSource = null;
@@ -3939,6 +4126,8 @@ public partial class TaskbarWindow : Window
         _memoryPruneCoordinator.LevelChanged -= MemoryPruneCoordinator_LevelChanged;
         _timer.Stop();
         _fullscreenProbeTimer.Stop();
+        DismissGameCapsule();
+        CloseFloatingCapsule();
         DisposeCapsuleMotion();
         MediaControl.AudioPresentationChanged -= OnAudioPresentationChanged;
         IsVisibleChanged -= OnAudioHostVisibilityChanged;

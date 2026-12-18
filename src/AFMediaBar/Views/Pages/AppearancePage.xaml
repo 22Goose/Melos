@@ -36,6 +36,7 @@
             wallpaper rather than a themed surface, and must not follow the theme.
         -->
         <Style x:Key="ForegroundPreviewTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppPlayerTextFontFamily}" />
             <Setter Property="FontSize" Value="{Binding ViewModel.MediaTextPreviewSize}" />
             <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
             <Setter Property="Text" Value="Melos" />
@@ -194,13 +195,6 @@
                             </ComboBox>
                         </components:SettingsRow>
 
-                        <!--
-                            媒体文字大小原本在「显示模式 → 静置层」，但它是"媒体栏上的文字长什么样"，
-                            与同组的颜色、字号、粗细属于同一件事，因此并入本页；取值范围不变。
-                            The media text size used to live under Display Modes → Rest, but it describes how the media bar's text
-                            looks, which is the same subject as this group's colour, typeface, and weight, so it moved here. Its range
-                            is unchanged.
-                        -->
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Appearance.Row.MediaFontSize.Description}"
                             Icon="{ui:SymbolIcon TextFont24}"
@@ -209,8 +203,8 @@
                                 <Slider
                                     AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}"
                                     IsSnapToTickEnabled="True"
-                                    Maximum="125"
-                                    Minimum="80"
+                                    Maximum="{Binding Source={x:Static settings:TaskbarExperienceSettings.MaximumMediaFontSizePercent}}"
+                                    Minimum="{Binding Source={x:Static settings:TaskbarExperienceSettings.MinimumMediaFontSizePercent}}"
                                     Style="{StaticResource AfSettingsRowSliderStyle}"
                                     TickFrequency="5"
                                     Value="{Binding ViewModel.MediaFontSizePercent, Mode=TwoWay}" />
@@ -343,6 +337,33 @@
                                 Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
 
+                        <components:SettingsRow
+                            Title="{DynamicResource Loc.Appearance.Row.CustomPlayerFont.Title}"
+                            Description="{DynamicResource Loc.Appearance.Row.CustomPlayerFont.Description}"
+                            Icon="{ui:SymbolIcon TextFont24}">
+                            <ComboBox x:Name="PlayerFontPicker"
+                                      Width="200" MaxDropDownHeight="320"
+                                      AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.CustomPlayerFont.Title}"
+                                      IsEnabled="{Binding ViewModel.ApplyFontsToPlayerAndLyrics}"
+                                      IsTextSearchEnabled="True" TextSearch.TextPath="Value"
+                                      VirtualizingStackPanel.IsVirtualizing="True"
+                                      VirtualizingStackPanel.VirtualizationMode="Recycling"
+                                      ScrollViewer.CanContentScroll="True"
+                                      ItemsSource="{Binding ViewModel.PlayerFontChoices}"
+                                      SelectedValuePath="Key"
+                                      SelectedValue="{Binding ViewModel.CustomPlayerFont, Mode=TwoWay}">
+                                <ComboBox.ItemsPanel>
+                                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                </ComboBox.ItemsPanel>
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Value}" ToolTip="{Binding Value}" MaxWidth="154"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </components:SettingsRow>
+
                         <Border
                             Margin="0,8,0,0"
                             Padding="16,14"
@@ -356,21 +377,24 @@
                                     Style="{StaticResource AfSettingsRowDescriptionStyle}"
                                     Text="{DynamicResource Loc.Appearance.Specimen.Label}" />
                                 <TextBlock
-                                    FontFamily="{DynamicResource AppTextFontFamily}"
+                                    FontFamily="{DynamicResource AppPlayerTextFontFamily}"
+                                    TextWrapping="Wrap"
                                     FontSize="20"
                                     FontWeight="{DynamicResource AppTextFontWeight}"
                                     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                     Text="Melos · 你是我的一切" />
                                 <TextBlock
                                     Margin="0,8,0,0"
-                                    FontFamily="{DynamicResource AppTextFontFamily}"
+                                    FontFamily="{DynamicResource AppPlayerTextFontFamily}"
+                                    TextWrapping="Wrap"
                                     FontSize="16"
                                     FontWeight="{DynamicResource AppTextFontWeight}"
                                     Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                     Text="You are my everything · 君は私のすべて" />
                                 <TextBlock
                                     Margin="0,8,0,0"
-                                    FontFamily="{DynamicResource AppTextFontFamily}"
+                                    FontFamily="{DynamicResource AppPlayerTextFontFamily}"
+                                    TextWrapping="Wrap"
                                     FontSize="13"
                                     FontWeight="{DynamicResource AppTextFontWeight}"
                                     Foreground="{DynamicResource AfSettingsSubtleTextBrush}"

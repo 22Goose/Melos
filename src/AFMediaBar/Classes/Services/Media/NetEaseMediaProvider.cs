@@ -40,6 +40,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         "网易云音乐",
         "網易雲音樂",
         "NetEase Cloud Music",
+        "网易云音乐电脑版",
+        "網易雲音樂電腦版",
         "CloudMusic",
         "迷你播放器"
     };
@@ -950,9 +952,29 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         return info;
     }
 
+    // A real song can be named Loading. Never discard a track with a clock,
+    // album or credited artist, or classify a different player's metadata.
+    internal static bool IsLoadingShell(string? source, string? title, string? artist, string? album, double duration)
+    {
+        if (duration > 0 || string.IsNullOrWhiteSpace(title) || !NetEaseTransport.IsSource(source)) return false;
+        var name = title.Trim().TrimEnd('.', '…', '。').TrimEnd();
+        return (name.Equals("Loading", StringComparison.OrdinalIgnoreCase) || name is "加载中" or "載入中") &&
+            MissingCredit(artist) && MissingCredit(album);
+
+        static bool MissingCredit(string? value) =>
+            string.IsNullOrWhiteSpace(value) || StaticWindowTitles.Contains(value.Trim());
+    }
+
+    // A missing title is also a reason to recover. Do not label it a song or
+    // query an empty title, even if Windows has already published the clock.
+    internal static bool NeedsTrackRecovery(string? source, string? title, string? artist, string? album, double duration) =>
+        NetEaseTransport.IsSource(source) &&
+        (string.IsNullOrWhiteSpace(title) || IsLoadingShell(source, title, artist, album, duration));
+
     private static bool HasTitledNetEaseSession(MediaSnapshot session) =>
         session.IsConnected && NetEaseTransport.IsSource(session.SourceId) &&
-        !string.IsNullOrWhiteSpace(session.Title);
+        !string.IsNullOrWhiteSpace(session.Title) &&
+        !IsLoadingShell(session.SourceId, session.Title, session.Artist, null, session.Duration);
 
     internal static PlayerInfo? CreateCaptionFallback(
         MediaSnapshot session, string? caption, bool isActivelyPlaying, bool requireActiveAudio)

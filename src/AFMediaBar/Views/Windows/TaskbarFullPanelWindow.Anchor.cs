@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Interop;
 
 namespace AFMediaBar.Views.Windows;
 
@@ -12,12 +13,67 @@ public partial class TaskbarFullPanelWindow
     private TaskbarEdge? _anchorEdge;
     private long _lastAnchorRefreshTicks;
 
+    private long _showRequest;
+    private nint? _clickForeground;
+    private nint? _passiveForeground;
+
+    protected override void OnActivated(EventArgs e)
+    {
+        _passiveForeground = null;
+        base.OnActivated(e);
+    }
+
+    // A card that never became active won't receive Deactivated. Reuse the tray's
+    // existing outside-press notification and the anchor clock for app switches.
+    private bool CanDismissPassivePanel => _passiveForeground.HasValue && !IsActive &&
+        IsVisible && !_surfaceDisposed && !_isClosing && !KeepsPanelOpen && !_quickLaunchMenuOpen;
+
+    internal void DismissPassivePanelOutside(int screenX, int screenY)
+    {
+        if (!CanDismissPassivePanel) return;
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (handle == 0 || !NativeMethods.GetWindowRect(handle, out var bounds)) return;
+        if (screenX >= bounds.Left && screenX < bounds.Right && screenY >= bounds.Top && screenY < bounds.Bottom)
+            return;
+
+        // The capsule toggles on release. Its width can change without moving the panel anchor.
+        if (_anchorTaskbar is { CanAnchorPanel: true } taskbar)
+        {
+            try
+            {
+                if (taskbar.GetMediaBarScreenPhysicalBounds().ToRect().Contains(screenX, screenY)) return;
+            }
+            catch (InvalidOperationException) { _anchorTaskbar = null; }
+        }
+        RequestClose();
+    }
+
+    internal async Task ToggleFromClickAsync(TaskbarWindow taskbar, string monitorDeviceId, nint foreground)
+    {
+        if (!IsVisible)
+        {
+            long request = ++_showRequest;
+            bool responsive = await taskbar.CheckPanelHostAsync();
+            // A later click, another entry point or shutdown now owns the panel.
+            if (request != _showRequest || _surfaceDisposed || _isClosing || IsVisible) return;
+            if (!responsive || !string.Equals(taskbar.HostMonitorDeviceId, monitorDeviceId,
+                    StringComparison.OrdinalIgnoreCase) || NativeMethods.GetForegroundWindow() != foreground)
+            {
+                // Never leave an unshown window in the factory cache with live subscriptions.
+                Close();
+                return;
+            }
+            _clickForeground = foreground;
+        }
+        ToggleNearTaskbar(taskbar, monitorDeviceId);
+    }
+
     internal void ToggleNearTaskbar(TaskbarWindow taskbar, string monitorDeviceId, bool showOnly = false)
     {
+        _anchorTaskbar = taskbar;
         _anchorEdge = taskbar.CurrentTaskbarEdge;
         _lastAnchorRefreshTicks = Stopwatch.GetTimestamp();
         ToggleNearPhysical(taskbar.GetMediaBarScreenPhysicalBounds().ToRect(), monitorDeviceId, showOnly);
-        if (IsVisible && !_isClosing) _anchorTaskbar = taskbar;
     }
 
     internal void ShowAtWorkArea(Rect work, string monitorDeviceId)

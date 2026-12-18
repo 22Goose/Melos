@@ -66,6 +66,8 @@ internal sealed class SurfaceResetPlan
 
         Capsule("Settings.Capsule.Taskbar", (a, b) => a with
         {
+            FullscreenCapsuleEnabled = b.FullscreenCapsuleEnabled,
+            FloatingCapsuleWidth = b.FloatingCapsuleWidth,
             LengthMode = b.LengthMode, FixedLengthDip = b.FixedLengthDip, CapsuleBackgroundMode = b.CapsuleBackgroundMode,
             CapsuleFrostedIntensityPercent = b.CapsuleFrostedIntensityPercent, CapsuleAlbumOpacityPercent = b.CapsuleAlbumOpacityPercent,
             CapsuleSolidColor = b.CapsuleSolidColor, CapsuleSolidOpacityPercent = b.CapsuleSolidOpacityPercent
@@ -89,7 +91,8 @@ internal sealed class SurfaceResetPlan
         Capsule("Settings.Capsule.Idle", (a, b) => a with { IdleComponents = b.IdleComponents });
         Capsule("Settings.Capsule.Effects", (a, b) => a with
         {
-            CapsuleRimLightEnabled = b.CapsuleRimLightEnabled, CapsuleMotionMode = b.CapsuleMotionMode,
+            CapsuleRimLightEnabled = b.CapsuleRimLightEnabled,
+            CapsuleRimLightInEfficiency = b.CapsuleRimLightInEfficiency, CapsuleMotionMode = b.CapsuleMotionMode,
             RhythmModeEnabled = b.RhythmModeEnabled, CapsuleMotionIntensityPercent = b.CapsuleMotionIntensityPercent
         });
         Add("Settings.Reset.Monitors", (a, b) =>

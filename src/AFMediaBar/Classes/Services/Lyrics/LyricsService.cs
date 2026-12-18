@@ -52,7 +52,7 @@ public sealed class LyricsService
             ArtistSeparators = settings.LyricsArtistSeparators.Separators
         };
         // Read the active local recording first, including when all online catalogs are disabled.
-        if (MusicPlayer2ClientControls.IsMusicPlayer2Source(request.SourceAppId))
+        if (MusicPlayer2LocalLyrics.Supports(request.SourceAppId))
         {
             var local = await LocalLyrics.FindAsync(request, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();

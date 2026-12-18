@@ -152,6 +152,12 @@ public sealed partial class CapsuleRimLight
         return 0.42 + 0.58 * SmoothStep(0.55, 1.05, dx);
     }
 
+    internal bool EfficiencyReflection { get; set; }
+
+    internal static bool AllowsSurfaceReflection(PerformanceTierBudget budget, bool efficiencyOptIn) =>
+        budget.AllowCapsuleSurfaceReflection ||
+        (efficiencyOptIn && budget.Tier == HardwarePerformanceTier.Efficiency && budget.AllowContinuousMotion);
+
     private void PositionSurfaceReflection(double radius, double straight, double distance, double trailScale)
     {
         var bounds = new Rect(RenderSize);
@@ -161,7 +167,7 @@ public sealed partial class CapsuleRimLight
             ? 0.80 + 0.16 * energy
             : 0.48 + 0.10 * energy);
 
-        if (!HardwarePerformanceTierPolicy.CurrentBudget.AllowCapsuleSurfaceReflection ||
+        if (!AllowsSurfaceReflection(HardwarePerformanceTierPolicy.CurrentBudget, EfficiencyReflection) ||
             targetSurfaceOpacity <= 0.002 ||
             radius <= 0 || trailScale <= 0.001 || bounds.Width <= 0 || bounds.Height <= 0 || !double.IsFinite(SourcePosition))
         {

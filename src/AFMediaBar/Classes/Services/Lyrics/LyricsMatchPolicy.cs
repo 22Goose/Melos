@@ -119,6 +119,7 @@ public static partial class LyricsMatchPolicy
                 return CompareHelper.MatchType.NoMatch;
         }
         var translationWithoutAlbum = false;
+        var quotedChorus = false;
         if (!SameText(TitleKey(expectedTitle), TitleKey(foundTitle)) &&
             !(sameAlbum && requestedEdition == "live" &&
               SameLiveTrackOnAlbum(expectedTitle, foundTitle, playerAlbum, track.Artist)))
@@ -132,6 +133,18 @@ public static partial class LyricsMatchPolicy
             var foundKey = TitleKey(foundTitle);
             var expectedPrimary = WithoutChineseSuffix(expectedKey, allowHanOnly: sameAlbum);
             var foundPrimary = WithoutChineseSuffix(foundKey, allowHanOnly: sameAlbum);
+            // BUG-535: a Chinese release may append a sung line containing
+            // the original title. Without album evidence require a full duet
+            // credit as well as the short title, close duration and no version.
+            if (expectedPrimary is null && (playerAlbum.Length == 0 || catalogAlbum.Length == 0) &&
+                WithoutChineseSuffix(expectedKey, allowHanOnly: true) is { Length: >= 2 } title &&
+                title.All(ch => ch is >= '\u3400' and <= '\u9fff') &&
+                ChineseSuffixRegex().Match(expectedKey).Groups["text"].Value is { } lyric &&
+                lyric.Length >= title.Length + 3 && lyric.Contains(title, StringComparison.Ordinal))
+            {
+                expectedPrimary = title;
+                quotedChorus = true;
+            }
             if (expectedPrimary is not null && foundPrimary is not null)
                 return CompareHelper.MatchType.NoMatch;
             translationWithoutAlbum = (playerAlbum.Length == 0 || catalogAlbum.Length == 0) &&
@@ -147,7 +160,7 @@ public static partial class LyricsMatchPolicy
         var separators = artistSeparators is { Count: > 0 } ? artistSeparators : ArtistSeparatorSettings.Default.Separators;
         var expected = Credits([track.Artist], expectedTitle, separators);
         var found = Credits(candidate.Artists, foundTitle, separators);
-        if (expected.Count == 0 || expected.Count != found.Count)
+        if (expected.Count == 0 || expected.Count != found.Count || quotedChorus && expected.Count < 2)
             return CompareHelper.MatchType.NoMatch;
 
         foreach (var artist in expected)

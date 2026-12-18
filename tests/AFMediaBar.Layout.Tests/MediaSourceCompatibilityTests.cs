@@ -178,6 +178,23 @@ public sealed class MediaSourceCompatibilityTests
     }
 
     [TestMethod]
+    public void Bug539_NativeNetEaseCannotChangeBrowserVolumeOrReuseAPreviousBrowserMatch()
+    {
+        var resolver = new MediaSourceProcessResolver();
+        foreach (var source in new[] { "cloudmusic", "CloudMusic.exe", @"C:\Music\cloudmusic.exe" })
+        {
+            resolver.Remember(source, "网易云音乐", "msedge");
+            Assert.IsTrue(resolver.Matches(source, "网易云音乐", "cloudmusic", "Cloud Music"));
+            Assert.IsFalse(resolver.Matches(source, "网易云音乐", "msedge", "网易云音乐"));
+            Assert.IsFalse(resolver.Matches(source, "网易云音乐", "chrome", "Chrome"));
+            CollectionAssert.AreEquivalent(new[] { "cloudmusic" }, resolver.ResolveProcessNames(source)
+                .Select(s => s.ToLowerInvariant()).ToArray());
+        }
+        Assert.IsTrue(resolver.Matches("Chrome._/music.163.com", "网易云音乐", "chrome", "Chrome"));
+        Assert.IsTrue(resolver.Matches("msedge.exe", "Edge", "msedge", "Edge"));
+    }
+
+    [TestMethod]
     public void ProcessResolverMatchesAppleMusicLibraryAgentEvenAfterRememberingMainProcess()
     {
         var resolver = new MediaSourceProcessResolver();

@@ -588,10 +588,17 @@ public static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetWindowRgn(IntPtr hWnd, IntPtr hRgn, [MarshalAs(UnmanagedType.Bool)] bool bRedraw);
 
+    [LibraryImport("user32.dll")]
+    internal static partial int GetWindowRgnBox(IntPtr hWnd, out RECT bounds);
+
     // DllImport instead of LibraryImport for SetWindowPos because for some reason it functions differently when using
     // LibraryImport, causing windows to not be topmost and it to be hidden unless you focus on the taskbar.
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(IntPtr hWnd, int hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    // Unlike the predefined HWND_* stacking constants, real window handles are pointer-sized.
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    internal static extern bool SetWindowPosAfter(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     public static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);

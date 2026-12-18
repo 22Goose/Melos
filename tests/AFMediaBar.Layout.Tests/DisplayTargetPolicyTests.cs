@@ -111,6 +111,21 @@ public sealed class DisplayTargetPolicyTests
     }
 
     [TestMethod]
+    public void CapsuleNotificationUsesTheTargetWorkAreaAndPhysicalCapsuleBounds()
+    {
+        var area = new Rect(-1920, 0, 1920, 1040);
+        var size = NotificationPlacementCalculator.ToPhysicalSize(new Size(360, 120), 144, 144);
+        Point Place(Rect? bounds) => NotificationPlacementCalculator.Calculate(area, size, TrackChangeNotificationPosition.Capsule, 24, bounds);
+        Assert.AreEqual(new Point(-1610, 836), Place(new Rect(-1450, 1040, 220, 54)));
+        Assert.AreEqual(new Point(-564, 24), Place(new Rect(-230, -54, 220, 54)));
+        Assert.AreEqual(new Point(-1896, 430), Place(new Rect(-1974, 410, 54, 220)));
+        Assert.AreEqual(new Point(-564, 430), Place(new Rect(0, 410, 54, 220)));
+        Assert.AreEqual(new Point(-1896, 836), Place(null));
+        Assert.AreEqual(TrackChangeNotificationPosition.Capsule,
+            (TrackChangeNotificationSettings.Default with { Position = TrackChangeNotificationPosition.Capsule }).Normalize().Position);
+    }
+
+    [TestMethod]
     public void SixPositionsUseNegativePhysicalWorkAreaAndClampOversizedWindows()
     {
         var area = new Rect(-1920, 0, 1920, 1040);

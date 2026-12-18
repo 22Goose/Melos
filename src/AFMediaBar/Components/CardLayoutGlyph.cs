@@ -16,10 +16,10 @@ public sealed class CardLayoutGlyph : FrameworkElement
         bool square = Layout is "Square" or "SquareSleeve";
         bool strip = Layout == "MinimalLyricBar";
         bool wide = Layout == "Wide";
-        bool record = Layout == "LandscapeVinyl";
+        bool record = Layout is "LandscapeVinyl" or "Turntable";
         double width = portrait ? 32 : square ? 39 : 78;
         double height = strip ? 20 : record ? 25 : wide ? 31 : 41;
-        double scale = Math.Min(1, ActualWidth / width);
+        double scale = Math.Min(1, Math.Min(ActualHeight / height, ActualWidth / width));
         dc.PushTransform(new TranslateTransform((ActualWidth - width * scale) / 2, (ActualHeight - height * scale) / 2));
         dc.PushTransform(new ScaleTransform(scale, scale));
         void Bar(double x, double y, double w, double h, double opacity, double radius = 1.2)
@@ -28,8 +28,23 @@ public sealed class CardLayoutGlyph : FrameworkElement
             dc.DrawRoundedRectangle(ink, null, new Rect(x, y, w, h), radius, radius);
             dc.Pop();
         }
-        Bar(0, 0, width, height, .1, 5);
-        if (record)
+        if (Layout != "Turntable") Bar(0, 0, width, height, .1, 5);
+        if (Layout == "Turntable")
+        {
+            dc.PushClip(Geometry.Parse("M0,0 H27 L19.5,25 H0 Z"));
+            dc.DrawEllipse(null,new Pen(ink,3.2),new Point(13.5,12.5),10,10);
+            dc.DrawEllipse(ink,null,new Point(13.5,12.5),6,6);
+            dc.Pop();
+            dc.PushOpacity(.13);
+            dc.DrawGeometry(ink,null,Geometry.Parse("M31,0 H65.5 A12.5,12.5 0 0 1 65.5,25 H24 Q21,25 22,22 L28,2 Q29,0 31,0 Z"));
+            dc.Pop();
+            dc.DrawLine(new Pen(ink,.9),new Point(30,3),new Point(24.5,22));
+            dc.DrawEllipse(ink,null,new Point(28.6,8),1.15,1.15);
+            Bar(35,5,25,1.5,.54);
+            Bar(33,11,35,2.5,.95);
+            Bar(31,18.5,23,1.5,.54);
+        }
+        else if (record)
         {
             dc.DrawEllipse(null, new Pen(ink, 5), new Point(13, 12.5), 7, 7);
             dc.DrawLine(new Pen(ink, 1.6), new Point(26, 4), new Point(21, 17));

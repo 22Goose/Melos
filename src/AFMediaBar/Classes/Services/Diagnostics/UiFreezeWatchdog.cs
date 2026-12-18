@@ -62,6 +62,22 @@ public sealed class UiFreezeWatchdog : IDisposable
     private static volatile string? _operation;
     internal static string? CurrentOperation => _operation;
 
+    // There is no synchronous call frame between Show and ContentRendered.
+    // Keep the last checkpoint distinct from the currently blocking operation.
+    private sealed record PanelCheckpoint(string Phase, long Tick);
+    private static volatile PanelCheckpoint? _panelCheckpoint;
+
+    internal static void MarkPanel(string phase) =>
+        _panelCheckpoint = new(phase,Environment.TickCount64);
+
+    internal static string RecentPanelPhase(long currentTick)
+    {
+        var checkpoint = _panelCheckpoint;
+        if (checkpoint == null) return string.Empty;
+        long age = currentTick - checkpoint.Tick;
+        return age is >= 0 and <= 30_000 ? $", lastPanel={checkpoint.Phase}, ageMs={age}" : string.Empty;
+    }
+
     internal readonly struct Operation : IDisposable
     {
         private readonly string? _previous;
@@ -184,7 +200,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             string counters = _trimmer.Capture().Describe();
             _log.WarnImmediate(
                 "Watchdog",
-                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, operation={operation ?? "unknown"}): {counters}");
+                $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, operation={operation ?? "unknown"}{RecentPanelPhase(Environment.TickCount64)}): {counters}");
         }
     }
 

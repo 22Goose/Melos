@@ -152,28 +152,13 @@
                             <StackPanel Margin="4,4,4,2">
                                 <Grid x:Name="Preview" Height="40" Opacity="0.9" IsHitTestVisible="False">
                                     <components:PanelThemeSwatch x:Name="ThemeSwatch" Focusable="False"
-                                        Theme="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
-                                        Monochrome="True" />
-                                    <Border x:Name="SolidPreview" CornerRadius="6" Visibility="Collapsed"
-                                            Background="#636363"
-                                            BorderBrush="#36919198" BorderThickness="0.75">
-                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" Margin="9,0">
-                                            <Border Width="26" Height="3" CornerRadius="1.5"
-                                                    Background="#F5F5F5" Opacity="0.86" />
-                                            <Border Width="16" Height="2" Margin="0,4,0,0" CornerRadius="1" HorizontalAlignment="Left"
-                                                    Background="#F5F5F5" Opacity="0.5" />
-                                        </StackPanel>
-                                    </Border>
+                                        Theme="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
                                 </Grid>
                                 <ContentPresenter Margin="0,5,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                   TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
                             </StackPanel>
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="Tag" Value="SolidColor">
-                                <Setter TargetName="ThemeSwatch" Property="Visibility" Value="Collapsed" />
-                                <Setter TargetName="SolidPreview" Property="Visibility" Value="Visible" />
-                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="CardHover" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
                                 <Setter TargetName="Preview" Property="Opacity" Value="1" />
@@ -615,10 +600,10 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid Background="Transparent">
-                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="4">
-                                <Border CornerRadius="2"
+                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="6">
+                                <Border CornerRadius="5"
                                         Background="{DynamicResource AfSettingsSliderTrackBrush}" />
-                                <Border x:Name="PART_SelectionRange" CornerRadius="2" HorizontalAlignment="Left"
+                                <Border x:Name="PART_SelectionRange" CornerRadius="5" HorizontalAlignment="Left"
                                         Background="{DynamicResource AfPanelSliderFillBrush}" />
                             </Grid>
                             <Thumb Focusable="False" IsTabStop="False" Cursor="Hand"
@@ -632,25 +617,13 @@
                                     <RepeatButton IsHitTestVisible="False" Command="{x:Static Slider.DecreaseLarge}" Style="{StaticResource SliderTrackButton}" />
                                 </Track.DecreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Width="18" Height="22" Cursor="Hand" Focusable="False">
+                                    <Thumb Width="16" Height="22" Cursor="Hand" Focusable="False">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Grid Background="Transparent">
-                                                    <Ellipse x:Name="ThumbHalo" Width="18" Height="18" Opacity="0"
-                                                             Fill="{DynamicResource AfSettingsPopupAccentBrush}" />
-                                                    <Ellipse Width="12" Height="12"
-                                                             Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
-                                                             Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
-                                                             StrokeThickness="1.5" />
+                                                    <Ellipse Width="11" Height="11" Fill="{DynamicResource PrefsRampMarkerBrush}"
+                                                             Stroke="{DynamicResource PrefsRampRingBrush}" StrokeThickness="1" />
                                                 </Grid>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ThumbHalo" Property="Opacity" Value="0.16" />
-                                                    </Trigger>
-                                                    <Trigger Property="IsDragging" Value="True">
-                                                        <Setter TargetName="ThumbHalo" Property="Opacity" Value="0.26" />
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -661,6 +634,12 @@
                             </Track>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RailSurface" Property="Height" Value="8" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="RailSurface" Property="Height" Value="8" />
+                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.58" />
                             </Trigger>

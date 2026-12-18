@@ -42,6 +42,25 @@ public sealed class SettingsKeyboardRouteTests
     }
 
     [TestMethod]
+    public void Bug547_RowsAndPanelUseTheEntireRailWithASeparateHitTarget()
+    {
+        foreach (var (file, key) in new[]
+        {
+            ("Resources/SettingsAppearanceResources.xaml", "AfSettingsRowSliderStyle"),
+            ("Views/Windows/FullPanelPreferencesWindow.xaml", "PrefsSlider")
+        })
+        {
+            var style = Style(Load(file), key);
+            var fill = style.Descendants().Single(e => e.Attributes().Any(a =>
+                a.Name.LocalName == "Name" && a.Value == "PART_SelectionRange"));
+            Assert.AreEqual("6", (string?)fill.Parent!.Attribute("Height"));
+            Assert.AreEqual("8,0", (string?)fill.Parent!.Attribute("Margin"));
+            Assert.IsTrue(style.Descendants().Any(e => e.Name.LocalName == "Thumb"));
+            Assert.IsFalse(style.Descendants().Any(e => e.Name.LocalName == "Rectangle"));
+        }
+    }
+
+    [TestMethod]
     public void Bug209_NestedEditorsAnnounceTheirOwnRowTitleAndExpanderHeader()
     {
         var sliderStyle = Style(Load("Resources/SettingsAppearanceResources.xaml"), "AfSettingsRowSliderStyle");

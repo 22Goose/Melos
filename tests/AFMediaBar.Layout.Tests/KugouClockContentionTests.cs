@@ -14,6 +14,39 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class KugouClockContentionTests
 {
     [TestMethod]
+    public void Bug534_WholeSecondsPreserveFractionAndNoLongerCrossLyricBoundariesBackwards()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var current = new KugouClientState(40, 180, start, MediaRepeatMode.All);
+        for (var i = 1; i < 48; i++)
+        {
+            var elapsed = 1.25 * i;
+            var read = new KugouClientState(Math.Floor(40 + elapsed), 180, start.AddSeconds(elapsed),
+                MediaRepeatMode.One, CanSeek: true);
+            current = KugouClientControls.ReconcileClock(current, read, true, 1);
+            Assert.AreEqual(40 + elapsed, current.Position, .0001, $"poll {i}");
+            Assert.AreEqual(read.UpdatedAt, current.UpdatedAt);
+            Assert.AreEqual(MediaRepeatMode.One, current.RepeatMode);
+            Assert.IsTrue(current.CanSeek);
+        }
+    }
+
+    [TestMethod]
+    public void Bug534_RepeatSamplesPausesDifferentClocksAndRealJumpsAreDistinct()
+    {
+        var prior = new KugouClientState(40.1, 180, DateTimeOffset.UnixEpoch, default);
+        var sample = prior with { UpdatedAt = prior.UpdatedAt.AddSeconds(.4), Position = 40 };
+        Assert.AreEqual(40.7, KugouClientControls.ReconcileClock(prior, sample, true, 1.5).Position, .0001);
+        Assert.AreEqual(40.1, KugouClientControls.ReconcileClock(prior, sample, false, 1).Position);
+        Assert.AreSame(sample, KugouClientControls.ReconcileClock(null, sample, true, 1));
+        Assert.AreSame(prior, KugouClientControls.ReconcileClock(prior, sample with { UpdatedAt = prior.UpdatedAt.AddSeconds(-1) }, true, 1));
+        foreach (var changed in new[] { sample with { Position = 0 }, sample with { Position = 39 },
+            sample with { Position = 70 }, sample with { Duration = 200 }, sample with { UsesPercentFallback = true },
+            sample with { UpdatedAt = prior.UpdatedAt.AddSeconds(2) } })
+            Assert.AreSame(changed, KugouClientControls.ReconcileClock(prior, changed, true, 1));
+    }
+
+    [TestMethod]
     public async Task Bug068_BusyPollPreservesClockCountAndRetryTimeButMissingClockCountsOnce()
     {
         using var catalog = new MediaSessionCatalog();

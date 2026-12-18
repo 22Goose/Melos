@@ -157,6 +157,47 @@ public sealed class IslandLyricsDisplayTests
     }
 
     [STATestMethod]
+    public void Bug547_LargestTextKeepsIslandMetadataAndBothLyricLinesInBounds()
+    {
+        var control = CreateIsland(Song);
+        var first = (TextBlock)control.FindName("SongLyrics");
+        var second = (TextBlock)control.FindName("SongLyricsSecondary");
+        double small = 0;
+        foreach (int percent in new[] { 80, 300, 80 })
+        {
+            SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with
+                { MediaFontSizePercent = percent };
+            control.ApplyLayout(WindowMode.DynamicIsland, LayoutOrientation.Horizontal);
+            foreach (int rows in new[] { 1, 2, 0, 1 })
+            {
+                SettingsManager.SetTwoLineLyricsEnabled(rows == 2);
+                SettingsManager.Current.LyricsEnabled = rows != 0;
+                control.UpdateSongInfo(rows == 0 ? Song with { Lyrics = null } : Song);
+                control.RefreshDesiredSize();
+                control.Measure(new Size(420, 100));
+                control.Arrange(new Rect(0, 0, 420, 100));
+                control.UpdateLayout();
+                if (rows == 0)
+                {
+                    foreach (string name in new[] { "SongTitle", "SongArtist" })
+                    {
+                        var line = (TextBlock)control.FindName(name);
+                        Assert.IsTrue(line.FontSize * line.FontFamily.LineSpacing <=
+                            ((Border)control.FindName(name + "Container")).Height + 1);
+                    }
+                    continue;
+                }
+                Assert.IsTrue(first.FontSize * first.FontFamily.LineSpacing <=
+                    ((Border)control.FindName("SongLyricsContainer")).Height + 1);
+                if (rows == 2) Assert.AreEqual(first.FontSize, second.FontSize);
+                else if (percent == 300) Assert.IsTrue(first.FontSize > small);
+                else if (small > 0) Assert.AreEqual(small, first.FontSize);
+                else small = first.FontSize;
+            }
+        }
+    }
+
+    [STATestMethod]
     public void Bug205_ShortVerticalLyricsCannotShrinkTheNextLayoutPass()
     {
         var song = Song with

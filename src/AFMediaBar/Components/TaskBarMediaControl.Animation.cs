@@ -8,6 +8,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
@@ -98,8 +99,14 @@ public partial class TaskBarMediaControl
         _marqueeTexts.Add(state);
     }
 
-    private bool CanAdvanceMarquee => _currentMode == WindowMode.Taskbar && !_isVertical && _isConnected &&
+    private bool CanAdvanceMarquee => (!_isVertical || _currentMode == WindowMode.DynamicIsland) && _isConnected &&
         IsVisible && !IsAdvancePruned && CurrentMotion.UseContinuousMotion;
+
+    // When a game covers a different monitor the visible lyric can use the
+    // progress clock. Never resume the hidden taskbar or its decoration timers.
+    private bool FollowOnProgressTick => _isConnected && IsVisible && !_isHostVisibilitySuspended &&
+        _backgroundPruneLevel == MemoryPruneLevel.None && (!_isVertical || _currentMode == WindowMode.DynamicIsland) &&
+        (_isFullscreenGameFocused ? _gameOnOtherMonitor : !CurrentMotion.UseContinuousMotion);
 
     private bool IsMarqueeRowVisible(TextBlock element) => SongInfoStackPanel.Visibility == Visibility.Visible &&
         (IsLyricMarqueeElement(element)
@@ -127,6 +134,7 @@ public partial class TaskBarMediaControl
         // Background pruning vetoes advancing for the same reason the display going dark does: a 16 ms frame advance costs power and shows nothing
         // (see TaskBarMediaControl.ApplyBackgroundPruneLevel).
         var enabled = CanAdvanceMarquee;
+        var progressOnly = FollowOnProgressTick;
         var anyAdvancing = false;
         foreach (var state in _marqueeTexts)
         {
@@ -157,13 +165,15 @@ public partial class TaskBarMediaControl
                     elementWidth = SongArtistContainer.Width;
             }
 
-            anyAdvancing |= ConfigureMarqueeText(state, enabled && IsMarqueeRowVisible(state.Element), elementWidth);
+            bool rowEnabled = enabled && _currentMode == WindowMode.Taskbar ||
+                (enabled || progressOnly) && IsFollowMarqueeElement(state.Element);
+            anyAdvancing |= ConfigureMarqueeText(state, rowEnabled && IsMarqueeRowVisible(state.Element), elementWidth);
         }
 
         if (SongLyricsPanel.Visibility == Visibility.Visible && !_lyricHighlightTimer.IsEnabled)
             ApplyInlinePreviewForeground();
 
-        if (!anyAdvancing)
+        if (!anyAdvancing || progressOnly)
         {
             _marqueeTimer.Stop();
             return;
@@ -213,11 +223,12 @@ public partial class TaskBarMediaControl
         var followsTimeline = canScroll && IsFollowMarqueeElement(element);
         var heldProgress = followsTimeline && lyricFrozenByPause ? ResolveCurrentLyricProgress() : null;
         var following = followsTimeline && (_lyricTimelineActive || heldProgress.HasValue ||
+            FollowOnProgressTick && _currentLyricLine != null ||
             state.Following && ResolveCurrentLyricProgress().HasValue);
-        var advancing = canScroll && !lyricFrozenByPause;
+        var advancing = canScroll && !lyricFrozenByPause && !FollowOnProgressTick;
         var showingWindow = advancing || following;
         // Pause stops the frame clock without changing the displayed window's identity.
-        var readingKey = IsFollowMarqueeElement(element) ? $"{_currentLyricLine?.Start:R}|{_activeLyric}" : state.Base;
+        var readingKey = IsFollowMarqueeElement(element) ? $"{_currentLyricLine?.Start:R}|{state.Base}" : state.Base;
         var key = $"{showingWindow}|{following}|{readingKey}";
         bool restart = !string.Equals(state.Key, key, StringComparison.Ordinal);
         if (restart)
@@ -344,9 +355,20 @@ public partial class TaskBarMediaControl
 
     /// <summary>该元素是否可使用歌词时间轴跟随推进。/ Whether the element can follow the lyric timeline.</summary>
     /// <param name="element">文本元素。/ Text element.</param>
-    private bool IsFollowMarqueeElement(TextBlock element) => ReferenceEquals(element, SongLyrics);
+    private bool IsFollowMarqueeElement(TextBlock element) =>
+        ReferenceEquals(element, SongLyrics) || (_currentMode == WindowMode.DynamicIsland &&
+        ReferenceEquals(element, SongLyricsSecondary) && !string.IsNullOrWhiteSpace(_secondaryLyric) &&
+        (_secondaryLyric == _translatedLyric || _secondaryLyric == _romanizedLyric));
 
-    private bool UsesCapsuleInkEnd(MarqueeTextState state) => state.Following && UsesCapsuleGlyphs &&
+    private void FollowVisibleLyricsFromProgress()
+    {
+        if (_lyricTransitionPending || !FollowOnProgressTick) return;
+        foreach (var state in _marqueeTexts)
+            if (state.Following && IsFollowMarqueeElement(state.Element) && IsMarqueeRowVisible(state.Element))
+                AdvanceFollow(state, alignToTimeline: true);
+    }
+
+    private bool UsesCapsuleInkEnd(MarqueeTextState state) => state.Following &&
         IsFollowMarqueeElement(state.Element) && state.ContentWidth - state.AvailableWidth > LyricFitTolerance;
 
     /// <summary>该元素是否是歌词行（两行都算）。/ Whether the element is a lyric row, either row.</summary>
@@ -603,7 +625,7 @@ public partial class TaskBarMediaControl
     {
         foreach (var state in _marqueeTexts)
         {
-            if (!IsFollowMarqueeElement(state.Element) || !state.Following)
+            if (!ReferenceEquals(state.Element, SongLyrics) || !state.Following)
                 continue;
 
             sungWidthDip = state.SungWidthDip;
@@ -914,7 +936,7 @@ public partial class TaskBarMediaControl
             state.MeasureKey = key;
             var formatted = FormatMarqueeText(state.Base, element);
             state.MeasuredWidth = formatted.WidthIncludingTrailingWhitespace;
-            state.TrailingInkOverhang = UsesCapsuleGlyphs && IsFollowMarqueeElement(element)
+            state.TrailingInkOverhang = IsLyricMarqueeElement(element)
                 ? Math.Max(0, formatted.Width + formatted.OverhangTrailing - state.MeasuredWidth)
                 : 0;
         }
@@ -1704,6 +1726,7 @@ public partial class TaskBarMediaControl
             : 0.0;
 
         CapsuleRimGlow.IsDarkTheme = borderAgainstDarkBackdrop;
+        CapsuleRimGlow.EfficiencyReflection = rimLightEnabled && experience.CapsuleRimLightInEfficiency;
         UpdateCapsuleRimSource();
         bool animateRim = CurrentMotion.UseTransitions && !IsAdvancePruned && !_isHostVisibilitySuspended;
         bool lightEngaged = isHovered || IsKeyboardFocusWithin;
@@ -1878,7 +1901,9 @@ public partial class TaskBarMediaControl
     private bool _artworkSpinning;
     private bool _artworkSpinActive;
     private bool _capsuleContinuousRenderSubscribed;
+    private DispatcherTimer? _capsuleDecorationTimer;
     private double _artworkSpinVelocity, _artworkSpinDeceleration;
+    internal double ArtworkSpinDegreesPerSecond => _artworkSpinVelocity;
     private long _artworkSpinLastFrame;
 
     private void UpdateCapsuleRimSource()
@@ -1931,14 +1956,29 @@ public partial class TaskBarMediaControl
     }
 
     /// <summary>
-    /// 统一管理胶囊流光与黑胶封面旋转共享的单一 <see cref="CompositionTarget.Rendering"/> 订阅，
+    /// 胶囊流光与黑胶封面只共享一种帧调度方式，
     /// 避免两条独立帧循环在 144–240 Hz 显示器上交错唤醒分层任务栏窗口的 DWM 上传；两者皆停稳时立即退订。
-    /// Synchronizes the single shared <see cref="CompositionTarget.Rendering"/> subscription for capsule music-light and
-    /// artwork spin so out-of-phase loops never double-wake layered taskbar DWM uploads and idle playback has zero VSync callbacks.
+    /// Shares one scheduler for the capsule light and artwork spin. Saver tiers use a background
+    /// timer, other tiers follow composition. Stop both when the last decoration settles.
     /// </summary>
     internal void SyncCapsuleContinuousRenderSubscription()
     {
-        bool shouldSubscribe = _auroraPulsing || _artworkSpinActive;
+        var budget = HardwarePerformanceTierPolicy.CurrentBudget;
+        var delay = DecorationInterval(budget.Tier, budget.MaxAnimationFrameRateHz, _auroraPulsing, _artworkSpinActive);
+        if (delay is { } interval)
+        {
+            if (_capsuleDecorationTimer == null)
+            {
+                _capsuleDecorationTimer = CreateFrameTimer(interval);
+                _capsuleDecorationTimer.Tick += OnCapsuleContinuousRendering;
+            }
+            else if (_capsuleDecorationTimer.Interval != interval)
+                _capsuleDecorationTimer.Interval = interval;
+            _capsuleDecorationTimer.Start();
+        }
+        else _capsuleDecorationTimer?.Stop();
+
+        bool shouldSubscribe = delay == null && (_auroraPulsing || _artworkSpinActive);
         if (shouldSubscribe == _capsuleContinuousRenderSubscribed)
             return;
 
@@ -1958,8 +1998,20 @@ public partial class TaskBarMediaControl
     internal static int ResolveArtworkSpinCapHz(int maxAnimationFrameRateHz) =>
         maxAnimationFrameRateHz >= 120 ? 24 : maxAnimationFrameRateHz >= 60 ? 20 : 15;
 
+    // A throttled Rendering handler still wakes the compositor at every refresh.
+    // In power-saving modes schedule only the frames the decoration will draw,
+    // behind input; animation progress is measured in elapsed time, not ticks.
+    internal static TimeSpan? DecorationInterval(HardwarePerformanceTier tier, int maxHz, bool light, bool spin)
+    {
+        if ((!light && !spin) || tier is not (HardwarePerformanceTier.Efficiency or HardwarePerformanceTier.Minimal))
+            return null;
+        int hz = light ? ResolveCapsuleMusicLightCapHz(tier, maxHz) : ResolveArtworkSpinCapHz(maxHz);
+        return TimeSpan.FromMilliseconds(Math.Ceiling(1000d / hz));
+    }
+
     private void OnCapsuleContinuousRendering(object? sender, EventArgs e)
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Decoration");
         long now = Stopwatch.GetTimestamp();
         int maxHz = HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz;
 

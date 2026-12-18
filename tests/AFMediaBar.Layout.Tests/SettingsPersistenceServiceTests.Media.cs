@@ -256,6 +256,48 @@ public sealed partial class SettingsPersistenceServiceTests
         });
     }
 
+    [TestMethod]
+    public void Bug538_OnlyDisabledServiceEvidenceTriggersRepairAdvice()
+    {
+        var startup = new System.Runtime.InteropServices.COMException("localized", unchecked((int)0x80070422));
+        Assert.IsTrue(MediaSessionCatalog.IsServiceDisabled(new InvalidOperationException("wrapped", startup), null));
+        Assert.IsTrue(MediaSessionCatalog.IsServiceDisabled(new System.ComponentModel.Win32Exception(1058), null));
+        Assert.IsTrue(MediaSessionCatalog.IsServiceDisabled(null, 4));
+        Assert.IsFalse(MediaSessionCatalog.IsServiceDisabled(null, 3));
+        Assert.IsFalse(MediaSessionCatalog.IsServiceDisabled(new UnauthorizedAccessException(), null));
+        Assert.IsFalse(MediaSessionCatalog.IsServiceDisabled(new TimeoutException(), 2));
+    }
+
+    [STATestMethod]
+    public void Bug538_ServiceRecoveryClearsAdviceEvenWhenTheSessionListStaysEmpty()
+    {
+        WithMediaSettings((vm, _, sessions) =>
+        {
+            var status = typeof(MediaSessionService).GetProperty("SystemMediaServiceDisabled",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var changed = typeof(MediaSessionService).GetField("SystemMediaAvailabilityChanged",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            int updates = 0;
+            vm.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(vm.DiagnosticStatusText)) updates++; };
+            vm.WatchDiagnostics(true);
+            try
+            {
+                foreach (bool disabled in new[] { true, false })
+                {
+                    int before = updates;
+                    status.SetValue(sessions, disabled);
+                    ((Action)changed.GetValue(sessions)!).Invoke();
+                    Assert.AreEqual(before + 1, updates);
+                    Assert.AreEqual(disabled, vm.DiagnosticStatusText.Contains(
+                        Translations.Get("Panel.Connect.ServiceDisabled"), StringComparison.Ordinal));
+                    Assert.AreEqual(disabled, vm.DiagnosticStatusText.Contains("NPSMSvc", StringComparison.Ordinal));
+                }
+            }
+            finally { vm.WatchDiagnostics(false); }
+            Assert.IsNull(changed.GetValue(sessions));
+        });
+    }
+
     private static void WithMediaSettings(Action<ExtraFeaturesViewModel, FakeDisplayMonitorService> check) =>
         WithMediaSettings((vm, screens, _) => check(vm, screens));
 

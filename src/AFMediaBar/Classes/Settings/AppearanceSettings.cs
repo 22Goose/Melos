@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Classes.Settings;
 
@@ -115,6 +116,13 @@ public readonly record struct AppearanceSettings(
     /// </summary>
     public bool ApplyFontsToPlayerAndLyrics { get; init; } = true;
 
+    /// <summary>优先用于播放文字的系统字体，空值沿用预设。 / Installed player typeface, or empty to use the presets.</summary>
+    public string CustomPlayerFont { get; init; } = string.Empty;
+
+    [JsonIgnore]
+    internal string ActivePlayerFont => ApplyFontsToPlayerAndLyrics
+        ? InstalledPlayerFonts.Resolve(CustomPlayerFont) : string.Empty;
+
     /// <summary>
     /// 字体粗细下限。取 OpenType 的 Thin：WPF 只有 100–900 九个真实字重，界面按 100 步进在三者之间取值，
     /// 因此下限必须落在真实字重上，否则滑杆会停在一个会被就近取整的值上。
@@ -193,6 +201,7 @@ public readonly record struct AppearanceSettings(
         var defaults = Default;
         var normalized = this with
         {
+            CustomPlayerFont = InstalledPlayerFonts.Resolve(CustomPlayerFont),
             LatinFont = Enum.IsDefined(LatinFont) ? LatinFont : defaults.LatinFont,
             CjkFont = Enum.IsDefined(CjkFont) ? CjkFont : defaults.CjkFont,
             PlayerForegroundMode = Enum.IsDefined(PlayerForegroundMode) ? PlayerForegroundMode : defaults.PlayerForegroundMode,
@@ -384,6 +393,7 @@ public readonly record struct AppearanceSettings(
 
         return string.Join(", ", new[]
         {
+            ActivePlayerFont,
             chosenLatin,
             chosenCjk,
             BundledInterFamilySource,
@@ -404,7 +414,7 @@ public readonly record struct AppearanceSettings(
         if (!ApplyFontsToPlayerAndLyrics)
             return string.Empty;
 
-        return LatinFont switch
+        var preset = LatinFont switch
         {
             LatinFontPreset.Arial => "\"Arial\"",
             LatinFontPreset.Calibri => "\"Calibri\"",
@@ -414,6 +424,10 @@ public readonly record struct AppearanceSettings(
             LatinFontPreset.SegoeUi => "\"Segoe UI Variable Text\", \"Segoe UI\"",
             _ => string.Empty
         };
+        var family = ActivePlayerFont;
+        if (family.Length == 0) return preset;
+        var preferred = $"\"{family}\"";
+        return preset.Length == 0 || preset == preferred ? preferred : $"{preferred}, {preset}";
     }
 
     /// <summary>

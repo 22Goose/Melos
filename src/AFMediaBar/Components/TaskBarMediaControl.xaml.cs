@@ -294,10 +294,10 @@ namespace AFMediaBar.Components
         private MemoryPruneLevel _backgroundPruneLevel = MemoryPruneLevel.None;
         private bool _isHostVisibilitySuspended;
 
-        /// <summary>宿主探测到的"全屏游戏在前台"：挂起装饰动画但不冻结进度（IsAdvancePruned 一员）。
-        /// The host-detected "a fullscreen game is in the foreground": decorative animations suspend while
-        /// the progress keeps running (a member of IsAdvancePruned).</summary>
+        /// <summary>全屏游戏在前台时挂起装饰动画，另一个显示器可保留歌词进度。
+        /// A foreground game suspends decoration, but lyrics may advance on a separate screen.</summary>
         private bool _isFullscreenGameFocused;
+        private bool _gameOnOtherMonitor;
 
         /// <summary>兜底收起比退出动画多等的余量，确保正常动画回调先跑。/ Extra margin the fallback waits beyond the exit animation, so the normal animation callback runs first.</summary>
         private static readonly TimeSpan HoverHideFallbackMargin = TimeSpan.FromMilliseconds(150);
@@ -315,7 +315,7 @@ namespace AFMediaBar.Components
 
         /// <summary>底部进度条悬停/拖拽跳转时的实时目标时间提示（mm:ss / mm:ss）。/ Live target-time tooltip shown above the cursor while hovering or scrubbing the bottom progress rail.</summary>
         private readonly ToolTip _progressSeekTooltip;
-        private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled)? _lastCapsuleStyleKey;
+        private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled, bool EfficiencyReflection)? _lastCapsuleStyleKey;
         private bool _isProgressRailHovered;
         private bool _isProgressScrubbing;
         private double _progressScrubPreviewSeconds;
@@ -416,6 +416,7 @@ namespace AFMediaBar.Components
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
         public event EventHandler? OpenFullPanelRequested;
+        internal event EventHandler? OpenFullscreenLyricsRequested;
 
         /// <summary>
         /// 宿主提供的"这次点击应当被吞掉"查询。组合滚轮（按住鼠标左键或右键再滚动）松键时会合成一次点击，
@@ -1278,11 +1279,7 @@ namespace AFMediaBar.Components
             // Get layout from presets
             var layout = LayoutPresets.GetLayout(mode, orientation);
 
-            // 字号设置只作用于任务栏静置层的媒体文字；灵动岛沿用预设字号。
-            // The font-size setting only scales taskbar rest-layer media text; the island keeps its preset sizes.
-            var mediaFontScale = mode == WindowMode.Taskbar
-                ? SettingsManager.Current.TaskbarExperience.Normalize().MediaFontSizePercent / 100.0
-                : 1.0;
+            var mediaFontScale = SettingsManager.Current.TaskbarExperience.Normalize().MediaFontSizePercent / 100.0;
 
             // 应用布局
             // Apply layout
@@ -1291,6 +1288,8 @@ namespace AFMediaBar.Components
                 lengthScalePercent / 100.0,
                 thicknessScalePercent / 100.0,
                 mediaFontScale);
+            _requestedTitleSize = SongTitle.FontSize;
+            _requestedArtistSize = SongArtist.FontSize;
 
             // 更新内部状态标志以保持兼容
             // Update internal state flags to maintain compatibility
@@ -1299,14 +1298,17 @@ namespace AFMediaBar.Components
             {
                 SongMetadataPanel.VerticalAlignment = VerticalAlignment.Center;
                 SongTitle.ClearValue(FrameworkElement.MaxHeightProperty);
+                SongLyrics.ClearValue(FrameworkElement.MaxHeightProperty);
+                SongLyricsSecondary.ClearValue(FrameworkElement.MaxHeightProperty);
             }
             SongLyricsContainer.MinHeight = mode == WindowMode.DynamicIsland ? 0 : TaskbarLyricDualRowClipHeightDip;
             SyncTaskbarBorderThickness();
             SongInfoSurface.ClipToBounds = verticalTaskbar;
-            SongTitle.TextWrapping = SongLyrics.TextWrapping = verticalTaskbar ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            SongTitle.TextWrapping = SongLyrics.TextWrapping = SongLyricsSecondary.TextWrapping = verticalTaskbar ? TextWrapping.Wrap : TextWrapping.NoWrap;
             SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
             if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
             ApplyTaskbarExperienceSettings();
+            if (mode == WindowMode.DynamicIsland) ApplyIslandLyricGeometry();
             if (surfaceChanged && _snapshot.Lyrics is not null)
             {
                 // Paused tracks may not send another snapshot after switching between capsule and island.
@@ -1376,7 +1378,8 @@ namespace AFMediaBar.Components
                 experience.CapsuleAlbumOpacityPercent,
                 experience.CapsuleSolidColor,
                 experience.CapsuleSolidOpacityPercent,
-                experience.CapsuleRimLightEnabled);
+                experience.CapsuleRimLightEnabled,
+                experience.CapsuleRimLightInEfficiency);
             bool capsuleStyleChanged = _lastCapsuleStyleKey != capsuleStyleKey;
             _lastCapsuleStyleKey = capsuleStyleKey;
             if (RefreshCapsuleAlbumField() || capsuleStyleChanged)
@@ -1477,7 +1480,7 @@ namespace AFMediaBar.Components
             if (isHorizontalTaskbar)
             {
                 // The capsule has one content row, for both metadata and lyrics.
-                SongTitle.FontSize = SongLyrics.FontSize;
+                FitTaskbarFonts();
                 SongTitleContainer.ClearValue(FrameworkElement.HeightProperty);
                 SongTitleContainer.MinHeight = 22;
                 SongTitleContainer.ClipToBounds = true;
@@ -1498,7 +1501,6 @@ namespace AFMediaBar.Components
                 HideTaskbarHoverLayer(immediate: true);
             if (!isHorizontalTaskbar)
             {
-                if (!_isVertical || _currentMode != WindowMode.Taskbar) StopMarqueeAnimations();
                 AnimateComponentHover(SongImageHoverOverlay, false);
                 AnimateComponentHover(SongInfoHoverOverlay, false);
                 AnimateComponentHover(TaskbarSpectrumHoverSurface, false);
@@ -1703,10 +1705,9 @@ namespace AFMediaBar.Components
                 // must not drop a scrolling text back to a cut-off state, because this method and the geometry are the only writers of
                 // that width, and skipping it leaves the previous result on screen.
                 _isRestLayerEmpty = false;
-                if (_currentMode == WindowMode.Taskbar)
-                    ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
-                else
+                if (_currentMode == WindowMode.DynamicIsland)
                     ApplyIslandLyricGeometry();
+                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
                 UpdateCapsuleRimSource();
                 return;
             }
@@ -1741,6 +1742,7 @@ namespace AFMediaBar.Components
             // Canvas positions and centered Grid children share the same inner height. Using the
             // outer border height, or a negative Margin on only some of them, gives different axes.
             var contentHeight = ResolveHorizontalTaskbarContentHeight();
+            FitTaskbarFonts();
             // The cover and foreground row share the taskbar centerline even when the progress rail appears.
             const double rowToRailGap = 4;
             double railHeight = TaskbarRestProgress.Height;
@@ -2075,6 +2077,7 @@ namespace AFMediaBar.Components
             Canvas.SetTop(SongInfoStackPanel, textTop);
             SongInfoStackPanel.Width = textWidth;
             SongInfoStackPanel.Height = textHeight;
+            FitTaskbarFonts(textWidth);
             ConfigureVerticalTextColumn(textWidth);
 
             Canvas.SetLeft(SongInfoHoverOverlay, textSideInset);
@@ -2639,23 +2642,19 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 宿主探测到"全屏游戏/无边框全屏在前台"时挂起装饰动画：旋转、辉光流动、液面起伏、
-        /// 跑马灯与逐字擦亮全部停（IsAdvancePruned），进度条照常推进——游戏吃满合成预算时
-        /// 这些动画没人看，停掉省下的是每秒几十次的 DWM 提交；退出全屏后由同一条过渡逻辑恢复。
-        /// 探测由宿主负责，控件只收布尔值，与剪枝档位、外观设置的传达方式一致。
-        /// Suspends decorative animations while the host detects a fullscreen/borderless game in the
-        /// foreground: spin, glow flow, liquid bob, marquee, and the syllable highlight all stop
-        /// (IsAdvancePruned) while the progress keeps ticking — a game saturates the composition budget and
-        /// nobody watches these, so this saves dozens of DWM submissions a second; the same transition logic
-        /// restores them on exit. The host owns the detection; the control just receives the boolean, exactly
-        /// like the prune level and the appearance settings.
+        /// 全屏时停止装饰动画。另一屏上可见的歌词由低频进度计时器更新。
+        /// Suspend decorations during fullscreen. Visible lyrics on another monitor use the slower progress clock.
         /// </summary>
         /// <param name="suspended">全屏应用是否在前台。/ Whether a fullscreen app is in the foreground.</param>
-        public void SetFullscreenGameSuspension(bool suspended)
+        public void SetFullscreenGameSuspension(bool suspended) => SetFullscreenGameSuspension(suspended, false);
+
+        internal void SetFullscreenGameSuspension(bool suspended, bool gameOnOtherMonitor)
         {
-            if (_isFullscreenGameFocused == suspended)
+            gameOnOtherMonitor &= suspended;
+            if (_isFullscreenGameFocused == suspended && _gameOnOtherMonitor == gameOnOtherMonitor)
                 return;
 
+            _gameOnOtherMonitor = gameOnOtherMonitor;
             _isFullscreenGameFocused = suspended;
             ApplyTimerSuspensionState();
         }
@@ -3616,13 +3615,24 @@ namespace AFMediaBar.Components
             if (!double.IsFinite(height) || height <= 0)
                 return;
 
+            // Metadata and lyrics occupy the same viewport at different times.
+            // Fit each independently from its requested size, never the previous fit.
+            if (_requestedTitleSize <= 0) return;
+            double titleHeight = ShowArtistRow ? Math.Round(height * .535) : height;
+            SongTitleContainer.Height = titleHeight;
+            SongArtistContainer.Height = Math.Max(0, height - titleHeight);
+            SongTitle.FontSize = FitMediaLine(_requestedTitleSize, titleHeight, SongTitle.FontFamily.LineSpacing, false);
+            SongArtist.FontSize = ShowArtistRow
+                ? FitMediaLine(_requestedArtistSize, height - titleHeight, SongArtist.FontFamily.LineSpacing, false)
+                : _requestedArtistSize;
+
             var rowHeight = SongLyricsSecondaryContainer.Visibility == Visibility.Visible ? height / 2 : height;
             SongLyricsContainer.Height = rowHeight;
             SongLyricsSecondaryContainer.SetCurrentValue(FrameworkElement.HeightProperty, rowHeight);
-            // A compact island may fit less than one natural line per row. Always derive
-            // the cap from the layout preset so one-line and larger layouts restore the font.
-            var fit = Math.Max(1, Math.Round(rowHeight / SongLyrics.FontFamily.LineSpacing));
-            SongLyrics.FontSize = _isVertical ? SongTitle.FontSize : Math.Min(SongTitle.FontSize, fit);
+            SongLyrics.FontSize = _isVertical ? _requestedTitleSize :
+                FitMediaLine(_requestedTitleSize, rowHeight, SongLyrics.FontFamily.LineSpacing, false);
+            if (SongLyricsPanel.Visibility == Visibility.Visible)
+                SongTitle.FontSize = SongLyrics.FontSize;
         }
 
         private void ApplyLyricPresentation(bool animate = true)
@@ -3664,7 +3674,9 @@ namespace AFMediaBar.Components
             // 换行淡出期间停止并收起旧行的擦亮层，避免在旧行文本上提前推进新行时间轴导致度量错位。
             // Motion enabled, lyrics visible, text actually changed → play fade-out → fade-in with a micro upward translate.
             // Stop and hide the highlight layer during fade-out to prevent the new timeline from advancing against the old text.
-            if (animate && !singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
+            // A newly opened island has no outgoing lyric to fade. Show the first line immediately.
+            if (animate && !singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics &&
+                !string.IsNullOrEmpty(SongLyrics.Text) && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
             {
                 _lyricTransitionPending = true;
                 StopLyricHighlight();
@@ -4031,6 +4043,10 @@ namespace AFMediaBar.Components
                     // 只按竖栏的高度上限折叠超长标题，不能用动画中间高度压缩下一次布局请求。
                     // Bound wrapping by the maximum sidebar height, never by an intermediate animation frame.
                     SongTitle.MaxHeight = geometry.MaximumTextHeight;
+                    int rowCount = SongLyricsSecondaryContainer.Visibility == Visibility.Visible ? 2 : 1;
+                    SongLyrics.MaxHeight = SongLyricsSecondary.MaxHeight =
+                        Math.Floor(geometry.MaximumTextHeight / rowCount) - 1;
+                    FitTaskbarFonts(columnWidth);
                     var visiblePanel = lyricsVisible ? (FrameworkElement)SongLyricsPanel : SongMetadataPanel;
                     // WPF 尚未把 TextBlock 的变化传递到外层；立即测量时不能复用上一首或上一句的高度。
                     // WPF has not yet propagated a text change up the tree during a synchronous track or lyric switch.
@@ -4146,7 +4162,7 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 执行静置层的点击绑定。三个动作各自只发一个请求，因此封面与文字可以绑到不同结果而不会互相触发。
+        /// 执行静置层的点击绑定。每个动作只发一个请求，因此封面与文字可以绑到不同结果而不会互相触发。
         /// Runs a rest-layer click binding. Each action raises exactly one request, so artwork and text can be bound to different
         /// results without triggering each other.
         /// </summary>
@@ -4182,6 +4198,9 @@ namespace AFMediaBar.Components
                 case PlayerClickAction.OpenFullPanel:
                     RequestOpenFullPanel();
                     break;
+                case PlayerClickAction.OpenFullscreenLyrics:
+                    RequestFullscreenLyrics();
+                    break;
                 case PlayerClickAction.Disabled:
                     // 不绑定：点击该区域什么都不做（命中仍然被吃掉，因为这一块本来就是媒体动作区）。
                     // Not bound: clicking that region does nothing, while the hit stays consumed because the region is a media action area.
@@ -4215,6 +4234,8 @@ namespace AFMediaBar.Components
 
         /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>
         public void RequestOpenFullPanel() => OpenFullPanelRequested?.Invoke(this, EventArgs.Empty);
+
+        internal void RequestFullscreenLyrics() => OpenFullscreenLyricsRequested?.Invoke(this, EventArgs.Empty);
 
         private bool IsPointerOverDedicatedAudioWheelControl() =>
             !IsVolumeWaterActive && (TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
@@ -4463,6 +4484,7 @@ namespace AFMediaBar.Components
         {
             UpdateProgressTimerState();
             ApplySpectrumPerformanceTier();
+            SyncCapsuleContinuousRenderSubscription();
             ReapplyLyricMarquee();
             UpdateArtworkSpin();
             UpdateAmbientGlowFlow();
@@ -4483,6 +4505,8 @@ namespace AFMediaBar.Components
                 HardwarePerformanceTierPolicy.CurrentTier,
                 _isProgressScrubbing,
                 _transportPlayback.IsActive);
+            if (_gameOnOtherMonitor && desiredInterval.TotalMilliseconds < 100 && !_transportPlayback.IsActive)
+                desiredInterval = TimeSpan.FromMilliseconds(100);
             if (_progressTimer.Interval != desiredInterval)
                 _progressTimer.Interval = desiredInterval;
 
@@ -4491,6 +4515,7 @@ namespace AFMediaBar.Components
             _progressTimer.IsEnabled = IsLoaded && IsVisible && !_isHostVisibilitySuspended &&
                 _backgroundPruneLevel == MemoryPruneLevel.None && _isConnected &&
                 (_transportPlayback.IsActive || (!_isFullscreenGameFocused && _capsuleSeek.IsPending) ||
+                 (_gameOnOtherMonitor && BelievedPlaying && _snapshot.Lyrics != null && SettingsManager.Current.LyricsEnabled) ||
                  (!_isFullscreenGameFocused && BelievedPlaying && (_snapshot.Duration > 0 || _snapshot.Lyrics is not null)));
         }
 
@@ -4579,6 +4604,7 @@ namespace AFMediaBar.Components
             if (advanceLyrics && _isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
             {
                 UpdateLyricProgress(position);
+                FollowVisibleLyricsFromProgress();
             }
         }
 

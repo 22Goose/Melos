@@ -167,8 +167,13 @@
                 <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon Power24, FontSize=15}"
                              Command="{Binding ExitApplicationCommand}" />
             </ui:MenuItem>
-            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="5" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
-                         Header="{DynamicResource Loc.Common.QuickOpen}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
+            <ui:MenuItem x:Name="FullscreenLyricsMenuItem" Grid.Row="5" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.Quick.FullscreenLyrics}" Icon="{ui:SymbolIcon FullScreenMaximize20, FontSize=16}"
+                         AutomationProperties.Name="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}"
+                         Click="FullscreenLyricsMenuItem_Click" />
+            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.Quick.Launch}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
+                         ToolTip="{DynamicResource Loc.Common.QuickOpen}" AutomationProperties.Name="{DynamicResource Loc.Common.QuickOpen}"
                          Visibility="Collapsed" />
         </ContextMenu>
     </Window.ContextMenu>

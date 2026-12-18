@@ -514,47 +514,15 @@
         </Setter>
     </Style>
 
+    <!-- Keep a finger-sized drag target. Only the rail represents the value. -->
     <Style x:Key="AfSettingsRowSliderThumbStyle" TargetType="{x:Type Thumb}">
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="Width" Value="16" />
-        <Setter Property="Height" Value="20" />
-        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Height" Value="24" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
-                    <Grid Background="Transparent">
-                        <Rectangle
-                            x:Name="Knob"
-                            Width="5"
-                            Height="14"
-                            RadiusX="2.5"
-                            RadiusY="2.5"
-                            SnapsToDevicePixels="False"
-                            RenderTransformOrigin="0.5,0.5"
-                            Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
-                            Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
-                            StrokeThickness="0.75">
-                            <Rectangle.Effect>
-                                <DropShadowEffect BlurRadius="5" Direction="270" Opacity="0.24" ShadowDepth="1.5" Color="#000000" />
-                            </Rectangle.Effect>
-                        </Rectangle>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Knob" Property="RenderTransform">
-                                <Setter.Value>
-                                    <ScaleTransform ScaleX="1.22" ScaleY="1.08" />
-                                </Setter.Value>
-                            </Setter>
-                        </Trigger>
-                        <Trigger Property="IsDragging" Value="True">
-                            <Setter TargetName="Knob" Property="RenderTransform">
-                                <Setter.Value>
-                                    <ScaleTransform ScaleX="1.10" ScaleY="1.14" />
-                                </Setter.Value>
-                            </Setter>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
+                    <Border Background="Transparent" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -575,11 +543,11 @@
                 <ControlTemplate TargetType="{x:Type Slider}">
                     <Grid Background="Transparent" SnapsToDevicePixels="False">
                         <!-- The rail starts and ends at the center of the 16-DIP thumb hit box. -->
-                        <Grid Margin="8,0" VerticalAlignment="Center" Height="4">
-                            <Border CornerRadius="2" Background="{DynamicResource AfSettingsSliderTrackBrush}" SnapsToDevicePixels="False" />
+                        <Grid x:Name="ValueRail" Margin="8,0" VerticalAlignment="Center" Height="6">
+                            <Border CornerRadius="5" Background="{DynamicResource AfSettingsSliderTrackBrush}" SnapsToDevicePixels="False" />
                             <Border
                                 x:Name="PART_SelectionRange"
-                                CornerRadius="2"
+                                CornerRadius="5"
                                 HorizontalAlignment="Left"
                                 Background="{DynamicResource AfSettingsSliderFillBrush}"
                                 SnapsToDevicePixels="False" />
@@ -609,6 +577,12 @@
                         </Track>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ValueRail" Property="Height" Value="8" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="ValueRail" Property="Height" Value="8" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.65" />
                         </Trigger>

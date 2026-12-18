@@ -23,6 +23,8 @@ public sealed partial class MediaSessionService
                    _appleSnapshotTimer.IsEnabled &&
                    now - state.CompletedAt >= _appleSnapshotTimer.Interval &&
                    ShouldRunAppleWatchdogRefresh(now, _lastAppleNativeEventAt, _appleSnapshotTimer.Interval);
+        refresh |= _selection.SelectedKey == session.Id && state.NetEaseRetryDue(now) &&
+                   (state.AlternateControl == null || !ReferenceEquals(state.AlternateControl, _observedAlternate));
         if (state.TryBeginRead(refresh, now, out var revision))
             _ = ReadMetadataAsync(session, control, state, revision, _catalog.ConnectionVersion);
         return state;
@@ -54,6 +56,30 @@ public sealed partial class MediaSessionService
             await Task.Delay(SessionMetadataRead<MediaProperties>.RetryDelay);
         }
         if (!StillCurrent()) return;
+        GlobalSystemMediaTransportControlsSession? alternate = null;
+        bool loading = NetEaseMediaProvider.NeedsTrackRecovery(
+            session.Id, properties?.Title, properties?.Artist, properties?.AlbumTitle, 0);
+        bool selectedRead = _selection.SelectedKey == session.Id;
+        if (loading && state.IsCurrent(revision))
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(properties?.Title))
+                    loading = await HasNoTrackClockAsync(control);
+                if (!StillCurrent()) return;
+                selectedRead = loading && state.IsCurrent(revision) && _selection.SelectedKey == session.Id;
+                if (selectedRead && await _catalog.ReadPlayingNetEaseTrackAsync(session.Id, control) is { } match)
+                {
+                    alternate = match.Session;
+                    properties = match.Properties;
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            if (!StillCurrent()) return;
+        }
         var oldTitle = state.Value?.Title;
         var oldArtist = state.Value?.Artist;
         var oldAlbum = state.Value?.AlbumTitle;
@@ -63,6 +89,17 @@ public sealed partial class MediaSessionService
             if (GetCurrentControlSession(session) is { } live) GetMetadata(session, live);
             return;
         }
+        state.NoteNetEaseRead(loading, alternate, selectedRead);
+        if (state.PendingNetEaseTrack && selectedRead && _selection.SelectedKey == session.Id && state.NetEaseRetryDelay is { } delay)
+            _ = RetryLoadingAsync(delay);
+        async Task RetryLoadingAsync(TimeSpan wait)
+        {
+            await Task.Delay(wait);
+            if (StillCurrent() && state.IsCurrent(revision) && _selection.SelectedKey == session.Id &&
+                GetCurrentControlSession(session) is { } live)
+                GetMetadata(session, live, refresh: true);
+        }
+
         if (properties is not null && IsAppleMusic(session.Id))
             _lastAppleNativeEventAt = completedAt;
 
@@ -83,7 +120,79 @@ public sealed partial class MediaSessionService
         state.NotifyTitleReaders();
     }
 
+    private static Task<bool> HasNoTrackClockAsync(GlobalSystemMediaTransportControlsSession control) =>
+        Task.Run(() =>
+        {
+            var timeline = control.GetTimelineProperties();
+            return timeline == null || timeline.EndTime <= timeline.StartTime;
+        });
+
+    // The wrapper can keep listening to the loading shell. Subscribe only to
+    // the selected alternate stream, and route changes through the same
+    // coalesced, revision-checked read used for normal Windows notifications.
+    private GlobalSystemMediaTransportControlsSession? _observedAlternate;
+    private void ObserveAlternateTrack(GlobalSystemMediaTransportControlsSession? next)
+    {
+        if (ReferenceEquals(next, _observedAlternate)) return;
+        var previous = _observedAlternate;
+        _observedAlternate = null;
+        if (previous != null)
+        {
+            try { previous.MediaPropertiesChanged -= OnAlternateTrackChanged; }
+            catch (Exception ex) { LogRefreshError("detach-alternate", ex); }
+            try { previous.TimelinePropertiesChanged -= OnAlternateClockChanged; }
+            catch (Exception ex) { LogRefreshError("detach-alternate-clock", ex); }
+            try { previous.PlaybackInfoChanged -= OnAlternatePlaybackChanged; }
+            catch (Exception ex) { LogRefreshError("detach-alternate-playback", ex); }
+        }
+        if (next == null || _isDisposed) return;
+        _observedAlternate = next;
+        try
+        {
+            next.MediaPropertiesChanged += OnAlternateTrackChanged;
+            next.TimelinePropertiesChanged += OnAlternateClockChanged;
+            next.PlaybackInfoChanged += OnAlternatePlaybackChanged;
+        }
+        catch (Exception ex)
+        {
+            ObserveAlternateTrack(null);
+            LogRefreshError("attach-alternate", ex);
+        }
+    }
+
+    private void OnAlternateTrackChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _observedAlternate) && _snapshotSession is { } session)
+            QueueMediaChange(session);
+    }
+
+    private void OnAlternateClockChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _observedAlternate)) ScheduleRefresh();
+    }
+
+    private void OnAlternatePlaybackChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _observedAlternate)) ScheduleRefresh();
+    }
+
     private void OnAnyMediaPropertyChanged(MediaSession session, MediaProperties _)
+    {
+        QueueMediaChange(session);
+        if (!ReferenceEquals(session, _snapshotSession)) NotifyNetEaseTrackAvailable(session);
+    }
+
+    // A sibling can start after the finite retry schedule has ended. Re-read
+    // the selected wrapper instead of applying an unverified event payload.
+    private void NotifyNetEaseTrackAvailable(MediaSession signal)
+    {
+        if (_snapshotSession is not { } selected || !NetEaseTransport.IsSource(selected.Id) ||
+            !string.Equals(selected.Id, signal.Id, StringComparison.OrdinalIgnoreCase) ||
+            !_sessionMetadata.TryGetValue(selected, out var state) || !state.PendingNetEaseTrack) return;
+        QueueMediaChange(selected);
+    }
+
+    private void QueueMediaChange(MediaSession session)
     {
         if (_isDisposed || _dispatcher.HasShutdownStarted) return;
         NotifyYouTubeWebBrowserActivity(session);
@@ -112,10 +221,10 @@ public sealed partial class MediaSessionService
         if (_sessionMetadata.TryGetValue(session, out var cached) && cached.Value is { } properties)
         {
             if (cached.IsReading) cached.WaitForTitle(titlesReady);
-            return properties.Title?.Trim() ?? string.Empty;
+            return cached.PendingNetEaseTrack ? string.Empty : properties.Title?.Trim() ?? string.Empty;
         }
         var state = GetMetadata(session, IsAppleMusic(session.Id) ? _catalog.GetUniqueNativeSession(IsAppleMusic) ?? control : control);
-        if (state.HasResult) return state.Value?.Title?.Trim() ?? string.Empty;
+        if (state.HasResult) return state.PendingNetEaseTrack ? string.Empty : state.Value?.Title?.Trim() ?? string.Empty;
         state.WaitForTitle(titlesReady);
         return null;
     }
@@ -160,6 +269,34 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal bool HasResult { get; private set; }
     internal T? Value { get; private set; }
     internal bool IsReading { get; private set; }
+
+    // Recovery belongs to this wrapper, not the account or source id. Stop
+    // scheduling after three retries. Later timeline events can still recover.
+    private int _loadingReads;
+    internal GlobalSystemMediaTransportControlsSession? AlternateControl { get; private set; }
+    private bool _needsSelectedRead;
+    internal bool PendingNetEaseTrack => _loadingReads > 0 && AlternateControl == null;
+    internal TimeSpan? NetEaseRetryDelay => _loadingReads switch
+    {
+        1 => TimeSpan.FromMilliseconds(750),
+        2 => TimeSpan.FromSeconds(2),
+        3 => TimeSpan.FromSeconds(5),
+        _ => null
+    };
+
+    internal bool NetEaseRetryDue(DateTimeOffset now) => _needsSelectedRead || _loadingReads > 0 &&
+        now - CompletedAt >= (AlternateControl != null ? TimeSpan.FromSeconds(4) :
+            NetEaseRetryDelay ?? TimeSpan.FromSeconds(15));
+
+    internal void NoteNetEaseRead(bool loading, GlobalSystemMediaTransportControlsSession? alternate, bool selectedRead = true)
+    {
+        AlternateControl = alternate;
+        // A title read for the source menu cannot spend the selected player's
+        // recovery budget or leave the user waiting for an unrelated event.
+        bool startRecovery = _needsSelectedRead || !selectedRead || alternate != null || _loadingReads == 0;
+        _needsSelectedRead = loading && !selectedRead;
+        _loadingReads = !loading ? 0 : startRecovery ? 1 : Math.Min(4, _loadingReads + 1);
+    }
     internal int Revision => _revision;
     internal bool IsCurrent(int revision) => revision == _revision;
     internal bool ShouldRetryForTitleReaders(int revision, int attempt) =>
@@ -174,7 +311,7 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal bool TryBeginRead(bool refresh, DateTimeOffset now, out int revision)
     {
         revision = _revision;
-        if (IsReading || (!_invalidated && HasResult && (Value is null ? now - CompletedAt < RetryDelay : !refresh)))
+        if (IsReading || (!_invalidated && HasResult && (Value is null && !PendingNetEaseTrack ? now - CompletedAt < RetryDelay : !refresh)))
             return false;
         revision = ++_revision;
         _invalidated = false;
@@ -199,6 +336,7 @@ internal sealed class SessionMetadataRead<T> where T : class
         if (IsReading || !IsCurrent(revision))
             return false;
         _invalidated = false;
+        NoteNetEaseRead(false, null);
         Value = value;
         HasResult = true;
         CompletedAt = now;

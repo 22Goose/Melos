@@ -78,6 +78,10 @@ public sealed record MediaSnapshot(
     internal string? QQAlbumTitle { get; init; }
     internal long QQTrackNumber { get; init; }
 
+    // Windows may supply only a lead artist and no timeline. Keep its lookup
+    // identity while the selected KuGou desktop clock supplies missing details.
+    internal (string SessionId, string Album)? KugouSession { get; init; }
+
     // Individual performer links when the source supplies them. Punctuation can belong to a name.
     internal IReadOnlyList<string>? ArtistCredits { get; init; }
 

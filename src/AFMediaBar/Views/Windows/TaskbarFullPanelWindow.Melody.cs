@@ -282,7 +282,7 @@ public partial class TaskbarFullPanelWindow
                             LyricTheaterRoot.Visibility == Visibility.Visible &&
                             (ShowsMelody || _melodyFadeOutPendingCollapse);
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
-        bool allowLoop = stageVisible && motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
+        bool allowLoop = stageVisible && !_clickForeground.HasValue && motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
         bool wanted = allowLoop && MelodyStage.ActiveStyle != PanelMelodyStyle.Dots && (playing || !EmphasizesNextLyric && MelodyStage.HasPendingMotion);
 
         MelodyStage.SetHighContrastMode(highContrast);

@@ -45,6 +45,27 @@ public readonly record struct DesktopCardGeometrySpec(
 /// </summary>
 public static class DesktopCardLayoutPolicy
 {
+    internal const double DeckWidth = 562, DeckHeight = 310;
+    internal const double SpindleX = 130, SpindleY = 155;
+    internal const double PlatterRadius = 97, PlatterLip = 12;
+    internal const double DeckStatusY = 25, CreditY = 282, CreditMargin = 27;
+    internal const double CreditWidth = DeckWidth - 2 * CreditMargin;
+    internal const double LyricInnerGap = 44, LyricOuterGap = 82, VerseFadeEnd = 2.25;
+
+    // Short titles follow the spindle. A long inscription uses the full plinth
+    // without moving the lyrics or crossing the edge of the record.
+    internal static double CreditLeft(double width) => Math.Max(CreditMargin, SpindleX - width / 2);
+
+    // Position between two adjacent lines. The outer rows enter and leave
+    // without straying into the title or the window controls.
+    internal static double LyricOffset(double row)
+    {
+        double distance = Math.Abs(row);
+        double offset = distance <= 1 ? distance * LyricInnerGap :
+            LyricInnerGap + (distance - 1) * (LyricOuterGap - LyricInnerGap);
+        return Math.CopySign(offset, row);
+    }
+
     internal static DesktopCardGeometrySpec Resolve(DesktopCardSettings desktop) =>
         Resolve(desktop.Style, desktop.Scale, desktop.LyricsVisible, desktop.HideArtwork);
 
@@ -141,6 +162,9 @@ public static class DesktopCardLayoutPolicy
 
         return safeStyle switch
         {
+            DesktopCardStyle.Turntable => new DesktopCardGeometrySpec(
+                safeStyle, safeSize, DeckWidth, DeckHeight, 19, scale, hMargin, topMargin, bottomMargin),
+
             DesktopCardStyle.LandscapeVinyl => new DesktopCardGeometrySpec(
                 safeStyle, safeSize,
                 BaseWidth: 536,

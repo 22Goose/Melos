@@ -24,7 +24,10 @@ public enum DesktopCardStyle
     SquareSleeve = 3,
 
     /// <summary>横版唱片，带唱臂、封面盘标和双语歌词。 / Landscape turntable with an album label and bilingual lyrics.</summary>
-    LandscapeVinyl = 4
+    LandscapeVinyl = 4,
+
+    /// <summary>一体式黑胶唱机和五行歌词。 / Integrated record deck and five-line lyrics.</summary>
+    Turntable = 5
 }
 
 /// <summary>

@@ -23,6 +23,8 @@
                          Icon="{ui:SymbolIcon MusicNote224}" />
             <ui:MenuItem x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
                          Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
+            <ui:MenuItem x:Name="TrayCapsuleGuideItem" Header="{DynamicResource Loc.CapsuleGuide.Menu}"
+                         Icon="{ui:SymbolIcon Play24}" Click="TrayCapsuleGuideItem_Click" />
             <ui:MenuItem x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
                          Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
             <ui:MenuItem x:Name="TrayQuickOpenMenuItem"

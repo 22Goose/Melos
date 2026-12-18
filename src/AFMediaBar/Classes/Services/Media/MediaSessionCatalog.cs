@@ -23,6 +23,7 @@ public sealed class MediaSessionCatalog : IDisposable
     private bool _isDisposed;
 
     public bool IsStarted => _mediaManager?.IsStarted == true;
+    internal bool SystemMediaServiceDisabled { get; private set; }
     internal int ConnectionVersion => _connectionVersion;
     internal event Action? ConnectionChanging;
     internal event Action? ConnectionChanged;
@@ -124,6 +125,7 @@ public sealed class MediaSessionCatalog : IDisposable
             ConnectionChanging?.Invoke();
             if (_isDisposed) return;
             var manager = new MediaManager();
+            bool serviceDisabled = false;
             try
             {
                 await manager.StartAsync();
@@ -134,12 +136,15 @@ public sealed class MediaSessionCatalog : IDisposable
                 // 2.5.6 enumerates before subscribing to Windows' directory events. Rescan once
                 // after subscription and explicitly refresh consumers even for an empty directory.
                 manager.ForceUpdate();
+                if (!manager.IsStarted || manager.WindowsSessionManager is null)
+                    serviceDisabled = IsServiceDisabled(null, ReadServiceStart());
                 _lastRecoveryAt = DateTimeOffset.UtcNow;
             }
             catch (Exception ex)
             {
                 _mediaManager = null;
-                AppLogService.Current?.Warn("Media", $"无法连接 Windows 媒体会话：{ex.Message}");
+                serviceDisabled = IsServiceDisabled(ex, ReadServiceStart());
+                AppLogService.Current?.Warn("Media", $"无法连接 Windows 媒体会话 (0x{ex.HResult:X8}, disabled={serviceDisabled})：{ex.Message}");
             }
             finally
             {
@@ -148,10 +153,37 @@ public sealed class MediaSessionCatalog : IDisposable
 
             if (!_isDisposed && version == _connectionVersion)
             {
+                SystemMediaServiceDisabled = serviceDisabled;
                 ConnectionChanged?.Invoke();
                 if (version == _connectionVersion) return;
             }
         }
+    }
+
+    // Only read the per-user service template after a failed connection. An empty
+    // but healthy session list, paused playback and access denied are not evidence.
+    private static int? ReadServiceStart()
+    {
+        try
+        {
+            return Microsoft.Win32.Registry.GetValue(
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\NPSMSvc", "Start", null) as int?;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsServiceDisabled(Exception? error, int? start)
+    {
+        if (start == 4) return true;
+        for (var ex = error; ex is not null; ex = ex.InnerException)
+        {
+            if (ex.HResult == unchecked((int)0x80070422) ||
+                ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1058 }) return true;
+        }
+        return false;
     }
 
     private void AttachMediaManager(MediaManager mediaManager)
@@ -327,6 +359,60 @@ public sealed class MediaSessionCatalog : IDisposable
         }
 
         return results;
+    }
+
+    // WindowsMediaController indexes by AUMID, but NetEase can publish both
+    // a CEF placeholder and a music session under the exact same identifier.
+    internal async Task<(GlobalSystemMediaTransportControlsSession Session,
+        GlobalSystemMediaTransportControlsSessionMediaProperties Properties)?> ReadPlayingNetEaseTrackAsync(
+        string sourceId, GlobalSystemMediaTransportControlsSession shell)
+    {
+        if (_isDisposed || !NetEaseTransport.IsSource(sourceId)) return null;
+        var manager = _mediaManager?.WindowsSessionManager;
+        if (manager == null) return null;
+        return await Task.Run(() => ReadSinglePlayingTrackAsync(
+            manager.GetSessions(), shell, sourceId,
+            static session => session.SourceAppUserModelId,
+            static session => session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+            static async session =>
+            {
+                var properties = await MediaSessionGuard.ReadNativePropertiesAsync(session).ConfigureAwait(false);
+                if (properties == null || string.IsNullOrWhiteSpace(properties.Title)) return null;
+                if (NetEaseMediaProvider.IsLoadingShell(session.SourceAppUserModelId,
+                        properties.Title, properties.Artist, properties.AlbumTitle, 0))
+                {
+                    var timeline = session.GetTimelineProperties();
+                    if (timeline == null || timeline.EndTime <= timeline.StartTime) return null;
+                }
+                return properties;
+            }));
+    }
+
+    // Read only matching streams. A paused/disappearing stream during the
+    // asynchronous read, or two plausible tracks, cannot establish ownership.
+    internal static async Task<(T Session, TTrack Properties)?> ReadSinglePlayingTrackAsync<T, TTrack>(
+        IEnumerable<T> sessions, T shell, string sourceId, Func<T, string?> source,
+        Func<T, bool> playing, Func<T, Task<TTrack?>> readTrack) where T : class where TTrack : class
+    {
+        (T Session, TTrack Properties)? match = null;
+        foreach (var candidate in sessions)
+        {
+            try
+            {
+                if (ReferenceEquals(candidate, shell) ||
+                    !string.Equals(sourceId, source(candidate), StringComparison.OrdinalIgnoreCase) || !playing(candidate))
+                    continue;
+                var properties = await readTrack(candidate).ConfigureAwait(false);
+                if (properties == null || !playing(candidate)) continue;
+                if (match.HasValue) return null;
+                match = (candidate, properties);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                // A CEF session can disappear while Windows enumerates the player.
+            }
+        }
+        return match;
     }
 
     internal void InvalidateNativeSessionCache()

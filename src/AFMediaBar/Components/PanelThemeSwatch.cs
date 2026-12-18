@@ -31,8 +31,9 @@ public sealed class PanelThemeSwatch : FrameworkElement
         set => SetValue(SourceProperty, value);
     }
 
-    /// <summary>选择器中显示中性纹理。/ Uses neutral textures in the quick selector.</summary>
-    public bool Monochrome { get; set; }
+    private static readonly DependencyProperty SamplesProperty = DependencyProperty.Register(
+        "Samples", typeof(PanelThemeSamples), typeof(PanelThemeSwatch),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
     private static BitmapSource Gray(BitmapSource original)
     {
@@ -66,6 +67,7 @@ public sealed class PanelThemeSwatch : FrameworkElement
     public PanelThemeSwatch()
     {
         IsHitTestVisible = false;
+        SetResourceReference(SamplesProperty, typeof(PanelThemeSamples));
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
 
@@ -74,11 +76,12 @@ public sealed class PanelThemeSwatch : FrameworkElement
         base.OnRender(dc);
         if (RenderSize.Width < 1 || RenderSize.Height < 1) return;
 
+        var samples = GetValue(SamplesProperty) as PanelThemeSamples;
         var bounds = new Rect(RenderSize);
         dc.PushClip(new RectangleGeometry(bounds, 6, 6));
         if (Theme == PlayerVisualTheme.Default)
         {
-            dc.DrawRectangle(DefaultStageBrush, null, bounds);
+            dc.DrawRectangle(samples?.Stage ?? DefaultStageBrush, null, bounds);
             var center = new Point(bounds.Width * 0.66, bounds.Height * 0.56);
             double discRadius = bounds.Height * 0.72;
             dc.DrawEllipse(VinylDiscBrush, VinylEdgePen, center, discRadius, discRadius);
@@ -88,7 +91,7 @@ public sealed class PanelThemeSwatch : FrameworkElement
                 dc.DrawEllipse(null, VinylGroovePen, center, r, r);
             }
             double labelRadius = bounds.Height * 0.21;
-            dc.DrawEllipse(VinylLabelBrush, null, center, labelRadius, labelRadius);
+            dc.DrawEllipse(samples?.Label ?? VinylLabelBrush, null, center, labelRadius, labelRadius);
             double spindleRadius = bounds.Height * 0.055;
             dc.DrawEllipse(VinylSpindleBrush, null, center, spindleRadius, spindleRadius);
 
@@ -103,12 +106,20 @@ public sealed class PanelThemeSwatch : FrameworkElement
                 dc.Pop();
             }
         }
-        else if (Texture(Theme) is { } image)
+        else if (Theme == PlayerVisualTheme.SolidColor)
         {
-            if (Monochrome)
-                image = Theme == PlayerVisualTheme.Caustics ? GrayWater.Value : GrayLights.Value;
-            dc.DrawImage(image, bounds);
+            dc.DrawRectangle(samples?.Solid ?? DefaultStageBrush, null, bounds);
+            var ink = samples?.Ink ?? Brushes.White;
+            double y = bounds.Height / 2;
+            dc.DrawRoundedRectangle(ink, null, new Rect(9, y - 4, 26, 3), 1.5, 1.5);
+            dc.PushOpacity(0.6);
+            dc.DrawRoundedRectangle(ink, null, new Rect(9, y + 3, 16, 2), 1, 1);
+            dc.Pop();
         }
+        else if (samples?.Texture(Theme) is { } image)
+            dc.DrawImage(image, bounds);
+        else
+            dc.DrawImage(Theme == PlayerVisualTheme.Caustics ? GrayWater.Value : GrayLights.Value, bounds);
 
         var bezelRect = new Rect(bounds.X + 0.375, bounds.Y + 0.375, Math.Max(0, bounds.Width - 0.75), Math.Max(0, bounds.Height - 0.75));
         dc.DrawRoundedRectangle(null, SwatchBezelPen, bezelRect, 5.6, 5.6);

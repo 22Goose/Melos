@@ -31,7 +31,8 @@ public partial class CardSettingsPreview : UserControl
     }
 
     internal void Update(CardPreviewLayout layout, PlayerVisualTheme theme, Brush solid, Brush ink,
-        ImageSource? artwork, string? title, string? artist, double backgroundOpacity = 1)
+        ImageSource? artwork, string? title, string? artist, double backgroundOpacity = 1,
+        PanelThemeSamples? samples = null)
     {
         bool hasArtist = !string.IsNullOrWhiteSpace(artist);
         bool changed = _layout != layout || _hasArtist != hasArtist;
@@ -39,7 +40,7 @@ public partial class CardSettingsPreview : UserControl
         _hasArtist = hasArtist;
         bool contrast = SystemParameters.HighContrast;
         bool useSolid = theme == PlayerVisualTheme.SolidColor;
-        Texture.Source = contrast ? null : PanelThemeSwatch.Texture(theme);
+        Texture.Source = contrast ? null : samples?.Texture(theme) ?? PanelThemeSwatch.Texture(theme);
         Surface.Background = contrast ? SystemColors.WindowBrush : useSolid ? solid :
             Texture.Source != null ? Brushes.Black : (Brush)FindResource("Charcoal");
         bool squareArt = layout.Desktop && layout.Square;
@@ -49,7 +50,7 @@ public partial class CardSettingsPreview : UserControl
         TextElement.SetForeground(Body, squareArt ? Brushes.White :
             contrast ? SystemColors.WindowTextBrush : useSolid ? ink : Brushes.White);
         ArtworkBrush.ImageSource = artwork;
-        bool record = layout.TitleKey == "DesktopCard.Style.LandscapeVinyl";
+        bool record = layout.TitleKey is "DesktopCard.Style.LandscapeVinyl" or "DesktopCard.Style.Turntable";
         Turntable.Visibility = Show(record);
         Artwork.Visibility = Show(!record);
         Vinyl.Visibility = Show(!record && artwork == null);

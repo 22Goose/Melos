@@ -11,6 +11,165 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class NetEaseMediaProviderTests
 {
     [TestMethod]
+    public void Bug530_OnlyUncreditedNetEaseLoadingIsPending()
+    {
+        const string source = @"{6D809377-6AF0-444B-8957-A3773F02200E}\NetEase\CloudMusic\cloudmusic.exe";
+        foreach (string? name in new[] { "Loading", " loading... ", "加载中…", "載入中。", "", null })
+        {
+            Assert.IsTrue(NetEaseMediaProvider.NeedsTrackRecovery(source, name, null, "", 0));
+            Assert.IsTrue(NetEaseMediaProvider.NeedsTrackRecovery(source, name, "网易云音乐", "CloudMusic", 0));
+            Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery("QQMusic.exe", name, "", "", 0));
+        }
+        Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery(source, "Loading", "Artist", "", 0));
+        Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery(source, "Loading", "", "Loading", 0));
+        Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery(source, "Loading", "", "", 218));
+        Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery(source, "Loading My Heart", "", "", 0));
+        Assert.IsFalse(NetEaseMediaProvider.NeedsTrackRecovery(source, "下雪哈尔滨（2026魔力歌先生现场）", "亚森", "", 0));
+    }
+
+    [TestMethod]
+    public void Bug530_MenuReadAndNullResponseCannotStrandTheSelectedPlayer()
+    {
+        var state = new SessionMetadataRead<string>();
+        var now = DateTimeOffset.UnixEpoch;
+        Assert.IsTrue(state.TryBeginRead(false, now, out int menu));
+        Assert.IsTrue(state.TryComplete(menu, "Loading", now));
+        state.NoteNetEaseRead(true, null, selectedRead: false);
+        Assert.IsTrue(state.PendingNetEaseTrack);
+        Assert.IsTrue(state.NetEaseRetryDue(now));
+        Assert.IsTrue(state.TryBeginRead(state.NetEaseRetryDue(now), now, out int first));
+        Assert.IsFalse(state.TryBeginRead(true, now, out _));
+        Assert.IsTrue(state.TryComplete(first, null, now));
+        state.NoteNetEaseRead(true, null);
+        Assert.IsFalse(state.NetEaseRetryDue(now));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(750), state.NetEaseRetryDelay);
+        now += state.NetEaseRetryDelay!.Value;
+        Assert.IsTrue(state.TryBeginRead(state.NetEaseRetryDue(now), now, out int second));
+        Assert.IsTrue(state.PendingNetEaseTrack);
+        state.Invalidate();
+        Assert.IsFalse(state.TryComplete(second, "Loading", now));
+        Assert.IsTrue(state.TryBeginRead(false, now, out int final));
+        Assert.IsTrue(state.TryComplete(final, "下雪哈尔滨", now));
+        state.NoteNetEaseRead(false, null);
+        Assert.IsFalse(state.PendingNetEaseTrack);
+        Assert.IsFalse(state.NetEaseRetryDue(now.AddMinutes(2)));
+        Assert.IsFalse(state.SeedFromExternalRead("Loading", now, first));
+        Assert.AreEqual("下雪哈尔滨", state.Value);
+    }
+
+    [TestMethod]
+    public void Bug530_LateTrackSignalRecoversAfterTheThreeAutomaticRetries()
+    {
+        var state = new SessionMetadataRead<string>();
+        var now = DateTimeOffset.UnixEpoch;
+        for (int i = 0; i < 4; ++i)
+        {
+            Assert.IsTrue(state.TryBeginRead(i > 0, now, out var read));
+            Assert.IsTrue(state.TryComplete(read, "Loading", now));
+            state.NoteNetEaseRead(true, null);
+            now += state.NetEaseRetryDelay ?? TimeSpan.Zero;
+        }
+        Assert.IsNull(state.NetEaseRetryDelay);
+        Assert.IsTrue(state.PendingNetEaseTrack);
+        Assert.IsFalse(state.TryBeginRead(false, now, out _));
+        Assert.IsTrue(state.TryQueueSignal(1));
+        Assert.IsFalse(state.TryQueueSignal(1));
+        state.DequeueSignal(1);
+        state.Invalidate();
+        Assert.IsTrue(state.TryBeginRead(false, now, out int fresh));
+        Assert.IsTrue(state.TryComplete(fresh, "下雪哈尔滨", now));
+        state.NoteNetEaseRead(false, null);
+        Assert.IsFalse(state.PendingNetEaseTrack);
+        Assert.AreEqual("下雪哈尔滨", state.Value);
+    }
+
+    private sealed record PlayerStream(string App, string Title, string Artist, int Seconds)
+    {
+        public bool Playing { get; set; } = true;
+        public int Reads { get; set; }
+    }
+
+    [TestMethod]
+    public async Task Bug530_SiblingRecoveryPairsTitleAndClockAndRejectsAmbiguousStreams()
+    {
+        const string id = "cloudmusic.exe";
+        var shell = new PlayerStream(id, "Loading", "网易云音乐", 0);
+        var inactive = new PlayerStream(id, "上首歌", "歌手", 160) { Playing = false };
+        var unrelated = new PlayerStream("QQMusic.exe", "另一首", "歌手", 215);
+        var pending = new PlayerStream(id, "Loading…", "", 0);
+        var valid = new PlayerStream("CloudMusic.exe", "下雪哈尔滨", "亚森", 231);
+        var second = new PlayerStream(id, "下一首", "歌手", 188);
+        var closing = new PlayerStream(id, "正在退出", "歌手", 165);
+        var pausing = new PlayerStream(id, "正在暂停", "歌手", 178);
+
+        Task<(PlayerStream Session, string Properties)?> Read(params PlayerStream[] streams) =>
+            MediaSessionCatalog.ReadSinglePlayingTrackAsync(streams, shell, id, s => s.App, s => s.Playing,
+                async s =>
+                {
+                    ++s.Reads;
+                    await Task.Yield();
+                    if (s == closing) throw new ObjectDisposedException("closed");
+                    if (s == pausing) s.Playing = false;
+                    return NetEaseMediaProvider.NeedsTrackRecovery(s.App, s.Title, s.Artist, null, s.Seconds) ? null : s.Title;
+                });
+
+        var resolved = await Read(shell, unrelated, pending, inactive, pausing, closing, valid);
+        Assert.IsNotNull(resolved);
+        Assert.AreSame(valid, resolved.Value.Session);
+        Assert.AreEqual("下雪哈尔滨", resolved.Value.Properties);
+        Assert.AreEqual(231, resolved.Value.Session.Seconds);
+        Assert.AreEqual(0, unrelated.Reads + inactive.Reads + shell.Reads);
+        Assert.IsNull(await Read(shell, valid, second));
+        valid.Playing = false;
+        Assert.AreSame(second, (await Read(shell, valid, second))!.Value.Session);
+        Assert.IsNull(await Read(shell, valid, pending));
+    }
+
+    [TestMethod]
+    public void Bug524_LoadingShellDoesNotBlockActiveCaptionOrBecomeACreditedSong()
+    {
+        var shell = MediaSnapshot.Disconnected with
+            { IsConnected = true, SourceId = "cloudmusic.exe", Title = "Loading", Artist = "网易云音乐" };
+        const string name = "下雪哈尔滨（2026魔力歌先生现场）";
+        var fallback = NetEaseMediaProvider.CreateCaptionFallback(shell, name + " - 亚森", true, true);
+        Assert.IsNotNull(fallback);
+        Assert.AreEqual(name, fallback.Value.Title);
+        Assert.AreEqual(0d, Convert.ToDouble(fallback.Value.Duration));
+        Assert.AreEqual((name,"亚森"), NetEaseMediaProvider.ResolveExpectedTrackMetadata(shell, true, name, "亚森", null));
+        Assert.IsNull(NetEaseMediaProvider.CreateCaptionFallback(shell, name + " - 亚森", false, true));
+        Assert.IsTrue(NetEaseMediaProvider.IsLoadingShell(shell.SourceId, " Loading… ", "", "", 0));
+        Assert.IsFalse(NetEaseMediaProvider.IsLoadingShell(shell.SourceId, "Loading", "Artist", "", 0));
+        Assert.IsFalse(NetEaseMediaProvider.IsLoadingShell(shell.SourceId, "Loading", "", "", 210));
+        Assert.IsFalse(NetEaseMediaProvider.IsLoadingShell(shell.SourceId, "Loading", "", "Album", 0));
+        Assert.IsFalse(NetEaseMediaProvider.IsLoadingShell("other.exe", "Loading", "", "", 0));
+    }
+
+    [TestMethod]
+    public void Bug524_OldReadCanNotOverwriteNewSongAndLoadingDoesNotSpin()
+    {
+        var state = new SessionMetadataRead<string>();
+        var now = DateTimeOffset.UtcNow;
+        for (int i=0; i<4; i++)
+        {
+            Assert.IsTrue(state.TryBeginRead(true,now,out var revision));
+            Assert.IsTrue(state.TryComplete(revision, "Loading",now));
+            state.NoteNetEaseRead(true,null);
+            Assert.IsFalse(state.NetEaseRetryDue(now.AddMilliseconds(100)));
+            Assert.AreEqual(i<3,state.NetEaseRetryDelay.HasValue);
+            now = now.AddSeconds(20);
+            Assert.IsTrue(state.NetEaseRetryDue(now));
+        }
+        Assert.IsTrue(state.TryBeginRead(true,now,out var old));
+        state.Invalidate();
+        Assert.IsFalse(state.TryComplete(old, "stale track", now));
+        Assert.IsTrue(state.TryBeginRead(false,now,out var current));
+        Assert.IsTrue(state.TryComplete(current, "new song",now));
+        state.NoteNetEaseRead(false,null);
+        Assert.IsFalse(state.NetEaseRetryDue(now.AddDays(1)));
+        Assert.AreEqual("new song",state.Value);
+    }
+
+    [TestMethod]
     public void APlayingCaptionCanRecoverFromMissingMemoryTrackWithoutInventingProgress()
     {
         var unavailableSystem = MediaSnapshot.Disconnected;

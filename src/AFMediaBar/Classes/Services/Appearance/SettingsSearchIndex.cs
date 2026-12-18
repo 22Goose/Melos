@@ -154,6 +154,7 @@ public static class SettingsSearchIndex
         Page(SettingsPageKey.DisplayModes);
         Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
             "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "width and finish");
+        Row("DisplayModes.GameCapsule.Title", "游戏常驻", "全屏胶囊", "游戏歌词", "遊戲常駐", "全螢幕膠囊", "game overlay", "fullscreen capsule");
         Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
         Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
         Row("DisplayModes.CapsuleBackground.Title", "材质", "材質", "背景样式", "不透明度", "material", "background", "opacity");
@@ -198,6 +199,7 @@ public static class SettingsSearchIndex
         Row("Settings.Preview.IdleDevice", "待机输出设备", "待機輸出裝置", "待机输出设备按钮", "待機輸出裝置按鈕", "待机设备", "待機裝置", "idle output device", "standby output device");
         Row("Settings.Preview.IdleVolume", "待机音量", "待機音量", "待机音量按钮", "待機音量按鈕", "待机时显示音量", "待機時顯示音量", "idle volume", "standby volume");
         Group(5, "Settings.Capsule.Effects", "Settings.Capsule.EffectsHint", "律动", "律動", "节拍", "低频", "rhythm");
+        Row("DisplayModes.Row.EfficiencyRimLight.Title", "省电微光", "60帧", "60 Hz", "省電微光", "efficiency rim light");
         Row("DisplayModes.Row.CapsuleRimLight.Title", "边缘微光", "邊緣微光", "光晕", "rim light");
         Row("DisplayModes.CapsuleMotion.Mode.Title", "静谧", "靜謐", "quiet", "声光剧场", "聲光劇場", "多频声光剧场", "多頻聲光劇場",
             "动感", "冲击波", "kinetic", "stage", "acoustic kinetic stage");
@@ -272,7 +274,8 @@ public static class SettingsSearchIndex
         Row("Media.SourceList.AddToQuickLaunch", "加入打开列表", "加入開啟清單", "add to launch list");
         Row("Media.Diagnostic.Title", "未连接播放器", "未連線播放器", "disconnected players",
             "检测到未连接的音乐播放器", "偵測到未連線的音樂播放器", "Running players not connected");
-        Row("Media.Diagnostic.RefreshRow.Title", "没显示", "沒顯示", "检测运行中的播放器", "偵測執行中的播放器", "detect running players", "播放器", "检测播放器", "找不到播放器");
+        Row("Media.Diagnostic.RefreshRow.Title", "没显示", "沒顯示", "检测运行中的播放器", "偵測執行中的播放器", "detect running players", "播放器", "检测播放器", "找不到播放器",
+            "NPSMSvc", "正在播放会话管理器", "正在播放工作階段管理員", "Now Playing Session Manager");
         Row("Media.Diagnostic.Refresh", "重新检测", "重新檢測", "重新扫描", "rescan", "detect players");
         Row("Media.Diagnostic.OpenGuide", "连接指引");
 
@@ -308,7 +311,7 @@ public static class SettingsSearchIndex
         Row("Media.Notification.Enabled.Title", "勿扰", "勿擾", "免打扰", "关闭通知", "切歌通知", "换歌通知", "歌曲通知", "切歌弹窗", "换歌弹窗", "换歌提示",
             "關閉通知", "換歌通知", "切歌彈窗", "換歌彈窗", "換歌提示", "do not disturb", "turn off notifications", "song change toast");
         Row("Media.Notification.Fullscreen.Title", "全屏通知");
-        Row("Media.Notification.Position.Title", "通知位置", "锚点", "切歌提醒位置", "通知放哪里", "通知放哪裡",
+        Row("Media.Notification.Position.Title", "从胶囊位置弹出", "跟随胶囊", "從膠囊位置彈出", "follow capsule", "通知位置", "锚点", "切歌提醒位置", "通知放哪里", "通知放哪裡",
             "notification position", "toast location");
         Row("Media.Notification.Duration.Title", "停留", "时长", "duration");
         Row("Common.TargetMonitor", "通知显示器", "通知顯示器", "通知螢幕");
@@ -343,8 +346,8 @@ public static class SettingsSearchIndex
         Row("Interaction.Row.WheelHints.Title", "滚轮提示", "滚轮气泡", "托盘提示", "滾輪提示", "wheel tips");
         Group(1, "Common.Group.InAppRestLayer", "Search.Interaction.InAppRestLayer.Description",
             "点击", "click", "程序内", "绑定", "媒体源", "完整层", "打开完整层", "面板");
-        Row("Interaction.Row.ArtworkClick.Title", "点击封面", "artwork");
-        Row("Interaction.Row.TextClick.Title", "点击标题", "点击歌词");
+        Row("Interaction.Row.ArtworkClick.Title", "点击封面", "artwork", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
+        Row("Interaction.Row.TextClick.Title", "点击标题", "点击歌词", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
         Row("Interaction.Wheel.Primary.Title", "胶囊滚轮", "膠囊滾輪", "滚轮切歌", "滾輪切歌", "滚轮音量", "普通滚轮", "上下首",
             "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "wheel", "mouse wheel", "scroll wheel", "scroll to skip");
         Row("Interaction.Wheel.Chord.Title", "切换设备", "切換裝置", "组合滚轮", "switch output");
@@ -397,12 +400,13 @@ public static class SettingsSearchIndex
         Row("Appearance.Row.TextColor.Title", "文字颜色", "foreground", "颜色", "自动", "浅色文字", "深色文字", "对比");
         Row("Appearance.Row.MediaFontSize.Title", "字体大小", "字體大小", "字号", "字號", "文字大小", "字体太小", "字太小", "放大文字", "缩放",
             "歌词字号", "歌詞字號", "歌词 字号", "歌詞 字號", "歌名字号", "歌名字號", "歌名太小", "修改字号", "修改字號",
-            "font size", "text size", "lyrics font size", "text too small");
+            "font size", "text size", "lyrics font size", "text too small", "300%");
         Group(2, "Common.Group.Fonts", "Search.Appearance.Fonts.Description", "字体", "font", "预览", "preview");
         Row("Appearance.Row.LatinFont.Title", "西文", "英文", "segoe");
         Row("Appearance.Row.CjkFont.Title", "中文", "雅黑");
         Row("Appearance.Row.FontWeight.Title", "字重", "weight", "粗细");
         Row("Appearance.Row.ApplyFontsToPlayerAndLyrics.Title", "同步", "歌词字体", "卡片字体", "sync");
+        Row("Appearance.Row.CustomPlayerFont.Title", "自定义字体", "系统字体", "自訂字型", "本地字体", "custom font", "installed fonts");
         Group(3, "Settings.Appearance.WindowDetails", "Settings.Search.Appearance.WindowDetails");
         Row("Appearance.Row.Backdrop.Title", "backdrop", "mica", "云母", "雲母", "acrylic", "亚克力", "壓克力", "背景材质", "背景材質");
         Row("Appearance.Row.BackdropTint.Title", "浓度", "濃度", "material concentration", "backdrop tint");

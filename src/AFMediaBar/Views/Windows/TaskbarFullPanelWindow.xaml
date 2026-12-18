@@ -569,7 +569,7 @@
                              offscreen render target and MelodyHoverHintButton is never edge-eroded. -->
                         <DockPanel x:Name="ReadingArea" Margin="24,14,22,56">
                             <!-- Refined single-line track eyebrow shown automatically when album artwork is hidden -->
-                            <Grid x:Name="CompactTrackHeader" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,38,6" IsHitTestVisible="False">
+                            <Grid x:Name="CompactTrackHeader" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,70,6" IsHitTestVisible="False">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" MaxWidth="250" />
                                     <ColumnDefinition Width="Auto" />
@@ -1143,6 +1143,17 @@
                             <TextBlock x:Name="MelodyHintLabel" Text="{DynamicResource Loc.Panel.Melody.ChooseStyle}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
                             <ui:SymbolIcon Symbol="ChevronDown16" FontSize="9.5" Margin="4.5,0.5,0,0" VerticalAlignment="Center" />
                         </StackPanel>
+                    </Button>
+
+                    <Button x:Name="PanelFocusButton" Style="{StaticResource HiFiPanelMoreButton}" Panel.ZIndex="4"
+                            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,48,0"
+                            Foreground="{Binding Foreground, ElementName=PanelMoreButton}"
+                            ToolTip="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}"
+                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                            Click="PanelFocusButton_Click">
+                        <ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="15" IsHitTestVisible="False"
+                                       Foreground="{Binding Foreground, ElementName=PanelFocusButton}"
+                                       Opacity="{Binding Opacity, ElementName=PanelMoreIcon}" />
                     </Button>
 
                     <Button x:Name="PanelMoreButton" Style="{StaticResource HiFiPanelMoreButton}" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Top"

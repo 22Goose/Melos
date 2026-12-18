@@ -288,6 +288,9 @@ public partial class FullPanelPreferencesWindow : Window
             bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
                 previous?.SolidFollowArtwork != preferences.SolidFollowArtwork ||
                 previous?.UseFocusPalette != preferences.UseFocusPalette;
+            if (solidColorChanged || previous?.CausticsMaterial != preferences.CausticsMaterial ||
+                previous?.AuroraMaterial != preferences.AuroraMaterial || reconcileControls)
+                PanelThemeSamples.Apply(this, _artworkImage?.Source, preferences);
             if (_displayedSections != sections || reconcileControls)
                 SectionPicker.ShowSections(sections);
             if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
@@ -958,6 +961,7 @@ public partial class FullPanelPreferencesWindow : Window
 
         RefreshGlassPalette();
         var presentation = SettingsManager.Current.FullPanelPresentation;
+        PanelThemeSamples.Apply(this, _artworkImage?.Source, presentation);
         if (presentation.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora)
             RefreshMaterialColors(presentation.GetMaterial());
         if (presentation.SolidFollowArtwork)
@@ -973,6 +977,7 @@ public partial class FullPanelPreferencesWindow : Window
             {
                 if (_closed) return;
                 RefreshGlassPalette();
+                PanelThemeSamples.Apply(this, _artworkImage?.Source, SettingsManager.Current.FullPanelPresentation);
                 RefreshControlMotionStrength(SettingsManager.Current.FullPanelPresentation);
             });
         if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(PositionBesideCard);

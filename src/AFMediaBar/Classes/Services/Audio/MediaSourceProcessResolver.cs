@@ -72,6 +72,9 @@ public sealed class MediaSourceProcessResolver
             return [];
         }
 
+        // A native NetEase session must never fall through to a browser that is also playing.
+        if (NetEaseTransport.IsSource(sourceId)) return ["cloudmusic"];
+
         if (sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal))
             return YouTubeMusicFavorite.BrowserProcesses(sourceId);
 
@@ -117,6 +120,8 @@ public sealed class MediaSourceProcessResolver
     /// </summary>
     public bool Matches(string? sourceId, string? sourceName, string processName, string displayName)
     {
+        if (NetEaseTransport.IsSource(sourceId))
+            return string.Equals(processName, "cloudmusic", StringComparison.OrdinalIgnoreCase);
         if (sourceId?.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal) == true)
             return ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase);
         return IsRemembered(sourceId, sourceName, processName) ||

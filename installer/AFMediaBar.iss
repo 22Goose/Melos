@@ -422,12 +422,29 @@ begin
   end;
 end;
 
+{ BUG-554. Match only the component shipped with Melos V1.4–V1.4.2. }
+procedure RetireLegacyMicaRuntime;
+var
+  LegacyFile: String;
+begin
+  LegacyFile := ExpandConstant('{app}\MicaWPFRuntimeComponent.dll');
+  if not FileExists(LegacyFile) then Exit;
+  try
+    if CompareText(GetSHA256OfFile(LegacyFile), 'E254C3AE0AAF363732EB792069345B290A6425E444CFC20B6F48970D21D1E143') = 0 then
+      if not DeleteFile(LegacyFile) then Log('Could not retire the old Melos runtime.');
+  except
+    Log('Skipped old Melos runtime cleanup: ' + GetExceptionMessage);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
     CleanDotNetExtractCache
   else if CurStep = ssPostInstall then
-    InstallPrerequisitesAfterExtract;
+    InstallPrerequisitesAfterExtract
+  else if CurStep = ssDone then
+    RetireLegacyMicaRuntime;
 end;
 
 function OpenExistingTarget(Path: String; Access, Sharing: DWORD; Security: THandle;

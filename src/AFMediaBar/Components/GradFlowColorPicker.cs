@@ -310,6 +310,9 @@ public sealed class GradFlowColorPicker : Button
             {
                 resources.Remove("AfSettingsSliderTrackBrush");
                 resources.Remove("AfSettingsSliderFillBrush");
+                resources.Remove("AfPanelSliderFillBrush");
+                resources.Remove("PrefsRampMarkerBrush");
+                resources.Remove("PrefsRampRingBrush");
                 continue;
             }
             var low = i switch
@@ -326,6 +329,11 @@ public sealed class GradFlowColorPicker : Button
             ramp.Freeze();
             resources["AfSettingsSliderTrackBrush"] = ramp;
             resources["AfSettingsSliderFillBrush"] = Brushes.Transparent;
+            // An RGB ramp represents all colours at once. Only this editor
+            // needs a visible sampling point on the otherwise unfilled rail.
+            resources["AfPanelSliderFillBrush"] = Brushes.Transparent;
+            resources["PrefsRampMarkerBrush"] = Brushes.White;
+            resources["PrefsRampRingBrush"] = Brushes.DimGray;
         }
     }
 

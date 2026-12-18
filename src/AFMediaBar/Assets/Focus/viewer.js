@@ -29,6 +29,9 @@
   const trackPosition = document.querySelector('#track-position');
   const trackDuration = document.querySelector('#track-duration');
   let scrub = null;
+  let pendingSeek = null;
+  let seekSequence = 0;
+  const focusNow = document.querySelector('#focus-now');
   let clockTimer = 0;
   const phraseFill = document.querySelector('#phrase-fill');
   const dockEl = document.querySelector('#dock');
@@ -63,8 +66,8 @@
   const labStatus = document.querySelector('#lab-status');
   const labResetBtn = document.querySelector('#lab-reset');
   const pauseBtn = document.querySelector('#pause-btn');
-  const prevLineBtn = document.querySelector('#prev-line');
-  const nextLineBtn = document.querySelector('#next-line');
+  const prevTrackBtn = document.querySelector('#prev-track');
+  const nextTrackBtn = document.querySelector('#next-track');
   const transport = document.querySelector('.dock__transport');
   const sceneModeButtons = [...document.querySelectorAll('[data-scene-mode]')];
   const switchMonitorBtn = document.querySelector('#switch-monitor');
@@ -111,7 +114,7 @@
   const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
   const forcedColors = matchMedia('(forced-colors: active)');
   const DEFAULT_FONT_STACKS = catalog?.FONT_STACKS ? { ...catalog.FONT_STACKS } : null;
-  let media = { isConnected: false, isPlaying: false, canPlayPause: false, canSeek: false,
+  let media = { isConnected: false, isPlaying: false, canPlayPause: false, canSeek: false, canSkipPrevious: false, canSkipNext: false,
     title: '', artist: '', position: 0, duration: 0, playbackRate: 1, receivedAt: 0,
     isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false,
     bilingualGlyph: '', bilingualLabel: '', bilingualTooltip: '' };
@@ -537,7 +540,7 @@
     setScenePreview(galleryActiveSwatch, idx, activeStage);
     const scene = ui.stage(activeStage);
     stageTrigger.title = scene.name + ' · ' + t('changeScene');
-    stageTrigger.setAttribute('aria-label', t('chooseScene') + ' · ' + scene.name);
+    stageTrigger.setAttribute('aria-label', t('backgroundButton') + ' · ' + scene.name);
 
     galleryActiveSwatch.style.backgroundImage = grad;
     galleryActiveName.textContent = scene.name;
@@ -1347,7 +1350,7 @@
       lyricDissolve = null;
       if (!verses.visible) hideBilingualOverlay(true);
       verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
-        mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context);
+        mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context, semanticMode);
     } else if (verses.visible) {
       verses.clear();
     }
@@ -1382,12 +1385,6 @@
       lyricLive.textContent = accessible;
       if (forcedColors.matches) lyricLive.scrollTop = 0;
     }
-    const { previous, next } = timeline.adjacentLines(lyrics, position);
-    const canSeek = media.canSeek && !previewLine;
-    const disablePrevious = !(canSeek && previous);
-    const disableNext = !(canSeek && next);
-    if (prevLineBtn.disabled !== disablePrevious) prevLineBtn.disabled = disablePrevious;
-    if (nextLineBtn.disabled !== disableNext) nextLineBtn.disabled = disableNext;
   }
 
   function advanceClock(stamp) {
@@ -1467,7 +1464,7 @@
     const gradflowTransitioning = activeStage.engine === 'gradflow' && Boolean(window.focusGradFlow?.isTransitioning?.());
     const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning);
     // Sea runs independently. With the dock asleep the DOM only needs the next cue boundary.
-    const quietVerses = verses.visible && dockEl.inert;
+    const quietVerses = verses.visible && (dockEl.inert || !trackStrip.hidden);
     const rest = phrase?.rest;
     const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
     const playhead = timeline.positionAt(media, stamp);
@@ -1618,7 +1615,7 @@
   }
 
   function seekLine(target) {
-    host?.postMessage({ type: 'seek', trackId: media.trackId, position: Math.max(0, target.start) });
+    requestSeek(Math.max(0, target.start));
   }
 
   function jumpLine(delta) {
@@ -1634,6 +1631,14 @@
       const target = delta < 0 ? previous : next;
       if (target) seekLine(target);
     }
+  }
+
+  // The transport buttons change tracks even without lyrics. Left/right arrows
+  // still navigate timed lines and a trial never controls the real player.
+  function skipTrack(next) {
+    if (previewLine || scrub || !(next ? media.canSkipNext : media.canSkipPrevious)) return;
+    host?.postMessage({ type: next ? 'skipNext' : 'skipPrevious', trackId: media.trackId });
+    wake();
   }
 
   function togglePause() {
@@ -1693,6 +1698,11 @@
       if (applyFocusFontFamily(state.fontFamilyCss ?? state.fontFamily, state.latinFont, state.cjkFont)) tick();
       return;
     }
+    if (state?.type === 'seekResult') {
+      if (!pendingSeek || state.sequence !== pendingSeek.sequence || state.trackId !== media.trackId) return;
+      if (state.error) finishSeek(state.error);
+      return;
+    }
     if (state?.type !== 'state') return;
     const languageChanged = typeof state.locale === 'string' && ui.setLanguage(state.locale);
     const isFirstHostState = !hasReceivedHostState;
@@ -1714,6 +1724,8 @@
       duration: Number.isFinite(state.duration) ? state.duration : 0,
       playbackRate: Number.isFinite(state.playbackRate) ? state.playbackRate : 1,
       canSeek: Boolean(isConnected && state.canSeek),
+      canSkipPrevious: Boolean(isConnected && state.canSkipPrevious),
+      canSkipNext: Boolean(isConnected && state.canSkipNext),
       canPlayPause: Boolean(isConnected && (state.canPlayPause ?? true)),
       isFullScreen: Boolean(state.isFullScreen),
       isMaximized: Boolean(state.isMaximized),
@@ -1722,7 +1734,12 @@
       bilingualLabel: typeof state.bilingualLabel === 'string' && state.bilingualLabel.trim() ? state.bilingualLabel.trim() : media.bilingualLabel,
       bilingualTooltip: typeof state.bilingualTooltip === 'string' && state.bilingualTooltip.trim() ? state.bilingualTooltip.trim() : media.bilingualTooltip,
     };
-    if (changedSong || !media.canSeek || media.duration <= 0) cancelScrub();
+    if (changedSong || !media.canSeek || media.duration <= 0) {
+      finishSeek();
+      cancelScrub();
+    } else if (pendingSeek && Math.abs(media.position - pendingSeek.position) <= 1.25) {
+      finishSeek();
+    }
     if (changedSong || typeof state.sleeve === 'string') {
       if (isConnected && /^#[0-9a-f]{6}$/i.test(state.sleeveAccent))
         restDots.style.setProperty('--sleeve-accent', state.sleeveAccent);
@@ -1756,6 +1773,7 @@
       syncWindowChrome();
     }
     if (languageChanged || changedSong || media.duration !== lastMedia.duration || Array.isArray(state.lyrics) || media.isPlaying !== lastMedia.isPlaying ||
+        media.canSkipPrevious !== lastMedia.canSkipPrevious || media.canSkipNext !== lastMedia.canSkipNext ||
         media.canSeek !== lastMedia.canSeek || media.canPlayPause !== lastMedia.canPlayPause) syncMediaChrome();
     if (typeof state.fontFamilyCss === 'string' || typeof state.latinFont === 'string' || typeof state.cjkFont === 'string') {
       applyFocusFontFamily(state.fontFamilyCss, state.latinFont, state.cjkFont);
@@ -1784,10 +1802,10 @@
   function syncTrackClock() {
     clearTimeout(clockTimer);
     if (document.hidden || trackStrip.hidden || dockEl.inert || dockPlayback.inert || scrub) return;
-    const pos = timeline.positionAt(media, performance.now());
+    const pos = pendingSeek?.position ?? timeline.positionAt(media, performance.now());
     trackSeek.value = String(pos);
     paintTrackTime(pos);
-    if (media.isPlaying && media.playbackRate > 0)
+    if (!pendingSeek && media.isPlaying && media.playbackRate > 0)
       clockTimer = setTimeout(syncTrackClock, 250);
   }
 
@@ -1806,27 +1824,65 @@
     scrub = null;
     if (trackSeek.hasPointerCapture(id)) trackSeek.releasePointerCapture(id);
     syncTrackClock();
+    scheduleAutoHide();
+  }
+
+  function finishSeek(error) {
+    if (!pendingSeek) return;
+    clearTimeout(pendingSeek.timer);
+    pendingSeek = null;
+    if (error) {
+      stageStatus.textContent = t(error);
+      scheduleStatusDismiss();
+      syncTrackClock();
+    }
+  }
+
+  // Hold only the thumb while awaiting a fresh timeline. Never move the lyrics on an unverified seek.
+  function requestSeek(position) {
+    if (!host || !Number.isFinite(position) || !media.canSeek || previewLine) return;
+    finishSeek();
+    dismissStatus();
+    const sequence = ++seekSequence;
+    pendingSeek = { sequence, position, timer: setTimeout(() => finishSeek('seekFailed'), 4000) };
+    syncTrackClock();
+    host.postMessage({ type: 'seek', trackId: media.trackId, sequence, position });
   }
 
   function commitScrub(trackId) {
     if (trackId !== media.trackId || !media.canSeek || previewLine || trackStrip.hidden) return;
     const position = Math.min(media.duration, Math.max(0, trackSeek.valueAsNumber));
-    if (Number.isFinite(position)) host?.postMessage({ type: 'seek', trackId, position });
-    clearTimeout(clockTimer);
-    clockTimer = setTimeout(syncTrackClock, 600);
+    requestSeek(position);
   }
 
   trackSeek.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || trackSeek.disabled) return;
+    if (!e.isPrimary || e.button !== 0 || trackSeek.disabled || scrub) return;
+    // WebView2's native range thumb may capture the pointer separately. Own the
+    // entire gesture so a release outside the track still commits exactly once.
+    e.preventDefault();
+    // Chromium treats a focused range as :focus-visible even after a mouse click,
+    // which would keep cinema controls awake. Keyboard navigation keeps its own focus.
+    stageViewport.focus({ preventScroll: true });
     scrub = { pointer: e.pointerId, trackId: media.trackId };
     trackSeek.setPointerCapture(e.pointerId);
+    moveScrub(e);
   });
+  function moveScrub(e) {
+    if (scrub?.pointer !== e.pointerId) return;
+    const rect = trackSeek.getBoundingClientRect();
+    if (!rect.width) return;
+    const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    trackSeek.value = String(media.duration * fraction);
+    paintTrackTime(trackSeek.valueAsNumber);
+  }
+  trackSeek.addEventListener('pointermove', moveScrub);
   trackSeek.addEventListener('input', () => {
     if (scrub) paintTrackTime(trackSeek.valueAsNumber);
     else syncTrackClock();
   });
   trackSeek.addEventListener('pointerup', e => {
     if (scrub?.pointer !== e.pointerId) return;
+    moveScrub(e);
     const { trackId } = scrub;
     scrub = null;
     commitScrub(trackId);
@@ -1856,16 +1912,21 @@
     const trial = Boolean(previewLine);
     const playing = trial ? previewPausedAge === null : media.isPlaying;
     const label = trial ? (playing ? t('pausePreview') : t('resumePreview')) : (playing ? t('pause') : t('play'));
-    const canJump = !trial && media.canSeek && lyrics.length > 0;
-    prevLineBtn.hidden = nextLineBtn.hidden = !canJump;
+    const canSkip = !trial && (media.canSkipPrevious || media.canSkipNext);
+    prevTrackBtn.hidden = nextTrackBtn.hidden = !canSkip;
+    prevTrackBtn.disabled = trial || !media.canSkipPrevious;
+    nextTrackBtn.disabled = trial || !media.canSkipNext;
     pauseBtn.hidden = !trial && !media.canPlayPause;
-    transport.hidden = !canJump && pauseBtn.hidden;
+    transport.hidden = !canSkip && pauseBtn.hidden;
     pauseBtn.setAttribute('aria-label', label);
     pauseBtn.title = label + ' (Space)';
     pauseBtn.classList.toggle('is-playing', playing);
     pauseBtn.disabled = pauseBtn.hidden;
 
-    if (trial) cancelScrub();
+    if (trial) { finishSeek(); cancelScrub(); }
+    focusNow.hidden = trial || !media.isConnected || !media.title || !lyrics.length;
+    focusNow.firstElementChild.textContent = media.title;
+    focusNow.lastElementChild.textContent = media.artist;
     trackStrip.hidden = trial || !media.isConnected || !(media.duration > 0);
     dockMore.hidden = transport.hidden && trackStrip.hidden;
     if (dockEl.inert || trial || dockMore.hidden) setDockExpanded(dockMore.hidden);
@@ -1873,6 +1934,7 @@
     trackArtist.textContent = media.artist;
     trackSeek.setAttribute('aria-label', [media.title, media.artist, t('progress')].filter(Boolean).join(' · '));
     trackSeek.disabled = !media.canSeek || trackStrip.hidden;
+    trackSeek.title = media.canSeek ? '' : t('seekUnavailable');
     trackSeek.max = String(media.duration || 1);
     trackDuration.textContent = clockText(media.duration);
     document.body.dataset.playback = trial || media.isPlaying ? 'playing' : media.isConnected ? 'paused' : 'idle';
@@ -1915,6 +1977,7 @@
 
   function syncFullscreenButton() {
     const active = Boolean(host ? media.isFullScreen : document.fullscreenElement);
+    document.body.classList.toggle('is-fullscreen', active);
     const label = active ? t('exitFullscreen') : t('fullscreen');
     fullBtn.classList.toggle('is-fullscreen', active);
     fullBtn.setAttribute('aria-label', label);
@@ -2000,7 +2063,8 @@
   dockMore.addEventListener('click', event => {
     const expand = dockEl.classList.contains('is-compact');
     setDockExpanded(expand);
-    if (expand && !event.detail) stageTrigger.focus({ preventScroll: true });
+    if (expand && !event.detail)
+      dockTools.querySelector('button:not([hidden]):enabled')?.focus({ preventScroll: true });
     wake();
   });
 
@@ -2037,7 +2101,7 @@
   function wake(delayMs = 1500) {
     cancelReveal();
     const wasQuiet = dockEl.inert;
-    if (wasQuiet) setDockExpanded(dockMore.hidden || isAnyPopoverOpen());
+    if (wasQuiet) setDockExpanded(dockMore.hidden || isPopoverOpen(studioPopover) || isPopoverOpen(labPopover));
     dockEl.inert = false;
     document.body.classList.remove('is-quiet');
     if (wasQuiet) syncTrackClock();
@@ -2112,8 +2176,8 @@
   // Event wiring
   document.querySelector('#prev-stage').addEventListener('click', () => stepStage(-1));
   document.querySelector('#next-stage').addEventListener('click', () => stepStage(1));
-  prevLineBtn.addEventListener('click', () => { jumpLine(-1); wake(); });
-  nextLineBtn.addEventListener('click', () => { jumpLine(1); wake(); });
+  prevTrackBtn.addEventListener('click', () => skipTrack(false));
+  nextTrackBtn.addEventListener('click', () => skipTrack(true));
   pauseBtn.addEventListener('click', togglePause);
   sceneModeButtons.forEach(btn => btn.addEventListener('click', () => {
     if (sceneMode !== btn.dataset.sceneMode) setSceneMode(btn.dataset.sceneMode);
@@ -2249,12 +2313,16 @@
     if (e.pointerType === 'touch') return;
     const dist = lastPtrX < -500 ? 99 : Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY);
     const sinceQuiet = performance.now() - quietEnteredAt;
-    if (dist < 4 || (sinceQuiet < 260 && dist < 14)) return;
+    const fullscreen = host ? media.isFullScreen : Boolean(document.fullscreenElement);
+    if (dist < 1 || (!fullscreen && (dist < 4 || (sinceQuiet < 260 && dist < 14)))) return;
     lastPtrX = e.clientX;
     lastPtrY = e.clientY;
     // Ignore quick crossings on the way to the taskbar. A tap still responds immediately.
     const nearBottom = e.clientY >= height - 44 && !e.buttons;
-    if (!nearBottom) cancelReveal();
+    if (fullscreen) {
+      if (dockEl.inert) wake(2000);
+      else scheduleAutoHide(2000);
+    } else if (!nearBottom) cancelReveal();
     else if (!dockEl.inert) scheduleAutoHide(1500);
     else if (!revealTimer) revealTimer = setTimeout(() => wake(), 105);
     showWindowActions(e.clientY < 48);
@@ -2328,7 +2396,7 @@
   function togglePanelFromKeyboard(panel) {
     const trigger = dockEl.querySelector(`[popovertarget="${panel.id}"]`);
     wake();
-    setDockExpanded(true);
+    if (panel !== galleryPopover) setDockExpanded(true);
     trigger.focus({ preventScroll: true });
     trigger.click();
   }
@@ -2340,11 +2408,11 @@
     if (key === 'Tab') {
       wake();
       if (wasQuiet && !stageStatus.contains(e.target)) {
-        setDockExpanded(true);
         showWindowActions(true);
         e.preventDefault();
-        const last = dockMore.hidden ? fullBtn : dockMore;
-        (e.shiftKey ? last : stageTrigger).focus({ preventScroll: true });
+        const first = dockEl.querySelector('.dock__face:not([inert]) :is(button, input):enabled:not([hidden])');
+        const last = dockMore.hidden ? stageTrigger : dockMore;
+        (e.shiftKey ? last : first ?? stageTrigger).focus({ preventScroll: true });
       }
       return;
     }

@@ -23,7 +23,10 @@ internal enum DesktopCardStageBadgeAnchor
     RightCenter = 2,
 
     /// <summary>封面顶部居中（竖版唱片）。/ Upper-center over cover (PortraitVinyl).</summary>
-    PortraitUpper = 3
+    PortraitUpper = 3,
+
+    /// <summary>唱机左上留白。/ Clear space above the platter.</summary>
+    Turntable = 4
 }
 
 /// <summary>
@@ -53,6 +56,8 @@ internal sealed class DesktopCardResizeStageWindow : Window
     private readonly ScaleTransform _gaugeFillScale;
     private readonly Border _gaugeHomeTick;
     private readonly TranslateTransform _badgeTranslate;
+    private readonly ScaleTransform _badgeSize = new();
+    private readonly Grid _gaugeHost;
 
     private double _envOriginDipX;
     private double _envOriginDipY;
@@ -182,7 +187,7 @@ internal sealed class DesktopCardResizeStageWindow : Window
             Opacity = 0.45
         };
 
-        var gaugeHost = new Grid
+        var gaugeHost = _gaugeHost = new Grid
         {
             Width = DesktopCardResizePolicy.GaugeTrackWidth,
             Height = 7,
@@ -209,7 +214,7 @@ internal sealed class DesktopCardResizeStageWindow : Window
             Padding = new Thickness(10, 4.5, 10, 4.5),
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(0.9),
-            RenderTransform = _badgeTranslate,
+            RenderTransform = new TransformGroup { Children = { _badgeSize, _badgeTranslate } },
             IsHitTestVisible = false,
             Child = pillStack
         };
@@ -278,6 +283,11 @@ internal sealed class DesktopCardResizeStageWindow : Window
         _baseShadowH = baseShadowH;
         _baseShadowTop = baseShadowTop;
         _badgeAnchor = badgeAnchor;
+        bool turntable = badgeAnchor == DesktopCardStageBadgeAnchor.Turntable;
+        _gaugeHost.Visibility = turntable ? Visibility.Collapsed : Visibility.Visible;
+        _badgeText.TextAlignment = turntable ? TextAlignment.Center : TextAlignment.Right;
+        _badgeBorder.Padding = turntable ? new Thickness(6, 2, 6, 2) : new Thickness(10, 4.5, 10, 4.5);
+        _badgeSize.ScaleX = _badgeSize.ScaleY = 1;
 
         double initialRimW = baseCardWidth * _baseScale;
         double initialRimH = baseCardHeight * _baseScale;
@@ -378,6 +388,11 @@ internal sealed class DesktopCardResizeStageWindow : Window
         double badgeH = _badgeBorder.ActualHeight > 1 ? _badgeBorder.ActualHeight : _measuredBadgeHeight;
         switch (_badgeAnchor)
         {
+            case DesktopCardStageBadgeAnchor.Turntable:
+                _badgeSize.ScaleX = _badgeSize.ScaleY = scale;
+                _badgeTranslate.X = cardLocalX + 16 * scale;
+                _badgeTranslate.Y = cardLocalY + 12 * scale;
+                break;
             case DesktopCardStageBadgeAnchor.TopLeft:
                 _badgeTranslate.X = cardLocalX + 12.0 * scale;
                 _badgeTranslate.Y = cardLocalY + 12.0 * scale;

@@ -103,6 +103,52 @@ public sealed class PanelColorFieldPolicyTests
     }
 
     [TestMethod]
+    public void PaperCaptionKeepsPastelPigmentDistinctFromTheReadingInk()
+    {
+        var blush = Rgb(0xF1BAD7);
+        var rose = Rgb(0xF6BECE);
+        var art = CreateArtwork((x, y) => y < 10 && x < 11 ? Rgb(0xADDAF3) : x < 24 ? blush : rose);
+        var raw = PanelColorFieldPolicy.Resolve(art, Colors.Gray);
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, blush);
+        var shade = Rgb(0xF7F1F2);
+        var caption = PanelColorFieldPolicy.ResolvePaperCaption(field, blush, rose, shade);
+        Assert.IsNotNull(caption);
+        var title = OklchColor.FromColor(caption.Value.Title);
+        Assert.IsTrue(title.L > .46 && title.C > .14 && OklchColor.HueDistance(title.H, 355) < 5);
+        Assert.IsTrue(OklchColor.FromColor(caption.Value.Artist).C < title.C / 3);
+        Assert.IsTrue(OklchColor.FromColor(field.LyricSung).L < .35);
+        Assert.AreEqual(raw, PanelColorFieldPolicy.Resolve(art, Colors.Gray));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field, null, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field, Colors.Gray, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field with { PrintInk = rose }, blush, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field with { IsLightSurface = false }, blush, rose, shade));
+    }
+
+    [TestMethod]
+    public void PaperCaptionFitsThePhotographBeneathItAcrossHues()
+    {
+        var paper = Rgb(0xFCF9F8);
+        var field = PanelColorFieldPolicy.Resolve(CreateArtwork((_, _) => paper), Colors.Gray);
+        var darkBand = PanelColorFieldPolicy.Resolve(CreateArtwork((_, y) =>
+            y is >= 26 and <= 30 ? Rgb(0x21232F) : paper), Colors.Gray);
+        Assert.IsNotNull(darkBand.SleeveBand);
+        Assert.AreEqual(Rgb(0x21232F), darkBand.SleeveBand.Value);
+        for (int hue = 0; hue < 360; hue += 20)
+        {
+            var pigment = new OklchColor(.65, .12, hue).ToColor();
+            var opposite = new OklchColor(.65, .12, hue + 180).ToColor();
+            var first = PanelColorFieldPolicy.ResolvePaperCaption(field, pigment, null, paper);
+            Assert.IsNotNull(first);
+            Assert.AreEqual(first, PanelColorFieldPolicy.ResolvePaperCaption(field, pigment, opposite, paper));
+            var second = PanelColorFieldPolicy.ResolvePaperCaption(darkBand, pigment, opposite, paper);
+            Assert.IsNotNull(second);
+            Assert.IsTrue(OklchColor.FromColor(second.Value.Title).L < OklchColor.FromColor(first.Value.Title).L);
+            var bg = CompositeOver(Color.FromArgb(133, paper.R, paper.G, paper.B), darkBand.SleeveBand.Value);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(second.Value.Title, bg) >= 4.5);
+        }
+    }
+
+    [TestMethod]
     public void Bug460_AlbumInkKeepsContrastAcrossHuesAndPaperWithoutColoringGrays()
     {
         foreach (var gray in new[] { 0x111111, 0x808080, 0xFFFFFF })

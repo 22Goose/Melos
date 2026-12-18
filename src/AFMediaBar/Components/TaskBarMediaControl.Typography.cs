@@ -8,6 +8,41 @@ namespace AFMediaBar.Components;
 public partial class TaskBarMediaControl
 {
     private FontFamily? _capsuleTypographySource;
+    private double _requestedTitleSize, _requestedArtistSize;
+
+    // Fit from the layout's original size on every change. Using the fitted
+    // size again would leave the line small after a font or monitor change.
+    private void FitTaskbarFonts(double textWidth = double.PositiveInfinity)
+    {
+        if (_currentMode != WindowMode.Taskbar || _requestedTitleSize <= 0) return;
+        var family = _capsuleTypographySource ?? SongLyrics.FontFamily;
+        if (_isVertical)
+        {
+            if (!double.IsFinite(textWidth)) return;
+            // Keep at least three full CJK glyphs across the vertical reading
+            // column. Otherwise a large preference can force cover-only mode.
+            double column = Math.Max(10, Math.Floor((textWidth - 2) / 3));
+            SongTitle.FontSize = Math.Min(_requestedTitleSize, column);
+            double lyricLimit = column;
+            if (SongLyricsSecondaryContainer.Visibility == Visibility.Visible && double.IsFinite(SongLyrics.MaxHeight))
+                lyricLimit = Math.Min(lyricLimit, FitMediaLine(column, SongLyrics.MaxHeight / 3, family.LineSpacing, false));
+            SongLyrics.FontSize = Math.Min(_requestedTitleSize, lyricLimit);
+            SongArtist.FontSize = Math.Min(_requestedArtistSize, column);
+            return;
+        }
+
+        var height = ResolveHorizontalTaskbarContentHeight();
+        bool rail = SettingsManager.Current.TaskbarExperience.RestProgressVisible && _snapshot.Duration > 0;
+        double size = FitMediaLine(_requestedTitleSize, height, family.LineSpacing, rail);
+        SongTitle.FontSize = SongLyrics.FontSize = size;
+    }
+
+    internal static double FitMediaLine(double requested, double height, double lineSpacing, bool rail)
+    {
+        double usable = Math.Max(1, height - (rail ? 6 : 2));
+        return Math.Min(requested, Math.Max(1, Math.Floor(usable / Math.Max(1, lineSpacing))));
+    }
+
     private bool _capsuleLatinScaleEnabled;
     private FontWeight _capsuleTypographyWeight;
 
@@ -49,6 +84,7 @@ public partial class TaskBarMediaControl
 
         Resources["CapsuleMediaTextFontFamily"] = family;
         Resources["CapsuleMediaTextFontWeight"] = resolvedWeight;
+        FitTaskbarFonts();
         _measuredLyricFontSize = double.NaN;
         _lastSizeFingerprint = string.Empty;
     }

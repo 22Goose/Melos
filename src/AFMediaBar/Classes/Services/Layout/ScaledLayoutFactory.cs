@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models.Layout;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services.Layout;
 
@@ -21,7 +22,7 @@ public static class ScaledLayoutFactory
         lengthScale = Math.Clamp(lengthScale, 0.7, 1.25);
         var isVertical = source.Orientation == LayoutOrientation.Vertical;
         thicknessScale = Math.Clamp(thicknessScale, isVertical ? TaskbarVerticalLayout.MinimumScaleFactor : 0.7, 1.25);
-        mediaFontScale = Math.Clamp(mediaFontScale, 0.5, 2);
+        mediaFontScale = Math.Clamp(mediaFontScale, 0.5, TaskbarExperienceSettings.MaximumMediaFontSizePercent / 100d);
 
         var components = source.Components.Select(component => new ComponentConfig
         {

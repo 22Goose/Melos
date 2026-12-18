@@ -83,7 +83,7 @@ internal sealed class TrayTrackPreview : IDisposable
 
     // WPF UI's implicit Window style forces 460×320 minimums, leaving a large
     // invisible margin between the surface and the notification icon.
-    internal static Window CreateWindow(TrayPreviewContent content) => new()
+    internal static Window CreateWindow(FrameworkElement content) => new()
     {
         Style = null, MinWidth = 0, MinHeight = 0,
         WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,

@@ -186,6 +186,7 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
                             </ComboBox>
                         </components:SettingsRow>
@@ -200,6 +201,7 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
                             </ComboBox>
                         </components:SettingsRow>

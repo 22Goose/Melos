@@ -16,6 +16,34 @@ public sealed class LyricsTextParserTests
         new(title, artist, "Album", duration, NetEaseSongId: null);
 
     [TestMethod]
+    public void Bug522_DecodesTextAndSecondaryLyricsOnceAfterParsing()
+    {
+        var document = LyricsTextParser.Parse(
+            "[00:01.00]don&apos;t &amp; I &#x2764; R&B\n[00:06.00]&#91;00:09.00&#93; &amp;apos; &unknown;",
+            "[00:01.00]你&#39;我 &quot;月&quot;", "[00:01.00]don&#x27;t", filterInfoLines: false);
+
+        Assert.AreEqual(2, document.Lines.Count);
+        Assert.AreEqual("don't & I ❤ R&B", document.Lines[0].Text);
+        Assert.AreEqual("你'我 \"月\"", document.Lines[0].Translation);
+        Assert.AreEqual("don't", document.Lines[0].Romanization);
+        Assert.AreEqual("[00:09.00] &apos; &unknown;", document.Lines[1].Text);
+        Assert.AreEqual(6d, document.Lines[1].Start);
+    }
+
+    [TestMethod]
+    public void Bug522_SyllablesAndDisplayedLineAgreeWithoutChangingTiming()
+    {
+        var document = LyricsTextParser.Parse(
+            "[1000,2000](1000,500,0)don(1500,500,0)&apos;t(2000,1000,0)!\n[5000,900](5000,900,0)end",
+            filterInfoLines: false);
+        var line = document.Lines[0];
+        Assert.AreEqual("don't!", line.Text);
+        Assert.AreEqual(line.Text, string.Concat(line.Words.Select(w => w.Text)));
+        Assert.AreEqual(1.5d, line.Words[1].Start);
+        Assert.AreEqual(2d, line.Words[1].End);
+    }
+
+    [TestMethod]
     public void EmptyOrUnrecognizedInputYieldsNoLines()
     {
         Assert.AreEqual(0, LyricsTextParser.Parse(null).Lines.Count);

@@ -97,6 +97,51 @@ public sealed class TaskbarInputBoundaryTests
     }
 
     [STATestMethod]
+    public void Bug523_ShellClipChangesAreDetectedEvenWhenTheExpectedRectangleIsUnchanged()
+    {
+        using var child = new HwndSource(new HwndSourceParameters("Clip repair", 900, 200) { WindowStyle = WS_POPUP });
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        var full = new RECT { Left = 72, Top = 4, Right = 632, Bottom = 74 };
+        var cached = (child.Handle, true, full.Left, full.Top, full.Right, full.Bottom);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [full]));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion(cached));
+        var clipped = full;
+        clipped.Left += 40;
+        clipped.Right -= 110;
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [clipped]));
+        Assert.IsFalse(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [full]));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, []));
+        Assert.IsFalse(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, false, 0, 0, 0, 0)));
+    }
+
+    [STATestMethod]
+    public void Bug523_MixedDpiResizesTheContentsAndRestoresOneToOneLayout()
+    {
+        var face = new System.Windows.Controls.Border { Width = 320, Height = 40 };
+        var host = new System.Windows.Controls.Border { Child = face };
+        var canvas = new System.Windows.Controls.Canvas { Children = { host } };
+        var area = new System.Windows.Size(1400, 240);
+        foreach (var (monitor, source) in new[] { (1d,1.75), (1.25,2), (1.75,1), (1.5,1.25), (1,1) })
+        {
+            TaskbarWindow.ApplyCapsuleDpi(host,(int)(320*monitor),(int)(40*monitor),monitor,source,source);
+            // An unattached Canvas has no layout dispatcher to process invalidations.
+            canvas.InvalidateMeasure();
+            canvas.InvalidateArrange();
+            canvas.Measure(area);
+            canvas.Arrange(new System.Windows.Rect(area));
+            var rect = face.TransformToAncestor(canvas).TransformBounds(new System.Windows.Rect(face.RenderSize));
+            Assert.AreEqual(0, rect.Left, .001);
+            Assert.AreEqual(320*monitor, rect.Right*source, .001);
+            Assert.AreEqual(40*monitor, rect.Bottom*source, .001);
+            Assert.AreEqual(320, host.ActualWidth, .001);
+        }
+        Assert.IsTrue(host.LayoutTransform.Value.IsIdentity);
+    }
+
+    [STATestMethod]
     public void Bug449_CanvasDragOriginAndPhysicalInputRegionAgreeAcrossScaleChanges()
     {
         using var child = new HwndSource(new HwndSourceParameters("Hidden DPI test", 2048, 2048) { WindowStyle = WS_POPUP });

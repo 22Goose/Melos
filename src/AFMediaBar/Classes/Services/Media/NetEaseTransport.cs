@@ -89,6 +89,8 @@ internal static class NetEaseTransport
         if (media is null || playback is null) return null;
         var time = session.GetTimelineProperties();
         var duration = Math.Max(0, (time?.EndTime - time?.StartTime)?.TotalSeconds ?? 0);
+        if (NetEaseMediaProvider.NeedsTrackRecovery(session.SourceAppUserModelId,
+                media.Title, media.Artist, media.AlbumTitle, duration)) return null;
         var position = Math.Max(0, (time?.Position - time?.StartTime)?.TotalSeconds ?? 0);
         var controls = playback.Controls;
         return MediaSnapshot.Disconnected with

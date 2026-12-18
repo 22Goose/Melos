@@ -201,7 +201,7 @@ public sealed class LayoutSizeCalculatorTests
 
         var scaled = ScaledLayoutFactory.Create(layout, lengthScale: 1, thicknessScale: 1, mediaFontScale: 4);
 
-        Assert.AreEqual(12.0 * 2, (double)scaled.Components[1].Properties["titleFontSize"], 0.01);
+        Assert.AreEqual(12.0 * 3, (double)scaled.Components[1].Properties["titleFontSize"], 0.01);
     }
 
     [TestMethod]

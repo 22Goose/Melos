@@ -285,6 +285,64 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug520_FocusSeeksMatchTheDisplayedTrackAndSeparateStaleReadbackFromFailure()
+    {
+        string src = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        string viewer = File.ReadAllText(Path.Combine(src, "Assets", "Focus", "viewer.js"));
+        string host = File.ReadAllText(Path.Combine(src, "Views", "Windows", "FocusLyricsWindow.cs"));
+        StringAssert.Contains(viewer, "trackSeek.setPointerCapture(e.pointerId)");
+        StringAssert.Contains(viewer, "trackSeek.addEventListener('pointermove', moveScrub)");
+        StringAssert.Contains(viewer, "pendingSeek?.position ?? timeline.positionAt");
+        StringAssert.Contains(viewer, "state.sequence !== pendingSeek.sequence || state.trackId !== media.trackId");
+        StringAssert.Contains(host, "PublishState(forceFullState: false, syncClock: true)");
+        StringAssert.Contains(host, "type = \"seekResult\", trackId = track, sequence, error");
+    }
+
+    [TestMethod]
+    public void Bug536_FocusTransportChecksCurrentRecordingAndPlayerCapabilityBeforeSkipping()
+    {
+        var app = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        string host = File.ReadAllText(Path.Combine(app, "Views", "Windows", "FocusLyricsWindow.cs"));
+        foreach (var direction in new[] { "Next", "Previous" })
+        {
+            StringAssert.Contains(host, $"CanSkip{direction} = snapshot.CanSkip{direction}");
+            int start = host.IndexOf($"case \"skip{direction}\" when", StringComparison.Ordinal);
+            Assert.IsTrue(start >= 0);
+            string command = host[start..host.IndexOf("break;", start, StringComparison.Ordinal)];
+            StringAssert.Contains(command, $"IsConnected: true, CanSkip{direction}: true");
+            StringAssert.Contains(command, "MatchesDisplayedTrack(message, snapshot)");
+            StringAssert.Contains(command, $"await _media.Skip{direction}Async();");
+            Assert.IsFalse(command.Contains("Seek", StringComparison.Ordinal));
+        }
+    }
+
+    [TestMethod]
+    public void Bug541_FocusArtistWidthDependsOnTheViewportNotShortTitleLength()
+    {
+        var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        var css = File.ReadAllText(Path.Combine(folder, "stage.css"));
+        int start = css.IndexOf("#focus-now {", StringComparison.Ordinal);
+        Assert.IsTrue(start >= 0);
+        string row = css[start..css.IndexOf('}', start)];
+        StringAssert.Contains(row, "  width: 76%;");
+        StringAssert.Contains(row, "justify-content: center;");
+        StringAssert.Contains(css, "#focus-now > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }");
+    }
+
+    [TestMethod]
+    public void Bug521_LiveMultilineLyricsUseTheStageKeywordCatalogAndSelectedPreset()
+    {
+        string folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        var viewer = File.ReadAllText(Path.Combine(folder, "viewer.js"));
+        var verses = File.ReadAllText(Path.Combine(folder, "multiline.js"));
+        StringAssert.Contains(viewer, "media.playbackRate, context, semanticMode)");
+        StringAssert.Contains(verses, "i === active && semanticMode === 'cute'");
+        StringAssert.Contains(verses, "window.focusEmojiCatalog.select(line.text)");
+        StringAssert.Contains(verses, "window.focusEmojiStickers.draw(");
+        StringAssert.Contains(verses, "previous.semanticMode !== semanticMode");
+    }
+
+    [TestMethod]
     public void FocusFrontendHandshake_RegistersListenerBeforeChooseStageAndAcksVisibleState()
     {
         string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");

@@ -41,6 +41,7 @@ public partial class TaskbarFullPanelWindow
     private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedCardPopupPalette;
     private static readonly byte[] SeamShadowAlphas = [0x36, 0x15, 0x05, 0x00];
     private static readonly byte[] CaptionShadeAlphas = [0x00, 0x12, 0x44, 0x8C, 0xC8, 0xE6];
+    private static readonly byte[] PaperCaptionShadeAlphas = [0x00, 0x22, 0x85, 0xB8, 0xD6, 0xE6];
     private static readonly double[] Orb1Falloff = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
     private static readonly double[] Orb2BroadWashFalloff = [1.00, 0.95, 0.84, 0.67, 0.48, 0.29, 0.14, 0.04, 0.00];
     private static readonly double[] Orb3Falloff = [1.00, 0.94, 0.82, 0.64, 0.44, 0.26, 0.12, 0.03, 0.00];
@@ -342,10 +343,14 @@ public partial class TaskbarFullPanelWindow
 
             bool paperCaptions = field.IsLightSurface && PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
             var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : field.OverlayInk(Color.FromRgb(7, 6, 9));
-            for (int i = 0; i < CaptionShadeAlphas.Length; i++)
-                AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, CaptionShadeAlphas[i]), animate, fieldDuration);
-            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : field.OverlayInk(Color.FromRgb(0xFC, 0xFD, 0xFF)), animate, detailDuration);
-            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : field.OverlayInk(Color.FromRgb(0xE2, 0xE9, 0xF4)), animate, detailDuration);
+            var caption = paperCaptions && !focus
+                ? PanelColorFieldPolicy.ResolvePaperCaption(field, artworkInk, secondary, shade)
+                : null;
+            var captionAlphas = caption.HasValue ? PaperCaptionShadeAlphas : CaptionShadeAlphas;
+            for (int i = 0; i < captionAlphas.Length; i++)
+                AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, captionAlphas[i]), animate, fieldDuration);
+            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? caption?.Title ?? field.LyricSung : field.OverlayInk(Color.FromRgb(0xFC, 0xFD, 0xFF)), animate, detailDuration);
+            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? caption?.Artist ?? field.DockInkStrong : field.OverlayInk(Color.FromRgb(0xE2, 0xE9, 0xF4)), animate, detailDuration);
 
             bool tonal = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !field.IsLightSurface;
             var targetStartPt = tonal ? new Point(0.55, 0) : new Point(0.30, 0);

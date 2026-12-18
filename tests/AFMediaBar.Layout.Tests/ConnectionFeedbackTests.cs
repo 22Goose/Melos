@@ -186,6 +186,27 @@ public sealed class ConnectionFeedbackTests
     }
 
     [STATestMethod]
+    public void Bug538_DisabledServiceOverridesPlayerAdviceUntilRecovery()
+    {
+        var panel = Shell<TaskbarFullPanelWindow>();
+        AttachGuideControls(panel);
+        var media = Shell<MediaSessionService>();
+        Set(panel, "_mediaSessionService", media);
+        Set(panel, "_snapshot", MediaSnapshot.Disconnected);
+        var player = new UnconnectedPlayerDiagnostic("kugou", "KuGou", "KuGou.exe", false, true,
+            "Media.Diagnostic.Guide.Kugou");
+        var resolution = new ConnectionPanelResolution(ConnectionPanelState.PlayingWithoutSmtc, true, player, false);
+        foreach (bool disabled in new[] { true, false })
+        {
+            Set(media, "<SystemMediaServiceDisabled>k__BackingField", disabled);
+            Invoke(panel, "RenderConnectionGuideOverlay", resolution, Array.Empty<MediaSessionOption>(), false);
+            Assert.AreEqual(Translations.Get(disabled ? "Media.Diagnostic.ServiceDisabled" : player.NextStepKey),
+                panel.ConnectionBodyText.Text);
+            Assert.AreEqual(Translations.Get("Media.Diagnostic.Refresh"), panel.ConnectionPrimaryActionButton.Content);
+        }
+    }
+
+    [STATestMethod]
     public void Bug400_PlayerInstructionsNameTheActionThatIsActuallyShown()
     {
         foreach (var language in Enum.GetValues<LocalizationLanguage>())
@@ -197,6 +218,7 @@ public sealed class ConnectionFeedbackTests
 
         var panel = Shell<TaskbarFullPanelWindow>();
         AttachGuideControls(panel);
+        Set(panel, "_mediaSessionService", Shell<MediaSessionService>());
         Set(panel, "_snapshot", MediaSnapshot.Disconnected);
         Set(panel, "_expandedRunningSteps", true);
         foreach (var state in new[] { ConnectionPanelState.RunningWithoutSmtc, ConnectionPanelState.PlayingWithoutSmtc })
@@ -216,6 +238,7 @@ public sealed class ConnectionFeedbackTests
     {
         var panel = Shell<TaskbarFullPanelWindow>();
         AttachGuideControls(panel);
+        Set(panel, "_mediaSessionService", Shell<MediaSessionService>());
         Set(panel, "_snapshot", MediaSnapshot.Disconnected);
         Set(panel, "_connectionStatusKey", "Panel.Connect.Status.StillWaiting");
 

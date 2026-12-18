@@ -16,6 +16,7 @@ internal static class QQMusicProgress
 
     private static readonly SemaphoreSlim Gate = new(1);
     private static readonly object SupportGate = new();
+    private static readonly QQMusicFooterReader Footer = new();
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
@@ -141,7 +142,7 @@ internal static class QQMusicProgress
 
     internal static void PrewarmBarCache(MediaSnapshot snapshot, QQMusicProcessRecovery.Owner owner)
     {
-        if (!Supports(owner) || snapshot.Duration <= 0)
+        if (Footer.IsBusy || !Supports(owner) || snapshot.Duration <= 0)
             return;
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         if (window == 0 || processId != owner.Pid ||
@@ -158,7 +159,7 @@ internal static class QQMusicProgress
         if (Interlocked.CompareExchange(ref _lastPrewarmAttemptTicks, now, prev) != prev)
             return;
 
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
             if (Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
                 return;
@@ -177,7 +178,9 @@ internal static class QQMusicProgress
                     Owns(window, processId) &&
                     NativeMethods.IsWindowVisible(window) &&
                     !NativeMethods.IsIconic(window);
-                if (FindBar(window, snapshot.Duration, ShouldContinuePrewarm) is { } found)
+                if (QQMusicFooterReader.Responsive(window, processId) &&
+                    await ReadFooterAsync(window, snapshot.Duration, ShouldContinuePrewarm).ConfigureAwait(false) is { } found &&
+                    ShouldContinuePrewarm())
                     CacheBar(window, owner.Pid, found);
             }
             catch
@@ -216,13 +219,26 @@ internal static class QQMusicProgress
             {
                 if (!stillSelected())
                     return Skip("superseded while queued");
-                return await Task.Run(() => SeekAsync(snapshot, positionSeconds, owner, session, stillSelected, onConfirmed))
-                    .ConfigureAwait(false);
+                var started = Stopwatch.GetTimestamp();
+                AppLogService.Current?.Info("QQSeek", $"Start pid={owner.Pid} target={positionSeconds:F2}");
+                try
+                {
+                    return await Task.Run(() => SeekAsync(snapshot, positionSeconds, owner, session, stillSelected, onConfirmed))
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    AppLogService.Current?.Info("QQSeek", $"End pid={owner.Pid} elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}ms");
+                }
+            }
+            catch (TimeoutException ex)
+            {
+                return Unconfirmed($"footer unavailable ({ex.Message})");
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or
                                        Win32Exception or ArgumentException or UnauthorizedAccessException)
             {
-                return Skip($"client lookup failed ({ex.GetType().Name})");
+                return Unconfirmed($"client lookup failed ({ex.GetType().Name})");
             }
             finally { Gate.Release(); }
         }
@@ -239,12 +255,20 @@ internal static class QQMusicProgress
         if (session.SourceAppUserModelId != QQMusicPlaybackMonitor.SourceId || !double.IsFinite(positionSeconds) ||
             !Supports(owner) || !stillSelected()) return Skip("client or selection unavailable");
         using var process = Process.GetProcessById(owner.Pid);
-        if (!IsOwner(process, owner)) return Skip("client restarted");
+        if (!IsOwner(process, owner)) return Unconfirmed("client restarted");
 
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         var track = QQMusicTrackPreview.Track.From(snapshot.Title, snapshot.Artist);
         bool HasTrack() => QQMusicTrackPreviewWindow.Read(window, owner.Pid) == track;
-        if (owner.Pid != processId || !HasTrack()) return Skip("window or recording changed");
+        if (owner.Pid != processId || !HasTrack()) return Unconfirmed("window or recording changed");
+        bool Responsive() => QQMusicFooterReader.Responsive(window, processId);
+        if (!Responsive()) return Unconfirmed("window unresponsive before layout");
+        // Hover cancellation stops at the next UIA boundary. Give it one short
+        // time slice, never queue behind a provider that stopped responding.
+        if (Footer.IsBusy && Volatile.Read(ref _prewarmRunning) != 0)
+            await Task.Delay(24).ConfigureAwait(false);
+        if (Footer.IsBusy || !stillSelected() || !HasTrack())
+            return Unconfirmed("previous footer lookup busy or selection changed");
 
         using var background = TryOpen(window, processId);
         if (background is null) return Skip("window unavailable");
@@ -254,7 +278,7 @@ internal static class QQMusicProgress
         if (background.NeedsLayout)
             await Task.Delay(95).ConfigureAwait(false);
         bool CanSend() => stillSelected() && HasTrack() && IsOwner(process, owner);
-        if (!CanSend()) return Skip("selection changed during layout");
+        if (!CanSend()) return Unconfirmed("selection changed during layout");
 
         // 优先复用同窗口同客户区尺寸的近期进度条几何，避免每次拖拽都整棵树跑一次跨进程 UIA 全扫描。
         // Reuse recent bar geometry for the same window and client size to avoid a full cross-process UIA tree scan on every drag.
@@ -269,19 +293,22 @@ internal static class QQMusicProgress
         {
             // Locate the native time row before reading the dispatch clock. QQ may
             // advance by several seconds during a cross-process accessibility query.
-            resolved = FindBar(window, snapshot.Duration, stillSelected);
-            if (resolved is null && CanSend() && QQMusicPlaybackModeMenu.RevealControls(window, processId))
+            resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false);
+            if (resolved is null)
             {
+                if (!CanSend() || !Responsive() || !QQMusicPlaybackModeMenu.RevealControls(window, processId))
+                    return Unconfirmed("footer unavailable or window stopped responding");
                 // In song details, QQ slides the whole footer out of the window.
                 // Read the actual control again after revealing it without moving the cursor.
                 await Task.Delay(200).ConfigureAwait(false);
-                resolved = FindBar(window, snapshot.Duration, stillSelected);
+                if (!CanSend() || !Responsive()) return Unconfirmed("window unavailable after footer reveal");
+                resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false);
             }
             if (resolved is { } found)
                 CacheBar(window, owner.Pid, found);
         }
+        if (!CanSend() || !Responsive()) return Unconfirmed("window or selection changed after layout");
         if (resolved is not { } bar) return Skip("seek row unavailable after layout check");
-        if (!CanSend()) return Skip("selection changed before seek");
         var timeline = session.GetTimelineProperties();
         var position = (timeline.Position - timeline.StartTime).TotalSeconds;
         var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
@@ -307,8 +334,10 @@ internal static class QQMusicProgress
         // Click the requested point directly. A drag whose initial point comes
         // from an old SMTC clock can first jump to that unrelated position.
         var point = bar.PositionAt(target / duration);
-        if (!CanSend()) return Skip("selection changed before click");
+        if (!CanSend()) return Unconfirmed("selection changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
+        AppLogService.Current?.Info("QQSeek", $"Click cached={usedCachedBar} down={pressed} up={released}");
+        if (!pressed || !released) return Unconfirmed("incomplete pointer dispatch");
         var effectivePreviousUpdate = snapshotNewerThanSmtc ? snapshot.TimelineUpdatedAt : timeline.LastUpdatedTime;
 
         try
@@ -373,7 +402,8 @@ internal static class QQMusicProgress
                 if (attempt >= 19 && !nativeVerifiedAttempted)
                 {
                     nativeVerifiedAttempted = true;
-                    if (FindBar(window, snapshot.Duration, stillSelected) is { } verifyBar)
+                    if (!Responsive()) return Unconfirmed("window unresponsive during readback");
+                    if (await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } verifyBar)
                     {
                         lastNativeElapsed = verifyBar.Elapsed;
                         var nowUtc = DateTimeOffset.UtcNow;
@@ -386,7 +416,9 @@ internal static class QQMusicProgress
                             if (!retried && CanSend())
                             {
                                 dispatchedAt = DateTimeOffset.UtcNow;
+                                if (!Responsive()) return Unconfirmed("window unresponsive before retry");
                                 (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
+                                if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
                                 retried = true;
                             }
                         }
@@ -408,7 +440,9 @@ internal static class QQMusicProgress
                             CanSend())
                         {
                             dispatchedAt = DateTimeOffset.UtcNow;
+                            if (!Responsive()) return Unconfirmed("window unresponsive before retry");
                             (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
+                            if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
                             retried = true;
                         }
                     }
@@ -421,7 +455,7 @@ internal static class QQMusicProgress
                 {
                     lateNativeVerifiedAttempted = true;
 
-                    if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration, stillSelected) is { } lateBar)
+                    if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } lateBar)
                     {
                         var observedNow = DateTimeOffset.UtcNow;
                         lastNativeElapsed = lateBar.Elapsed;
@@ -464,7 +498,7 @@ internal static class QQMusicProgress
                     return true;
                 }
 
-                if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration, stillSelected) is { } finalBar)
+                if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } finalBar)
                 {
                     var observedNow = DateTimeOffset.UtcNow;
                     lastNativeElapsed = finalBar.Elapsed;
@@ -519,7 +553,7 @@ internal static class QQMusicProgress
         {
             // 先发送 WM_MOUSEMOVE 对齐 TXGui 滑块悬停命中区，再按下/抬起，减少往回拖时首次点击落空或滞后。
             // Send WM_MOUSEMOVE first so TXGui's slider hover hit-test aligns with the target before click.
-            _ = SendPointer(window, 0x200, 0, point, y);
+            if (!SendPointer(window, 0x200, 0, point, y)) return (false, false);
             bool pressed = SendPointer(window, 0x201, 1, point, y);
             bool released = SendPointer(window, 0x202, 0, point, y);
             return (pressed, released);
@@ -530,9 +564,12 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Bar? FindBar(nint window, double duration, Func<bool>? shouldContinue = null)
+    private static Task<Bar?> ReadFooterAsync(nint window, double duration, Func<bool> current) =>
+        Footer.ReadAsync(keepReading => FindBar(window, duration, keepReading), current, TimeSpan.FromMilliseconds(500));
+
+    private static Bar? FindBar(nint window, double duration, Func<bool> shouldContinue)
     {
-        if (shouldContinue is not null && !shouldContinue())
+        if (!shouldContinue())
             return null;
 
         // TXGui's child accessibility boxes are in the player window's DPI
@@ -543,33 +580,9 @@ internal static class QQMusicProgress
             var origin = new Point();
             if (!ClientToScreen(window, ref origin) || !GetClientRect(window, out var client)) return null;
             var element = AutomationElement.FromHandle(window);
+            if (!shouldContinue()) return null;
             var total = FormatClock(duration);
-            var spacedTotal = " " + total;
-            var walker = TreeWalker.ControlViewWalker;
-            double footerScreenTop = origin.Y + client.Bottom * 0.68;
-
-            // Fast pruned footer search: skips the upper 68% playlist/content tree (saves ~700-900ms on cold start).
-            if (TryFindBarInFooterSubtree(element, walker, total, spacedTotal, footerScreenTop, origin, client, window, duration, shouldContinue) is { } fastBar)
-                return fastBar;
-
-            if (shouldContinue is not null && !shouldContinue())
-                return null;
-
-            var condition = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
-                new OrCondition(new PropertyCondition(AutomationElement.NameProperty, spacedTotal),
-                    new PropertyCondition(AutomationElement.NameProperty, total)));
-            var matches = element.FindAll(TreeScope.Descendants, condition);
-            Bar? bar = null;
-            foreach (AutomationElement clock in matches)
-            {
-                if (shouldContinue is not null && !shouldContinue())
-                    return null;
-                if (TryBuildBarFromClockNode(clock, walker, origin, client, window, duration) is not { } candidate)
-                    continue;
-                if (bar.HasValue) return null;
-                bar = candidate;
-            }
-            return bar;
+            return TryFindBarInFooterSubtree(element, total, origin, client, window, duration, shouldContinue);
         }
         finally
         {
@@ -577,125 +590,83 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Bar? TryFindBarInFooterSubtree(
-        AutomationElement root,
-        TreeWalker walker,
-        string total,
-        string spacedTotal,
-        double footerScreenTop,
-        Point origin,
-        NativeMethods.RECT client,
-        nint window,
-        double duration,
-        Func<bool>? shouldContinue = null)
+    private static Bar? TryFindBarInFooterSubtree(AutomationElement root, string total,
+        Point origin, NativeMethods.RECT client, nint window, double duration, Func<bool> shouldContinue)
     {
-        var stack = new Stack<AutomationElement>(64);
+        // Fetch each direct sibling group together. Per-property Current calls
+        // across TXGui were consuming the entire deadline before reaching the clocks.
+        var cache = new CacheRequest { TreeScope = TreeScope.Element, TreeFilter = Automation.ControlViewCondition };
+        cache.Add(AutomationElement.ControlTypeProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        using var scope = cache.Activate();
+        var stack = new Stack<AutomationElement>();
         stack.Push(root);
-        int visited = 0;
+        int remaining = 450;
         Bar? found = null;
-
-        while (stack.Count > 0 && visited < 450)
+        while (stack.TryPop(out var parent))
         {
-            if (shouldContinue is not null && (visited & 15) == 0 && !shouldContinue())
-                return null;
-
-            var node = stack.Pop();
-            visited++;
-
-            ControlType? controlType;
-            try { controlType = node.Current.ControlType; }
+            if (!shouldContinue()) return null;
+            AutomationElementCollection children;
+            try { children = parent.FindAll(TreeScope.Children, Automation.ControlViewCondition); }
             catch (ElementNotAvailableException) { continue; }
-
-            if (controlType == ControlType.Text)
+            remaining -= children.Count;
+            if (remaining < 0 || !shouldContinue()) return null;
+            for (int i = 0; i < children.Count; i++)
             {
-                string? name;
-                try { name = node.Current.Name; }
-                catch (ElementNotAvailableException) { continue; }
-                if (string.Equals(name, total, StringComparison.Ordinal) ||
-                    string.Equals(name, spacedTotal, StringComparison.Ordinal))
+                var child = children[i];
+                var type = child.Cached.ControlType;
+                var rect = child.Cached.BoundingRectangle;
+                if (type == ControlType.Text && i >= 2 && children[i - 1].Cached.ControlType == ControlType.Pane &&
+                    children[i - 2].Cached.ControlType == ControlType.Text)
                 {
-                    if (TryBuildBarFromClockNode(node, walker, origin, client, window, duration) is { } candidate)
-                    {
-                        if (found.HasValue) return null;
-                        found = candidate;
-                    }
+                    if (rect.IsEmpty || rect.Bottom < origin.Y + client.Bottom * .75 || !shouldContinue() ||
+                        child.Current.Name?.Trim() != total) continue;
+                    var candidate = TryBuildBarFromClockNode(children[i - 2], children[i - 1], child,
+                        cache, origin, client, window, duration);
+                    if (!candidate.HasValue) continue;
+                    if (found.HasValue) return null;
+                    found = candidate;
                 }
-                continue;
-            }
-
-            // 跳过绝不可能包含底部进度条的重型内容子树，防止耗尽 450 节点预算后回退到耗时的全树 FindAll。
-            // Skip heavy non-footer subtrees so the footer bar is located quickly without hitting the 450-node cap
-            // and falling back to a slow full-tree FindAll(TreeScope.Descendants).
-            if (!ReferenceEquals(node, root) &&
-                (controlType == ControlType.List ||
-                 controlType == ControlType.ListItem ||
-                 controlType == ControlType.DataGrid ||
-                 controlType == ControlType.Table ||
-                 controlType == ControlType.Tree ||
-                 controlType == ControlType.TreeItem ||
-                 controlType == ControlType.Document ||
-                 controlType == ControlType.ScrollBar ||
-                 controlType == ControlType.Image ||
-                 controlType == ControlType.Menu ||
-                 controlType == ControlType.Header))
-            {
-                continue;
-            }
-
-            // Prune containers completely above the footer band (top 68% of QQ Music window).
-            if (!ReferenceEquals(node, root))
-            {
-                try
+                else if ((type == ControlType.Pane || type == ControlType.Group ||
+                          type == ControlType.Custom || type == ControlType.Window) &&
+                         CanContainFooter(rect, origin.Y, client.Right, client.Bottom))
                 {
-                    var rect = node.Current.BoundingRectangle;
-                    if (!rect.IsEmpty && rect.Height > 0 && rect.Bottom < footerScreenTop)
-                        continue;
+                    stack.Push(child);
                 }
-                catch (ElementNotAvailableException) { continue; }
-            }
-
-            AutomationElement? child;
-            try { child = walker.GetFirstChild(node); }
-            catch (ElementNotAvailableException) { continue; }
-
-            while (child is not null)
-            {
-                stack.Push(child);
-                try { child = walker.GetNextSibling(child); }
-                catch (ElementNotAvailableException) { break; }
             }
         }
-
         return found;
     }
 
-    private static Bar? TryBuildBarFromClockNode(
-        AutomationElement clock,
-        TreeWalker walker,
-        Point origin,
-        NativeMethods.RECT client,
-        nint window,
-        double duration)
+    // The seek row lives inside a wide dock at the bottom. A tall narrow
+    // sidebar and the content panes ending above it cannot own that dock.
+    internal static bool CanContainFooter(System.Windows.Rect bounds, int top, int width, int height) =>
+        !bounds.IsEmpty && bounds.Width >= 100 && bounds.Height > 5 &&
+        bounds.Bottom >= top + height * .9 && bounds.Top < top + height &&
+        (bounds.Height < height * .5 || bounds.Width >= width * .35);
+
+    private static Bar? TryBuildBarFromClockNode(AutomationElement elapsed, AutomationElement group,
+        AutomationElement clock, CacheRequest cache, Point origin, NativeMethods.RECT client,
+        nint window, double duration)
     {
         // The TXGui slider is an anonymous pane between two clock texts.
-        var group = walker.GetPreviousSibling(clock);
-        var elapsed = group is null ? null : walker.GetPreviousSibling(group);
-        if (group?.Current.ControlType != ControlType.Pane || elapsed?.Current.ControlType != ControlType.Text ||
+        if (group.Cached.ControlType != ControlType.Pane || elapsed.Cached.ControlType != ControlType.Text ||
             !TryParseClock(elapsed.Current.Name, out var seconds) || seconds > duration)
             return null;
-
-        var control = walker.GetFirstChild(group);
-        if (control?.Current.ControlType != ControlType.Pane || !string.IsNullOrEmpty(control.Current.Name) ||
+        var control = TreeWalker.ControlViewWalker.GetFirstChild(group, cache);
+        if (control?.Cached.ControlType != ControlType.Pane || !string.IsNullOrEmpty(control.Current.Name) ||
             control.Current.IsOffscreen)
             return null;
-        var bounds = control.Current.BoundingRectangle;
+        var bounds = control.Cached.BoundingRectangle;
+        if (bounds.IsEmpty) return null;
         var x = (int)Math.Round(bounds.Left - origin.X);
         var y = (int)Math.Round(bounds.Top + bounds.Height / 2 - origin.Y);
         var width = (int)Math.Round(bounds.Width);
         // Other rows can contain same-duration song labels. The player
         // controls are a single footer row with the clock at either end.
-        var first = elapsed.Current.BoundingRectangle;
-        var last = clock.Current.BoundingRectangle;
+        var first = elapsed.Cached.BoundingRectangle;
+        var last = clock.Cached.BoundingRectangle;
+        if (first.IsEmpty || last.IsEmpty) return null;
         var rowY = bounds.Top + bounds.Height / 2;
         if (x < 0 || width < 100 || x + width > client.Right || y < client.Bottom * 0.75 || y >= client.Bottom ||
             first.Right > bounds.Left || last.Left < bounds.Right ||

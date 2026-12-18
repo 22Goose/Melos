@@ -42,7 +42,10 @@ public enum PlayerClickAction
     OpenFullPanel = 2,
 
     /// <summary>不绑定：点击该区域不做任何事。成员值参与序列化，因此只能追加。 / Not bound: clicking that region does nothing. Member values take part in serialization, so this may only be appended.</summary>
-    Disabled = 3
+    Disabled = 3,
+
+    /// <summary>在胶囊所在屏幕直接打开全屏歌词。 / Opens fullscreen lyrics directly on the capsule's display.</summary>
+    OpenFullscreenLyrics = 4
 }
 
 /// <summary>普通滚轮映射切换到组合映射时使用的共享修饰键。 / Shared modifier that switches plain wheel input to its chord mapping.</summary>
@@ -390,7 +393,9 @@ public enum TrackChangeNotificationPosition
     TopCenter = 2,
     TopRight = 3,
     BottomCenter = 4,
-    BottomRight = 5
+    BottomRight = 5,
+    /// <summary>跟随目标屏幕上的胶囊位置。 / Anchor to the capsule on the target display.</summary>
+    Capsule = 6
 }
 
 /// <summary>曲目切换通知选择显示器的方式。 / Method used to select the display for track-change notifications.</summary>
@@ -556,8 +561,21 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>是否开启任务栏胶囊边缘微光（含顶部/底部高光弧与声光边缘扫光）。 / Whether the taskbar capsule rim light (edge sheen and kinetic rim sweep) is enabled.</summary>
     public bool CapsuleRimLightEnabled { get; init; } = true;
 
+    /// <summary>省电 60 帧时也绘制胶囊边缘的反光。 / Opt into the rim reflection on the 60 Hz efficiency tier.</summary>
+    public bool CapsuleRimLightInEfficiency { get; init; }
+
     /// <summary>是否允许在任务栏胶囊底部进度条上直接悬停与拖拽跳转进度。 / Whether hovering and dragging directly on the taskbar capsule bottom progress rail seeks playback.</summary>
     public bool CapsuleProgressSeekEnabled { get; init; } = true;
+
+    /// <summary>在前台全屏应用上保留可穿透的歌词胶囊。 / Mirror the capsule over a fullscreen app without intercepting normal clicks.</summary>
+    public bool FullscreenCapsuleEnabled { get; init; }
+
+    /// <summary>拖到桌面后的独立宽度。 / Preferred width of the detached capsule in DIPs.</summary>
+    public int FloatingCapsuleWidth { get; init; } = DefaultFloatingCapsuleWidth;
+
+    public const int DefaultFloatingCapsuleWidth = 384;
+    public const int MinimumFloatingCapsuleWidth = 280;
+    public const int MaximumFloatingCapsuleWidth = 640;
 
     /// <summary>任务栏胶囊哑光磨砂浓度下限百分比。 / Minimum matte frosted capsule density percentage.</summary>
     public const int MinimumCapsuleFrostedIntensityPercent = 15;
@@ -676,12 +694,9 @@ public readonly record struct TaskbarExperienceSettings(
     public const int MinimumMediaFontSizePercent = 80;
 
     /// <summary>
-    /// 静置层媒体文字字号缩放的持久化安全上限。任务栏高度固定，标题与歌手两行必须容纳在该高度内，
-    /// 因此上限保持在两行仍能完整显示的范围内。
-    /// Persistence-safe upper bound for the rest-layer media font-size scale. The taskbar height is fixed and the title and
-    /// artist must both fit inside it, so the upper bound keeps two lines fully visible.
+    /// 胶囊文字最大目标字号，绘制时按可用空间适配。 / Maximum requested text scale, fitted to the available capsule.
     /// </summary>
-    public const int MaximumMediaFontSizePercent = 125;
+    public const int MaximumMediaFontSizePercent = 300;
 
     /// <summary>固定长度设置的持久化安全下限。 / Persistence-safe lower bound for the fixed-length setting.</summary>
     public const double MinimumStoredFixedLengthDip = 120;
@@ -726,6 +741,9 @@ public readonly record struct TaskbarExperienceSettings(
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it
             // falls back to the default instead of being clamped to the minimum.
+            FloatingCapsuleWidth = FloatingCapsuleWidth <= 0
+                ? DefaultFloatingCapsuleWidth
+                : Math.Clamp(FloatingCapsuleWidth, MinimumFloatingCapsuleWidth, MaximumFloatingCapsuleWidth),
             MediaFontSizePercent = MediaFontSizePercent <= 0
                 ? defaults.MediaFontSizePercent
                 : Math.Clamp(MediaFontSizePercent, MinimumMediaFontSizePercent, MaximumMediaFontSizePercent),

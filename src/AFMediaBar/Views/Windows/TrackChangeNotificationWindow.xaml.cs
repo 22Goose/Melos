@@ -24,6 +24,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
     private readonly DispatcherTimer _hideTimer;
     private DisplayMonitorInfo? _currentMonitor;
     private TrackChangeNotificationPosition _currentPosition;
+    private Rect? _capsuleAnchor;
     private bool _hasCompletedInitialLayout;
     private int _presentationVersion;
 
@@ -46,11 +47,11 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
     /// Updates and shows the notification; the first presentation waits for stable layout,
     /// while subsequent calls reuse its HWND and reset dwell time.
     /// </summary>
-    public void ShowNotification(TrackChangeNotificationRequest request)
+    public void ShowNotification(TrackChangeNotificationRequest request, Rect? capsuleAnchor = null)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => ShowNotification(request));
+            Dispatcher.BeginInvoke(() => ShowNotification(request, capsuleAnchor));
             return;
         }
 
@@ -62,6 +63,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         ApplyMotionEffects(motion);
         _currentMonitor = request.Monitor;
         _currentPosition = request.Settings.Position;
+        _capsuleAnchor = _currentPosition == TrackChangeNotificationPosition.Capsule ? capsuleAnchor : null;
         ApplySnapshot(request.Snapshot);
 
         if (!IsVisible)
@@ -215,7 +217,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             monitor.WorkArea,
             pixelSize,
             position,
-            16 * Math.Max(scaleX, scaleY));
+            16 * Math.Max(scaleX, scaleY), _capsuleAnchor);
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == IntPtr.Zero)
             return;
@@ -257,10 +259,17 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         var startsAtTop = position is TrackChangeNotificationPosition.TopLeft or
             TrackChangeNotificationPosition.TopCenter or TrackChangeNotificationPosition.TopRight;
         EntryTransform.Y = motion.UseDecorativeEffects ? (startsAtTop ? -12 : 12) : 0;
+        if (motion.UseDecorativeEffects && _capsuleAnchor is { } anchor && _currentMonitor is { } monitor)
+        {
+            bool vertical = anchor.Height > anchor.Width;
+            EntryTransform.X = vertical ? (anchor.Left < monitor.WorkArea.Left + monitor.WorkArea.Width / 2 ? -16 : 16) : 0;
+            EntryTransform.Y = vertical ? 0 : (anchor.Top < monitor.WorkArea.Top + monitor.WorkArea.Height / 2 ? -16 : 16);
+        }
         EntryScaleTransform.ScaleX = EntryScaleTransform.ScaleY = motion.UseDecorativeEffects ? 0.98 : 1;
         AnimatedRoot.Opacity = 0;
 
         var duration = motion.StandardDuration;
+        GlassControlMotion.Animate(EntryTransform, TranslateTransform.XProperty, 0, duration, motion.UseDecorativeEffects);
         GlassControlMotion.Animate(EntryTransform, TranslateTransform.YProperty, 0, duration, motion.UseDecorativeEffects);
         GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleXProperty, 1, duration, motion.UseDecorativeEffects);
         GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleYProperty, 1, duration, motion.UseDecorativeEffects);
@@ -292,6 +301,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         GlassControlMotion.Animate(AnimatedRoot, OpacityProperty, 1, TimeSpan.Zero, false);
         GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleXProperty, 1, TimeSpan.Zero, false);
         GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleYProperty, 1, TimeSpan.Zero, false);
+        GlassControlMotion.Animate(EntryTransform, TranslateTransform.XProperty, 0, TimeSpan.Zero, false);
         GlassControlMotion.Animate(EntryTransform, TranslateTransform.YProperty, 0, TimeSpan.Zero, false);
         RecordEntryTransform.BeginAnimation(TranslateTransform.XProperty, null);
     }

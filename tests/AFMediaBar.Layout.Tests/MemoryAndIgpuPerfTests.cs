@@ -94,6 +94,20 @@ public sealed class MemoryAndIgpuPerfTests
     }
 
     [TestMethod]
+    public void Bug525_SaverSchedulesOnlyVisibleDecorationFramesAndStopsAtRest()
+    {
+        static TimeSpan? Tick(HardwarePerformanceTier tier, int hz, bool light, bool spin) =>
+            TaskBarMediaControl.DecorationInterval(tier,hz,light,spin);
+        const HardwarePerformanceTier saver = HardwarePerformanceTier.Efficiency;
+        Assert.IsNull(Tick(saver,60,false,false));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(50), Tick(saver,60,false,true));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(34), Tick(saver,60,true,true));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(34), Tick(saver,60,true,false));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(50), Tick(HardwarePerformanceTier.Minimal,30,true,true));
+        Assert.IsNull(Tick(HardwarePerformanceTier.Balanced,120,true,true));
+    }
+
+    [TestMethod]
     public void TaskBarMediaControl_ResolveArtworkSpinCapHz_CapsCleanlyAtOrBelow24Hz()
     {
         int[] frameRateCeilings = [240, 165, 144, 120, 90, 60, 30, 15];

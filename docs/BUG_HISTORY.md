@@ -672,3 +672,354 @@
 - **根因**　原有分段调度只在主连接读到数据时推进，任一分段用完重试便停止分配后续任务。尾部不足两段时也只等主连接。原记录没有每次读取的耗时，无法确定当次每个请求的具体停顿原因。
 - **修复**　大包有强 ETag 且原响应长度与清单一致时，按实际传输速度分配分段，主连接停顿或断开时仍能补齐缺口。单段失败单独限次重试。最后不超过 2 MiB 仅剩一段且等待超过 1.5 秒时，最多借一个空闲缓冲区补取未读部分。继续校验分段范围、强 ETag 和整包 SHA-256，所有连接共享全屏限速。写入待安装记录后才报告 100%。
 - **回归锚点**　UpdateDownloadRoutingTests.Bug518_SlowPrimaryCannotHoldAResumablePackageHostage，覆盖主连接停顿、断流、最后一段卡住、无法填补的缺口和主动取消。配合 Bug492、Bug500、Bug508 校验乱序、稀疏文件和坏包回退。
+
+### BUG-519｜省电 60 帧时无法单独恢复胶囊边缘反光
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　社区反馈切到省电档后，即使开启胶囊边缘微光，仍看不到原来的流动反光。
+- **涉及文件**　CapsuleRimLight.Reflection.cs、TaskBarMediaControl.Animation.cs、ExperienceSettings.cs、DisplayModesPage.xaml、DisplayModesViewModel.cs、SurfaceResetPlan.cs。
+- **根因**　省电预算固定禁用表面反光层，微光总开关没有单独覆盖这一层的选项。
+- **修复**　增加默认关闭的省电反光选项，受微光总开关约束，保留 30 帧档及其他省电限制。关闭或重置后恢复原预算。
+- **回归锚点**　HardwarePerformanceTierTests.Bug519_RimReflectionIsOptInOnlyOnEfficiency。离屏绘制实测在省电档依次关闭、开启、关闭，反光层不透明度为 0、约 0.896、0。
+
+### BUG-520｜全屏进度条跳转时旧进度覆盖目标，失败没有提示
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　社区反馈专注模式无法点击或拖动。WebView2 复测能收到请求，但回传旧时钟后滑块从目标跳回 21 秒。原反馈播放器的拒绝原因未确认。
+- **涉及文件**　FocusLyricsWindow.cs、viewer.js、stage.css、interface-text.js。
+- **根因**　原生滑块处理指针，页面另外捕获指针。松开后没有等待播放器确认，旧快照可以直接重绘进度，宿主也忽略派发失败。鼠标点击后范围控件还可能保留可见焦点，阻止自动隐藏。
+- **修复**　统一按指针坐标预览，松开只提交一次，取消及切歌不提交。按曲目和请求序号过滤晚到的失败消息，仅短暂保留滑块目标，歌词仍跟随实际时钟。失败或超时回到实际位置并给出提示。全屏移动鼠标即可唤出控件，鼠标操作结束不占用键盘焦点。
+- **回归锚点**　FocusHandshakeAndWin10CardTests.Bug520_FocusSeeksMatchTheDisplayedTrackAndSeparateStaleReadbackFromFailure、LegacyAnchorTests.Bug029、focus-interface.test.mjs 的 BUG-520。隔离的专注窗口通过测试提供器连接 WPF MediaPlayer，静音曲点击及双向拖动回读 60、180、36 秒，拒绝后维持 36 秒。
+
+### BUG-521｜多行实时歌词没有触发「咖啡」等关键词贴纸
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　社区反馈「试一句歌词」列出咖啡，但唱到「咖啡 再续杯」时没有效果。
+- **涉及文件**　multiline.js、viewer.js、stage-catalog.js、stage.css。
+- **根因**　试播走单句画布，多句歌词走独立的 DOM 排版，没有调用关键词匹配与绘制。默认浅海场景还指定了仅光影的预设。
+- **修复**　浅海默认启用贴纸，多行当前句复用同一份词库、排除规则及贴纸画笔。切句、间奏或切换预设时更新，诗意和极简不绘制贴纸，减少动态效果时保留静态图案。
+- **回归锚点**　FocusHandshakeAndWin10CardTests.Bug521_LiveMultilineLyricsUseTheStageKeywordCatalogAndSelectedPreset 及 focus-interface.test.mjs 的 BUG-521。覆盖咖啡、咖啡色、晚安、同句重复刷新和切换预设。
+
+### BUG-522｜歌词里的英文撇号显示为 HTML 实体
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　社区反馈英文歌词显示 `don&apos;t`。
+- **涉及文件**　LyricsTextParser.cs。
+- **根因**　逐行和逐字解析均保留原始实体文本，正文与高亮字词分别传给界面。
+- **修复**　完成时间标签解析后，正文、字词、译文和音译各解码一次。TTML 已由 XML 解析器处理，跳过再次解码。
+- **回归锚点**　LyricsTextParserTests.Bug522_* 两项修复前失败、修复后通过。覆盖数字实体、转义时间标签、双重转义、普通 &、未知实体和逐字时间。
+
+### BUG-523｜任务栏胶囊左右被截断，重连后可能复发
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　社区反馈重连后恢复，数分钟后右侧暂停、下一首和圆角持续缺失。反馈设备的显示器组合及缩放未确认。
+- **涉及文件**　TaskbarWindow.xaml.cs、NativeMethods.cs。
+- **根因**　可复现两类失配。WPF 与任务栏缩放比例不同时，外框宽度换算后固定尺寸的内部画布未同步缩放。系统实际区域发生改变时，缓存相等还会抑制重设。尚不能确定反馈者触发了哪一种。
+- **修复**　内容与自身边界采用同一缩放，弹窗锚点取变换后的屏幕坐标。沿用慢速定位检查核对原生区域，失配才让缓存失效。保留安全空区和图标避让。
+- **回归锚点**　TaskbarInputBoundaryTests.Bug523_* 覆盖真实隐藏窗口两侧裁短、恢复、空区域以及五组 WPF 缩放切换。未模拟反馈设备的 Explorer 长时间运行状态。
+
+### BUG-524｜网易云加载占位歌名阻挡真实曲目和进度
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　社区反馈网易云 3.1.45.205680 在系统媒体卡片显示正确，Melos 保留 Loading、错误封面且没有进度。
+- **涉及文件**　MediaSessionCatalog.cs、MediaSessionService.Metadata.cs、MediaSessionService.cs、MediaSnapshotBuilder.cs、NetEaseMediaProvider.cs。
+- **根因**　无时长、无有效歌手及专辑的 Loading 也会被缓存为正式曲名，阻挡标题兜底、触发错误封面补全。同一标识下还可能有多个系统会话。原机的会话拓扑尚未确认。
+- **修复**　识别网易云占位文本，暂停使用占位封面和搜索，按原会话及版本限制重读。复用已有系统目录，只有同标识下唯一有效的播放会话才一并接管曲目、封面和时钟。保留真实名为 Loading 的有依据曲目和原有跳转限制。
+- **回归锚点**　NetEaseMediaProviderTests.Bug524_* 覆盖歌名保护、标题兜底、限次重试、迟到读数。真实同构建号空白配置的两次静音曲冷启动读到了曲名和进度，系统媒体控制未开启，原反馈组合待确认。
+
+### BUG-525｜省电 60 Hz 连续装饰动画仍在每个渲染帧唤醒
+
+- **版本 / 提交**　V2.0.10 后续 · P0 待原机验证
+- **来源**　集显笔记本从 30 Hz 切回 60 Hz 后仍有卡死报告，关联 BUG-514。
+- **涉及文件**　TaskBarMediaControl.Animation.cs、TaskBarMediaControl.xaml.cs。
+- **根因**　封面与微光虽然限制实际绘制频率，回调仍持续订阅每一帧。确认存在额外调度，尚无原机卡死时的线程证据。
+- **修复**　省电档共用一个低于输入优先级的计时器，按效果需要唤醒。档位切换时重新选择调度方式，静止和卸载后停止，保留 60 Hz 设置和微光开关。
+- **回归锚点**　MemoryAndIgpuPerfTests.Bug525_* 覆盖节拍及停止条件。独显隔离桌面两段 60 Hz WPF 压测合计 140.5 秒，341 次换歌与改宽，3,513 次输入队列探针最长等待 38.32 毫秒，关闭后计时器停止。集显原机长期稳定性待复测。
+
+### BUG-526｜QQ 音乐调进度期间无响应，原生进度条查找可能长时间占用播放器
+
+- **版本 / 提交**　V2.0.10 后续 · P0 已限制查找，待同机实测
+- **来源**　本机反馈。19:03:05 目标 9.61 秒，底栏查找失败，未记录原生滑块点击成功。随后原进程离线，约两秒后发现新进程。
+- **涉及文件**　QQMusicProgress.cs、QQMusicFooterReader.cs、MediaSessionService.cs。
+- **根因**　确认缓存缺失后可能跨进程遍历整个窗口，刷新快照也可能重复触发预热。此次无 Windows 挂起或崩溃事件佐证，无法确认进程退出原因及先后因果。
+- **修复**　只在交互时尝试预热，移除整窗遍历，按同级控件批量读取，排除侧栏和止于底栏上方的歌单，限制查找的节点和等待时间。查找超时后丢弃迟到结果，在底层调用真正返回前禁止重叠查找。窗口无响应时停止补发，已有点击不可再经系统重复提交。只有录音与进程身份一致时才允许正常回退。记录开始、点击与结束耗时。
+- **回归锚点**　QQMusicFooterReaderTests.Bug526_* 覆盖阻塞的 Windows 测试窗口、超时、重复查找和过期读数。初次最小化实测未跳动，保持播放且窗口探测正常。按组读取后，在最小化实机的播放器面板边界下只读定位三次，耗时 321、262 和 270 毫秒。保留 BUG-012、013、031 的确认窗口与预热限制。等待上限不代表可以中断第三方已经进入的同步调用。
+
+### BUG-527｜唱机桌面视图悬停时标题消失，较长外语歌词被过早截断
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　175% 缩放下桌面唱机悬停截图。
+- **涉及文件**　DesktopCardLayoutPolicy.cs、DesktopMusicCardWindow.Pull.cs、DesktopMusicCardWindow.Turntable*.cs。
+- **根因**　普通视图把曲名和播控排在同一高度，悬停切换两者。上下文歌词被限定为单行，长句很快达到最小字号。
+- **修复**　使用与近景一致的 562 × 310 基准尺寸和盘心锚点。保留独立曲名与播控行，五行歌词围绕当前句排布，较长句可换行。同步工具图标、悬停提示与点击区域，减少唱机外圈色带。创建时读取当前进度，修复暂停拖出时可能停在零秒的问题。
+- **回归锚点**　TurntableGestureTests.Bug527_*，隔离桌面 WPF 192 DPI 渲染中文、英文、法语、暂停和浅色长句，验证长按拖出、命中区域、收回及专注切换。
+
+### BUG-528｜法语歌词中的 œ、é 等字符出现乱码
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　QQ 音乐播放《Je Veux》时命中网易云搜索，歌曲 27165940 的 37 行歌词。
+- **涉及文件**　LyricTextEncoding.cs、LyricsTextParser.cs、NetEaseLyricMerge.cs、MusicPlayer2LocalLyrics.cs、SodaShareLyrics.cs、LxMusicMediaProvider.cs。
+- **根因**　歌词接口读数已经包含把 UTF-8 误作西欧单字节字符的痕迹。部分弯引号已经变为直引号，部分不换行空格会在行末被裁掉。直接显示这些片段会影响所有共享歌词文档的界面。
+- **修复**　逐段识别可还原的 UTF-8 字符，保留正常混排内容，法语缺字节情况限定上下文。主词、译文、音译和逐字片段共用修复。仅在片段可合并为显示字母时合并时间范围，保留 HTML 实体单次解码。
+- **回归锚点**　LyricTextEncodingTests.Bug528_* 覆盖两类西欧编码、双重误码、混排、正确文本保护、译文音译和拆字。实取同一歌曲对照原文与解析结果，核验目标单词。在隔离桌面检查展开卡片、胶囊歌词文本、暂停拖出的桌面唱机和全屏。
+
+### BUG-529｜游戏时灵动岛、副屏桌面歌词条看不到长句末尾
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　用户反馈任务栏能滚动显示整句，其他胶囊在游戏时只能读到前半句。
+- **涉及文件**　TaskBarMediaControl.Animation.cs、TaskBarMediaControl.xaml(.cs)、MarqueeLyricText.cs、LyricScrollViewport.cs、DesktopMusicCardWindow.xaml(.cs) 和 Styles、Turntable 分部、TaskbarWindow.xaml.cs、FullscreenSuspensionPolicy.cs。
+- **根因**　滚动只为横向任务栏启用。桌面单行文本超宽就截断，唱机词栏最多容纳两行。全屏时另一块屏幕的任务栏进度也停。灵动岛接入滚动后，文字自己的布局裁剪还会跟着位移，遮住末字。
+- **修复**　可见歌词和同句译文按时间轴、各自字宽推进，固定外框裁剪。桌面卡片复用进度时钟，减少动画时分段阅读，唱机保留可读的双行。全屏覆盖的任务栏继续挂起，另一屏上播放中的歌词复用低频进度更新，装饰动效保持关闭。
+- **回归锚点**　FixedWidthLyricLayoutTests.Bug529_* 覆盖双语、暂停定位、缩放、句尾裁剪、减少动画、跨屏和息屏。隔离桌面 192 DPI 以合成播放时间轴核验灵动岛、六种卡片及模拟游戏状态的任务栏，未在真实双屏游戏中验收。
+
+### BUG-530｜网易云多个用户停在 Loading、同一张错误封面及零进度
+
+- **版本 / 提交**　V2.0.10 后续 · P1，续 BUG-524
+- **来源**　小红书和 B 站两名用户分别反馈网易云 3.1.45 在 Melos V2.0.10 显示相同的 Loading 和白色卡通小人沙发封面，其中一例 Windows 媒体卡片已更新。
+- **涉及文件**　NetEaseMediaProvider.cs、NetEaseTransport.cs、MediaSessionService.Metadata.cs、MediaSessionService.cs、MediaSessionCatalog.cs、MediaSnapshotBuilder.cs。
+- **根因**　V2.0.10 会用占位标题补全封面。复用产品的在线查询分别传空歌手和“网易云音乐”，均命中同一张白色小人沙发图。BUG-524 仍有遗漏，来源菜单预读、切歌直接回读和迟到的时钟可能绕过恢复流程。多个同标识会话下，原来的会话也可能不再收到真实歌曲的变更。两台反馈机的原始会话顺序未取得。
+- **修复**　仅对网易云处理空标题及没有有效署名和时长的加载占位。缓存待确认期间拒绝用新时钟把旧占位转成歌曲。菜单预读不占用选中后的重试次数，切歌回读走同一套判定。新会话或播放事件可触发恢复，只采纳同标识下唯一有效的在播会话，同步读取封面与时钟，跟踪它后续的切歌、播放与进度事件。关闭、换源、重连和退出时解除监听。
+- **回归锚点**　NetEaseMediaProviderTests.Bug530_* 覆盖真歌保护、菜单预读、空读、过期响应、重试结束后恢复和多会话冲突。网易云 3.1.45.205680 隔离空白配置两次冷启动均读出正确静音曲和约 300 秒时长，时钟继续前进。两次均无网易云 SMTC 会话，多会话路径使用可控测试，待原机复测。
+
+### BUG-531｜长按胶囊拉出唱片时专辑跳位、靠边落下裁切及副屏提示残留
+
+- **版本 / 提交**　V2.0.10 后续 · P2，续 BUG-507、BUG-527
+- **来源**　长按拖出手感与动画复审。先上拉再横甩容易失效，停手后副屏提示仍可见。短拉松手的逐帧检查发现机身底部会被窗口边界短暂裁掉。
+- **涉及文件**　TaskbarWindow.CardPull.cs、CapsuleCardGesture.cs、TurntableGesture.cs、DesktopMusicCardWindow 的 Pull、Turntable、TurntableInput 与窗口定位逻辑。
+- **根因**　胶囊和唱片分开计算尺寸、转角与位置，展开和落位使用不同动画时钟。横甩方向依赖从按下点开始的总位移，静止时未及时重新判断落点。
+- **修复**　长按收拢时准备隐藏窗口，让圆形专辑把尺寸和转角交给唱片。按拖动距离控制唱片、唱臂、歌词与播控，回拖可逆。落位时按同一帧的可见区域调整位置。横甩依照最近一段移动，反向收手和停顿能解除甩动，屏顶保留小范围容差。普通点击、取消和拉回不写入卡片位置。
+- **回归锚点**　TurntableGestureTests.Bug531_* 覆盖唱片展开范围、唱臂余量、不同缩放与负坐标落位、横甩反悔、停顿和屏顶抖动。隔离桌面以模拟指针驱动 WPF 窗口，检查短按、只长按、退回再拖出、靠边短拉、已有卡片取消和全屏恢复。跨屏方向由模拟屏幕测试覆盖。
+
+### BUG-532｜Win10 收起卡片后再次点胶囊可能卡住
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　Win10 第二次打开卡片后无响应。缺少原机调用栈。
+- **涉及文件**　TaskbarFullPanelWindow.xaml.cs、TaskbarWindow.xaml.cs。
+- **根因**　窗口失活时会同步发起关闭，关闭动画停用时可能重入窗口激活。下次打开前，焦点窗口检查未必覆盖实际挂接的任务栏。
+- **修复**　即时记录本次点击，异步复核卡片版本、焦点与可见性后收起。再次展开前在后台短测父窗口，只给瞬时忙碌一次有限重试。丢弃过期请求。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug532_* 用两个线程的隐藏窗口覆盖再次点击、父窗阻塞和过期回复。Win10 现场仍待复测。
+
+### BUG-533｜任务栏胶囊原生可见性和实际裁剪区域失配后未恢复
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　胶囊间歇性消失，操作任务栏后又出现。
+- **涉及文件**　TaskbarWindow.xaml.cs。
+- **根因**　WPF 的可见状态可能与系统子窗口实际状态不同。全屏时节省重排的提前返回还会跳过区域检查。
+- **修复**　在原慢速定位检查中先核对原生区域和可见位。确认父窗仍可响应、位置安全、区域有效且允许显示，再无激活恢复。自动隐藏和主动停用继续生效。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug533_* 覆盖隐藏子窗恢复、退役父窗及全屏省电路径。原机触发条件未确认。
+
+### BUG-534｜酷狗底栏整秒读数使歌词在换句时回跳
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　酷狗播放中偶发短暂退回前一句、歌词跟拍滞后。
+- **涉及文件**　KugouClientControls.cs、MediaSessionService.PlaybackMode.cs。
+- **根因**　底栏只返回整秒，每次采样直接替换已插值的进度，损失同一秒内的小数。
+- **修复**　同曲新样本仍在同一个显示秒内时保留合理的小数进度。暂停不推进，乱序样本丢弃，换曲、真实跳转及百分比回退采用对应读数。未改动校准保存范围。
+- **回归锚点**　KugouClockContentionTests.Bug534_* 覆盖连续采样、倍速、暂停、回拖和切换时钟。待噪声、实际音频延迟及同曲校准回退复测。
+
+### BUG-535｜酷狗合唱曲只显示首位歌手且中文括号标题匹配不到歌词
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　《隐喻 (我在等你读懂我的隐喻)》有双歌手署名，系统仅报告一位。
+- **涉及文件**　MediaSnapshot.cs、MediaSnapshotBuilder.cs、MediaSessionService.cs、KugouClientControls.cs、LyricsMatchPolicy.cs。
+- **根因**　不完整的系统署名先参与歌词查询，缺专辑时无法判断中文括号是歌词摘句还是另一录音版本。
+- **修复**　同版完整标题和署名核对后才从客户端补齐歌手，再结合时长查词。缺专辑时，仅在括号内长句包含原名、完整合唱署名一致且时长差小于 1.5 秒等条件成立时允许均衡匹配。
+- **回归锚点**　LyricsRecordingSearchTests.Bug535_*、MediaSnapshotBuilderLyricsTests.Bug535_* 覆盖样本及录音冲突。客户端未提供完整署名时仍可能无法确认。
+
+### BUG-536｜全屏上一首和下一首按钮跳到相邻歌词
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　MusicBee 全屏点击下一首后只前进几秒。
+- **涉及文件**　Assets/Focus/focus.html、viewer.js、interface-text.js、FocusLyricsWindow.cs。
+- **根因**　全屏按钮调用歌词跳句，所有使用该界面的播放器都受影响。
+- **修复**　按钮按当前曲目和播放器能力发送切歌命令。无歌词仍可切歌，试播不控制真实播放器。方向键保留按句跳转。
+- **回归锚点**　FocusHandshakeAndWin10CardTests.Bug536_*、focus-interface.test.mjs。实际页面配合模拟宿主检查按钮发出的命令，未验证真实 MusicBee。
+
+### BUG-537｜MusicBee 本地 FLAC 内嵌歌词未进入本地读取流程
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　带内嵌歌词的 FLAC 在 MusicBee 播放时未优先使用文件内歌词。
+- **涉及文件**　MusicBeeCurrentFile.cs、MusicPlayer2LocalLyrics.cs、LyricsService.cs、MediaSnapshotBuilder.cs。
+- **根因**　原读取入口只识别 MusicPlayer2，Windows 媒体会话没有提供可信的当前文件路径。
+- **修复**　通过已有 MusicBee IPC 插件查询当前文件，限制为本地录音，核对文件标签及读取前后路径。失配、超时、无插件时回退原有查词流程。
+- **回归锚点**　MusicBeeLocalLyricsTests.Bug537_* 覆盖三种 FLAC 注释、路径检查和共享数据格式。真实播放器与插件组合待验证。
+
+### BUG-538｜Windows 媒体服务被禁用时连接页没有恢复提示
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　系统媒体服务启动类型被改为禁用，连接失败时界面仍只建议检查播放器。
+- **涉及文件**　MediaSessionCatalog.cs、MediaSessionService.cs、ExtraFeaturesViewModel.cs、TaskbarFullPanelWindow.xaml.cs、三份语言资源。
+- **根因**　连接失败只写日志，空会话列表在状态变化时不会触发刷新。
+- **修复**　仅在连接失败时检查服务禁用错误或 NPSMSvc 启动类型。连接引导和媒体设置同步显示恢复手动启动、重启的说明，恢复后清除。正常空列表和无权限不会单独触发。
+- **回归锚点**　SettingsPersistenceServiceTests.Bug538_*、ConnectionFeedbackTests.Bug538_* 覆盖禁用错误、恢复、空列表与普通引导。使用模拟状态，不修改系统服务。
+
+### BUG-539｜桌面网易云的应用音量可能选中浏览器
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　反馈网易云 3.1.32 桌面版调音量无效，Edge 可用。
+- **涉及文件**　MediaSourceProcessResolver.cs。
+- **根因**　桌面来源与网页来源共用浏览器候选，活动音频或历史选择会使浏览器胜出。
+- **修复**　已识别的桌面 cloudmusic 来源只匹配同名进程，忽略误记的浏览器。网页仍走原浏览器路径。
+- **回归锚点**　MediaSourceCompatibilityTests.Bug539_* 修复前复现错误匹配，修复后覆盖进程名、完整路径、历史映射与网页版。具体 3.1.32 现场仍需复测。
+
+### BUG-540｜任务栏移动后区域无效会持续快速检查
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　复核持续占用反馈时发现可达路径，尚无 Win11 26H2 长时现场证据。
+- **涉及文件**　TaskbarMotionPolicy.cs、TaskbarWindow.xaml.cs。
+- **根因**　任务栏返回空矩形时稳定判断提前退出，50 毫秒计时器未停止。
+- **修复**　区域无效时停止快查并清空稳定计数，保留原慢速采样和窗口事件恢复，恢复后仍需两次定时采样确认。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug540_* 用实际计时器和模拟矩形序列检查停止、同矩形恢复和稳定条件。
+
+### BUG-541｜全屏标题较短时歌手名仍被过早截断
+
+- **版本 / 提交**　V2.0.10 后续 · P2
+- **来源**　预览两字歌名时，短歌手名仍显示省略号。
+- **涉及文件**　Assets/Focus/stage.css。
+- **根因**　歌手显示宽度上限按标题自适应宽度计算，短标题反而压缩了歌手。
+- **修复**　让标题行按可用视口宽度居中，歌手上限按整行宽度计算。
+- **回归锚点**　FocusHandshakeAndWin10CardTests.Bug541_*，检查 192 DPI、窄屏、长标题与中英文显示。
+
+### BUG-542｜将单曲校准设为播放器默认值时短暂重复叠加
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　酷狗实机测试中，提前 0.6 秒设为默认时，歌词快照先报 1.2 秒、再报 0.6 秒，两次通知相隔约 1 毫秒。
+- **涉及文件**　LyricTimingPolicy.cs、SettingsManager.cs。
+- **根因**　保存播放器默认值与移除单曲增量分别触发同步刷新，第一次刷新仍叠加旧增量。清除默认及其抵消量也有相同问题。
+- **修复**　两项数据都写好后才按原属性名通知订阅者，清除默认时保留独立的单曲偏移。
+- **回归锚点**　LyricTimingDeltaTests.Bug542_*。验证保存、清除及保留非抵消偏移。此问题只解释瞬时错误，尚无证据表明同曲校准值会自行丢失。
+
+### BUG-543｜酷狗打开歌曲详情页后无系统媒体会话时无法识别
+
+- **版本 / 提交**　V2.0.10 后续 · P1
+- **来源**　Windows 酷狗 20.1.61.28014 在歌曲详情页持续播放本地测试轨，修复前两次独立检测共 47 秒均未发布曲目信息。
+- **涉及文件**　KugouClientControls.Discovery.cs。
+- **根因**　歌曲详情页将曲目移至上方，底栏有时钟和播放键但没有歌名，原条件要求底栏重复出现曲名。
+- **修复**　仅在明确展开详情、标题含歌手、底栏具有唯一有效时钟且无冲突文本时接受该布局。保留窗口归属、前后标题校验和播放按钮要求。
+- **回归锚点**　KugouClientControlsTests.Bug543_*。在同一窗口验证完整合唱署名、时长、歌词、暂停、继续、回拖和换曲。使用静音测试轨，未验证人声同步。
+
+### BUG-544｜长按胶囊起手闪出第二张封面，收缩时圆形专辑变扁
+
+- **版本 / 提交**　V2.0.10 后续 · 交互
+- **来源**　逐帧回放按住歌名进入拖出状态，出现先在鼠标下闪出小胶囊再退回封面位置的画面。
+- **涉及文件**　TaskbarWindow.CardPull.cs、TaskBarMediaControl.xaml、CapsuleCardGesture.cs。
+- **根因**　按压的横纵缩放不同。动画时钟首帧前使用了收拢终点作为初值，原封面还随整条胶囊淡出。松手时又将未释放的缩放计入了回位坐标。
+- **修复**　按下后等比轻收，原封面加速旋转。接手时直接使用当前边界、圆心和角度，同帧隐藏原封面。松手以未缩放的布局位置为终点，旋转减速归位。短按及拖动阈值不变。
+- **回归锚点**　CapsuleCardGestureTests.Bug544_*；隔离桌面检查交接帧、长按立即松开、收缩中松开、收拢后松开和往返拖动。
+
+### BUG-545｜长按收缩时内容过早消失，快速拖出与松手时卡片突然放大
+
+- **版本 / 提交**　V2.0.10 后续 · 交互
+- **来源**　日用版反馈收缩观感和展开流畅度不足。隔离桌面复现快速上拖、反向拖回、短拖落地时的跳帧与底部裁切。
+- **涉及文件**　TaskbarWindow.CardPull.cs、CapsuleCardGesture.cs、MainWindow.xaml.cs、DesktopMusicCardWindow.xaml.cs、DesktopMusicCardWindow.Pull.cs、DesktopMusicCardWindow.Turntable.cs。
+- **根因**　内容淡出早于外壳收拢。首次构造桌面卡片阻塞收拢末段。展开直接采用最新一次指针采样的距离。提前松手还会将剩余上提位移叠加到已贴边的卡片上。桌上已有唱片机时，拖出错误地沿用全尺寸首帧。
+- **修复**　两端错时收拢，文字与按钮沿边缘渐隐，封面沿左侧圆角移动。播放时在空闲阶段一次性准备卡片控件，沿用闲置回收。指针位置即时更新，展开按渲染帧跟随，松手从当前进度和速度继续，移动范围受窗口边界约束。再次拖出时复用窗口，首帧仍继承胶囊的封面大小和转角，原位置只用于取消恢复。
+- **回归锚点**　TurntableGestureTests.Bug545_*。隔离桌面检查三种时机取消、往返拖动同窗复用、已开卡片重新拖出首帧、四角短拖落地和全屏返回。
+
+### BUG-546｜唱机缩放读数遮住歌词与唱臂，卡片形态面板分组不一致
+
+- **版本 / 提交**　V2.0.10 后续 · 桌面卡片
+- **来源**　日用版卡片形态和唱机缩放 100% 截图。
+- **涉及文件**　DesktopMusicCardWindow.xaml、DesktopMusicCardWindow.Styles.cs、DesktopCardResizeStageWindow.cs、DesktopMusicCardWindow.Turntable*.cs、TurntablePickup.cs、CardLayoutGlyph.cs。
+- **根因**　实时缩放预览和实际卡片均沿用了竖版封面的提示位置。形态预览分成大小不一的按钮，说明文字有不同的宽度限制。
+- **修复**　唱机预览和落位使用同一左上坐标，仅显示百分比。统一六个预览，说明随选项变化。移除底部固定工具条，通过唱片播放和切歌，唱臂和盘面均可调进度。金属反光跟随专辑色。
+- **回归锚点**　DesktopCardAvailabilityTests.Bug546_*。隔离桌面检查 72%、100%、165% 的预览与落位、唱臂经过右侧切歌区域、中英文面板和近景。
+
+### BUG-547｜灵动岛遗漏媒体字号，竖向任务栏放大后退回纯封面
+
+- **版本 / 提交**　V2.0.10 后续 · 字号与设置
+- **来源**　300% 下竖向任务栏双语歌词消失。
+- **涉及文件**　TaskBarMediaControl.xaml.cs、TaskBarMediaControl.Typography.cs、DynamicIslandWindow.xaml.cs、MainWindow.xaml.cs、SettingsAppearanceResources.xaml、FullPanelPreferencesWindow.xaml、GradFlowColorPicker.cs。
+- **根因**　灵动岛使用固定字号系数。竖向任务栏测量时未给双行歌词限制换行高度。
+- **修复**　按当前形态和行数从原始字号重新适配。竖栏限制长歌词换行高度。设置滑杆使用圆角连续填充，保留拖动热区，RGB 渐变编辑器保留采样点。
+- **回归锚点**　IslandLyricsDisplayTests.Bug547_*、SettingsKeyboardRouteTests.Bug547_*。隔离桌面覆盖任务栏与灵动岛横竖布局、歌名、单行、双行、80% 到 300% 再恢复。
+
+### BUG-548｜胶囊长按起手延迟，提前上提时唱片跳到指针
+
+- **版本 / 提交**　V2.0.10 后续 · 任务栏长按拖出
+- **来源**　按压、收拢和拖出之间有停顿。175% 缩放隔离桌面模拟，长按成立 35 毫秒后上提，原有两个窗口交接时圆心坐标差约 138 DIP。
+- **涉及文件**　TaskbarWindow.CardPull.cs、TaskBarMediaControl.Animation.cs、CapsuleCardGesture.cs、DesktopMusicCardWindow.Pull.cs、DesktopMusicCardWindow.Turntable.cs、MainWindow.xaml.cs。
+- **根因**　按下后先等 110 毫秒，收拢等到长按成立才开始。专辑转速与原有旋转叠加。卡片从指针位置显示，内部平移有距离上限，首帧可能没有补偿。预加载取消后无法再排队。
+- **修复**　按下立即压缩，158 毫秒后开始可撤销的收拢，保留 350 毫秒鼠标捕获门槛。按播放转速加速和滑回。长按确认后准备被动窗口，按实际盘心和目标屏幕缩放放置首帧，跟随指针消化剩余位移，恢复关闭后的空闲预加载。
+- **回归锚点**　CapsuleCardGestureTests.Bug548_*、TurntableGestureTests.Bug548_*。隔离桌面覆盖短按与中途松手、提前上提、退回再拉、边缘落位与取消清理。
+
+### BUG-549｜从黑胶拉出卡片时，中段突然撑开，盘心离开指针
+
+- **版本 / 提交**　V2.0.10 后续 · 唱机卡片展开
+- **来源**　用户反馈唱片到卡片衔接缺乏跟手感。隔离桌面默认大小上拉 76 到 96 个逻辑像素，卡片宽度由 210 跳到 320，继续拉到 156 时盘心比指针高出 32。
+- **涉及文件**　CapsuleCardGesture.cs、DesktopMusicCardWindow.Pull.cs、DesktopMusicCardWindow.Turntable.cs。
+- **根因**　盘面放大、机身横向展开和底部留白同时加速，提前触碰工作区边界并推动窗口偏移。反向移动时展开速度仍有残留。
+- **修复**　按卡片缩放和拉动距离分配行程，盘面先长，机身接力。左右圆角分别贴合盘面和唱臂，刻纹跟着盘沿扩大。按可用宽度从当前歌词向外依次显示上下两组歌词。反向拉动时消除反向惯性。
+- **回归锚点**　TurntableGestureTests.Bug549_*、Bug531_ReversePull*。逐像素检查卡片宽度、盘心位置、各阶段边界及反向拉动。
+
+### BUG-550｜桌面唱机的歌词和曲目信息争抢空间，悬停后艺人消失
+
+- **版本 / 提交**　V2.0.10 后续 · 桌面唱机
+- **来源**　长按胶囊拖出唱机后的整卡体验反馈。
+- **涉及文件**　DesktopMusicCardWindow.Turntable.cs、DesktopMusicCardWindow.TurntableFinish.cs、DesktopCardLayoutPolicy.cs、CapsuleCardGesture.cs。
+- **根因**　旧布局把标题与操作反馈放在唱片下方的固定区域，进度会替换艺人信息。歌词和曲目信息分散，默认字体没有跟随播放器。盘心上移还给下方留下了明显空白。
+- **修复**　盘心垂直居中，盘座、唱臂底座和金属表面共用专辑色。歌名、艺人和五行歌词沿同一左边缘排列，长标题按实测高度让出空间，时间与操作反馈独立显示在盘下。拖出时从唱臂一侧依次展现当前句、上下句和曲目信息。
+- **回归锚点**　TurntableGestureTests.Bug550_*、Bug527_CaptionAndTransport*、Bug549_*、DesktopCardAvailabilityTests.Bug546_*。另核对双行歌词、长歌名、多位艺人、无歌词、浅色和盘心近景。
+
+### BUG-551｜唱机盘心与当前句错位，长歌名或前奏结束时文字跳动
+
+- **版本 / 提交**　V2.0.10 后续 · 桌面唱机
+- **来源**　用户反馈唱机、歌词、曲目信息缺少一体感。复查长标题、前奏和双行歌词交替的渲染帧。
+- **涉及文件**　DesktopMusicCardWindow.Turntable.cs、DesktopMusicCardWindow.TurntableFinish.cs、DesktopCardLayoutPolicy.cs。
+- **根因**　歌词纵坐标受标题高度影响，前奏沿用无歌词布局，逐行直接替换。预览和主句分别排字还会在交接时改变断行位置。
+- **修复**　当前句对齐盘心，曲目署名沿盘座下方延展，操作反馈放在上方。已有同步歌词时前奏弱显第一句。正常相邻换句复用唱盘原有帧回调，保持双行断句，跳转、减弱动效及切歌直接定位。盘面反光与底座沿用同一张专辑的取色。
+- **回归锚点**　TurntableGestureTests.Bug551_*、Bug550_*、Bug527_CaptionAndTransport*。按 101 个换句位置核对行距，另查长标题与多歌手、前奏、近景及反拉。
+
+### BUG-552｜桌面唱机常驻机构压过封面，盘心经过人像且封面一直倒转
+
+- **版本 / 提交**　V2.0.10 后续 · 桌面唱机
+- **来源**　用户反馈唱机与歌词不协调，确认尝试让专辑封面作为静置主体，接近唱片时再呈现机械细节。
+- **涉及文件**　CapsuleCardGesture.cs、DesktopMusicCardWindow.Turntable.cs、DesktopMusicCardWindow.TurntableInput.cs。
+- **根因**　原有拉出动作同时决定唱臂和盘面，落地后始终使用旋转的小唱标，机身覆盖了歌词卡本来的专辑色。直接把唱标放大又会与内圈唱针重叠。
+- **修复**　封面跟随胶囊原角度打开后回正，底色透出原有专辑配色。鼠标进入盘面后先让出音轨再落针，退出时沿原路径收回。落地抑制原地鼠标消息，隐去的机械部件不参与命中判定。无图时压出中心孔，独立近景保留完整唱机。
+- **回归锚点**　TurntableGestureTests.Bug552_*、Bug531_ReversePull*、DesktopCardAvailabilityTests.Bug546_*。另查快速反向、暂停和无图、拖出与近景。
+
+### BUG-553｜点击任务栏胶囊时卡片与任务栏可能同时无响应
+
+- **版本 / 提交**　V2.0.10 后续 · P0 待现场验证
+- **来源**　B 站用户反馈只有 30 帧档点击后能正常使用，其他档卡片及任务栏均无法交互。评论位于 Win10 报告下，反馈者的系统版本未确认。
+- **涉及文件**　MainWindow.xaml.cs、TaskbarWindow.xaml.cs、TaskbarWindow.CardPull.cs、TaskbarFullPanelWindow.Anchor.cs、TaskbarFullPanelWindow.xaml.cs、UiFreezeWatchdog.cs。
+- **根因**　检查任务栏后构造卡片可耗时数百毫秒，超过父窗口回执 120 毫秒的有效期。高档位还在窗口显示和激活期间对透明表面同时做缩放与动态裁剪。另有日用版预览在按下事件中同步关闭的重入风险。已测到输入等待，未复现反馈机持续卡死，尚无其线程栈。
+- **修复**　从任务栏点击时在构造后及激活前异步复核宿主，切走或被新请求取代时放弃旧操作。使用固定尺寸淡入淡出，首帧之后再尝试激活，保留正常播放帧率。延后销毁预览及动画结束后的窗口。无响应日志区分当前操作与最近一次首帧进度。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug553_*、Bug532_*。隔离桌面测试覆盖忙碌的模拟父窗口、过期焦点、重复打开与收起反转。模拟首帧阻塞时确认日志记录 Panel.FirstFrame。真实 Explorer 与反馈机仍待验证。
+
+### BUG-554｜旧版覆盖升级后遗留已停用的 Mica 原生库
+
+- **版本 / 提交**　V2.0.11 本机候选 · 覆盖升级
+- **来源**　日用目录实查多出 MicaWPFRuntimeComponent.dll，与本地 V1.4、V1.4.1、V1.4.2 便携包内文件的 SHA-256 完全一致。新包不含该文件，本机未观察到进程加载它。
+- **涉及文件**　tools/relaunch-app.ps1、installer/AFMediaBar.iss、tests/relaunch-app.tests.ps1、DeliveryBoundaryTests.cs。
+- **根因**　发布检查会拒绝多余 DLL，但旧目录覆盖安装只写入当前文件，已停用组件继续留在原处。
+- **修复**　只对旧版同名同摘要文件操作。日用替换时先移入事务备份，启动失败时一起恢复。安装向导仅在成功结束时尝试清理。其他摘要和无关 DLL 保留。
+- **回归锚点**　DeliveryBoundaryTests.Bug554_*、relaunch-app.tests.ps1 的 retired-runtime、unrelated-runtime、executable、launch、early-exit。定向测试修复前仅 retired-runtime 失败。
+
+### BUG-555｜从胶囊进入专注后，退出时桌面又出现悬浮胶囊
+
+- **版本 / 提交**　V2.0.11 本机候选
+- **来源**　日用验收要求从胶囊进入专注后，退出只保留任务栏原位。旧逻辑由源码确认。
+- **涉及文件**　GameCapsuleWindow.cs、GameCapsuleWindow.Motion.cs、GameCapsuleWindow.Pickup.cs、TaskbarWindow.GameCapsule.cs。
+- **根因**　专注接手后，原悬浮胶囊仍订阅窗口状态变化。全屏关闭后，SyncFocus 将透明度重新设为 1。
+- **修复**　新建专注、复用已有窗口和无动画直达共用同一条规则，移交后关闭这次手势创建的悬浮窗，解除订阅并清空所属任务栏引用。普通桌面落点和无效目标保留原有行为。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug555_*、CapsuleFlightTests.FirstBeatMovesOneRoundAlbumToTheGripBeforeOpening。隔离 Windows 桌面使用模拟任务栏与真实专注窗口验证主副屏交接、退出与重复打开。
+
+### BUG-556｜任务栏响应探测通过后，第二次打开卡片仍可能同步等待焦点交接
+
+- **版本 / 提交**　V2.0.11 本机候选 · P0 待 Win10 现场验证
+- **来源**　BUG-532 的 Win10 第二次点开报告、BUG-553 的 30 帧与其他档差异。两台电脑的系统和线程栈没有全部确认。
+- **涉及文件**　TaskbarFullPanelWindow.xaml.cs、TaskbarFullPanelWindow.Anchor.cs、TaskbarFullPanelWindow.Visuals.cs、TaskbarFullPanelWindow.LyricMotion.cs、TaskbarFullPanelWindow.MusicLight.cs、TaskbarFullPanelWindow.Melody.cs、MainWindow.xaml.cs。
+- **根因**　外部窗口和胶囊共享输入队列时，WM_NULL 响应正常仍可能在 Activate 的 WM_ACTIVATE 交接中同步等待。在 Win11 隔离桌面用独立进程模拟宿主，注入 620 毫秒延迟，修前 60 帧第二次打开测得 626.9 毫秒输入等待。未复现原机持续无响应，模拟延迟也可影响 30 帧。
+- **修复**　最后一次探测后重新读取共享焦点，有外部所有者或探测失效时保留原焦点。卡片激活前沿用全局点外收起与前台切换检测，胶囊命中使用实时物理边界。先完成首帧和输入处理，再启动持续渲染和诊断，关闭时停止回调，反向打开时恢复。全局帧率不变。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug553_AResponsiveTrayDoesNotAuthorizeSynchronousFocusTransfer、Bug553_PassivePanelDismissalIsArmedUntilRealActivation，另用隔离进程测试冷启动、反复展开和关闭、快速反向、点外收起与多档播放。Win10 原机需要单独验收。
+
+### BUG-557｜任务栏左侧空间紧张时拖出的胶囊也过小
+
+- **版本 / 提交**　V2.0.11
+- **来源**　日用版反馈，左下角任务栏胶囊被挤窄后，拖出仍难以阅读。
+- **涉及文件**　GameCapsuleWindow、GameCapsuleGesture、ExperienceSettings、SurfaceResetPlan。
+- **根因**　悬浮窗口沿用任务栏实际宽度，脱离任务栏后仍受挤压，且没有独立缩放入口。
+- **修复**　手动拖出时用独立宽度等比展开，默认 384，拖动左右端调整，双击边缘复原。按显示器工作区临时限制大小，不改写偏好。游戏自动显示仍穿透鼠标。
+- **回归锚点**　CapsuleFlightTests.Bug557_* 覆盖默认、保存、工作区与缩放锚点。另在隔离桌面检查中英文、播放按钮命中及取消。

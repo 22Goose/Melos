@@ -28,7 +28,9 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         nameof(PreviewHighContrast), typeof(bool), typeof(DisplayModesPage), new PropertyMetadata(false, static (sender, _) =>
         {
             var page = (DisplayModesPage)sender;
-            if (page._isSubscribed) page.UpdateCapsuleBackgroundPreview(animate: false);
+            if (!page._isSubscribed) return;
+            page.UpdateCapsuleBackgroundPreview(animate: false);
+            page.RefreshCardSample();
         }));
     private bool PreviewHighContrast => (bool)GetValue(PreviewHighContrastProperty);
 
@@ -37,7 +39,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     private string _currentSectionName = string.Empty;
     private bool _isSubscribed;
     private SettingsPreviewState _previewState;
-    private (ImageSource? Cover, string Hex, bool Follow, bool Focus)? _solidInput;
+    private (ImageSource? Cover, FullPanelPresentationSettings Preferences, bool Contrast)? _sampleInput;
     private bool _syncingDesktopCardControls;
     private bool? _lastPreviewLightSurface;
     private (ImageSource? Artwork, bool Dark, FullPanelPresentationSettings Presentation, PlayerForegroundMode Ink, int Opacity)? _albumInput;
@@ -173,7 +175,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         _previewState = _previewState.ReturnToSettings();
         CardPreview.ReleaseMedia();
         ReleaseCapsulePreviewMedia();
-        _solidInput = null;
+        _sampleInput = null;
         _albumInput = null;
         _albumSample = default;
         _isSubscribed = false;
@@ -307,7 +309,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (CardPreview.Visibility != Visibility.Visible)
         {
             CardPreview.ReleaseMedia();
-            if (!ViewModel.IsFullPanelMode) _solidInput = null;
+            if (!ViewModel.IsFullPanelMode) _sampleInput = null;
         }
         RefreshCardSample();
     }
@@ -346,18 +348,13 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 ? "Loc.Settings.Panel.CoverHint" : "Loc.Settings.Panel.CoverNeedsInfo");
         if (ViewModel.IsDesktopCardMode && !_previewState.Visible) return;
 
-        var input = (Preview.PreviewArtwork, settings.SolidBackgroundColor, settings.SolidFollowArtwork,
-            Focus: settings.UseFocusPalette && !SystemParameters.HighContrast);
-        if (input != _solidInput)
+        var input = (Preview.PreviewArtwork, settings, SystemParameters.HighContrast);
+        if (input != _sampleInput)
         {
-            _solidInput = input;
-            var color = SolidCardThemePalette.ResolveEffectiveSolidColor(Preview.PreviewArtwork, settings, input.Focus);
-            var fill = new SolidColorBrush(color);
-            var ink = new SolidColorBrush(SolidCardThemePalette.ResolvePrimaryInk(color));
-            fill.Freeze();
-            ink.Freeze();
-            SolidCardSwatch.Background = fill;
-            SolidCardSwatchInk.Background = ink;
+            _sampleInput = input;
+            var samples = PanelThemeSamples.Apply(this, Preview.PreviewArtwork, settings);
+            SolidCardSwatch.Background = samples.Solid;
+            SolidCardSwatchInk.Background = samples.Ink;
         }
         if (!_previewState.Visible) return;
         var layout = ViewModel.IsFullPanelMode
@@ -365,7 +362,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             : CardPreviewLayout.ForDesktop(app.DesktopCard);
         CardPreview.Update(layout, settings.VisualTheme, SolidCardSwatch.Background, SolidCardSwatchInk.Background,
             Preview.PreviewArtwork, Preview.PreviewTitle, Preview.PreviewArtist,
-            layout.Desktop ? desktop.BackgroundOpacity(SystemParameters.HighContrast) : 1);
+            layout.Desktop ? desktop.BackgroundOpacity(SystemParameters.HighContrast) : 1,
+            Resources[typeof(PanelThemeSamples)] as PanelThemeSamples);
     }
 
     private void OnPreviewPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -906,7 +904,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (tall)
         {
             RefreshVerticalArtist();
-            double scale = bar.MediaFontSizePercent / 100d;
+            // The miniature has two 19-DIP title lines and a fixed artist row.
+            double scale = Math.Min(1.25, bar.MediaFontSizePercent / 100d);
             VerticalTrackTitle.FontSize = 12 * scale;
             VerticalTrackArtist.FontSize = 11 * scale;
         }

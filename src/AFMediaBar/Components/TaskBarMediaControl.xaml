@@ -472,6 +472,7 @@
                                         <ScaleTransform x:Name="SongImageResizeScale" />
                                         <ScaleTransform x:Name="DiscBeatScale" ScaleX="1" ScaleY="1" />
                                         <RotateTransform x:Name="SongImageResizeTilt" />
+                                        <RotateTransform x:Name="SongImagePressTurn" />
                                         <TranslateTransform x:Name="SongImageResizeOffset" />
                                         <RotateTransform x:Name="DiscLightUnrotate" />
                                         <ScaleTransform x:Name="DiscLightTilt" />
@@ -652,7 +653,7 @@
                                             <TranslateTransform x:Name="CapsuleLyricShift" />
                                         </Grid.RenderTransform>
                                         <!-- The viewport and progress rail stay fixed during the phrase handoff. -->
-                                        <TextBlock x:Name="SongLyrics"
+                                        <local:MarqueeLyricText x:Name="SongLyrics"
                                                    Text=""
                                                    HorizontalAlignment="Stretch"
                                                    VerticalAlignment="Center"
@@ -698,11 +699,10 @@
                                         Cursor="Hand"
                                         Tag="MediaAction"
                                         MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp">
-                                    <TextBlock x:Name="SongLyricsSecondary"
+                                    <local:MarqueeLyricText x:Name="SongLyricsSecondary"
                                                Text=""
                                                HorizontalAlignment="Stretch"
                                                VerticalAlignment="Center"
-                                               Margin="2,0,0,0"
                                                TextAlignment="Center"
                                                TextTrimming="CharacterEllipsis"
                                                SnapsToDevicePixels="True"

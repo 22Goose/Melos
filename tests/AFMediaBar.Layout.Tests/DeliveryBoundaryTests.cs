@@ -87,6 +87,20 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug554_OnlyRemoveTheKnownRetiredRuntimeAfterSuccessfulSetup()
+    {
+        const string digest = "E254C3AE0AAF363732EB792069345B290A6425E444CFC20B6F48970D21D1E143";
+        var installer = Read("installer/AFMediaBar.iss");
+        var relaunch = Read("tools/relaunch-app.ps1");
+        Before(installer, @"{app}\MicaWPFRuntimeComponent.dll", "GetSHA256OfFile(LegacyFile)");
+        Before(installer, digest, "DeleteFile(LegacyFile)");
+        Before(installer, "CurStep = ssDone", "    RetireLegacyMicaRuntime;");
+        Before(relaunch, digest, "[IO.File]::Move($retired, $backup)");
+        Before(relaunch, "[IO.File]::Move($retired, $backup)", "$applied.Push([pscustomobject]");
+        StringAssert.Contains(Read("tests/relaunch-app.tests.ps1"), "'unrelated-runtime'");
+    }
+
+    [TestMethod]
     public void Bug427_PublishAndRelaunchRejectUndeclaredRuntimeFiles()
     {
         var project = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));

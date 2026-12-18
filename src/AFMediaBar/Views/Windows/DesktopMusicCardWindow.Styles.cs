@@ -131,6 +131,7 @@ public partial class DesktopMusicCardWindow
         _activeSpec = spec;
 
         // Toggle active visual stage (strictly 1 visible at a time -> zero cross-stage overlap)
+        SyncTurntableHost(style);
         FlagshipWidescreenStage.Visibility = UsesWideStage ? Visibility.Visible : Visibility.Collapsed;
         PortraitVinylStage.Visibility = style == DesktopCardStyle.PortraitVinyl ? Visibility.Visible : Visibility.Collapsed;
         MinimalLyricBarStage.Visibility = style == DesktopCardStyle.MinimalLyricBar ? Visibility.Visible : Visibility.Collapsed;
@@ -597,6 +598,7 @@ public partial class DesktopMusicCardWindow
             ? curView.PrimaryText
             : prev is not null || next is not null ? "♪" : fallbackCurrent;
         string activeSub = curView.SecondaryText;
+        _hasCurrentTranslation = !string.IsNullOrWhiteSpace(activeSub);
         bool instrumental = current is null && (prev is not null || next is not null);
         CurrentLyricText.Opacity = WideCurrentLyricText.Opacity = instrumental ? 0.42 : 1;
         SetLyricPreviewEmphasis(instrumental && next is not null);
@@ -820,10 +822,10 @@ public partial class DesktopMusicCardWindow
     {
         bool light = field.IsLightSurface;
         void Tint(string key, Color color) => TintResourceSolid(key, _activeColorField.UsesNeutralSolidInk ? NeutralInk(color) : color);
-        Tint("CardPopoverSurfaceBrush", light ? Color.FromArgb(0xF4, 0xFA, 0xFA, 0xFC) : Color.FromArgb(0xF2, 0x13, 0x17, 0x22));
+        Tint("CardPopoverSurfaceBrush", Mix(light ? Color.FromRgb(249,248,245) : Color.FromRgb(20,21,23), field.Orb1Core, .10));
         Tint("CardPopoverBorderBrush", light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
         Tint("CardPopoverTileBgBrush", light ? Color.FromArgb(0x10, 0x18, 0x16, 0x14) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-        Tint("CardPopoverTileActiveBgBrush", light ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        Tint("CardPopoverTileActiveBgBrush", Alpha(Mix(field.DockInkStrong, field.Orb1Core, .54), light ? (byte)50 : (byte)76));
         Tint("CardPopoverTileActiveBorderBrush", light ? Alpha(field.DockInkStrong, 0x78) : Alpha(field.LyricPeak, 0x86));
         Tint("CardPopoverInkStrongBrush", light ? Color.FromRgb(0x18, 0x18, 0x1B) : Color.FromRgb(0xF7, 0xF9, 0xFD));
         Tint("CardPopoverInkMutedBrush", light ? Color.FromArgb(0x9E, 0x24, 0x24, 0x2A) : Color.FromArgb(0xA8, 0xC8, 0xD6, 0xEC));
@@ -842,22 +844,29 @@ public partial class DesktopMusicCardWindow
         {
             bool selected = _activeStyle == target;
             btn.Background = selected ? activeBg : normalBg;
+            btn.Foreground = selected ? strongInk : mutedInk;
+            if (selected) SelectedStyleHint.SetResourceReference(TextBlock.TextProperty, $"Loc.DesktopCard.Style.{target}.Hint");
             btn.BorderBrush = selected ? activeBorder : Brushes.Transparent;
         }
+        MarkTile(PopStyleTurntable, DesktopCardStyle.Turntable);
         MarkTile(PopStyleLandscape, DesktopCardStyle.LandscapeVinyl);
         MarkTile(PopStyleWide, DesktopCardStyle.FlagshipWidescreen);
         MarkTile(PopStylePortrait, DesktopCardStyle.PortraitVinyl);
         MarkTile(PopStyleBar, DesktopCardStyle.MinimalLyricBar);
         MarkTile(PopStyleSquare, DesktopCardStyle.SquareSleeve);
 
-        PopLyricsToggleButton.Background = _lyricsVisible ? activeBg : normalBg;
-        PopLyricsToggleButton.Foreground = _lyricsVisible ? strongInk : mutedInk;
-
+        void SyncSwitch(Border track, System.Windows.Shapes.Ellipse dot, bool on)
+        {
+            track.Background = on ? strongInk : activeBg;
+            dot.Fill = on ? TryFindResource("CardPopoverSurfaceBrush") as Brush : mutedInk;
+            dot.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        }
+        PopLyricsToggleButton.Foreground = PopHideArtworkToggleButton.Foreground = strongInk;
+        SyncSwitch(PopLyricsTrack, PopLyricsDot, _lyricsVisible);
         bool hideArtSupported = _activeStyle != DesktopCardStyle.SquareSleeve;
         PopHideArtworkToggleButton.IsEnabled = hideArtSupported;
-        PopHideArtworkToggleButton.Opacity = hideArtSupported ? 1.0 : 0.46;
-        PopHideArtworkToggleButton.Background = hideArtSupported && _hideArtwork ? activeBg : normalBg;
-        PopHideArtworkToggleButton.Foreground = hideArtSupported && _hideArtwork ? strongInk : mutedInk;
+        PopHideArtworkToggleButton.Opacity = hideArtSupported ? 1.0 : .46;
+        SyncSwitch(PopHideArtworkTrack, PopHideArtworkDot, hideArtSupported && _hideArtwork);
     }
 
     private void StyleButton_Click(object sender, RoutedEventArgs e)
@@ -873,7 +882,8 @@ public partial class DesktopMusicCardWindow
         StyleSwitcherPopup.Placement = _activeStyle == DesktopCardStyle.MinimalLyricBar
             ? PlacementMode.Top
             : PlacementMode.Bottom;
-        StyleSwitcherPopup.HorizontalOffset = -272;
+        StyleSwitcherPopup.HorizontalOffset = _activeStyle == DesktopCardStyle.Turntable
+            ? Math.Max(0, CardDeck.ActualWidth * _activeScale - 376) : -272;
         StyleSwitcherPopup.VerticalOffset = _activeStyle == DesktopCardStyle.MinimalLyricBar ? -8 : 8;
         StyleSwitcherPopup.IsOpen = true;
     }
@@ -1125,8 +1135,18 @@ public partial class DesktopMusicCardWindow
 
     private void AnchorResizeScaleBadge(DesktopCardStyle style, bool hideArtwork)
     {
+        bool deck = style == DesktopCardStyle.Turntable;
+        ResizeScaleGaugeHost.Visibility = deck ? Visibility.Collapsed : Visibility.Visible;
+        ResizeScaleBadgeText.TextAlignment = deck ? TextAlignment.Center : TextAlignment.Right;
+        ResizeScaleBadge.Padding = deck ? new Thickness(6, 2, 6, 2) : new Thickness(10, 4.5, 10, 4.5);
         switch (style)
         {
+            case DesktopCardStyle.Turntable:
+                // Outside the platter's tangent and the arm sweep, in deck coordinates.
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Left;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+                ResizeScaleBadge.Margin = new Thickness(16, 12, 0, 0);
+                break;
             case DesktopCardStyle.MinimalLyricBar:
                 ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
                 ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Center;
@@ -1419,6 +1439,7 @@ public partial class DesktopMusicCardWindow
     private static DesktopCardStageBadgeAnchor ResolveStageBadgeAnchor(DesktopCardStyle style) => style switch
     {
         DesktopCardStyle.FlagshipWidescreen or DesktopCardStyle.LandscapeVinyl => DesktopCardStageBadgeAnchor.TopLeft,
+        DesktopCardStyle.Turntable => DesktopCardStageBadgeAnchor.Turntable,
         DesktopCardStyle.MinimalLyricBar => DesktopCardStageBadgeAnchor.RightCenter,
         DesktopCardStyle.SquareSleeve => DesktopCardStageBadgeAnchor.TopCenter,
         _ => DesktopCardStageBadgeAnchor.PortraitUpper

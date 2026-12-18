@@ -18,6 +18,56 @@ public sealed class QuickPanelTests
     private static readonly string Windows = Path.Combine(Source, "Views", "Windows");
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
+    [STATestMethod]
+    public void CapsuleFullscreenClickDoesNotExpandTheCardOrActivateTheSource()
+    {
+        var control = (TaskBarMediaControl)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TaskBarMediaControl));
+        var fullscreen = 0;
+        var expanded = 0;
+        var source = 0;
+        control.OpenFullscreenLyricsRequested += (_, _) => fullscreen++;
+        control.OpenFullPanelRequested += (_, _) => expanded++;
+        control.ActivateSourceRequested += (_, _) => source++;
+        var execute = typeof(TaskBarMediaControl).GetMethod("ExecutePlayerClickAction",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        foreach (bool cover in new[] { true, false })
+        {
+            var settings = cover
+                ? GlobalInteractionSettings.Default with { ArtworkClickAction = PlayerClickAction.OpenFullscreenLyrics }
+                : GlobalInteractionSettings.Default with { TextClickAction = PlayerClickAction.OpenFullscreenLyrics };
+            var action = Classes.Services.PlayerClickBindingPolicy.Resolve(settings, artwork: cover);
+            Assert.AreEqual(PlayerClickAction.OpenFullPanel, Classes.Services.PlayerClickBindingPolicy.Resolve(settings, artwork: !cover));
+            execute.Invoke(control, [action]);
+        }
+        Assert.AreEqual(2, fullscreen);
+        Assert.AreEqual(0, expanded);
+        Assert.AreEqual(0, source);
+
+        var taskbar = (TaskbarWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TaskbarWindow));
+        taskbar.MediaControl = control;
+        taskbar.PlayerMenu = new ContextMenu();
+        typeof(TaskbarWindow).GetMethod("FullscreenLyricsMenuItem_Click",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(taskbar, [taskbar, new RoutedEventArgs()]);
+        Assert.AreEqual(3, fullscreen);
+        Assert.AreEqual(0, expanded);
+        Assert.AreEqual(0, source);
+    }
+
+    [TestMethod]
+    public void CapsuleFullscreenIsAvailableOnBothClickTargetsAndTheQuickMenu()
+    {
+        var settings = XElement.Load(Path.Combine(Source, "Views", "Pages", "InteractionPage.xaml"));
+        foreach (var key in new[] { "ArtworkClickPicker", "TextClickPicker" })
+        {
+            var picker = settings.Descendants().Single(e => (string?)e.Attribute(Xaml + "Name") == key);
+            Assert.AreEqual(1, picker.Elements().Count(e => (string?)e.Attribute("Tag") == "{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}"));
+        }
+        var menu = XElement.Load(Path.Combine(Windows, "TaskbarWindow.xaml"));
+        var item = menu.Descendants().Single(e => (string?)e.Attribute(Xaml + "Name") == "FullscreenLyricsMenuItem");
+        Assert.AreEqual("ContextMenu", item.Parent!.Name.LocalName);
+        Assert.AreEqual("FullscreenLyricsMenuItem_Click", (string?)item.Attribute("Click"));
+    }
+
     [TestMethod]
     public void Bug466_WindowsAndPopupTemplatesUseGrayAntialiasing()
     {

@@ -378,7 +378,7 @@
                                     </Button>
                                     <Button x:Name="TextPart" Style="{StaticResource PreviewPart}" Grid.Column="1" Tag="text" Click="PreviewPart_Click"
                                         AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}" ToolTip="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
-                                        <TextBlock x:Name="PreviewTrackTitle" VerticalAlignment="Center" MinWidth="52"
+                                        <TextBlock x:Name="PreviewTrackTitle" VerticalAlignment="Center" MinWidth="52" FontFamily="{DynamicResource AppPlayerTextFontFamily}"
                                                    TextAlignment="{Binding ViewModel.PreviewTextAlignment}" FontSize="{Binding ViewModel.PreviewTitleSize}"
                                                    FontWeight="SemiBold" Foreground="{DynamicResource AfSettingsSelectedTextBrush}"
                                                    Text="{DynamicResource Loc.Settings.Preview.Track}" TextTrimming="CharacterEllipsis" />
@@ -387,7 +387,7 @@
                                             Style="{StaticResource PreviewPart}" Tag="text" Click="PreviewPart_Click"
                                             Margin="4,0,4,15" Height="59" AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}"
                                             ToolTip="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
-                                        <StackPanel VerticalAlignment="Center" Margin="2,0">
+                                        <StackPanel VerticalAlignment="Center" Margin="2,0" TextElement.FontFamily="{DynamicResource AppPlayerTextFontFamily}">
                                             <TextBlock x:Name="VerticalTrackTitle" TextAlignment="Center" FontWeight="SemiBold"
                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="19"
                                                        LineStackingStrategy="BlockLineHeight" MaxHeight="38"
@@ -587,6 +587,13 @@
                     <components:SettingsGroup Header="{DynamicResource Loc.Settings.Capsule.Taskbar}" Style="{StaticResource AfSettingsVisualGroupStyle}"
                                               GotKeyboardFocus="OnPlayingOptionFocused">
                         <StackPanel>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.GameCapsule.Description}"
+                                Icon="{ui:SymbolIcon FullScreenMaximize24}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.FullscreenCapsuleEnabled, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow x:Name="WidthModeRow" Title="{DynamicResource Loc.Common.Group.MediaBarWidth}">
                                 <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
                                     <UniformGrid Columns="2" MinWidth="164">
@@ -1141,6 +1148,16 @@
                             </components:SettingsRow>
 
                             <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Row.EfficiencyRimLight.Description}"
+                                IsEnabled="{Binding ViewModel.CapsuleRimLightEnabled}" IsNested="True"
+                                Title="{DynamicResource Loc.DisplayModes.Row.EfficiencyRimLight.Title}">
+                                <ui:ToggleSwitch
+                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Row.EfficiencyRimLight.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.CapsuleRimLightInEfficiency, Mode=TwoWay}" />
+                            </components:SettingsRow>
+
+                            <components:SettingsRow
                                 Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Description}"
                                 Icon="{ui:SymbolIcon Sparkle24}"
                                 IsEnabled="{Binding ViewModel.CapsuleRimLightEnabled}"
@@ -1516,7 +1533,14 @@
                             </components:SettingsRow>
                             <components:SettingsRow Stacked="True" Title="{DynamicResource Loc.DesktopCard.Settings.Style.Title}">
                                 <Border Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
-                                    <UniformGrid Columns="5">
+                                    <UniformGrid Columns="6">
+                                        <RadioButton GroupName="DesktopLayout" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="3,6"
+                                            AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.Turntable}"
+                                            IsChecked="{Binding ViewModel.DesktopLayout, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Turntable}">
+                                            <StackPanel><components:CardLayoutGlyph Width="61" Layout="Turntable" Height="44" Margin="0,3,0,6" />
+                                                <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.Turntable}" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
                                         <RadioButton GroupName="DesktopLayout" Style="{StaticResource AfSettingsCompactOptionStyle}" Padding="3,6"
                                             AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl}"
                                             IsChecked="{Binding ViewModel.DesktopLayout, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=LandscapeVinyl}">

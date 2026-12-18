@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
@@ -49,7 +50,9 @@ public sealed class DesktopCardAvailabilityTests
         var type = typeof(DesktopMusicCardWindow);
         type.GetField("_desktopAppearance", Members)!.SetValue(card, DesktopCardSettings.Default);
         foreach (var field in type.GetFields(Members))
-            if (field.Name is "ColorFieldBaseBrush" or "CardContourGlow" || field.Name.StartsWith("ShadowLayer", StringComparison.Ordinal))
+            if (field.Name is "ColorFieldBaseBrush" or "CardContourGlow" or "SelectedStyleHint" or
+                "PopLyricsTrack" or "PopLyricsDot" or "PopHideArtworkTrack" or "PopHideArtworkDot" ||
+                field.Name.StartsWith("ShadowLayer", StringComparison.Ordinal))
                 field.SetValue(card, Activator.CreateInstance(field.FieldType));
     }
 
@@ -288,6 +291,63 @@ public sealed class DesktopCardAvailabilityTests
             }
         }
         finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
+    public void Bug546_TurntableBadgeClearsTheMechanismBothDuringAndAfterResize()
+    {
+        var card = CreateCard();
+        var type = typeof(DesktopMusicCardWindow);
+        card.ResizeScaleGaugeHost = new Grid();
+        card.ResizeScaleBadge = new Border();
+        var anchor = type.GetMethod("AnchorResizeScaleBadge", Members)!;
+        anchor.Invoke(card, [DesktopCardStyle.Turntable, false]);
+        var badge = card.ResizeScaleBadge;
+        Assert.AreEqual(HorizontalAlignment.Left, badge.HorizontalAlignment);
+        Assert.AreEqual(VerticalAlignment.Top, badge.VerticalAlignment);
+        Assert.AreEqual(Visibility.Collapsed, card.ResizeScaleGaugeHost.Visibility);
+        var stage = type.GetMethod("ResolveStageBadgeAnchor", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.AreEqual("Turntable", stage.Invoke(null, [DesktopCardStyle.Turntable])!.ToString());
+        foreach (var scale in new[]{ .72, 1, 1.65 })
+        {
+            double dx = (DesktopCardLayoutPolicy.SpindleX - badge.Margin.Left - 50) * scale;
+            double dy = (DesktopCardLayoutPolicy.SpindleY - badge.Margin.Top - 24) * scale;
+            Assert.IsTrue(double.Hypot(dx, dy) > (DesktopCardLayoutPolicy.PlatterRadius + DesktopCardLayoutPolicy.PlatterLip) * scale);
+        }
+        anchor.Invoke(card, [DesktopCardStyle.LandscapeVinyl, false]);
+        Assert.AreEqual(Visibility.Visible, card.ResizeScaleGaugeHost.Visibility);
+    }
+
+    [STATestMethod]
+    public void Bug546_GrooveSectorRetainsItsActionAsTheArmCrossesIt()
+    {
+        var card = CreateCard();
+        var type = typeof(DesktopMusicCardWindow).GetNestedType("DeckFace", BindingFlags.NonPublic)!;
+        var face = Activator.CreateInstance(type, Members, null, [card, false], null)!;
+        string At(double x, double y) => type.GetMethod("Hit", Members)!.Invoke(face, [new Point(x,y)])!.ToString()!;
+        Assert.AreEqual("Cover", At(130, 155));
+        Assert.AreEqual("Rail", At(245, 80));
+        Assert.AreEqual("Previous", At(37, 155));
+        Assert.AreEqual("Next", At(202, 134));
+        Assert.AreEqual("Record", At(130, 66));
+        Assert.AreEqual("Body", At(333, 159));
+        // The moving tonearm is now confined to the Z close-up. Exercise its
+        // actual tilted plane instead of simulating hover on the desktop face.
+        face = Activator.CreateInstance(type, Members, null, [card, true], null)!;
+        foreach (double progress in new[] { 0d, .35, .7, 1d })
+        {
+            double yaw = AFMediaBar.Classes.Services.Layout.TurntableArm.Angle(progress);
+            type.GetField("_lastYaw", Members)!.SetValue(face, yaw);
+            Assert.AreEqual("Previous", At(37, 155));
+            Assert.AreEqual("Next", At(222, 155));
+            Assert.AreEqual("Pin", At(130, 155));
+            Assert.AreEqual("Record", At(130, 215));
+            Assert.AreEqual("Speed", At(245, 80));
+            Assert.AreEqual("Volume", At(130, 66));
+            Assert.AreEqual("Arm", At(245 - Math.Sin(yaw) * 118, 80 + Math.Cos(yaw) * 113));
+            Assert.AreEqual("Body", At(130, 276));
+            Assert.AreEqual("Body", At(404, 276));
+        }
     }
 
     [STATestMethod]

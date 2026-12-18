@@ -78,5 +78,10 @@
         </Border>
         <Border Height="5" Width="14" Background="{DynamicResource AfSettingsDividerBrush}" />
         <Border Height="3" Width="64" CornerRadius="1.5" Background="{DynamicResource AfSettingsDividerBrush}" />
+        <RadioButton Style="{StaticResource AfSettingsCompactOptionStyle}" GroupName="TrackChangePosition"
+                     Margin="0,8,0,0" HorizontalContentAlignment="Center" Padding="8,6"
+                     Content="{DynamicResource Loc.Media.Notification.Position.Capsule}"
+                     AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}"
+                     IsChecked="{Binding TrackChangeNotificationPosition, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Capsule}" />
     </StackPanel>
 </UserControl>

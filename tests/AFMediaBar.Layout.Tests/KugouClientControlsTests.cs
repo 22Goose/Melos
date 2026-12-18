@@ -35,6 +35,30 @@ public sealed class KugouClientControlsTests
         Assert.AreEqual(expected, KugouClientControls.IsSource(sourceId));
 
     [TestMethod]
+    public void Bug543_ExpandedLyricsRequireAnUnambiguousClockAndArtistCaption()
+    {
+        const string caption = "廖泽蓝、蘑菇鼠牙 - 隐喻 (我在等你读懂我的隐喻) - 酷狗音乐 ";
+        Assert.IsTrue(KugouClientControls.TryReadCaptionTrack(caption, out var title, out var artist));
+        Assert.AreEqual("隐喻 (我在等你读懂我的隐喻)", title);
+        Assert.AreEqual("廖泽蓝、蘑菇鼠牙", artist);
+        const string clock = "01:51/03:43";
+        Assert.IsTrue(KugouClientControls.IsDetailFooter(artist, true, clock, false));
+        Assert.IsFalse(KugouClientControls.IsDetailFooter(artist, false, clock, false));
+        Assert.IsFalse(KugouClientControls.IsDetailFooter("", true, clock, false));
+        Assert.IsFalse(KugouClientControls.IsDetailFooter(artist, true, null, false));
+        Assert.IsFalse(KugouClientControls.IsDetailFooter(artist, true, "00:00/00:00", false));
+        Assert.IsFalse(KugouClientControls.IsDetailFooter(artist, true, clock, true));
+
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var discovery = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Media",
+            "KugouClientControls.Discovery.cs"));
+        StringAssert.Contains(discovery, "收起歌曲详情页");
+        StringAssert.Contains(discovery, "visibleOnly: true");
+        StringAssert.Contains(discovery, "BackgroundPlayerWindow.Owns(window, pid)");
+        StringAssert.Contains(discovery, "MatchesCaption(ReadCaption(window), title, artist)");
+    }
+
+    [TestMethod]
     public void Bug488_DiscoverySurvivesEveryCaptionRotationAndRejectsHelpers()
     {
         const string caption = "Melos QA - Silent Track - 酷狗音乐 ";

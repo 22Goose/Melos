@@ -22,7 +22,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
     $published = Join-Path $env:LOCALAPPDATA 'publish'
     $expectedExe = Join-Path $installed 'AFMediaBar.exe'
     $existing = $case -ne 'empty-install'
-    $success = $case -in @('success','graceful')
+    $success = $case -in @('success','graceful','retired-runtime','unrelated-runtime')
     foreach ($name in $files) {
         Write-Fixture (Join-Path $published $name) "new $name"
         if ($existing -and !($case -eq 'mixed-install' -and $name -eq $native[0])) { Write-Fixture (Join-Path $installed $name) "old $name" }
@@ -32,6 +32,10 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
     if ($case -eq 'stale-runtime') {
         Write-Fixture (Join-Path $published 'MicaWPFRuntimeComponent.dll') 'retired runtime'
     }
+    $oldRuntime = Join-Path $installed 'MicaWPFRuntimeComponent.dll'
+    $knownRuntime = $case -in @('retired-runtime','launch','early-exit','executable')
+    if ($knownRuntime) { Write-Fixture $oldRuntime 'old Melos runtime' }
+    if ($case -eq 'unrelated-runtime') { Write-Fixture $oldRuntime 'other runtime' }
     $trace = @{ Closed = 0; Launched = 0; RecoveryLock = $null; Signal = $null }
     function Get-Process {
         [CmdletBinding()] param([string]$Name, [int]$Id)
@@ -101,6 +105,13 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
         [IO.File]::ReadAllText((Join-Path $published 'MicaWPFRuntimeComponent.dll')) -ne 'retired runtime')) {
         throw "Stale DLL should be rejected before any copying, closing or cleanup. $failure"
     }
+    if ($case -eq 'retired-runtime' -and [IO.File]::Exists($oldRuntime)) { throw 'Retired Melos DLL survived upgrade' }
+    if ($knownRuntime -and !$success -and [IO.File]::ReadAllText($oldRuntime) -ne 'old Melos runtime') {
+        throw 'Retired DLL not restored on rollback'
+    }
+    if ($case -eq 'unrelated-runtime' -and [IO.File]::ReadAllText($oldRuntime) -ne 'other runtime') {
+        throw 'Unknown DLL with the same name was touched'
+    }
     if ($case -eq 'unsaved' -and $failure -notmatch 'unsaved preferences') { throw "Wrong response to veto $failure" }
     if ($success -ne ($null -eq $failure)) { throw "Unexpected update outcome $failure" }
     $bad = @()
@@ -146,11 +157,15 @@ try {
     foreach ($name in $focus) {
         Write-Fixture (Join-Path $fixtures.FullName "src\AFMediaBar\Assets\Focus\$name") "new Assets\Focus\$name"
     }
+    # BUG-554. Use the fixture's digest in the disposable script instead of shipping a retired binary.
+    $copy = Join-Path $fixtures.FullName 'tools\relaunch-app.ps1'
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('old Melos runtime')))
+    [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText($copy).Replace('E254C3AE0AAF363732EB792069345B290A6425E444CFC20B6F48970D21D1E143', $digest))
     $cases = [ordered]@{
         'source' = $native[-1]; 'asset' = 'Assets\Focus\viewer.js'; 'runtime' = $native[-1]
         'executable' = 'AFMediaBar.exe'; 'mixed-install' = 'AFMediaBar.exe'
         'launch' = ''; 'early-exit' = ''; 'empty-install' = ''; 'recovery-lock' = ''; 'success' = ''
-        'graceful' = ''; 'unsaved' = ''; 'stale-runtime' = ''
+        'graceful' = ''; 'unsaved' = ''; 'stale-runtime' = ''; 'retired-runtime' = ''; 'unrelated-runtime' = ''
     }
     foreach ($item in $cases.GetEnumerator()) {
         try { Invoke-RelaunchCase $item.Key $item.Value }

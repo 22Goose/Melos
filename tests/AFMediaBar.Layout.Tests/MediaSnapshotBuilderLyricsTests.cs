@@ -11,6 +11,36 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MediaSnapshotBuilderLyricsTests
 {
     [TestMethod]
+    public void Bug535_NativeKugouUsesCheckedCaptionAndFooterDurationForLyricsAndDisplay()
+    {
+        const string title = "隐喻 (我在等你读懂我的隐喻)", artist = "廖泽蓝", duet = "廖泽蓝、蘑菇鼠牙";
+        var credits = KugouClientControls.VerifiedCaptionCredits($"{duet} - {title} - 酷狗音乐", title, artist);
+        Assert.AreEqual(duet, credits);
+        foreach (var caption in new[] { $"{duet} - 隐喻 (Live) - 酷狗音乐", $"其他、{artist} - {title} - 酷狗音乐",
+            $"{duet}… - {title} - 酷狗音乐", $"{artist} - {title} - 酷狗音乐" })
+            Assert.IsNull(KugouClientControls.VerifiedCaptionCredits(caption, title, artist));
+        var provider = new RecordingProvider();
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        try
+        {
+            var raw = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "KuGou.exe",
+                Title = title, Artist = artist, KugouSession = ("session", "") };
+            var clock = new KugouClientState(18, 200, DateTimeOffset.UtcNow, default, VerifiedCredits: credits);
+            var timed = MediaSessionService.WithKugouTimeline(raw, clock);
+            var visible = builder.EnrichKugouSession(timed, clock);
+            Assert.AreEqual(duet, visible.Artist);
+            var request = provider.Requests.Single();
+            Assert.AreEqual(title, request.Title);
+            Assert.AreEqual(duet, request.Artist);
+            Assert.AreEqual(200d, request.DurationSeconds);
+            builder.EnrichKugouSession(timed with { Position = 19 }, clock);
+            Assert.AreEqual(1, provider.Requests.Count);
+            Assert.AreEqual(artist, builder.EnrichKugouSession(timed with { Duration = 300 }, clock).Artist);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
     public void Bug469_AnIndependentCardCanRequestLyricsWithCapsuleLyricsOff()
     {
         var settings = new AppSettings { LyricsEnabled = false };

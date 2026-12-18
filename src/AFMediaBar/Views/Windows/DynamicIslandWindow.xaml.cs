@@ -42,6 +42,7 @@ public partial class DynamicIslandWindow : Window
     private MediaSnapshot? _lastSnapshot;
     private double _appliedLengthScalePercent = double.NaN;
     private double _appliedThicknessScalePercent = double.NaN;
+    private int _appliedMediaFontSizePercent;
 
     /// <summary>
     /// 创建灵动岛媒体宿主窗口。
@@ -279,7 +280,8 @@ public partial class DynamicIslandWindow : Window
 
         var lengthScalePercent = SettingsManager.Current.LayoutLengthScalePercent;
         var thicknessScalePercent = SettingsManager.Current.LayoutThicknessScalePercent;
-        if (_appliedOrientation == orientation &&
+        int fontPercent = SettingsManager.Current.TaskbarExperience.Normalize().MediaFontSizePercent;
+        if (_appliedOrientation == orientation && fontPercent == _appliedMediaFontSizePercent &&
             lengthScalePercent.Equals(_appliedLengthScalePercent) &&
             thicknessScalePercent.Equals(_appliedThicknessScalePercent))
             return;
@@ -289,6 +291,7 @@ public partial class DynamicIslandWindow : Window
         if (canvas is null)
             return;
 
+        _appliedMediaFontSizePercent = fontPercent;
         _appliedOrientation = orientation;
         _appliedLengthScalePercent = lengthScalePercent;
         _appliedThicknessScalePercent = thicknessScalePercent;

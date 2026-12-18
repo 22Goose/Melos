@@ -31,6 +31,7 @@ public sealed class FullPanelPresentationSettingsTests
             panel.TimelineAvailable = new();
             panel.LyricTheaterRoot = new();
             panel.PanelMoreButton = new();
+            panel.PanelFocusButton = new();
 
             var motion = MotionPolicy.Resolve(clientAreaAnimation: true, highContrast: false, lowPerformance: false);
             var reveal = type.GetMethod("RevealPanel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -41,6 +42,7 @@ public sealed class FullPanelPresentationSettingsTests
             Assert.IsFalse(panel.CantileverDockHost.HasAnimatedProperties);
             Assert.IsFalse(panel.PanoramicCaption.HasAnimatedProperties);
             Assert.IsTrue(panel.PanelMoreButton.HasAnimatedProperties);
+            Assert.IsTrue(panel.PanelFocusButton.HasAnimatedProperties);
             Reveal(false);
             Assert.IsTrue(panel.LyricTheaterRoot.HasAnimatedProperties);
             Reveal(true);

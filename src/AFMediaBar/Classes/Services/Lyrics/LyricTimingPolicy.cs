@@ -145,9 +145,7 @@ public static class LyricTimingPolicy
             return string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey);
 
         int normalized = LyricTimingAdjustment.Normalize(effectiveTenths);
-        SettingsManager.SetPlayerLyricTimingOffset(playerKey, normalized);
-        if (!string.IsNullOrWhiteSpace(trackKey))
-            SettingsManager.SetLyricTimingOffset(trackKey, 0);
+        SettingsManager.Current.SetPlayerLyricTimingOffset(playerKey, normalized, clearTrackKey: trackKey);
         return ResolveEffectiveOffsetTenths(
             string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey),
             SettingsManager.GetPlayerLyricTimingOffset(playerKey));
@@ -161,11 +159,10 @@ public static class LyricTimingPolicy
     {
         int previousDefault = SettingsManager.GetPlayerLyricTimingOffset(playerKey);
         if (!string.IsNullOrWhiteSpace(playerKey))
-            SettingsManager.SetPlayerLyricTimingOffset(playerKey, 0);
-        if (!string.IsNullOrWhiteSpace(trackKey) && previousDefault != 0 &&
-            SettingsManager.GetLyricTimingOffset(trackKey) == -previousDefault)
         {
-            SettingsManager.SetLyricTimingOffset(trackKey, 0);
+            bool cancelsDefault = !string.IsNullOrWhiteSpace(trackKey) && previousDefault != 0 &&
+                SettingsManager.GetLyricTimingOffset(trackKey) == -previousDefault;
+            SettingsManager.Current.SetPlayerLyricTimingOffset(playerKey, 0, clearTrackKey: cancelsDefault ? trackKey : null);
         }
 
         return ResolveEffectiveOffsetTenths(

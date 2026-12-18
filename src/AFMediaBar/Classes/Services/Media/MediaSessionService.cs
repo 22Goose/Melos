@@ -112,6 +112,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
     /// <summary>会话列表变化时在 UI 线程触发。 / Raised on the UI thread when the session list changes.</summary>
     public event Action<IReadOnlyList<MediaSessionOption>>? SessionsChanged;
+    internal bool SystemMediaServiceDisabled { get; private set; }
+    internal event Action? SystemMediaAvailabilityChanged;
     // Name-only menus do not need to rebuild when a background player changes tracks.
     internal event Action<string>? StandaloneTitleChanged;
     public event Action<IReadOnlyList<MediaSourceDescriptor>>? DiscoveredSourcesChanged;
@@ -805,6 +807,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 PublishResolved(ResolveSnapshot(_sessionSnapshot));
                 return SeekDispatchResult.Verified;
             }
+            // A native miss may use SMTC only for the very same QQ recording and process.
+            if (!SameQQTrack()) return SeekDispatchResult.Failed;
         }
         if (SpotifyTransport.IsDesktopSource(displayed.SourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
         {
@@ -1034,6 +1038,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         CancelAndDisposeContext(retiredKugou);
         CancelAndDisposeContext(retiredFoobar);
         _nativeSnapshotReads.Invalidate();
+        ObserveAlternateTrack(null);
         _sessionMetadata.Clear();
         _appleSnapshotTimer.Stop();
         _appleSnapshotTimer.Tick -= OnAppleSnapshotTick;
@@ -1299,12 +1304,16 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo)
     {
         NotifyYouTubeWebBrowserActivity(session);
+        if (playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing &&
+            (!ReferenceEquals(session, _snapshotSession) || !_sessionSnapshot.IsPlaying))
+            NotifyNetEaseTrackAvailable(session);
         ScheduleSessionsRefresh(refreshArtwork: false);
     }
 
     private void OnAnySessionOpened(MediaSession session)
     {
         NotifyYouTubeWebBrowserActivity(session);
+        NotifyNetEaseTrackAvailable(session);
         ScheduleSessionsRefresh();
     }
 
@@ -1313,6 +1322,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         // 会话关闭时立刻移除其缓存的 WinRT MediaProperties 与缩略图流引用，避免长时挂机 COM 对象在 Gen2 堆积。
         // Immediately drop cached WinRT MediaProperties and thumbnail references on close so COM RCWs do not accumulate in Gen2.
         _sessionMetadata.Remove(session);
+        if (_observedAlternate != null && ReferenceEquals(_snapshotSession, session) && !_dispatcher.HasShutdownStarted)
+            _dispatcher.BeginInvoke(MediaRefreshPriority, new Action(() =>
+            {
+                if (ReferenceEquals(_snapshotSession, session)) ObserveAlternateTrack(null);
+            }));
         NotifyYouTubeWebBrowserActivity(session);
         ScheduleSessionsRefresh();
     }
@@ -1635,7 +1649,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         // refresh, including when Windows has no session or sends no new song-change event.
         Interlocked.Exchange(ref _pendingRefresh, 0);
         Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
+        // Availability can change while the session list and snapshot both stay empty.
+        bool changed = SystemMediaServiceDisabled != _catalog.SystemMediaServiceDisabled;
+        SystemMediaServiceDisabled = _catalog.SystemMediaServiceDisabled;
         RefreshSessionList(systemConnectionChanged: true);
+        if (changed) SystemMediaAvailabilityChanged?.Invoke();
 
         ScheduleSystemRetry();
     }
@@ -1643,6 +1661,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private void OnSystemConnectionChanging()
     {
         if (_isDisposed) return;
+        ObserveAlternateTrack(null);
         _sessionMetadata.Clear();
         _nativeCommandSession = null;
         _nativeCommandSessionUntilUtc = default;
@@ -1939,8 +1958,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             !string.Equals(selected.ControlSession?.SourceAppUserModelId, fresh.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        _nativeCommandSession = selected;
-        _nativeCommandSessionUntilUtc = DateTimeOffset.UtcNow + NativeCommandReadbackWindow;
+        // NetEase needs the normal pending-track and alternate-session logic
+        // on every subsequent tick, including the post-command window.
+        bool netEase = NetEaseTransport.IsSource(selected.Id);
+        if (!netEase)
+        {
+            _nativeCommandSession = selected;
+            _nativeCommandSessionUntilUtc = DateTimeOffset.UtcNow + NativeCommandReadbackWindow;
+        }
         var metadata = _sessionMetadata.GetValue(selected, static _ => new());
         var revision = metadata.Revision;
         var read = _nativeSnapshotReads.Begin(metadata);
@@ -1962,7 +1987,17 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 properties is null || !_sessionMetadata.TryGetValue(selected, out var live) ||
                 !ReferenceEquals(live, metadata) || !metadata.IsCurrent(revision))
                 return false;
-            metadata.SeedFromExternalRead(properties, DateTimeOffset.UtcNow, revision);
+            if (netEase && NetEaseMediaProvider.NeedsTrackRecovery(selected.Id, properties.Title,
+                    properties.Artist, properties.AlbumTitle, 0))
+            {
+                // The direct readback might be a placeholder. Re-evaluate its
+                // own clock and sibling sessions before publishing or caching.
+                metadata.Invalidate();
+                GetMetadata(selected, fresh);
+                return true;
+            }
+            bool accepted = metadata.SeedFromExternalRead(properties, DateTimeOffset.UtcNow, revision);
+            if (netEase && !accepted) return false;
             return BuildNativeSnapshot(selected, fresh, properties);
         }
         finally { _nativeSnapshotReads.End(read); }
@@ -2041,6 +2076,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             }
 
             var control = GetCurrentControlSession(selected);
+            bool pendingNetEaseTrack = false;
             GlobalSystemMediaTransportControlsSessionMediaProperties? properties = null;
             if (selected is not null && control is not null && _catalog.IsStarted)
             {
@@ -2064,10 +2100,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                         return;
                     }
                     properties = metadata.Value;
+                    pendingNetEaseTrack = metadata.PendingNetEaseTrack;
+                    // Metadata, playback state, artwork and timeline must describe
+                    // the same stream. Keep transport selection on the original owner.
+                    control = metadata.AlternateControl ?? control;
                 }
             }
             var refreshArtwork = Interlocked.Exchange(ref _artworkRefreshNeeded, 0) != 0;
-            var snapshot = _snapshotBuilder.Build(selected, _catalog.IsStarted, properties, control, refreshArtwork);
+            var snapshot = _snapshotBuilder.Build(selected, _catalog.IsStarted, properties, control, refreshArtwork, pendingNetEaseTrack);
             if (snapshot is null)
             {
                 // QQ can replace a session without changing its AUMId. A confirmed
@@ -2396,6 +2436,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             _qqOwner.Complete();
         _snapshotSession = selected;
         _sessionSnapshot = snapshot;
+        if (_observedAlternate != null || NetEaseTransport.IsSource(snapshot.SourceId))
+            ObserveAlternateTrack(selected is not null && _sessionMetadata.TryGetValue(selected, out var state)
+                ? state.AlternateControl : null);
         _qqPlayback.Select(selected, snapshot);
         if (!_qqPlayback.HasUniqueControlSession)
             _qqTrackPreview.Clear();
@@ -2713,7 +2756,13 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                                snapshot.IsConnected &&
                                string.Equals(_lastResolvedSnapshot.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) &&
                                _lastResolvedSnapshot.IsPlaying != snapshot.IsPlaying;
-        if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
+        // Compare raw session credits to raw session credits. A verified duet
+        // in the displayed snapshot can contain extra names from the caption.
+        if (_nativeModeSource != snapshot.SourceId || kugou &&
+            (_lastResolvedSnapshot.KugouSession != snapshot.KugouSession ||
+             _lastResolvedSnapshot.Title != snapshot.Title || _lastResolvedSnapshot.Artist != snapshot.Artist ||
+             CurrentSnapshot is not { } shown || shown.Duration > 0 && snapshot.Duration > 0 &&
+             Math.Abs(shown.Duration - snapshot.Duration) >= 2))
         {
             retiredKugou = _kugouContext;
             _kugouContext = kugou ? new CancellationTokenSource() : null;
@@ -2816,7 +2865,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
             snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
-        if (kugou) snapshot = WithKugouTimeline(snapshot, _kugouState);
+        if (kugou)
+        {
+            snapshot = WithKugouTimeline(snapshot, _kugouState);
+            if (snapshot.KugouSession is not null)
+                snapshot = _snapshotBuilder.EnrichKugouSession(snapshot, _kugouState);
+        }
         if (_kugouProvider is not null)
             snapshot = _kugouProvider.EnrichSelected(snapshot);
         if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
@@ -2899,11 +2953,6 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             {
                 _lastTrimmedActiveSourceId = nextSourceId;
                 TrimNonDisplayedProviderCaches(nextSourceId);
-            }
-
-            if (toPublish.IsConnected && toPublish.CanSeek && GetQQSeekOwner(toPublish) is { } qqOwner)
-            {
-                QQMusicProgress.PrewarmBarCache(toPublish, qqOwner);
             }
 
             SnapshotChanged?.Invoke(this, toPublish);

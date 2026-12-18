@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -32,9 +33,12 @@ public sealed class DesktopLyricsDisplayTests
         foreach (var field in CardType.GetFields(Members))
         {
             if (field.FieldType == typeof(TextBlock) || field.FieldType == typeof(Button) ||
+                field.FieldType == typeof(LyricScrollViewport) ||
                 field.Name is "ProgressSlider" or "BarProgressHitHost" or "BarProgressFill" or "SquareProgressHitHost" or "SquareProgressFill")
                 field.SetValue(_card, Activator.CreateInstance(field.FieldType));
         }
+        foreach (var field in CardType.GetFields(Members).Where(f => f.FieldType == typeof(LyricScrollViewport)))
+            Get<LyricScrollViewport>(field.Name).Child = Get<TextBlock>(field.Name[..^"Viewport".Length]);
         Set("_isSeeking", true);
         Set("_activeStyle", DesktopCardStyle.PortraitVinyl);
         Set("_lyricsVisible", true);

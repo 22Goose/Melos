@@ -17,12 +17,12 @@ public static class NotificationPlacementCalculator
             Math.Ceiling(height * scaleY));
     }
 
-    /// <summary>根据六位置设置计算并夹取窗口左上角。 / Calculates and clamps the window's top-left point for one of six positions.</summary>
+    /// <summary>按预设位置或胶囊的物理坐标计算通知左上角。 / Places the notification at a preset or a physical capsule anchor.</summary>
     public static Point Calculate(
         Rect workArea,
         Size windowSize,
         TrackChangeNotificationPosition position,
-        double margin)
+        double margin, Rect? capsule = null)
     {
         if (workArea.IsEmpty || workArea.Width <= 0 || workArea.Height <= 0)
             return new Point(0, 0);
@@ -34,6 +34,17 @@ public static class NotificationPlacementCalculator
         var maxX = Math.Max(minX, workArea.Right - safeMargin - width);
         var minY = workArea.Top + safeMargin;
         var maxY = Math.Max(minY, workArea.Bottom - safeMargin - height);
+
+        if (position == TrackChangeNotificationPosition.Capsule && capsule is { Width: > 0, Height: > 0 } anchor)
+        {
+            double cx = anchor.X + anchor.Width / 2, cy = anchor.Y + anchor.Height / 2;
+            bool vertical = anchor.Height > anchor.Width;
+            double left = !vertical ? cx - width / 2 : cx < workArea.Left + workArea.Width / 2
+                ? anchor.Right + safeMargin : anchor.Left - safeMargin - width;
+            double top = vertical ? cy - height / 2 : cy < workArea.Top + workArea.Height / 2
+                ? anchor.Bottom + safeMargin : anchor.Top - safeMargin - height;
+            return new Point(Math.Clamp(left, minX, maxX), Math.Clamp(top, minY, maxY));
+        }
 
         var x = position switch
         {

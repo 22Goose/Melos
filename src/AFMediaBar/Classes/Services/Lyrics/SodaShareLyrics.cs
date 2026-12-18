@@ -123,9 +123,11 @@ internal static class SodaShareLyrics
                         var wEnd = Num(w, "endMs") / 1000;
                         var value = Str(w, "text");
                         if (value.Length is > 0 and <= 256 && wStart >= start && wEnd > wStart && wEnd <= end)
-                            words.Add(new LyricWord(wStart, wEnd, value));
+                            words.Add(new LyricWord(wStart, wEnd, LyricTextEncoding.DecodePlain(value)));
                     }
                 }
+                wordsText = LyricTextEncoding.DecodePlain(wordsText);
+                LyricTextEncoding.RepairWordBoundaries(words, wordsText);
                 lines.Add(new LyricLine(start, end, wordsText) { Words = words.AsReadOnly() });
             }
             if (lines.Count < 2) return null;

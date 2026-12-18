@@ -1,0 +1,110 @@
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Utils;
+
+namespace AFMediaBar.Views.Windows;
+
+public partial class TaskbarWindow
+{
+    private GameCapsuleWindow? _gameCapsule;
+    private GameCapsuleWindow? _floating;
+    private GameCapsuleWindow? _pulling;
+    private double _pullAnchor;
+
+    private void CloseFloatingCapsule()
+    {
+        _pulling?.Close();
+        _pulling = null;
+        _floating?.Close();
+        _floating = null;
+    }
+
+    private void LandCapsule(GameCapsuleWindow? window, bool commit, TurntableGesture? route)
+    {
+        if (window == null) return;
+        if (_isClosing) { window.Close(); return; }
+        if (!commit) { window.ReturnToDock(); return; }
+        foreach (var owner in Application.Current.Windows.OfType<TaskbarWindow>().ToArray())
+        {
+            owner.DismissGameCapsule();
+            owner._floating?.Close();
+        }
+        _floating = window;
+        window.Land(route?.Target);
+        // Someone who has already pulled it out does not need a first-use interruption.
+        MarkCapsuleGuideSeen();
+    }
+
+
+    private void DismissGameCapsule()
+    {
+        var capsule = _gameCapsule;
+        _gameCapsule = null;
+        capsule?.Close();
+    }
+
+    private void SyncGameCapsule(nint foreground)
+    {
+        if (_floating != null)
+        {
+            _floating.SetPassive(foreground != 0);
+            DismissGameCapsule();
+            return;
+        }
+        if (foreground == 0 || _capsuleDisabled || _isClosing || _isEnvironmentSuspended ||
+            !_lastSnapshot.IsConnected || !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+            !SettingsManager.Current.TaskbarBarEnabled || FocusFlightTransitionWindow.IsFlightActive)
+        {
+            DismissGameCapsule();
+            return;
+        }
+
+        // Use a single owner even when the taskbar has been enabled on several
+        // monitors. Do not depend on Explorer keeping the covered host visible.
+        var owner = Application.Current.Windows.OfType<TaskbarWindow>().FirstOrDefault(
+            w => !w._isClosing && !w._capsuleDisabled && !w._isEnvironmentSuspended && w.IsLoaded);
+        if (owner != this || Application.Current.Windows.OfType<TaskbarWindow>().Any(w => w._floating != null))
+        {
+            DismissGameCapsule();
+            return;
+        }
+        var screen = MonitorUtil.GetMonitor(foreground);
+        if (screen.monitorArea.IsEmpty || screen.monitorArea.Width <= 0 || screen.monitorArea.Height <= 0)
+        {
+            DismissGameCapsule();
+            return;
+        }
+        if (_gameCapsule != null && !_gameCapsule.Matches(foreground,screen)) DismissGameCapsule();
+        if (_gameCapsule != null) return;
+        _gameCapsule = CreateCapsule(foreground,screen);
+    }
+
+    private GameCapsuleWindow CreateCapsule(nint foreground, MonitorUtil.MonitorInfo screen)
+    {
+        var window = new GameCapsuleWindow(foreground,screen,_mediaSessions);
+        if (!window.Automatic)
+            window.DockPoint = () => CanAnchorPanel && MediaControl.IsVisible ?
+                MediaControl.PointToScreen(new(MediaControl.ActualWidth/2,MediaControl.ActualHeight/2)) : null;
+        window.Controls.RequestPlaybackAsync = _viewModel.SetPlaybackAsync;
+        window.Controls.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
+        window.Controls.SkipNextRequested += MediaControl_SkipNextRequested;
+        window.Closed += (_, _) =>
+        {
+            window.Controls.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
+            window.Controls.SkipNextRequested -= MediaControl_SkipNextRequested;
+            if (ReferenceEquals(_pulling,window)) _pulling = null;
+            if (ReferenceEquals(_floating,window)) _floating = null;
+            if (ReferenceEquals(_gameCapsule,window)) _gameCapsule = null;
+        };
+        try
+        {
+            window.Present(_lastSnapshot,MediaControl.ActualWidth);
+            return window;
+        }
+        catch
+        {
+            window.Close();
+            throw;
+        }
+    }
+}

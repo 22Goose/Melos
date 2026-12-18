@@ -16,6 +16,8 @@ public partial class AppearanceViewModel : ObservableObject
     private readonly LocalizationService _localization;
     private LatinFontPreset _latinFont;
     private CjkFontPreset _cjkFont;
+    private string _customPlayerFont;
+    private PlayerFontChoice[]? _playerFontChoices;
     private int _fontWeight;
     private bool _applyFontsToPlayerAndLyrics;
     private PlayerForegroundMode _playerForegroundMode;
@@ -46,6 +48,7 @@ public partial class AppearanceViewModel : ObservableObject
         var appearance = SettingsManager.Current.Appearance.Normalize();
         _latinFont = appearance.LatinFont;
         _cjkFont = appearance.CjkFont;
+        _customPlayerFont = appearance.CustomPlayerFont;
         _fontWeight = appearance.FontWeight;
         _applyFontsToPlayerAndLyrics = appearance.ApplyFontsToPlayerAndLyrics;
         _playerForegroundMode = appearance.PlayerForegroundMode;
@@ -79,6 +82,30 @@ public partial class AppearanceViewModel : ObservableObject
             {
                 if (!_isRefreshing) Publish();
             }
+        }
+    }
+
+    /// <summary>保持切换界面语言时的字体选中项。 / Stable picker item across UI language changes.</summary>
+    public sealed class PlayerFontChoice(string key, string label) : ObservableObject
+    {
+        public string Key { get; } = key;
+        private string _value = label;
+        public string Value { get => _value; internal set => SetProperty(ref _value, value); }
+    }
+
+    private IEnumerable<KeyValuePair<string, string>> LocalizedFonts() =>
+        InstalledPlayerFonts.Choices(_localization.CurrentLanguage, Translations.Get("Appearance.PlayerFont.Presets"));
+
+    public IReadOnlyList<PlayerFontChoice> PlayerFontChoices => _playerFontChoices ??=
+        LocalizedFonts().Select(item => new PlayerFontChoice(item.Key, item.Value)).ToArray();
+
+    public string CustomPlayerFont
+    {
+        get => _customPlayerFont;
+        set
+        {
+            if (value == null || !SetProperty(ref _customPlayerFont, InstalledPlayerFonts.Resolve(value))) return;
+            if (!_isRefreshing) Publish();
         }
     }
 
@@ -263,7 +290,17 @@ public partial class AppearanceViewModel : ObservableObject
     };
 
     /// <summary>界面语言变化后让 WPF 重读全部绑定，本页由代码产出的读数因此一起换语言。/ Makes WPF re-read every binding after a language change, so the readings this page builds in code change language with it.</summary>
-    private void OnLanguageChanged(object? sender, EventArgs e) => OnPropertyChanged(string.Empty);
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_playerFontChoices != null)
+        {
+            // Replacing ItemsSource clears the visual selection even if SelectedValue survives.
+            var labels = LocalizedFonts().ToDictionary();
+            foreach (var choice in _playerFontChoices) choice.Value = labels[choice.Key];
+        }
+        OnPropertyChanged(nameof(MotionModeText));
+        OnPropertyChanged(nameof(MotionDetailText));
+    }
 
     [RelayCommand]
     private void SetPlayerForegroundMode(PlayerForegroundMode mode) => PlayerForegroundMode = mode;
@@ -301,6 +338,7 @@ public partial class AppearanceViewModel : ObservableObject
         ColorHex.TryParse(AccentColorHex, out _) ? AccentColorHex : SettingsManager.Current.Appearance.AccentColor,
         BackdropTintOpacityPercent)
     {
+        CustomPlayerFont = CustomPlayerFont,
         ApplyFontsToPlayerAndLyrics = ApplyFontsToPlayerAndLyrics
     });
 
@@ -322,6 +360,7 @@ public partial class AppearanceViewModel : ObservableObject
         {
             LatinFont = appearance.LatinFont;
             CjkFont = appearance.CjkFont;
+            CustomPlayerFont = appearance.CustomPlayerFont;
             FontWeight = appearance.FontWeight;
             ApplyFontsToPlayerAndLyrics = appearance.ApplyFontsToPlayerAndLyrics;
             PlayerForegroundMode = appearance.PlayerForegroundMode;

@@ -7,6 +7,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -33,7 +34,8 @@ public sealed class PausedScrubCancellationTests
         {
             if (!typeof(DependencyObject).IsAssignableFrom(field.FieldType) || field.FieldType.IsAbstract ||
                 field.FieldType.GetConstructor(Type.EmptyTypes) is null) continue;
-            if (field.FieldType == typeof(TextBlock) || field.Name.Contains("Lyric", StringComparison.Ordinal) ||
+            if (field.FieldType == typeof(TextBlock) || field.FieldType == typeof(LyricScrollViewport) ||
+                field.Name.Contains("Lyric", StringComparison.Ordinal) ||
                 field.Name is "ProgressSlider" or "WideProgressSlider" or "PositionText" or "DurationText" or
                     "WidePositionText" or "WideDurationText" or "MelodyStage" or "InterludeRowShift" or
                     "BarProgressHitHost" or "BarProgressFill" or "SquareProgressHitHost" or "SquareProgressFill")
@@ -49,6 +51,8 @@ public sealed class PausedScrubCancellationTests
         Set(window, "_seekConfirmation", new PanelSeekConfirmation());
         Set(window, "_lyricPresenter", new LyricLinePresenter());
         Set(window, "_isSeeking", true);
+        foreach (var field in typeof(T).GetFields(Members).Where(f => f.FieldType == typeof(LyricScrollViewport)))
+            ((LyricScrollViewport)field.GetValue(window)!).Child = (TextBlock)Get(window, field.Name[..^"Viewport".Length])!;
         return window;
     }
 

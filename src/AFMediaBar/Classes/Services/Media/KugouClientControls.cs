@@ -20,7 +20,9 @@ internal sealed record KugouClientState(
     double Duration,
     DateTimeOffset UpdatedAt,
     MediaRepeatMode RepeatMode,
-    bool CanSeek = false);
+    bool CanSeek = false,
+    bool UsesPercentFallback = false,
+    string? VerifiedCredits = null);
 
 /// <summary>
 /// 酷狗客户端单次非阻塞读取结果，区分"锁正被其他酷狗操作占用"与"窗口确实不可读"。
@@ -145,6 +147,27 @@ internal static partial class KugouClientControls
         CancellationToken token,
         double knownDurationSeconds = 0) =>
         (await TryReadAsync(snapshot, token, knownDurationSeconds).ConfigureAwait(false)).State;
+
+    // BUG-534: the footer displays whole seconds. A playing 00:42 can mean any
+    // time in [42,43). Reuse the projection only inside that interval. A new
+    // song resets previous upstream and explicit seek readback bypasses this.
+    internal static KugouClientState ReconcileClock(
+        KugouClientState? previous, KugouClientState sample, bool playing, double playbackRate)
+    {
+        if (previous is null || previous.Duration != sample.Duration || previous.UpdatedAt == default)
+            return sample;
+        if (sample.UpdatedAt < previous.UpdatedAt)
+            return previous;
+        if (sample.UsesPercentFallback || previous.UsesPercentFallback)
+            return sample;
+
+        var seconds = (sample.UpdatedAt - previous.UpdatedAt).TotalSeconds;
+        var rate = playbackRate > 0 && double.IsFinite(playbackRate) ? playbackRate : 1;
+        var projected = previous.Position + (playing ? seconds * rate : 0);
+        return projected > sample.Position && projected < sample.Position + 1 && projected <= sample.Duration
+            ? sample with { Position = projected }
+            : sample;
+    }
 
     /// <summary>
     /// 构造用于酷狗曲目时长缓存与百分比回退平滑的归一化曲目键。
@@ -606,7 +629,7 @@ internal static partial class KugouClientControls
             var modeButton = FindModeButton(footer, token, acquired);
             if (TryReadTimelineFromFooter(
                 hwnd, footer, progressSlider, snapshot, knownDurationSeconds, resetPercentSmoothing, token, acquired,
-                out var position, out var duration, out var observedAt, out var usedPercentFallback))
+                out var position, out var duration, out var observedAt, out var usedPercentFallback, out var credits))
             {
                 preserved = keepModeButton ? modeButton : null;
                 return new PlayerView(
@@ -617,7 +640,7 @@ internal static partial class KugouClientControls
                         duration,
                         observedAt,
                         modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
-                        CanSeek: progressSlider is not null),
+                        CanSeek: progressSlider is not null, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits),
                     preserved,
                     usedPercentFallback);
             }
@@ -633,6 +656,20 @@ internal static partial class KugouClientControls
         return null;
     }
 
+    // The clock accepts shortened captions. Artist enrichment needs stronger
+    // evidence: the full versioned title and an exact first (or complete) credit.
+    internal static string? VerifiedCaptionCredits(string caption, string title, string artist)
+    {
+        if (!TryReadCaptionTrack(caption, out var displayed, out var credits) ||
+            CollapsePunctuationSpacing(NormalizeTrackText(displayed)) != CollapsePunctuationSpacing(NormalizeTrackText(title)) ||
+            credits.EndsWith("...", StringComparison.Ordinal) || credits.EndsWith('…'))
+            return null;
+        var expected = SplitArtists(NormalizeTrackText(artist));
+        var listed = SplitArtists(NormalizeTrackText(credits));
+        return listed.Length > 1 && (expected.SequenceEqual(listed) || expected.Length == 1 && expected[0] == listed[0])
+            ? credits : null;
+    }
+
     private static bool TryReadTimelineFromFooter(
         nint hwnd,
         IAccessible footer,
@@ -645,8 +682,10 @@ internal static partial class KugouClientControls
         out double position,
         out double duration,
         out DateTimeOffset observedAt,
-        out bool usedPercentFallback)
+        out bool usedPercentFallback,
+        out string? credits)
     {
+        credits = null;
         position = 0;
         duration = 0;
         observedAt = DateTimeOffset.UtcNow;
@@ -654,8 +693,10 @@ internal static partial class KugouClientControls
 
         if (TryReadClockFromFooter(footer, snapshot, token, acquired, out position, out duration))
         {
-            if (!MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+            var caption = ReadCaption(hwnd);
+            if (!MatchesCaption(caption, snapshot.Title, snapshot.Artist))
                 return false;
+            credits = VerifiedCaptionCredits(caption, snapshot.Title, snapshot.Artist);
 
             RememberTrackDuration(snapshot.Title, snapshot.Artist, duration);
             ClearPercentFallbackAnchor();
@@ -667,13 +708,15 @@ internal static partial class KugouClientControls
         // 结合已知/缓存的曲目总时长与 1% 区间内平滑推进，可无缝恢复时间轴、跳转与播放模式控制。
         // On VIP trial tracks KuGou overwrites the footer clock with text such as "限时免费听", while the progress slider
         // still reports a percentage accValue. Combine it with cached/known duration to preserve timeline, seek, and mode control.
+        var fallbackCaption = ReadCaption(hwnd);
         if (progressSlider is null ||
             !TryParseSliderPercent(Value(progressSlider), out var fraction) ||
-            !MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+            !MatchesCaption(fallbackCaption, snapshot.Title, snapshot.Artist))
         {
             return false;
         }
 
+        credits = VerifiedCaptionCredits(fallbackCaption, snapshot.Title, snapshot.Artist);
         duration = ResolveFallbackDuration(snapshot, knownDurationSeconds);
         if (duration <= 0)
             return false;
@@ -924,7 +967,7 @@ internal static partial class KugouClientControls
             var modeButton = FindModeButton(footer, token, acquired);
             if (!TryReadTimelineFromFooter(
                 hwnd, footer, progressSlider, snapshot, snapshot.Duration, resetPercentSmoothing, token, acquired,
-                out var position, out var duration, out var observedAt, out usedPercentFallback))
+                out var position, out var duration, out var observedAt, out usedPercentFallback, out var credits))
             {
                 return false;
             }
@@ -935,7 +978,7 @@ internal static partial class KugouClientControls
                 duration,
                 observedAt,
                 modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
-                CanSeek: true);
+                CanSeek: true, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits);
             return true;
         }
         catch (Exception error) when (IsAccessibilityFailure(error))

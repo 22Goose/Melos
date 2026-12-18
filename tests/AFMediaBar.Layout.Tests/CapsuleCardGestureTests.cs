@@ -10,6 +10,64 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class CapsuleCardGestureTests
 {
     [TestMethod]
+    public void Bug544_FoldStaysInsideThePressedCapsuleAndStartsAtTheArtwork()
+    {
+        foreach (double width in new[] { 78, 158.5, 320, 680 })
+        {
+            double scale = CapsuleCardGesture.PressScale(width);
+            Assert.IsTrue(scale >= .96 && scale < 1 && width * (1 - scale) <= 10.001);
+            var box = new Rect(18.7, 5, width * scale, 36 * scale);
+            foreach (double hand in new[] { box.Left - 1, box.Left + 15, box.Left + width * .65, box.Right + 2 })
+            {
+                var target = CapsuleCardGesture.FoldTarget(box, 29.5, hand);
+                Assert.IsTrue(target.Left >= box.Left && target.Left + target.Width <= box.Right + .001);
+                Assert.AreEqual(43.5, target.Width, .001);
+            }
+        }
+        double lead = CapsuleCardGesture.PressMs;
+        Assert.AreEqual(360.0 / CapsuleCardGesture.SpinPeriodMs, 2 * CapsuleCardGesture.PressDegrees(0) / lead, .00001);
+        string file = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "AFMediaBar",
+            "Views", "Windows", "TaskbarWindow.CardPull.cs");
+        string code = File.ReadAllText(file);
+        StringAssert.Contains(code, "MediaControl.RenderTransform = press;");
+        StringAssert.Contains(code, "_pullAnchor = Math.Clamp(press.X/");
+        StringAssert.Contains(code, "_pulling.Follow(point,_pullAnchor");
+        StringAssert.Contains(code, "MediaControl.ClearValue(OpacityProperty)");
+        Assert.IsFalse(code.Contains("cover.Opacity = 0;"));
+        Assert.IsFalse(code.Contains("DesktopMusicCardWindow"));
+    }
+
+    [TestMethod]
+    public void Bug548_FoldAnticipatesCaptureWithoutReachingRestEarly()
+    {
+        Assert.IsTrue(CapsuleCardGesture.PressMs > 100 && CapsuleCardGesture.PressMs < CapsuleCardGesture.HoldMs);
+        var atCapture = (double)(CapsuleCardGesture.HoldMs - CapsuleCardGesture.PressMs) / CapsuleCardGesture.FoldMs;
+        Assert.IsTrue(CapsuleCardGesture.DiscTravel(atCapture) is > .85 and < 1);
+        Assert.AreEqual(0d, CapsuleCardGesture.DiscTravel(0));
+        Assert.AreEqual(1d, CapsuleCardGesture.DiscTravel(1));
+        // A short click and the end of a drag both reach the return path.
+        var file = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src",
+            "AFMediaBar", "Views", "Windows", "TaskbarWindow.CardPull.cs");
+        string code = File.ReadAllText(file);
+        StringAssert.Contains(code, "if (_cardPhase == CardPhase.Pressed) ReleasePressure();");
+    }
+
+    [TestMethod]
+    public void Bug548_SpinJoinsBothClocksAtTheirLiveSpeed()
+    {
+        const int duration = 206;
+        const double dt = .00001;
+        foreach (double speed in new[] { 0d, 45d, 120d, 200d, 230d })
+        {
+            double held = speed + 2000 * CapsuleCardGesture.PressDegrees(speed) / CapsuleCardGesture.PressMs;
+            double Coast(double t) => CapsuleCardGesture.CoastDegrees(speed, duration, t);
+            Assert.AreEqual(CapsuleCardGesture.HeldSpeed, held, .0001);
+            Assert.AreEqual(held, Coast(dt) * 1000 / (duration * dt), .002);
+            Assert.AreEqual(speed, (Coast(1) - Coast(1 - dt)) * 1000 / (duration * dt), .002);
+        }
+    }
+
+    [TestMethod]
     public void Bug507_NormalClickAndPositionDragKeepTheirOwnThresholds()
     {
         Assert.AreEqual(350, CapsuleCardGesture.HoldMs);

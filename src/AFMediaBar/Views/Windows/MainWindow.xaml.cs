@@ -292,6 +292,7 @@ namespace AFMediaBar.Views.Windows
                 dynamicIslandWindow.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
                 dynamicIslandWindow.PlayerMenu.Opened -= IslandMenu_Opened;
                 dynamicIslandWindow.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
+                dynamicIslandWindow.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
                 dynamicIslandWindow.Close();
             }
             CloseAudioControlFlyoutWindow();
@@ -530,8 +531,9 @@ namespace AFMediaBar.Views.Windows
         private async Task CloseTaskbarWindowAsync(TaskbarWindow taskbarWindow)
         {
             taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
-            taskbarWindow.CardForPull = null;
+            taskbarWindow.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
             taskbarWindow.HasOpenPanel = null;
+            taskbarWindow.CanTeachCapsule = null;
             taskbarWindow.SessionsMenuRefreshing -= TaskbarWindow_SessionsMenuRefreshing;
             taskbarWindow.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
             taskbarWindow.CompactFlyoutVisibilityChanged -= TaskbarWindow_CompactFlyoutVisibilityChanged;
@@ -698,6 +700,7 @@ namespace AFMediaBar.Views.Windows
                     _dynamicIslandWindow.ConnectionGuideRequested += Player_ConnectionGuideRequested;
                     _dynamicIslandWindow.PlayerMenu.Opened += IslandMenu_Opened;
                     _dynamicIslandWindow.UpdateOverlayRestoreRequested += CapsuleUpdateOverlay_RestoreRequested;
+                    _dynamicIslandWindow.MediaControl.OpenFullscreenLyricsRequested += Capsule_OpenFullscreenLyricsRequested;
                 }
                 _dynamicIslandWindow.ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
                 _dynamicIslandWindow.ApplyAppearanceSettings();
@@ -719,6 +722,7 @@ namespace AFMediaBar.Views.Windows
                 closingIsland.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
                 closingIsland.PlayerMenu.Opened -= IslandMenu_Opened;
                 closingIsland.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
+                closingIsland.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
                 closingIsland.Close();
             }
             if (_taskbarWindows.Count == 0)
@@ -756,7 +760,10 @@ namespace AFMediaBar.Views.Windows
                     return;
 
                 _trackChangeNotificationWindow ??= CreateTrackChangeNotificationWindow();
-                _trackChangeNotificationWindow.ShowNotification(request);
+                var anchor = request.Settings.Position == TrackChangeNotificationPosition.Capsule
+                    ? _taskbarWindows.Select(window => window.GetNotificationAnchor(request.Monitor)).FirstOrDefault(rect => rect.HasValue)
+                    : null;
+                _trackChangeNotificationWindow.ShowNotification(request, anchor);
                 RefreshAuxiliarySurfaceIdleTimer();
             });
         }
@@ -877,6 +884,7 @@ namespace AFMediaBar.Views.Windows
                 if (_isClosing) return;
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.ApplyExperienceSettings();
+                _dynamicIslandWindow?.ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
             });
         }
 
@@ -939,7 +947,10 @@ namespace AFMediaBar.Views.Windows
                 _mediaSessionService,
                 App.Services.GetRequiredService<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>());
             window.OpenFullPanelRequested += TaskbarWindow_OpenFullPanelRequested;
-            window.CardForPull = GetDesktopCardForPull;
+            window.MediaControl.OpenFullscreenLyricsRequested += Capsule_OpenFullscreenLyricsRequested;
+            window.CanTeachCapsule = () => !_isClosing && !_firstRunOnboardingShown &&
+                _taskbarWindows.FirstOrDefault(w => w.CanAnchorPanel) == window &&
+                !_fullPanelWindows.Values.Any(panel => panel.IsVisible);
             window.HasOpenPanel = () => _fullPanelWindows.TryGetValue(targetDeviceId, out var panel) && panel.IsVisible;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             window.ConnectionGuideRequested += Player_ConnectionGuideRequested;
@@ -982,7 +993,25 @@ namespace AFMediaBar.Views.Windows
             RefreshMenu();
         }
 
-        private void TaskbarWindow_OpenFullPanelRequested(object? sender, long mousePressId)
+        private void Capsule_OpenFullscreenLyricsRequested(object? sender, EventArgs e)
+        {
+            if (sender is not FrameworkElement capsule) return;
+
+            // Return to Explorer before activating a top-level window. Resolve the monitor
+            // after dispatch so a detached or relocated taskbar cannot open on the wrong display.
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing || !capsule.IsVisible || FocusFlightTransitionWindow.IsFlightActive) return;
+                var host = Window.GetWindow(capsule);
+                if (host is not (TaskbarWindow { CanAnchorPanel: true } or DynamicIslandWindow { IsVisible: true })) return;
+
+                var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(host).Handle);
+                if (!FocusLyricsWindow.TryActivateExisting(monitor, enterFullscreen: true))
+                    FocusLyricsWindow.Open(_mediaSessionService, monitor);
+            }, DispatcherPriority.Background);
+        }
+
+        private async void TaskbarWindow_OpenFullPanelRequested(object? sender, long mousePressId)
         {
             if (_isClosing || sender is not TaskbarWindow taskbarWindow)
                 return;
@@ -991,8 +1020,9 @@ namespace AFMediaBar.Views.Windows
             if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId))
                 return;
 
+            var foreground = GetForegroundWindow();
             var panel = GetOrCreateFullPanel(targetDeviceId);
-            panel.ToggleNearTaskbar(taskbarWindow, targetDeviceId);
+            await panel.ToggleFromClickAsync(taskbarWindow, targetDeviceId, foreground);
         }
 
         internal void OpenPanelPreferencesFromSettings(Window settings) =>
@@ -1097,6 +1127,7 @@ namespace AFMediaBar.Views.Windows
             _auxiliarySurfaceIdleTimer.Stop();
             if (!_fullPanelWindows.TryGetValue(targetDeviceId, out var panel))
             {
+                using var operation = new UiFreezeWatchdog.Operation("Panel.Create");
                 panel = _fullPanelFactory();
                 panel.DeactivatingForClose += FullPanelWindow_DeactivatingForClose;
                 panel.QuickLaunchRequested += QuickLaunchRequested;
@@ -1302,6 +1333,9 @@ namespace AFMediaBar.Views.Windows
             RefreshTraySessionDiagnostics();
             RebuildTrayQuickOpenMenuItems();
             ApplyTrayUpdateMenuItem(_updateService.CurrentState);
+            if (TrayCapsuleGuideItem is not null)
+                TrayCapsuleGuideItem.Visibility = _taskbarWindows.Any(w => w.CanAnchorPanel)
+                    ? Visibility.Visible : Visibility.Collapsed;
             if (TrayDesktopCardMenuItem is not null)
                 TrayDesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
             TaskbarSpaceHintMenuItem.Visibility =
@@ -1659,6 +1693,15 @@ namespace AFMediaBar.Views.Windows
         private void TrayFocusLyricsItem_Click(object sender, RoutedEventArgs e) =>
             FocusLyricsWindow.Open(_mediaSessionService);
 
+        private void TrayCapsuleGuideItem_Click(object sender, RoutedEventArgs e)
+        {
+            // Wait for the tray menu to release its popup and input capture.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (!_isClosing) _taskbarWindows.FirstOrDefault(w => w.CanAnchorPanel)?.ReplayCapsuleGuide();
+            }));
+        }
+
         private void TrayDesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var current = SettingsManager.Current.DesktopCard;
@@ -1715,16 +1758,8 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
-            var card = CreateDesktopMusicCardWindow();
+            var card = _desktopMusicCardWindow ?? CreateDesktopMusicCardWindow();
             card.Show();
-        }
-
-        private DesktopMusicCardWindow? GetDesktopCardForPull()
-        {
-            if (_isClosing || _desktopMusicCardWindow is { IsAutoSecondarySession: true } or
-                { IsAutoHideInFlight: true } or { IsCardPullActive: true })
-                return null;
-            return _desktopMusicCardWindow ?? CreateDesktopMusicCardWindow();
         }
 
         private DesktopMusicCardWindow CreateDesktopMusicCardWindow()
@@ -1755,7 +1790,9 @@ namespace AFMediaBar.Views.Windows
                 card.Closed -= DesktopMusicCardWindow_Closed;
                 card.AutoSecondaryDismissedByUser -= DesktopMusicCardWindow_AutoSecondaryDismissedByUser;
                 if (ReferenceEquals(_desktopMusicCardWindow, card))
+                {
                     _desktopMusicCardWindow = null;
+                }
                 if (_fullscreenSecondaryCardState.IsAutoShown)
                     _fullscreenSecondaryCardState = _fullscreenSecondaryCardState with { IsAutoShown = false };
             }
@@ -2083,6 +2120,10 @@ namespace AFMediaBar.Views.Windows
                 if (_trackChangeNotificationWindow is { IsVisible: false })
                     CloseTrackChangeNotificationWindow();
 
+                if (_desktopMusicCardWindow is { IsVisible: false, IsLoaded: false, IsCardPullActive: false,
+                    IsAutoSecondarySession: false, IsAutoHideInFlight: false } && !SettingsManager.Current.DesktopCard.IsOpen)
+                    CloseDesktopMusicCardWindow();
+
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.ReleaseHiddenCompactFlyout();
 
@@ -2168,6 +2209,10 @@ namespace AFMediaBar.Views.Windows
                 if (_isClosing)
                     return;
 
+                // Instant motion can remove a panel from the dictionary during dismissal.
+                if (_fullPanelWindows.Count != 0)
+                    foreach (var panel in _fullPanelWindows.Values.ToArray())
+                        panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY);
                 ContextMenuHelper.CloseIfOutside(TrayMenu, e.ScreenX, e.ScreenY);
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.CloseContextMenuIfOutside(e.ScreenX, e.ScreenY);

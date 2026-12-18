@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.11
+
+- Reduced taskbar delays and the risk of freezing when opening or reopening the player above 30 fps. Fixed cases where the capsule disappeared or its ends were clipped.
+- A short guide appears beside the capsule when you first play music after updating. Right-click the tray icon and choose “Capsule gestures” to replay it.
+- The capsule folds around the album as you pull it out. On the desktop it opens at its own size. Drag either end to resize it, or double-click an end to reset. Your size is remembered the next time you pull it out. Drag it back to the taskbar to put it away. Drag to the top or flick to another display for Focus. The floating capsule closes when Focus takes over. The optional full-screen capsule lets you read lyrics over borderless games without intercepting clicks.
+- Light player cards now pick the title color from the cover. The desktop record card now draws its colors from the artwork and adapts its lyrics to the available space. Choose a playback font and scale capsule text up to 300%. Long lyrics scroll in more capsule layouts.
+- Focus mode shows the song and artist. Move the pointer to reveal the seek bar and the Background button. Improved seeking, lyric effects and pointer tracking. Edge glow is now optional in the 60 fps power-saving mode.
+- Improved recovery from a stuck Loading title and unresponsive volume controls in NetEase Cloud Music. Reduced stalls when seeking in QQ Music. Smoothed KuGou lyric timing and fixed jumps when saving the default offset.
+- Added embedded FLAC lyrics for MusicBee and corrected track skipping in Focus mode. Improved duet matching and display of accented characters and special symbols. Melos now explains how to restore a disabled Windows media session service.
+
 ## V2.0.10
 
 - Improved in-app downloads that slowed down midway or stalled near the end. When the server supports partial downloads, Melos distributes work based on measured speeds and fills in missing parts after a connection drops.

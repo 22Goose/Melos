@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261214-handshake-v2-rest-styles">
+  <link rel="stylesheet" href="stage.css?v=20261216-handshake-v2-focus-controls">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -30,11 +30,12 @@
       </button>
     </div>
   </header>
-  <main class="stage-viewport" id="stage-viewport" tabindex="-1" aria-label="歌词舞台" data-i18n-aria-label="stage" aria-description="移到画面底边、点一下画面或按 Tab 可显示播放控件。" data-i18n-aria-description="controlsHint">
+  <main class="stage-viewport" id="stage-viewport" tabindex="-1" aria-label="歌词舞台" data-i18n-aria-label="stage" aria-description="全屏时移动鼠标、点一下画面或按 Tab 可显示播放控件。" data-i18n-aria-description="controlsHint">
     <div class="stage-bg-wrap" aria-hidden="true">
       <canvas id="bg-canvas"></canvas>
     </div>
     <canvas id="lyric-canvas" aria-hidden="true"></canvas>
+    <div id="focus-now" hidden><strong></strong><span></span></div>
     <div id="verse-stack" role="group" aria-label="多句歌词" data-i18n-aria-label="verses" hidden></div>
     <div class="focus-bilingual" id="focus-bilingual" aria-hidden="true" hidden>
       <span class="focus-bilingual__text" id="focus-bilingual-text"></span>
@@ -221,14 +222,14 @@
     <div class="dock__faces">
       <div class="dock__face" id="dock-playback">
         <div class="dock__group dock__transport" hidden role="group" aria-label="播放控制" data-i18n-aria-label="transport">
-          <button id="prev-line" class="is-icon" title="上一句 (←)" aria-label="上一句" disabled data-i18n-title="previousKey" data-i18n-aria-label="previous">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <button id="prev-track" type="button" class="is-icon" title="上一首" aria-label="上一首" disabled data-i18n-title="previousTrack" data-i18n-aria-label="previousTrack">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14"/><path d="M18 5.5 8 12l10 6.5z" fill="currentColor" stroke="none"/></svg>
           </button>
           <button id="pause-btn" class="is-icon" title="继续播放 (Space)" aria-label="继续播放" disabled data-i18n-title="resumeKey" data-i18n-aria-label="resume">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="playback-pause" d="M9 6v12M15 6v12"/><polygon class="playback-play" points="8 5 19 12 8 19 8 5" fill="currentColor" stroke="none"/></svg>
           </button>
-          <button id="next-line" class="is-icon" title="下一句 (→)" aria-label="下一句" disabled data-i18n-title="nextKey" data-i18n-aria-label="next">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          <button id="next-track" type="button" class="is-icon" title="下一首" aria-label="下一首" disabled data-i18n-title="nextTrack" data-i18n-aria-label="nextTrack">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14"/><path d="M6 5.5 16 12 6 18.5z" fill="currentColor" stroke="none"/></svg>
           </button>
           <div class="phrase-thread" aria-hidden="true"><div class="phrase-thread__fill" id="phrase-fill"></div></div>
         </div>
@@ -244,9 +245,6 @@
         </div>
       </div>
       <div class="dock__face" id="dock-tools" inert>
-        <button id="stage-trigger" aria-label="切换动态背景" class="dock__stage-trigger" popovertarget="stage-gallery" title="切换动态背景 (G / [ / ])" data-i18n-title="changeScene">
-          <svg class="dock__scene-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>
-        </button>
         <div class="dock__group" role="group" id="dock-options" aria-label="彩蛋与氛围" data-i18n-aria-label="effects">
           <button id="lab-trigger" popovertarget="lyric-lab" title="试一句歌词彩蛋 (L)" data-i18n-title="labKey" data-i18n="lab">试一句</button>
           <button id="verse-toggle" data-i18n="verseToggle" data-i18n-title="verseKey" type="button" aria-pressed="false" aria-keyshortcuts="V" title="切换单句与多句歌词 (V)">多句</button>
@@ -272,6 +270,10 @@
         </div>
       </div>
     </div>
+    <button id="stage-trigger" type="button" aria-label="换背景" aria-keyshortcuts="G" class="dock__stage-trigger" popovertarget="stage-gallery" title="切换动态背景 (G / [ / ])" data-i18n-title="changeScene">
+      <svg class="dock__scene-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>
+      <span data-i18n="backgroundButton">换背景</span>
+    </button>
     <button type="button" class="is-icon" id="dock-more" aria-controls="dock-tools" aria-label="更多控制" title="更多控制" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="more-dots" d="M5 12h.1M12 12h.1M19 12h.1"/><path class="more-less" d="M20 12H5m6-6-6 6 6 6"/></svg>
     </button>
@@ -313,7 +315,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261214-handshake-v2-rest-styles';
+          script.src = name + '?v=20261216-handshake-v2-focus-controls';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

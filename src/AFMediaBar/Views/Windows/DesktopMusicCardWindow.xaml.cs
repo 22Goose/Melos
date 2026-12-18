@@ -194,6 +194,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         IsVisibleChanged += OnWindowVisibilityOrStateChanged;
         StateChanged += OnWindowVisibilityOrStateChanged;
         Closed += OnClosed;
+        FocusLyricsWindow.PresentationChanged += SyncFocusLayer;
 
         ApplyDesktopCardSettings(SettingsManager.Current.DesktopCard, reposition: true);
         ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
@@ -324,10 +325,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         UpdateCardClip();
         if (_isAutoSecondarySession)
             PlaceForAutoSecondarySession();
-        else
+        else if (!IsCardPullActive)
             EnsurePlacementOnVisibleWorkArea();
         SyncTickTimerState();
         SyncAmbientMotionSubscription();
+        SyncFocusLayer();
         if (!IsCardPullActive) PlayEntranceMotion();
     }
 
@@ -366,6 +368,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void OnClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
+        _deck?.StopPullMotion();
+        CloseTurntableZoom();
+        _deck?.Cancel();
         _isAutoHideInFlight = false;
         _autoHideVersion++;
         _seekDispatchVersion++;
@@ -434,6 +439,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (MemoryPruneCoordinator.Current is { } pruneCoordinator)
             pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
+        FocusLyricsWindow.PresentationChanged -= SyncFocusLayer;
         IsVisibleChanged -= OnWindowVisibilityOrStateChanged;
         StateChanged -= OnWindowVisibilityOrStateChanged;
         Resources.Clear();
@@ -547,7 +553,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         bool isSolidTheme = _appliedVisualTheme == PlayerVisualTheme.SolidColor;
         bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
         bool shouldRun = !_isClosing && IsVisible && WindowState != WindowState.Minimized &&
-            (orbsVisible || SpinningSleeve is not null || ShowsDesktopMelody || ShowsRecord) &&
+            (orbsVisible || SpinningSleeve is not null || ShowsDesktopMelody || ShowsRecord || _deck != null) &&
             _snapshot.IsConnected && _snapshot.IsPlaying &&
             _pruneLevel < MemoryPruneLevel.DisplayOff &&
             budget.AllowAmbientOrbDrift && budget.AmbientOrbTargetFps > 0 &&
@@ -583,7 +589,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
         var sleeve = SpinningSleeve;
         if (_isClosing || !IsVisible || WindowState == WindowState.Minimized ||
-            (!orbsVisible && sleeve is null && !ShowsDesktopMelody && !ShowsRecord) ||
+            (!orbsVisible && sleeve is null && !ShowsDesktopMelody && !ShowsRecord && _deck == null) ||
             _pruneLevel >= MemoryPruneLevel.DisplayOff ||
             !budget.AllowAmbientOrbDrift || budget.AmbientOrbTargetFps <= 0)
         {
@@ -600,6 +606,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         double dt = Math.Clamp(Stopwatch.GetElapsedTime(_lastAmbientFrameTicks, now).TotalSeconds, 0.0, 0.1);
         _lastAmbientFrameTicks = now;
         _ambientPhase += dt;
+        (_zoomDeck ?? _deck)?.Spin(dt);
         if (ShowsRecord)
             RecordSpin.Angle = (RecordSpin.Angle + dt * 20) % 360;
         if (ShowsDesktopMelody)
@@ -652,8 +659,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             ApplyAutoSecondaryNoActivateStyle(noActivate: false);
         }
 
+        _underFocus = false;
         Topmost = _isAutoSecondarySession || settings.Topmost;
         UpdatePinVisual(Topmost);
+        SyncFocusLayer();
 
         _updatingLyricsToggle = true;
         try
@@ -917,7 +926,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void EnsurePlacementOnVisibleWorkArea()
     {
-        if (_isClosing || _isAutoSecondarySession || WindowState != WindowState.Normal)
+        if (_isClosing || _isAutoSecondarySession || IsCardPullActive || WindowState != WindowState.Normal)
             return;
 
         // 等 HWND 创建后，再比较同一坐标系的 Win32 窗口和屏幕；不要混用 WPF DIP。
@@ -1118,6 +1127,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             ? activeSlider.Value * duration
             : ResolveLivePositionSeconds();
 
+        _deck?.UpdatePlayback(position);
+        _zoomDeck?.UpdatePlayback(position);
         int posSeconds = double.IsFinite(position) && position > 0 ? (int)Math.Floor(position) : 0;
         if (posSeconds != _lastFormattedPositionSeconds)
         {
@@ -1138,14 +1149,19 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         var document = _snapshot.Lyrics?.Document;
         var update = _lyricPresenter.Update(_snapshot.Lyrics, position);
         var currentLine = string.IsNullOrWhiteSpace(update.Text) ? null : update.CurrentLine;
-
-        if (!forceLyricUpdate && !update.Changed && ReferenceEquals(currentLine, _activeLyricLine))
+        bool sameLine = ReferenceEquals(currentLine, _activeLyricLine);
+        if (!forceLyricUpdate && !update.Changed && sameLine)
+        {
+            FollowDesktopLyrics(currentLine, position, playing: _snapshot.IsPlaying && !_isSeeking);
             return;
+        }
 
         bool animateRoll = !forceLyricUpdate && currentLine is not null && !ReferenceEquals(currentLine, _activeLyricLine) &&
             SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
         _activeLyricLine = currentLine;
+        if (currentLine == null || !_snapshot.IsConnected || document is not { Lines.Count: > 0 })
+            FollowDesktopLyrics(null, position, playing: false);
 
         if (!_snapshot.IsConnected)
         {
@@ -1167,6 +1183,37 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _prevLyricSeekSeconds = _snapshot.CanSeek ? prev?.Start : null;
         _nextLyricSeekSeconds = _snapshot.CanSeek ? next?.Start : null;
         SyncMultiStyleLyrics(prev, currentLine, next, animateRoll, Translations.Get("Panel.FullPanel.LyricsEmpty"));
+        if (currentLine != null)
+            FollowDesktopLyrics(currentLine, position, playing: sameLine && _snapshot.IsPlaying && !_isSeeking);
+    }
+
+    private bool _hasCurrentTranslation;
+    private void FollowDesktopLyrics(LyricLine? line, double position, bool playing)
+    {
+        if (_activeStyle == DesktopCardStyle.Turntable) return;
+        double? progress = _snapshot.IsConnected && _lyricsVisible && line != null
+            ? LyricHighlightPolicy.ResolveProgress(line, position) : null;
+        var continuous = DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast;
+        // The next-line preview and title fallback stay still. Only a translation
+        // belonging to the current line shares its reading interval.
+        var secondary = _hasCurrentTranslation ? progress : null;
+        if (UsesWideStage)
+        {
+            WideCurrentLyricTextViewport.Follow(progress, continuous, playing);
+            WideCurrentSubTextViewport.Follow(secondary, continuous, playing);
+        }
+        else if (_activeStyle == DesktopCardStyle.PortraitVinyl)
+        {
+            CurrentLyricTextViewport.Follow(progress, continuous, playing);
+            CurrentSubLyricTextViewport.Follow(secondary, continuous, playing);
+        }
+        else if (_activeStyle == DesktopCardStyle.MinimalLyricBar)
+        {
+            BarPrimaryTextViewport.Follow(progress, continuous, playing);
+            BarSecondaryTextViewport.Follow(secondary, continuous, playing);
+        }
+        else if (_activeStyle == DesktopCardStyle.SquareSleeve)
+            SquareLyricTextViewport.Follow(progress, continuous, playing);
     }
 
     private static (LyricLine? Prev, LyricLine? Next) ResolveNeighborLines(LyricDocument document, LyricLine? current, double position)
@@ -1574,7 +1621,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         // Never dim the text, controls or cover. The stacked shadows behind the
         // surface would otherwise form a second opaque rectangle on clear cards.
         ColorFieldBaseBrush.Opacity = opacity;
-        var shadows = opacity < 1 ? Visibility.Collapsed : Visibility.Visible;
+        var shadows = _activeStyle == DesktopCardStyle.Turntable || opacity < 1 ? Visibility.Collapsed : Visibility.Visible;
         ShadowLayer0.Visibility = ShadowLayer1.Visibility = ShadowLayer2.Visibility =
             ShadowLayer3.Visibility = ShadowLayer4.Visibility = ShadowLayer5.Visibility = shadows;
         CardContourGlow.Visibility = shadows;
@@ -1846,6 +1893,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void ShowVolumeFeedbackPill(int percent)
     {
         int clamped = Math.Clamp(percent, 0, 100);
+        if ((_zoomDeck ?? _deck) is { } deck)
+        {
+            deck.ShowVolume(clamped);
+            return;
+        }
         VolumeFeedbackText.Text = $"{clamped}%";
         bool motion = DesktopMotion.Mode != MotionMode.Instant;
         GlassControlMotion.Animate(VolumeLevel, ScaleTransform.ScaleXProperty, clamped / 100.0,
@@ -1900,6 +1952,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _volumePillHideTimer.Stop();
         _volumePillHideTimer.Interval = TimeSpan.FromMilliseconds(offerNetEase ? NetEaseSeekButton.OfferMilliseconds : seekError ? 2800 : 1250);
         _volumePillHideTimer.Start();
+        if (seekError) CloseTurntableZoom();
         VolumeFeedbackPill.Visibility = Visibility.Visible;
         GlassControlMotion.Animate(VolumeFeedbackPill, OpacityProperty, 1.0, TimeSpan.FromMilliseconds(135), DesktopMotion.Mode != MotionMode.Instant);
     }
@@ -1930,6 +1983,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         if (_isClosing || e.Handled)
             return;
+        if (_deck != null && e.Key == Key.Escape && _deck.Cancel())
+        {
+            e.Handled = true;
+            return;
+        }
         if (StyleSwitcherPopup.IsOpen)
         {
             if (e.Key == Key.Escape)
@@ -1937,6 +1995,12 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 StyleSwitcherPopup.IsOpen = false;
                 e.Handled = true;
             }
+            return;
+        }
+        if (_deck != null && e.Key == Key.Z && !e.IsRepeat && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            OpenTurntableZoom();
+            e.Handled = true;
             return;
         }
         if (!IsCurrentControlSource)
@@ -2260,7 +2324,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 dismissNetEasePromotion: action.DismissNetEasePromotion);
     }
 
-    private async Task CommitDesktopSeekAsync(double targetSeconds, bool allowNetEaseWindow = false, bool dismissNetEasePromotion = false)
+    private async Task CommitDesktopSeekAsync(double targetSeconds, bool allowNetEaseWindow = false, bool dismissNetEasePromotion = false, bool resumeAfterVerified = false)
     {
         if (_isClosing || !_snapshot.CanSeek || _snapshot.Duration <= 0.1)
             return;
@@ -2311,6 +2375,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                     SyncTickTimerState();
                     ApplySnapshot(confirmed);
                 }
+                if (resumeAfterVerified && !confirmed.IsPlaying && confirmed.CanPlayPause &&
+                    _mediaSessionService.CurrentSnapshot is { IsPlaying: false } latest && PanelSeekConfirmation.SameTrack(track, latest))
+                    await _mediaSessionService.TogglePlayPauseAsync();
             }
             else if (result is SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked &&
                      _seekConfirmation.Fail(request))

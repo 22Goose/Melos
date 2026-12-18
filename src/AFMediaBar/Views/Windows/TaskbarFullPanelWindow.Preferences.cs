@@ -70,6 +70,9 @@ public partial class TaskbarFullPanelWindow
         _gearIdle.Tick += GearIdle_Tick;
         PanelRoot.PreviewMouseMove += PanelRoot_GearActivity;
         PanelRoot.MouseLeave += (_, _) => UpdateGearVisibility();
+        PanelFocusButton.MouseEnter += (_, _) => UpdateGearVisibility();
+        PanelFocusButton.MouseLeave += (_, _) => UpdateGearVisibility();
+        PanelFocusButton.IsKeyboardFocusedChanged += (_, _) => UpdateGearVisibility();
         PanelMoreButton.MouseEnter += (_, _) => UpdateGearVisibility();
         PanelMoreButton.MouseLeave += (_, _) => UpdateGearVisibility();
         PanelMoreButton.IsKeyboardFocusedChanged += (_, _) => UpdateGearVisibility();
@@ -491,7 +494,7 @@ public partial class TaskbarFullPanelWindow
 
     private void PanelRoot_GearActivity(object sender, MouseEventArgs e)
     {
-        if (!PanelRoot.IsMouseOver || PanelMoreButton.IsMouseOver || ReferenceEquals(_panelPreferencesWindow?.Owner, this)) return;
+        if (!PanelRoot.IsMouseOver || PanelMoreButton.IsMouseOver || PanelFocusButton.IsMouseOver || ReferenceEquals(_panelPreferencesWindow?.Owner, this)) return;
         long now = Environment.TickCount64;
         if (_gearIdle.IsEnabled && now - _lastGearReveal < 180) return;
         _lastGearReveal = now;
@@ -513,8 +516,8 @@ public partial class TaskbarFullPanelWindow
         var motion = ResolvePanelMotion();
         bool animate = IsVisible && motion.UseTransitions && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
         UpdateGearFill(open, animate && motion.UseDecorativeEffects ? motion.PositionDuration : TimeSpan.Zero);
-        bool keyboard = PanelMoreButton.IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        bool active = open || PanelMoreButton.IsMouseOver || keyboard;
+        bool keyboard = (PanelMoreButton.IsKeyboardFocused || PanelFocusButton.IsKeyboardFocused) && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+        bool active = open || PanelMoreButton.IsMouseOver || PanelFocusButton.IsMouseOver || keyboard;
         bool reveal = !idle && PanelRoot.IsMouseOver && IsVisible;
         if (reveal && !active) _gearIdle.Start();
         double opacity = active || SystemParameters.HighContrast ? 1 : reveal ? .72 : 0;
@@ -541,6 +544,12 @@ public partial class TaskbarFullPanelWindow
         var turn = new RotateTransform(-60);
         PanelMoreIcon.RenderTransform = turn;
         GlassControlMotion.Animate(turn, RotateTransform.AngleProperty, 0, turnDuration, true);
+    }
+
+    private void PanelFocusButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenFocusLyricsFromPreferences(FocusDisplayTarget.Primary);
     }
 
     private void PanelMoreButton_Click(object sender, RoutedEventArgs e)

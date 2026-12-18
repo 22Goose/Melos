@@ -62,6 +62,8 @@ public static partial class PanelColorFieldPolicy
 
         // A small, coherent print color can be a better choice than a portrait's skin tones.
         internal Color? PrintInk { get; init; }
+        // The caption sits on the photograph, not on the moving lyric lights.
+        internal Color? SleeveBand { get; init; }
         // Complementary washes cancel the base hue where they overlap.
         internal double AccentSeparation
         {
@@ -98,7 +100,7 @@ public static partial class PanelColorFieldPolicy
             if (useAlbumLights)
             {
                 if (sample.PaperTint is { } paper)
-                    return ProjectPaperArtwork(paper, sample.Secondary) with { PrintInk = sample.PrintInk };
+                    return ProjectPaperArtwork(paper, sample.Secondary) with { PrintInk = sample.PrintInk, SleeveBand = sample.SleeveBand };
 
                 return ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge, sample.PrintInk);
             }
@@ -826,7 +828,8 @@ public static partial class PanelColorFieldPolicy
         Color? PaperTint = null,
         IReadOnlyList<Pigment>? Pigments = null,
         Color RightEdge = default,
-        Color? PrintInk = null);
+        Color? PrintInk = null,
+        Color? SleeveBand = null);
 
     private sealed class CachedCoverAnalysis
     {
@@ -889,6 +892,7 @@ public static partial class PanelColorFieldPolicy
             var overall = new Bucket();
             var rightEdge = new Bucket();
             var brightBackdrop = new Bucket();
+            var sleeveBand = new Bucket();
             int visible = 0;
             int brightNeutralPixels = 0;
             int airyLightPixels = 0;
@@ -908,6 +912,8 @@ public static partial class PanelColorFieldPolicy
 
             for (int y = 0; y < height; y++)
             {
+                // Include the trailing end of the title, which a long marquee can reach.
+                bool behindTitle = useAlbumLights && y >= height * .72 && y < height * .86;
                 bool isTopThird = y < topThirdLimit;
                 bool isPerimeterY = y < perimTop || y >= perimBottom;
                 int rowOffset = y * stride;
@@ -928,6 +934,8 @@ public static partial class PanelColorFieldPolicy
                     double luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
                     totalLuma += luma;
                     overall.Add(color, w);
+                    if (behindTitle && x >= edgeWidth && x < width - edgeWidth)
+                        sleeveBand.Add(color, w);
 
                     bool isRightEdge = x >= rightEdgeStart;
                     bool isPerimeter = isRightEdge || isPerimeterY || x < perimLeft;
@@ -1052,7 +1060,8 @@ public static partial class PanelColorFieldPolicy
                     paperAccent = printInk;
                 }
                 result = new CoverSample(overall.Average, paperAccent, isLightGallery, pigments.Length > 0,
-                    PaperTint: paper, Pigments: pigments, RightEdge: rightColor, PrintInk: printInk);
+                    PaperTint: paper, Pigments: pigments, RightEdge: rightColor, PrintInk: printInk,
+                    SleeveBand: paper.HasValue && sleeveBand.Count > 0 ? sleeveBand.Average : null);
                 CacheResult(cacheEntry, useAlbumLights: true, valid: true, result);
                 return true;
             }
@@ -1301,6 +1310,40 @@ public static partial class PanelColorFieldPolicy
             OrbButtonInk = ground
         };
         return artworkAccent is { } accent ? ApplyAlbumInk(finished, accent) : finished;
+    }
+
+    // A pale jacket can carry richer lettering than the active lyric. Only borrow a
+    // neighbouring hue: an unrelated secondary pigment should not recolor the type.
+    internal static (Color Title, Color Artist)? ResolvePaperCaption(
+        ColorFieldPalette field, Color? accent, Color? secondary, Color shade)
+    {
+        if (!field.IsLightSurface || field.SleeveBand is not { } band || field.PrintInk.HasValue ||
+            accent is not { } primary) return null;
+
+        var tone = OklchColor.FromColor(primary);
+        if (OpticalColorCurve.IsNeutralChroma(tone.C)) return null;
+        double hue = tone.H;
+        if (secondary is { } other)
+        {
+            var neighbor = OklchColor.FromColor(other);
+            if (!OpticalColorCurve.IsNeutralChroma(neighbor.C) && OklchColor.HueDistance(hue, neighbor.H) < 24)
+                hue = OklchColor.LerpHue(hue, neighbor.H, .64);
+        }
+
+        // Lower edge of the paper veil's opacity range across the title.
+        var background = Mix(band, shade, .52);
+        double chroma = Math.Min(.19, tone.C * 2.55);
+        for (int step = 55; step >= 24; step--)
+        {
+            double lightness = step / 100d;
+            var title = new OklchColor(lightness, chroma, hue).ToColor();
+            if (PanelArtworkPalettePolicy.ContrastRatio(title, background) < 4.5) continue;
+
+            var artist = new OklchColor(Math.Min(.315, lightness), chroma * .22, hue).ToColor();
+            return (title, artist);
+        }
+
+        return null;
     }
 
     // Keep the progress slit and sung words on the same pigment, even when a different

@@ -484,9 +484,9 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         var endSeconds = status.DurationSeconds > 0
             ? Math.Max(status.DurationSeconds, status.ProgressSeconds + 10d)
             : 3600d;
-        var line = new LyricLine(0, endSeconds, mainText)
+        var line = new LyricLine(0, endSeconds, LyricTextEncoding.DecodePlain(mainText))
         {
-            Translation = translation
+            Translation = translation == null ? null : LyricTextEncoding.DecodePlain(translation)
         };
         var result = new LyricsResult("LXMusicLive", new LyricDocument([line], LyricsSyncType.LineSynced, "LXLive"), 85);
         _lastLiveLyricKey = liveKey;

@@ -195,6 +195,25 @@ public sealed class HardwarePerformanceTierTests
     }
 
     [TestMethod]
+    public void Bug519_RimReflectionIsOptInOnlyOnEfficiency()
+    {
+        var defaults = TaskbarExperienceSettings.Default;
+        Assert.IsFalse(defaults.CapsuleRimLightInEfficiency);
+        Assert.IsTrue((defaults with { CapsuleRimLightInEfficiency = true }).Normalize().CapsuleRimLightInEfficiency);
+        foreach (var tier in Enum.GetValues<HardwarePerformanceTier>())
+        {
+            var budget = HardwarePerformanceTierPolicy.ResolveBudget(tier);
+            Assert.AreEqual(budget.AllowCapsuleSurfaceReflection, AFMediaBar.Components.CapsuleRimLight.AllowsSurfaceReflection(budget, false));
+            Assert.AreEqual(tier != HardwarePerformanceTier.Minimal, AFMediaBar.Components.CapsuleRimLight.AllowsSurfaceReflection(budget, true));
+            if (tier == HardwarePerformanceTier.Efficiency)
+            {
+                Assert.IsFalse(budget.KeepLoopbackForAmbientGlow);
+                Assert.AreEqual(60, budget.MaxAnimationFrameRateHz);
+            }
+        }
+    }
+
+    [TestMethod]
     public void ResolveBudget_ConcreteInvariants_MatchTierContract()
     {
         var high = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.High);

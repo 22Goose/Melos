@@ -123,6 +123,7 @@ public sealed class SettingsSymptomSearchTests
     [DataRow("關掉播放器就隱藏膠囊", "Settings.Capsule.Idle")]
     [DataRow("关掉任务栏播放器", "DisplayModes.Placement.Row.Enabled.Title")]
     [DataRow("用鼠标滚轮调声音大小", "DisplayModes.Rest.Row.VolumeButton.Title")]
+    [DataRow("NPSMSvc", "Media.Diagnostic.RefreshRow.Title")]
     [DataRow("Spotify 不見了", "Media.Diagnostic.RefreshRow.Title")]
     [DataRow("foobar2000 识别不到", "Media.Diagnostic.RefreshRow.Title")]
     [DataRow("歌词总是慢了2秒", "Panel.LyricTiming.Title")]

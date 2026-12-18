@@ -82,7 +82,7 @@ public partial class TaskbarFullPanelWindow
 
     private void UpdatePlaybackMotion()
     {
-        if (PlayButton is null) return;
+        if (PlayButton is null || _clickForeground.HasValue) return;
         var motion = ResolvePanelMotion();
         double strength = PanelMotionStrength;
         bool playing = !_isClosing && IsVisible && _snapshot.IsConnected &&

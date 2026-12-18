@@ -158,8 +158,10 @@
       if(resized || !hasDrawnFrame || due){
         const enabled=settings.pointerEnabled && !frame.reduced;
         if(enabled && moving){
-          pointer.x+=(aim.x-pointer.x)*.08;pointer.y+=(aim.y-pointer.y)*.08;
-          pointer.presence+=(aim.presence-pointer.presence)*.065;
+          const dt=Math.max(0,now-lastDrawWallMs)/1000;
+          const follow=pointer.presence<.01?1:1-Math.exp(-dt*34);
+          pointer.x+=(aim.x-pointer.x)*follow;pointer.y+=(aim.y-pointer.y)*follow;
+          pointer.presence+=(aim.presence-pointer.presence)*(1-Math.exp(-dt*(aim.presence?16:5)));
         }
         gl.uniform2f(uniforms.u_resolution,w,h);gl.uniform1f(uniforms.u_time,t);
         gl.uniform2f(uniforms.u_pointer,pointer.x,pointer.y);

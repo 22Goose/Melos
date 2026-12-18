@@ -1190,8 +1190,14 @@
   }
 
   function setPointer(u, v, active) {
-    state.pointerTarget[0] = u;
-    state.pointerTarget[1] = v;
+    if (active) {
+      state.pointerTarget[0] = u;
+      state.pointerTarget[1] = v;
+      if (state.pointer[2] < .01) {
+        state.pointer[0] = u;
+        state.pointer[1] = v;
+      }
+    }
     state.pointerTarget[2] = active ? 1 : 0;
   }
 
@@ -1238,7 +1244,7 @@
     }
 
     // Damped pointer & lyric focus tracking
-    const kPtr = 1 - Math.exp(-dt * 5.5);
+    const kPtr = 1 - Math.exp(-dt * (state.pointerTarget[2] ? 34 : 6));
     state.pointer = lerp3(state.pointer, state.pointerTarget, kPtr);
 
     if (coupling) {

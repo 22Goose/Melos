@@ -110,6 +110,19 @@ try {
     }
 
     Write-Host "Updating $targetExe and its runtime files..." -ForegroundColor Cyan
+    # BUG-554. Only retire the exact DLL shipped with V1.4 through V1.4.2, and restore it if startup fails.
+    $retired = Join-Path $targetDir 'MicaWPFRuntimeComponent.dll'
+    if ([IO.File]::Exists($retired) -and ![IO.File]::Exists((Join-Path $staging 'MicaWPFRuntimeComponent.dll'))) {
+        try {
+            if ((Get-FileHash -LiteralPath $retired -Algorithm SHA256).Hash -eq 'E254C3AE0AAF363732EB792069345B290A6425E444CFC20B6F48970D21D1E143') {
+                $backup = Join-Path $previous 'MicaWPFRuntimeComponent.dll'
+                [IO.File]::Move($retired, $backup)
+                $applied.Push([pscustomobject]@{ Target = $retired; Backup = $backup; Replacing = $true })
+            }
+        } catch {
+            Write-Warning "Could not retire the old Melos runtime. $($_.Exception.Message)"
+        }
+    }
     foreach ($item in $plan) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($item.Target))
         $item.Replacing = [IO.File]::Exists($item.Target)

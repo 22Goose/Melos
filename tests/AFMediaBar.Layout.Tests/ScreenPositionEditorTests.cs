@@ -18,8 +18,12 @@ public sealed class ScreenPositionEditorTests
         var markup = XDocument.Load(Path.Combine(AppContext.BaseDirectory,
             "../../../../../src/AFMediaBar/Components/NotificationPositionPicker.xaml"));
         var grid = new ScreenPositionGrid();
-        var anchors = Enum.GetValues<TrackChangeNotificationPosition>();
-        foreach (var choice in markup.Descendants().Where(e => e.Name.LocalName == "RadioButton"))
+        var choices = markup.Descendants().Where(e => e.Name.LocalName == "RadioButton").ToArray();
+        var follow = choices.Single(e => e.Attribute("Grid.Row") == null);
+        StringAssert.Contains(follow.Attribute("Content")!.Value, "Media.Notification.Position.Capsule}");
+        StringAssert.Contains(follow.Attribute("IsChecked")!.Value, "ConverterParameter=Capsule}");
+        var anchors = Enum.GetValues<TrackChangeNotificationPosition>().Where(p => p != TrackChangeNotificationPosition.Capsule).ToArray();
+        foreach (var choice in choices.Where(e => e != follow))
         {
             int row = int.Parse(choice.Attribute("Grid.Row")!.Value, CultureInfo.InvariantCulture);
             int column = int.Parse(choice.Attribute("Grid.Column")!.Value, CultureInfo.InvariantCulture);

@@ -6,9 +6,14 @@ using TagLib.Id3v2;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
-/// <summary>只在后台读取 MusicPlayer2 最近记录的当前曲目，不遍历用户曲库。 / Reads only the active MusicPlayer2 entry on a worker thread.</summary>
+/// <summary>只读取已验证的当前本地录音，不遍历用户曲库。 / Reads the verified active local recording on a worker thread.</summary>
 internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, string?>? locate = null)
 {
+    internal Func<string?> MusicBeePath { get; init; } = MusicBeeCurrentFile.Read;
+
+    internal static bool Supports(string? source) =>
+        MusicPlayer2ClientControls.IsMusicPlayer2Source(source) || MediaSourceKindPolicy.TryResolveCanonicalFamily(source) == "musicbee";
+
     private const int MaxTextBytes = 512 * 1024;
     private static readonly Encoding StrictUnicode = new UnicodeEncoding(false, false, true);
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
@@ -26,6 +31,19 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             // never a verified file without lyrics. No file operation runs on the Explorer-attached UI thread.
             return await Task.Run(async () =>
             {
+                if (MediaSourceKindPolicy.TryResolveCanonicalFamily(request.SourceAppId) == "musicbee")
+                {
+                    if (MusicBeePath() is not { } recording || !MusicBeeCurrentFile.IsLocalRecording(recording)) return null;
+                    limited.ThrowIfCancellationRequested();
+                    using var audio = OpenTags(recording);
+                    if (audio is null || string.IsNullOrWhiteSpace(audio.Tag.Title) ||
+                        (!string.IsNullOrWhiteSpace(request.Artist) && string.IsNullOrWhiteSpace(audio.Tag.FirstPerformer)) ||
+                        !Matches(audio.Tag, recording, request)) return null;
+                    var lyrics = ReadLyrics(audio, recording, request, embeddedOnly: true);
+                    limited.ThrowIfCancellationRequested();
+                    return lyrics is not null && recording == MusicBeePath() ? lyrics : null;
+                }
+
                 var recent = locate is null ? LocateRecentList(request, limited) : locate(limited);
                 if (recent is null) return null;
                 foreach (int delay in new[] { 0, 100, 200, 400 })
@@ -135,7 +153,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         return false;
     }
 
-    private static LyricsResult? ReadLyrics(TagLib.File? file, string path, LyricsRequest request)
+    private static LyricsResult? ReadLyrics(TagLib.File? file, string path, LyricsRequest request, bool embeddedOnly = false)
     {
         var id3 = file?.GetTag(TagLib.TagTypes.Id3v2) as TagLib.Id3v2.Tag;
         if (file is not null && id3 is not null)
@@ -169,7 +187,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         }
 
         // Only the adjacent, same-basename file is eligible. Never search the music folder by song name.
-        if (ReadSidecar(Path.ChangeExtension(path, ".lrc")) is { } lrc &&
+        if (!embeddedOnly && ReadSidecar(Path.ChangeExtension(path, ".lrc")) is { } lrc &&
             Parse(lrc, request, ref plain) is { } sidecar)
             return new("LocalSidecar", sidecar);
 
@@ -181,7 +199,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         if (rows.Length == 0) return null;
         double step = request.DurationSeconds is > 0 and < double.PositiveInfinity
             ? request.DurationSeconds.Value / rows.Length : 5;
-        var untimed = rows.Select((row, i) => new LyricLine(i * step, (i + 1) * step, row) { HasExplicitEnd = false }).ToArray();
+        var untimed = rows.Select((row, i) => new LyricLine(i * step, (i + 1) * step, LyricTextEncoding.DecodePlain(row)) { HasExplicitEnd = false }).ToArray();
         return new("LocalText", new(untimed, LyricsSyncType.Unsynced, "Text"));
     }
 

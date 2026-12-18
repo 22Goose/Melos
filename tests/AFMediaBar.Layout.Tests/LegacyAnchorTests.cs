@@ -80,7 +80,9 @@ public sealed class LegacyAnchorTests
         var seek = Section(path, "case \"seek\"", "break;");
         StringAssert.Contains(Read(path), "volatile bool _closed");
         StringAssert.Contains(seek, "var version = Interlocked.Increment(ref _seekVersion);");
-        StringAssert.Contains(seek, "SeekWithReadbackAsync(target, () => !_closed && version == Volatile.Read(ref _seekVersion))");
+        StringAssert.Contains(seek, "bool Current() => !_closed && version == Volatile.Read(ref _seekVersion) && track == _trackId;");
+        StringAssert.Contains(seek, "SeekWithReadbackAsync(target, Current)");
+        StringAssert.Contains(seek, "if (!Current() || !IsPageReady)");
 
         // Use one shared request so only the Focus lifetime guard can reject a stale result.
         var coordinator = new MediaSeekCoordinator();

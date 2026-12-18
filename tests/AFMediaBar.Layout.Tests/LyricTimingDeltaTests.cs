@@ -11,6 +11,44 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricTimingDeltaTests
 {
     [TestMethod]
+    public void Bug542_DefaultChangesNeverPublishAnIntermediateTrackOffset()
+    {
+        const string song = "KuGou:duet";
+        const string source = "KuGou.exe";
+        var player = LyricTimingPolicy.CreatePlayerKey(source);
+        var previous = SettingsManager.Current;
+        var seen = new List<int>();
+        void Observe(object? sender, SettingsChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(AppSettings.PlayerLyricTimingOffsets) or nameof(AppSettings.LyricTimingOffsets))
+                seen.Add(LyricTimingPolicy.ResolveEffectiveOffsetTenths(song, source));
+        }
+
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(song, player, 6);
+            SettingsManager.SettingsChanged += Observe;
+            LyricTimingPolicy.SaveAsPlayerDefault(song, player, 6);
+            Assert.IsTrue(seen.Count > 0 && seen.All(value => value == 6), string.Join(",", seen));
+
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(song, player, 0);
+            seen.Clear();
+            LyricTimingPolicy.ClearPlayerDefault(song, player);
+            Assert.IsTrue(seen.Count > 0 && seen.All(value => value == 0), string.Join(",", seen));
+
+            LyricTimingPolicy.SaveAsPlayerDefault(null, player, 6);
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(song, player, 4);
+            Assert.AreEqual(-2, LyricTimingPolicy.ClearPlayerDefault(song, player));
+        }
+        finally
+        {
+            SettingsManager.SettingsChanged -= Observe;
+            SettingsManager.Replace(previous);
+        }
+    }
+
+    [TestMethod]
     public void Bug192_EveryVisibleOffsetIsReachableAgainstEveryPlayerDefault()
     {
         for (var player = LyricTimingAdjustment.MinimumTenths; player <= LyricTimingAdjustment.MaximumTenths; player++)

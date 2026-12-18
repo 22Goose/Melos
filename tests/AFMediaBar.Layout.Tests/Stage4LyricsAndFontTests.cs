@@ -210,6 +210,74 @@ public sealed class Stage4LyricsAndFontTests
     }
 
     [TestMethod]
+    public void CustomPlayerFontRoundTripsWithoutChangingInterfaceOrPresets()
+    {
+        Directory.CreateDirectory(_directory);
+        using var localization = new LocalizationService();
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            var vm = new AppearanceViewModel(localization);
+            var choices = vm.PlayerFontChoices.ToArray();
+            Assert.AreEqual(string.Empty, choices[0].Key);
+            Assert.IsTrue(choices.Any(p => p.Key == "Georgia"));
+            vm.LatinFont = LatinFontPreset.Consolas;
+            var ui = SettingsManager.Current.Appearance.ResolveFontFamilySource("Microsoft YaHei UI");
+            vm.CustomPlayerFont = "Georgia";
+            vm.MediaFontSizePercent = 300;
+            vm.FontWeight = 500;
+            var current = SettingsManager.Current.Appearance;
+            Assert.AreEqual(ui, current.ResolveFontFamilySource("Microsoft YaHei UI"));
+            StringAssert.StartsWith(current.ResolvePlayerFontFamilySource("Microsoft YaHei UI"), "Georgia, Consolas, ");
+            var focus = FocusLyricsWindow.BuildPresentationPayload(SettingsManager.Current);
+            StringAssert.StartsWith(focus.FontFamilyCss, "\"Georgia\", \"Consolas\"");
+            StringAssert.StartsWith(focus.LatinFontCss, "\"Georgia\"");
+            vm.ApplyFontsToPlayerAndLyrics = false;
+            Assert.AreEqual(string.Empty, SettingsManager.Current.Appearance.ActivePlayerFont);
+            Assert.AreEqual(string.Empty, SettingsManager.Current.Appearance.ResolveFocusFontFamilyCss());
+            Assert.AreEqual("Georgia", vm.CustomPlayerFont);
+            vm.ApplyFontsToPlayerAndLyrics = true;
+            writer.Flush();
+        }
+
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        var reloaded = new AppearanceViewModel(localization);
+        Assert.AreEqual("Georgia", reloaded.CustomPlayerFont);
+        Assert.AreEqual(300, reloaded.MediaFontSizePercent);
+        reloaded.CustomPlayerFont = string.Empty;
+        StringAssert.StartsWith(SettingsManager.Current.Appearance.ResolvePlayerFontFamilySource(""), "Consolas, ");
+        reloaded.ResetAppearance();
+        Assert.AreEqual(TaskbarExperienceSettings.Default.MediaFontSizePercent, reloaded.MediaFontSizePercent);
+        Assert.AreEqual(string.Empty, reloaded.CustomPlayerFont);
+    }
+
+    [TestMethod]
+    [DataRow("Melos_Uninstalled_Font_A2F917")]
+    [DataRow("Georgia, Arial")]
+    [DataRow("file:///test.ttf#Font")]
+    [DataRow("Georgia\";color:red")]
+    public void MissingOrInvalidPlayerFontUsesOriginalStack(string name)
+    {
+        var defaults = AppearanceSettings.Default;
+        var customized = defaults with { CustomPlayerFont = name };
+        Assert.AreEqual(string.Empty, customized.Normalize().CustomPlayerFont);
+        Assert.AreEqual(defaults.ResolvePlayerFontFamilySource(""), customized.ResolvePlayerFontFamilySource(""));
+        Assert.AreEqual(string.Empty, customized.ResolveFocusFontFamilyCss());
+    }
+
+    [TestMethod]
+    public void CapsuleSizeSupportsThreeHundredPercentAndFitsShorterBars()
+    {
+        Assert.AreEqual(300, (TaskbarExperienceSettings.Default with { MediaFontSizePercent = 380 }).Normalize().MediaFontSizePercent);
+        Assert.AreEqual(260, (TaskbarExperienceSettings.Default with { MediaFontSizePercent = 260 }).Normalize().MediaFontSizePercent);
+        Assert.AreEqual(36d, Components.TaskBarMediaControl.FitMediaLine(36, 60, 1.2, true));
+        Assert.AreEqual(25d, Components.TaskBarMediaControl.FitMediaLine(36, 36, 1.2, true));
+        Assert.AreEqual(12d, Components.TaskBarMediaControl.FitMediaLine(12, 36, 1.2, true));
+    }
+
+    [TestMethod]
     public void AppearanceViewModelApplyFontsTogglePersistsAndSurvivesOtherEdits()
     {
         var localization = new LocalizationService();

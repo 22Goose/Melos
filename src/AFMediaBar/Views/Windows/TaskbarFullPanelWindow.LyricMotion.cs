@@ -684,7 +684,7 @@ public partial class TaskbarFullPanelWindow
         InterludeRowShift.Y = InterludePreviewOffset(remaining);
     }
 
-    private bool PanelLyricShouldRender() => !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
+    private bool PanelLyricShouldRender() => !_clickForeground.HasValue && !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
         LiveLyricsCard.IsVisible &&
         ((_panelLyricGlide is not null && !_isSeeking) ||
          (PanelLyricPlaying && !PanelLyricSeeking && (_panelLyricSweepIncomplete || _animatingVocalCue)));

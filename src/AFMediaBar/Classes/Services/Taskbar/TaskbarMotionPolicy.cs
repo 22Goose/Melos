@@ -84,7 +84,7 @@ public static class TaskbarMotionPolicy
         return visibleCross <= HiddenEdgePixels;
     }
 
-    private static bool IsValid(NativeMethods.RECT rect) => rect.Right > rect.Left && rect.Bottom > rect.Top;
+    internal static bool IsValid(NativeMethods.RECT rect) => rect.Right > rect.Left && rect.Bottom > rect.Top;
 }
 
 /// <summary>任务栏移动观察状态。/ State of taskbar motion observations.</summary>

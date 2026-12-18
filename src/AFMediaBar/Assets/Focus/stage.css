@@ -591,9 +591,11 @@ body[data-scene-poster][data-polarity="light"] .dock::before {
   stroke-linejoin: round;
 }
 
+/* Keep the gallery reachable in the same place on both faces of the dock. */
 .dock .dock__stage-trigger {
-  padding-inline: 8px;
-  min-width: 0;
+  flex: none;
+  padding-inline: 6px;
+  gap: 5px;
   font-weight: 500;
 }
 
@@ -1800,11 +1802,9 @@ body[data-polarity="light"] .mini-curl {
   .lab-form button { flex: none; padding-inline: 10px; }
 }
 
-@media (max-width: 500px) {
-  /* The other controls cannot shrink. Leave the background swatch intact
-     instead of squeezing a name into a single clipped letter. */
-  .dock:has(.dock__transport:not([hidden])) #dock-stage-name { display: none; }
-  .dock:has(.dock__transport:not([hidden])) .dock__stage-swatch { display: block; }
+@media (max-width: 399px) {
+  .dock .dock__stage-trigger { width: 32px; padding: 0; }
+  .dock__stage-trigger span { display: none; }
 }
 
 @media (max-height: 410px) {
@@ -2064,7 +2064,6 @@ body[data-playback="playing"]:not([data-perf-tier="minimal"]) .listening-grooves
 #dock-tools[inert] { translate: 6px 0; }
 .dock[inert] .dock__face, .dock[inert] #dock-more path { transition: none; }
 #dock-tools { justify-content: space-between; gap: 4px; }
-#dock-tools .dock__stage-trigger { flex: 0 0 34px; justify-content: center; padding: 0; }
 #dock-options { flex: 1; justify-content: space-between; }
 #dock-options button { padding-inline: 6px; }
 #dock-options .is-icon { width: 34px; padding: 0; }
@@ -2110,6 +2109,9 @@ body[data-playback="playing"]:not([data-perf-tier="minimal"]) .listening-grooves
   transition-delay: 220ms;
 }
 #track-seek:active + .track-readout, #track-seek:focus-visible + .track-readout { transition-delay: 0s; }
+@media (min-height: 321px) {
+  body.is-fullscreen:has(#focus-now:not([hidden])) .track-credit { display: none; }
+}
 .track-credit {
   display: flex;
   align-items: center;
@@ -2135,7 +2137,7 @@ body[data-playback="playing"]:not([data-perf-tier="minimal"]) .listening-grooves
   color: inherit;
   background: transparent;
 }
-#track-seek:disabled { cursor: default; }
+#track-seek:disabled { cursor: not-allowed; opacity: .58; }
 #track-seek:focus-visible { outline: 1.5px solid currentColor; outline-offset: 2px; border-radius: 6px; }
 #track-seek::-webkit-slider-runnable-track {
   height: 2px;
@@ -2161,7 +2163,6 @@ body.is-quiet .dock { transition: opacity 370ms ease, translate 460ms var(--cont
 #pause-btn svg { width: 19px; height: 19px; }
 @media (max-width: 920px) {
   #dock-tools, #dock-options { gap: 0; }
-  #dock-tools .dock__stage-trigger { flex-basis: 30px; }
   #dock-options .is-icon { width: 30px; }
   #dock-options button:not(.is-icon) { padding-inline: 5px; font-size: 12px; }
 }
@@ -2224,6 +2225,40 @@ body[data-polarity="light"] #verse-stack {
   /* CSS leaves one tracking space after the final glyph. Balance the optical center. */
   padding-inline-start: var(--tracking);
 }
+.verse-sticker {
+  pointer-events: none;
+  width: 1.65em;
+  height: 1.65em;
+  margin: -.4em -.24em -.27em -.08em;
+  vertical-align: middle;
+}
+#focus-now {
+  position: absolute;
+  top: clamp(12px, 5.5vh, 72px);
+  left: 50%;
+  translate: -50% -50%;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  /* Artist cap is relative to the available row, not the length of the song title. */
+  width: 76%;
+  gap: .72em;
+  font: 500 clamp(14px, 2.4vh, 24px)/1.4 var(--lyric-face);
+  color: #fffaf4;
+  text-shadow: 0 1px 8px rgb(10 16 24 / 50%);
+  pointer-events: none;
+  z-index: 1;
+}
+#focus-now > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#focus-now strong { font-weight: 600; letter-spacing: .055em; }
+#focus-now span { font-size: .8em; opacity: .78; max-width: 35%; }
+body[data-polarity="light"] #focus-now {
+  color: #102e39;
+  text-shadow: 0 1px 8px rgb(255 255 250 / 60%);
+}
+body:not(.is-fullscreen) #focus-now, #focus-now[hidden],
+body:has(.stage-popover:is(:popover-open, .\:popover-open)) #focus-now { display: none; }
+@media (max-height: 320px) { #focus-now { display: none; } }
 .verse-clause { display: inline-block; max-width: 100%; }
 .verse-original { --tracking: .035em; }
 .verse-original[data-script="latin"] { --tracking: 0em; }

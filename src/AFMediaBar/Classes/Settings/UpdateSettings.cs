@@ -33,6 +33,10 @@ public readonly record struct UpdateSettings(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PendingInstallNeedsReview { get; init; }
 
+    // This is independent of the install reminder and of later version bumps.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool CapsulePullGuideSeen { get; init; }
+
     // A hint for ordering the next manifest's existing choices, never a download URL.
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal string? LastVerifiedDownloadHost { get; init; }

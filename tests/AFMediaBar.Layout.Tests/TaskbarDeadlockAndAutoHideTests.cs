@@ -21,6 +21,26 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
+    [TestMethod]
+    public void Bug555_FocusConsumesTheSourceButAnOrdinaryDropStaysOnTheDesktop()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string shell = File.ReadAllText(Path.Combine(windows, "GameCapsuleWindow.cs"));
+        string motion = File.ReadAllText(Path.Combine(windows, "GameCapsuleWindow.Motion.cs"));
+        string owner = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.GameCapsule.cs"));
+        var done = motion[motion.IndexOf("private void EndFlight()", StringComparison.Ordinal)..
+            motion.IndexOf("private void SyncFocus()", StringComparison.Ordinal)];
+        StringAssert.Contains(done, "Close();");
+        Assert.IsFalse(done.Contains("SyncFocus()", StringComparison.Ordinal));
+        StringAssert.Contains(shell, "onFlightCompleted:EndFlight");
+        StringAssert.Contains(shell, "if (_inFlight && !FocusFlightTransitionWindow.IsFlightActive) EndFlight();");
+        StringAssert.Contains(shell, "DropOnDesktop();");
+        StringAssert.Contains(owner, "if (ReferenceEquals(_floating,window)) _floating = null;");
+        var reuse = shell[shell.IndexOf("if (FocusLyricsWindow.TryActivateExisting", StringComparison.Ordinal)..
+            shell.IndexOf("var palette = PanelArtworkPalettePolicy", StringComparison.Ordinal)];
+        StringAssert.Contains(reuse, "Close();");
+    }
+
     [STATestMethod]
     public void DockingAHiddenNativeTaskbarHostStartsWithAnEmptyInputRegion()
     {
@@ -279,6 +299,50 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         Assert.IsFalse(state.IsHidden);
     }
 
+    [STATestMethod]
+    public void Bug540_EmptyTrayStopsFastSamplingAndTheSlowTickCanRecoverTheSameRectangle()
+    {
+        var monitor = new Rect(0, 0, 1920, 1080);
+        var shown = RectOf(0, 1032, 1920, 1080);
+        var state = TaskbarMotionPolicy.Observe(default, RectOf(0, 1078, 1920, 1126), monitor);
+        state = TaskbarMotionPolicy.Observe(state, shown, monitor);
+        state = TaskbarMotionPolicy.Observe(state, shown, monitor);
+        Assert.IsTrue(state.IsMoving && state.IsHidden);
+        Assert.AreEqual(1, state.StableSamples);
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Start();
+        try
+        {
+            Assert.IsFalse(TaskbarWindow.PrepareTaskbarMotionSample(ref state, default, true, timer));
+            Assert.IsFalse(timer.IsEnabled);
+            Assert.AreEqual(0, state.StableSamples);
+            Assert.IsFalse(TaskbarWindow.PrepareTaskbarMotionSample(ref state, RectOf(0, 100, 100, 100), false, timer));
+            Assert.IsFalse(timer.IsEnabled);
+            // Only the existing slow tick or a new location event is needed to resume.
+            Assert.IsFalse(TaskbarWindow.PrepareTaskbarMotionSample(ref state, shown, false, timer));
+            Assert.IsTrue(timer.IsEnabled);
+            Assert.IsFalse(TaskbarWindow.PrepareTaskbarMotionSample(ref state, shown, false, timer));
+            Assert.AreEqual(0, state.StableSamples);
+            for (int i = 0; i < TaskbarMotionPolicy.RequiredStableSamples; i++)
+            {
+                Assert.IsTrue(state.IsMoving);
+                Assert.IsTrue(TaskbarWindow.PrepareTaskbarMotionSample(ref state, shown, true, timer));
+                state = TaskbarMotionPolicy.Observe(state, shown, monitor);
+            }
+            Assert.IsFalse(state.IsMoving || state.IsHidden);
+        }
+        finally { timer.Stop(); }
+
+        string host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar",
+            "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        int start = host.IndexOf("private void PositionTimer_Tick(", StringComparison.Ordinal);
+        int suspended = host.IndexOf("if (IsTaskbarPresentationSuspended)", start, StringComparison.Ordinal);
+        StringAssert.Contains(host[start..suspended], "ObserveTaskbarMotion();");
+        int resume = host.IndexOf("private void ResumeOperationalTimers()", StringComparison.Ordinal);
+        int moving = host.IndexOf("if (_taskbarMotionState.IsMoving", resume, StringComparison.Ordinal);
+        StringAssert.Contains(host[resume..moving], "_timer.Start();");
+    }
+
     [TestMethod]
     public void Bug003_VisibilityWriteFollowsAnEarlyReturnForAnUnresponsiveParent()
     {
@@ -318,7 +382,164 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     public void Bug494_UndockYieldsToInputAndIgnoresTimeoutOrRetiredHost() =>
         CheckBusyParent(undock: true);
 
-    private static void CheckBusyParent(bool undock)
+    [STATestMethod]
+    public void Bug532_RepeatOpenChecksTheAttachedTrayAndRetiresDelayedRequests() =>
+        CheckBusyParent(undock: false, repeatOpen: true);
+
+    [TestMethod]
+    public void Bug532_PanelCloseCannotReenterActivationAndAReopenedCardIgnoresTheOldClose()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string panel = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.xaml.cs"));
+        int start = panel.IndexOf("private void Window_Deactivated(", StringComparison.Ordinal);
+        int end = panel.IndexOf("private async void Window_PreviewKeyDown", start, StringComparison.Ordinal);
+        string close = panel[start..end];
+        int dispatch = close.IndexOf("Dispatcher.BeginInvoke(", StringComparison.Ordinal);
+        StringAssert.Contains(close[..dispatch], "DeactivatingForClose?.Invoke");
+        Assert.IsFalse(close[..dispatch].Contains("RequestClose();", StringComparison.Ordinal));
+        StringAssert.Contains(close[dispatch..], "version == _panelExitVersion && IsVisible && !IsActive && !KeepOpen()");
+        StringAssert.Contains(close[dispatch..], "RequestClose();");
+        string host = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        int show = host.IndexOf("OpenFullPanelRequested?.Invoke(this, releaseId)", StringComparison.Ordinal);
+        StringAssert.Contains(host[..show], "if (await CanDispatchPanelAsync(binding, Current))");
+    }
+
+    [TestMethod]
+    public void Bug553_TaskbarTransitionOnlyFadesWithoutChangingOtherWindowsOrRefreshBudget()
+    {
+        var budget = HardwarePerformanceTierPolicy.CurrentBudget;
+        var full = MotionPolicy.Resolve(true,false,false);
+        var reduced = MotionPolicy.Resolve(true,false,true);
+        var instant = MotionPolicy.Resolve(false,false,false);
+        Assert.AreEqual(reduced,TaskbarFullPanelWindow.TransitionFor(full, true));
+        Assert.AreEqual(reduced,TaskbarFullPanelWindow.TransitionFor(reduced, true));
+        Assert.AreEqual(instant,TaskbarFullPanelWindow.TransitionFor(instant, true));
+        Assert.AreEqual(full,TaskbarFullPanelWindow.TransitionFor(full, false));
+        Assert.AreSame(budget,HardwarePerformanceTierPolicy.CurrentBudget);
+    }
+
+    [TestMethod]
+    public void Bug553_AFreshParentReplyIsRequiredAfterConstructionAndBeforeActivation()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string main = File.ReadAllText(Path.Combine(windows,"MainWindow.xaml.cs"));
+        string anchor = File.ReadAllText(Path.Combine(windows,"TaskbarFullPanelWindow.Anchor.cs"));
+        string panel = File.ReadAllText(Path.Combine(windows,"TaskbarFullPanelWindow.xaml.cs"));
+        StringAssert.Contains(main,"await panel.ToggleFromClickAsync(taskbarWindow, targetDeviceId, foreground)");
+        int check = anchor.IndexOf("await taskbar.CheckPanelHostAsync()",StringComparison.Ordinal);
+        int show = anchor.IndexOf("ToggleNearTaskbar(taskbar, monitorDeviceId);",StringComparison.Ordinal);
+        Assert.IsTrue(check >= 0 && show > check);
+        StringAssert.Contains(anchor[check..show],"request != _showRequest");
+        StringAssert.Contains(anchor[check..show],"GetForegroundWindow() != foreground");
+        int activate = panel.IndexOf("private async Task<bool> ActivatePanelAsync(",StringComparison.Ordinal);
+        int native = panel.IndexOf("IsActive || Activate()",activate,StringComparison.Ordinal);
+        StringAssert.Contains(panel[activate..native],"await taskbar.CheckPanelHostAsync()");
+        StringAssert.Contains(panel,"exitVersion != _panelExitVersion");
+        foreach (string stage in new[] {"Show","Layout","Position","Entrance","FirstFrame","Activate","Close"})
+            StringAssert.Contains(panel, "UiFreezeWatchdog.Operation(\"Panel." + stage + "\")");
+    }
+
+    [TestMethod]
+    public void Bug553_AResponsiveTrayDoesNotAuthorizeSynchronousFocusTransfer()
+    {
+        var foreign = new SettingsActivationGuard.Target(101, 97, Environment.ProcessId + 1);
+        var active = new SettingsActivationGuard(foreign, default, 101);
+        var focused = new SettingsActivationGuard(default, foreign, 101);
+        int attempts = 0;
+        bool Transfer() { attempts++; return true; }
+
+        Assert.IsFalse(TaskbarFullPanelWindow.TryActivateTaskbarPanel(true, active, Transfer));
+        Assert.IsFalse(TaskbarFullPanelWindow.TryActivateTaskbarPanel(true, focused, Transfer));
+        Assert.IsFalse(TaskbarFullPanelWindow.TryActivateTaskbarPanel(false, null, Transfer));
+        Assert.AreEqual(0, attempts);
+        Assert.IsTrue(TaskbarFullPanelWindow.TryActivateTaskbarPanel(true, null, Transfer));
+        Assert.AreEqual(1, attempts);
+        Assert.IsFalse(TaskbarFullPanelWindow.TryActivateTaskbarPanel(true, null, () => false));
+    }
+
+    [TestMethod]
+    public void Bug553_PassivePanelDismissalIsArmedUntilRealActivation()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string panel = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.xaml.cs"));
+        int start = panel.IndexOf("private async Task<bool> ActivatePanelAsync(", StringComparison.Ordinal);
+        int arm = panel.IndexOf("_passiveForeground = NativeMethods.GetForegroundWindow()", start, StringComparison.Ordinal);
+        int focus = panel.IndexOf("TryActivateTaskbarPanel(ready, SettingsActivationGuard.Capture()", start, StringComparison.Ordinal);
+        Assert.IsTrue(arm > start && focus > arm);
+        StringAssert.Contains(panel, "foreground != _passiveForeground");
+        var anchor = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.Anchor.cs"));
+        StringAssert.Contains(anchor, "taskbar.GetMediaBarScreenPhysicalBounds().ToRect().Contains(screenX, screenY)");
+        StringAssert.Contains(anchor, "protected override void OnActivated");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "MainWindow.xaml.cs")),
+            "panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY)");
+    }
+
+    [STATestMethod]
+    public void Bug553_PreviewIsReleasedImmediatelyButItsHwndClosesAfterInputReturns()
+    {
+        var old = new Window { ShowActivated=false, ShowInTaskbar=false, Opacity=0, Width=16, Height=16 };
+        var replacement = new Window { ShowActivated=false, ShowInTaskbar=false, Opacity=0, Width=16, Height=16 };
+        try
+        {
+            old.Show();
+            Window? current = old;
+            TaskbarWindow.RetireCardPeek(ref current);
+            Assert.IsNull(current);
+            Assert.IsTrue(old.IsVisible);
+            current = replacement;
+            replacement.Show();
+            old.Dispatcher.Invoke(() => { },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.IsFalse(old.IsVisible);
+            Assert.IsTrue(replacement.IsVisible);
+            Assert.AreSame(current,replacement);
+        }
+        finally
+        {
+            if(old.IsVisible) old.Close();
+            replacement.Close();
+        }
+    }
+
+    [TestMethod]
+    public void Bug533_FullscreenSkipsDesktopSamplingButNotMissingRegionRecovery()
+    {
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar",
+            "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        int tick = host.IndexOf("private void PositionTimer_Tick(", StringComparison.Ordinal);
+        int skip = host.IndexOf("if (_fullscreenGameFocused", tick, StringComparison.Ordinal);
+        int end = host.IndexOf("return;", skip, StringComparison.Ordinal);
+        StringAssert.Contains(host[tick..skip], "!MatchesNativePaintRegion(cached)");
+        StringAssert.Contains(host[skip..end], "if (!_isDragging && CanPresentCapsule &&");
+        StringAssert.Contains(host[skip..end], "_lastAppliedPaintRegion is not { HasRect: true }");
+        StringAssert.Contains(host[skip..end], "UpdatePosition();");
+        StringAssert.Contains(host[tick..skip], "ApplyMediaBarVisibility(verifyNative: true);");
+        Assert.IsFalse(host[tick..end].Contains("_foregroundSamplingSession.RequestRefresh", StringComparison.Ordinal));
+    }
+
+    [STATestMethod]
+    public void Bug533_RestoreTheNativeChildWithoutRevealingItsParentOrTouchingARetiredHost()
+    {
+        static HwndSource Hidden(string name) => new(new HwndSourceParameters(name, 740, 42) { WindowStyle = WS_POPUP });
+        using var tray = Hidden("Hidden test tray");
+        using var child = Hidden("Test capsule");
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var target = TaskbarDockService.ParkingTarget.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(TaskbarWindow.IsHiddenDockedChild(child.Handle, tray.Handle));
+        Assert.IsTrue(TaskbarWindow.RevealDockedChild(target));
+        Assert.IsFalse(TaskbarWindow.IsHiddenDockedChild(child.Handle, tray.Handle));
+        Assert.IsFalse(IsWindowVisible(tray.Handle));
+        Assert.IsFalse(IsWindowVisible(child.Handle), "A hidden parent must not trigger repeated repair.");
+        Assert.IsFalse(TaskbarWindow.RevealDockedChild(target));
+        Assert.IsTrue(SetWindowPos(child.Handle, 0, 0, 0, 0, 0,
+            SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE));
+        Assert.IsTrue(TaskbarWindow.IsHiddenDockedChild(child.Handle, tray.Handle));
+        Assert.IsTrue(dock.UndockAndPump(child.Handle));
+        Assert.IsFalse(TaskbarWindow.RevealDockedChild(target));
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+    }
+
+    private static void CheckBusyParent(bool undock, bool repeatOpen = false)
     {
         using var ready = new ManualResetEventSlim();
         using var entered = new ManualResetEventSlim();
@@ -334,7 +555,9 @@ public sealed class TaskbarDeadlockAndAutoHideTests
             remote = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             tray.AddHook((nint _, int message, nint _, nint _, ref bool handled) =>
             {
-                if (message == 0 && Interlocked.Exchange(ref delay, 0) == 1)
+                // A waiting STA can pump a nested WM_NULL. Keep every attempt blocked
+                // until release so the activation guard's retry sees the same busy tray.
+                if (message == 0 && Volatile.Read(ref delay) == 1 && !release.IsSet)
                 {
                     entered.Set();
                     release.Wait(TimeSpan.FromSeconds(3));
@@ -354,12 +577,15 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         {
             Assert.IsTrue(dock.DockAndPump(child.Handle, parent));
             var target = TaskbarDockService.ParkingTarget.Capture(child.Handle, parent);
+            if (repeatOpen)
+                Assert.IsTrue(TestTrayDocking.Pump(TaskbarWindow.CanDispatchPanelAsync(target, () => true)));
             Volatile.Write(ref delay, 1);
             var style = GetWindowLong(child.Handle, GWL_STYLE);
             var exStyle = GetWindowLong(child.Handle, GWL_EXSTYLE);
             async Task<bool> ProbeVisibilityAsync() =>
                 await target.GetResponseTickAsync(CancellationToken.None).ConfigureAwait(false) is not null;
-            var probe = undock ? dock.UndockWindowAsync(child.Handle, () => true) : ProbeVisibilityAsync();
+            var probe = repeatOpen ? TaskbarWindow.CanDispatchPanelAsync(target, () => true)
+                : undock ? dock.UndockWindowAsync(child.Handle, () => true) : ProbeVisibilityAsync();
             Assert.IsFalse(probe.IsCompleted, "A delayed parent must not be probed from the owner thread.");
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(3)));
             // Work posted to the actual owner's WPF dispatcher still runs before the tray resumes.
@@ -379,7 +605,16 @@ public sealed class TaskbarDeadlockAndAutoHideTests
             release.Set();
             Assert.IsTrue(finished.Wait(TimeSpan.FromSeconds(2)));
             Assert.IsTrue(target.IsCurrent);
-            if (undock)
+            if (repeatOpen)
+            {
+                int checks = 0;
+                var stale = TaskbarWindow.CanDispatchPanelAsync(target, () => ++checks == 1);
+                Assert.IsFalse(TestTrayDocking.Pump(stale));
+                Assert.IsTrue(TestTrayDocking.Pump(TaskbarWindow.CanDispatchPanelAsync(target, () => true)));
+                Assert.IsTrue(dock.UndockAndPump(child.Handle));
+                Assert.IsFalse(TestTrayDocking.Pump(TaskbarWindow.CanDispatchPanelAsync(target, () => true)));
+            }
+            else if (undock)
             {
                 bool current = true;
                 var pending = dock.UndockWindowAsync(child.Handle, () => current);

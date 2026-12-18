@@ -45,6 +45,25 @@
     return { row, cues };
   }
 
+  // Reuse the stage's keyword exclusions and artwork. Draw once per cue, with
+  // a short compositor entrance so a still or paused background can stay asleep.
+  function addSticker(row, line, stage, reduced) {
+    const [motif] = window.focusEmojiCatalog.select(line.text);
+    if (!motif) return;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'verse-sticker';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.width = canvas.height = 192;
+    const sticker = { x: 96, y: 107, px: 108, side: 1, primary: true, compact: false };
+    window.focusEmojiStickers.draw(canvas.getContext('2d'), { ...motif, sticker },
+      { vis: 1, age: .5 }, { reduced: true }, stage);
+    row.firstElementChild.append(canvas);
+    if (!reduced) canvas.animate([
+      { opacity: 0, transform: 'translateY(.15em) scale(.7) rotate(-8deg)' },
+      { opacity: 1, transform: 'none' }
+    ], { duration: 320, easing: 'cubic-bezier(.2,.8,.3,1)' });
+  }
+
   // Measure the original lyric, not the button. A translation can enter or leave
   // the layout, and a half-finished step may already have scaled the line.
   function anchor(row) {
@@ -90,12 +109,12 @@
       lit = 0;
     }
 
-    function layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context) {
+    function layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context, semanticMode) {
       if (source !== lines) {
         clear();
         hasTranslations = lines.some(line => line.translation);
       }
-      const radius = height >= 535 ? 2 : 1;
+      const radius = height >= 535 && lines.length > 3 ? 2 : 1;
       const { first, last } = window.focusMediaTimeline.verseRange(lines.length, center, radius);
       const delta = previous ? center - previous.center : 0;
       const stable = previous && previous.width === width && previous.height === height &&
@@ -113,7 +132,8 @@
         for (const entry of rows.values()) entry.motion?.cancel();
       }
       source = lines;
-      previous = { center, active, restNext, context, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
+      const stickerChanged = previous?.active !== active || previous?.semanticMode !== semanticMode || previous?.stage !== stage;
+      previous = { center, active, restNext, context, semanticMode, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
       stack.hidden = false;
       if (delta || restChanged || !stable) stack.style.setProperty('--verse-fade', (step ? Math.round(duration * .65) : 145) + 'ms');
       const paired = bilingual && hasTranslations;
@@ -125,7 +145,8 @@
         entry.row.remove();
         rows.delete(index);
       }
-      const slot = Math.max(42, Math.min(146, (height - (height <= 490 ? 128 : 160)) / (2 * radius + 1)));
+      const slot = Math.max(42, Math.min(radius === 1 ? 215 : 190,
+        (height - (height <= 490 ? 136 : 164)) / (2 * radius + 1)));
       const size = Math.max(17, Math.min(width * .057, slot * (paired ? .414 : .52), 66) * type.scale);
       if (!stable || delta) stack.style.setProperty('--verse-slot', slot + 'px');
       const short = height <= 490;
@@ -149,7 +170,12 @@
         row.dataset.depth = row.inert ? 'off' : String(distance);
         row.style.setProperty('--step', rest ? slotIndex - Math.sign(slotIndex) * .15 : slotIndex);
         row.style.removeProperty('--scale');
-        if (!stable || added) {
+        const updateSticker = added || (stickerChanged && (i === active || row.querySelector('.verse-sticker')));
+        if (updateSticker) {
+          row.querySelector('.verse-sticker')?.remove();
+          if (i === active && semanticMode === 'cute') addSticker(row, lines[i], stage, reduced);
+        }
+        if (!stable || updateSticker) {
           row.style.fontSize = Math.round(size * 2) / 2 + 'px';
           row.classList.remove('has-overflow');
           fitting.push({ row, low: 14, high: size });
@@ -190,17 +216,17 @@
       lit = currentCues?.length || 0;
     }
 
-    function render(lines, phrase, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, context = true) {
+    function render(lines, phrase, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, context = true, semanticMode = 'off') {
       const restNext = phrase?.rest?.nextIndex ?? -1;
       const active = phrase?.index ?? -1;
       // Hold the last row through a breath. Do not light the next one before its cue.
       const center = phrase?.index ?? Math.max(0, window.focusMediaTimeline.precedingLine(lines, position));
       if (source !== lines || previous.center !== center || previous.active !== active ||
-          previous.restNext !== restNext || previous.context !== context ||
+          previous.restNext !== restNext || previous.context !== context || previous.semanticMode !== semanticMode ||
           previous.width !== width || previous.height !== height || previous.bilingual !== bilingual ||
           previous.canSeek !== canSeek || previous.timed !== timed || previous.stage !== stage ||
           previous.reduced !== reduced || previous.family !== type.family) {
-        layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context);
+        layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context, semanticMode);
       }
       // In single-line mode the kinetic canvas takes over at the cue. Lift the preview
       // as the dots leave, using song time so a seek or pause lands on the same pose.

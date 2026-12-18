@@ -175,7 +175,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     public MediaSnapshot? Build(MediaSession? session, bool isStarted,
         GlobalSystemMediaTransportControlsSessionMediaProperties? songInfo,
         GlobalSystemMediaTransportControlsSession? freshControlSession = null,
-        bool refreshArtwork = true)
+        bool refreshArtwork = true, bool pendingNetEaseTrack = false)
     {
         if (session is null || !isStarted)
         {
@@ -200,7 +200,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             return null;
         }
 
-        if (songInfo is null)
+        if (songInfo is null && !pendingNetEaseTrack)
         {
             return null;
         }
@@ -226,11 +226,20 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         var position = timelineProperties is null ? 0 :
             Math.Clamp((timelineProperties.Position - timelineProperties.StartTime).TotalSeconds, 0, duration > 0 ? duration : double.MaxValue);
         var sourceId = controlSession.SourceAppUserModelId ?? string.Empty;
-        var title = songInfo.Title ?? string.Empty;
-        var artist = songInfo.Artist ?? string.Empty;
+        var title = songInfo?.Title ?? string.Empty;
+        var artist = songInfo?.Artist ?? string.Empty;
+        // A later timeline tick must not turn a previously verified placeholder
+        // into a credited song. Only a fresh metadata read can clear that state.
+        bool loadingShell = pendingNetEaseTrack ||
+            NetEaseMediaProvider.NeedsTrackRecovery(sourceId, title, artist, songInfo?.AlbumTitle, duration);
+        if (loadingShell)
+        {
+            title = artist = string.Empty;
+            duration = position = 0;
+        }
         var updatedAt = timelineProperties?.LastUpdatedTime ?? default;
         var isQQMusic = string.Equals(sourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase);
-        QQTimeline.Select(isQQMusic ? session : null, title, artist, songInfo.AlbumTitle ?? "", songInfo.TrackNumber);
+        QQTimeline.Select(isQQMusic ? session : null, title, artist, songInfo?.AlbumTitle ?? "", songInfo?.TrackNumber ?? 0);
         if (isQQMusic)
         {
             var timeline = QQTimeline.Observe(new(position, duration, updatedAt));
@@ -239,7 +248,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             updatedAt = timeline?.UpdatedAt ?? default;
         }
         var effectiveAlbumTitle = isQQMusic ? QQTimeline.Album :
-            ResolveEffectiveAlbumTitle(sourceId, songInfo.AlbumTitle, songInfo.AlbumArtist);
+            ResolveEffectiveAlbumTitle(sourceId, songInfo?.AlbumTitle, songInfo?.AlbumArtist);
         int? qqRecordingVersion = isQQMusic ? QQTimeline.RecordingVersion : null;
         var cacheId = isQQMusic ? QQTimeline.RecordingCacheKey(session.Id) : session.Id;
         var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, effectiveAlbumTitle);
@@ -261,7 +270,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             (_smtcArtworkLookup is null || !ReferenceEquals(_loadingArtworkProperties, songInfo)))
         {
             CancelSmtcArtworkRead();
-            if (songInfo.Thumbnail is { } thumbnail)
+            if (!loadingShell && songInfo?.Thumbnail is { } thumbnail)
             {
                 var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                 _smtcArtworkLookup = lookup;
@@ -277,7 +286,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
 
         var artwork = _lastSmtcArtwork;
-        if ((artwork is null || OnlineArtworkService.NeedsResolutionUpgrade(artwork, ArtworkLoader.ResolveDecodePixelWidth())) &&
+        if (!loadingShell && (artwork is null || OnlineArtworkService.NeedsResolutionUpgrade(artwork, ArtworkLoader.ResolveDecodePixelWidth())) &&
             _smtcArtworkLookup is null &&
             !string.IsNullOrWhiteSpace(enrichmentTitle))
         {
@@ -286,9 +295,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 artworkKey,
                 enrichmentTitle,
                 enrichmentArtist,
-                string.IsNullOrEmpty(effectiveAlbumTitle) ? songInfo.AlbumTitle : effectiveAlbumTitle) ?? artwork;
+                string.IsNullOrEmpty(effectiveAlbumTitle) ? songInfo?.AlbumTitle : effectiveAlbumTitle) ?? artwork;
         }
-        var lyrics = GetLyrics(cacheId, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
+        // KuGou needs the selected client clock and verified duet credits before
+        // forming the cache key. Do not race that lookup with incomplete metadata.
+        var isKugou = KugouClientControls.IsSource(sourceId);
+        var lyrics = isKugou ? null : GetLyrics(cacheId, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
         var snapshot = new MediaSnapshot(
@@ -316,11 +328,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             updatedAt)
         {
             IsPlaybackChanging = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing,
+            KugouSession = isKugou ? (cacheId, effectiveAlbumTitle) : null,
             QQRecordingVersion = qqRecordingVersion,
             QQAlbumTitle = isQQMusic ? effectiveAlbumTitle : null,
             QQTrackNumber = isQQMusic ? QQTimeline.TrackNumber : 0
         };
-        return _appleMusicTimeline.Apply(snapshot, session, songInfo.AlbumTitle ?? string.Empty, songInfo.TrackNumber,
+        return _appleMusicTimeline.Apply(snapshot, session, songInfo?.AlbumTitle ?? string.Empty, songInfo?.TrackNumber ?? 0,
             DateTimeOffset.UtcNow);
     }
 
@@ -476,6 +489,21 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 EnrichmentCompleted?.Invoke();
             }
         }
+    }
+
+    internal MediaSnapshot EnrichKugouSession(MediaSnapshot track, KugouClientState? clock)
+    {
+        if (track.KugouSession is not { } session) return track;
+        var artist = clock?.VerifiedCredits is { } credits &&
+                     (track.Duration <= 0 || Math.Abs(track.Duration - clock.Duration) < 1.5)
+            ? credits : track.Artist;
+        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, artist, track.SourceId, session.Album);
+        return track with
+        {
+            Artist = artist,
+            Lyrics = GetLyrics(session.SessionId, track.SourceId, metadata.Title, metadata.Artist,
+                session.Album, track.Position, track.Duration, waitingForTrack: false)
+        };
     }
 
     internal MediaSnapshot EnrichStandaloneTrack(MediaSnapshot track)
@@ -703,7 +731,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         {
             // Recheck the active file on re-selection, even after a cached online hit or miss.
             // Ordinary clock ticks keep the existing result without touching the disk.
-            if (MusicPlayer2ClientControls.IsMusicPlayer2Source(sourceId))
+            if (MusicPlayer2LocalLyrics.Supports(sourceId))
                 _lyricsCache.Remove(key);
             _selectedLyricsKey = key;
             _selectedLyricsRequest = new LyricsRequest(title, artist, album, duration > 0 ? duration : null,

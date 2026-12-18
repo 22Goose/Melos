@@ -47,6 +47,18 @@ test('BUG-150 switching languages updates control text and accessible names only
   }
 });
 
+test('background picker is a labelled first-level action shared by both dock faces', () => {
+  const html = read('focus.html');
+  const dock = html.slice(html.indexOf('<nav class="dock'), html.indexOf('</nav>'));
+  assert.equal(dock.match(/popovertarget="stage-gallery"/g)?.length, 1);
+  assert.match(dock, /<\/div>\s*<\/div>\s*<\/div>\s*<button id="stage-trigger"[^>]*popovertarget="stage-gallery"[^>]*>[\s\S]*?data-i18n="backgroundButton"[\s\S]*?<\/button>\s*<button [^>]*id="dock-more"/);
+  const { focusText: ui } = loadViewerText();
+  for (const [locale, label] of [['zh-CN', '换背景'], ['zh-Hant', '換背景'], ['en', 'Background']]) {
+    ui.setLanguage(locale);
+    assert.equal(ui.t('backgroundButton'), label);
+  }
+});
+
 test('BUG-150 all scenes, menus and pens are localized without changing the renderer catalog', () => {
   const { focusText: ui, focusCatalog: stages, focusEmojiCatalog: emoji } = loadViewerText();
   const before = JSON.stringify([stages, emoji]);
@@ -118,7 +130,7 @@ test('BUG-151 every sample preserves the order of its effects and fits the input
 test('BUG-311 contrast lyrics page by keyboard, keep a line for context and reset only on lyric change', () => {
   const viewer = read('viewer.js');
   const start = viewer.indexOf('    const accessible = frame.text');
-  const end = viewer.indexOf('    const { previous, next } = timeline.adjacentLines(', start);
+  const end = viewer.indexOf('\n  }', start);
   const down = viewer.indexOf("  document.addEventListener('keydown',");
   const up = viewer.indexOf("  window.addEventListener('focus-flag-font-ready'", down);
   assert.ok(start > 0 && end > start && down > 0 && up > down);
@@ -167,4 +179,116 @@ test('BUG-311 contrast lyrics page by keyboard, keep a line for context and rese
   lyricLive.scrollHeight = lyricLive.clientHeight;
   assert.ok(!press('PageDown'));
   assert.equal(lyricLive.scrollTop, 0);
+});
+
+test('BUG-520 pointer scrubbing commits once, survives stale clocks and honors cancellation', () => {
+  const js = read('viewer.js');
+  const listeners = {}, sent = [];
+  const trackSeek = {
+    addEventListener(type, handler) { listeners[type] = handler; },
+    getBoundingClientRect: () => ({ left: 100, width: 400 }),
+    setPointerCapture(id) { this.pointer = id; },
+    hasPointerCapture(id) { return this.pointer === id; },
+    releasePointerCapture() { this.pointer = null; },
+    get valueAsNumber() { return Number(this.value); },
+    style: { setProperty() {} }, getAttribute() {}, setAttribute() {},
+  };
+  const scope = {
+    trackSeek, trackStrip: {}, dockEl: {}, dockPlayback: {}, stageViewport: { focus() {} },
+    stageStatus: {}, trackPosition: {}, document: {}, timeline: { positionAt: () => 21 },
+    media: { trackId: 12, canSeek: true, duration: 240 }, host: { postMessage: msg => sent.push(msg) },
+    scrub: null, pendingSeek: null, seekSequence: 0, previewLine: null, clockTimer: 0, performance,
+    clockText: String, t: String, dismissStatus() {}, scheduleStatusDismiss() {}, scheduleAutoHide() {},
+    clearTimeout() {}, setTimeout(callback) { scope.timeout = callback; },
+  };
+  runInNewContext(js.slice(js.indexOf('  function syncTrackClock()'), js.indexOf('  function syncMediaChrome()')), scope);
+  const point = clientX => ({ clientX, isPrimary: true, button: 0, pointerId: 2, preventDefault() {} });
+  listeners.pointerdown(point(200));
+  assert.equal(trackSeek.valueAsNumber, 60);
+  listeners.pointermove(point(400));
+  assert.equal(trackSeek.valueAsNumber, 180);
+  assert.equal(sent.length, 0);
+  listeners.pointerup(point(400));
+  listeners.lostpointercapture(point(400));
+  scope.syncTrackClock();
+  assert.equal(trackSeek.valueAsNumber, 180);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].position, 180);
+  scope.timeout();
+  assert.equal(scope.stageStatus.textContent, 'seekFailed');
+  assert.equal(trackSeek.valueAsNumber, 21);
+  listeners.pointerdown(point(205));
+  listeners.pointercancel(point(205));
+  listeners.pointerup(point(205));
+  listeners.pointerdown(point(205));
+  scope.media.trackId++;
+  listeners.pointerup(point(300));
+  assert.equal(sent.length, 1);
+});
+
+test('BUG-521 live verses show the catalog sticker only on the active lyric in vivid mode', () => {
+  const window = loadViewerText();
+  const drawn = [];
+  window.focusEmojiStickers = { draw: (_, motif) => drawn.push(motif.id) };
+  const document = { createElement() {
+    return {
+      children: [], dataset: {}, classList: { toggle() {}, remove() {} },
+      style: { setProperty() {}, removeProperty() {} }, offsetHeight: 34, scrollHeight: 34,
+      get firstElementChild() { return this.children[0]; },
+      setAttribute() {}, addEventListener() {}, getContext() {},
+      insertBefore(child) { this.append(child); },
+      append(child) { child.parent = this; this.children.push(child); },
+      replaceChildren() { this.children = []; },
+      remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+      querySelector(selector) {
+        return this.children.map(el => '.' + el.className === selector ? el : el.querySelector(selector)).find(Boolean);
+      },
+    };
+  }};
+  for (const file of ['media-timeline.js', 'multiline.js']) runInNewContext(read(file), { window, document });
+  const stage = window.focusCatalog.resolveStage('sea');
+  const stack = document.createElement();
+  const verses = window.createFocusVerses(stack, () => {});
+  const lines = ['咖啡 再续杯', '咖啡色', '晚安'].map((text, i) => ({ text, start: i * 5, end: i * 5 + 5 }));
+  const show = (index, mode = stage.semanticMode) => {
+    verses.render(lines, { index, age: 1 }, 5 * index + 1, 960, 540, false, true,
+      false, stage, { scale: 1 }, true, 1, true, mode);
+    return Boolean(stack.querySelector('.verse-sticker'));
+  };
+  assert.equal(show(0), true);
+  assert.equal(show(0), true);
+  assert.deepEqual(drawn, ['coffee']);
+  assert.equal(show(0, 'poetic'), false);
+  assert.equal(show(0, 'off'), false);
+  assert.equal(show(1), false);
+  assert.equal(show(2), true);
+  assert.deepEqual(drawn, ['coffee', 'sleep']);
+});
+
+test('BUG-536 transport buttons skip recordings, independent of lyric lines or seek permission', () => {
+  const script = read('viewer.js');
+  const events = [];
+  const posted = {};
+  const context = {
+    prevTrackBtn: { addEventListener(type, handler) { posted.previous = handler; } },
+    nextTrackBtn: { addEventListener(type, handler) { posted.next = handler; } },
+    host: { postMessage(message) { events.push([message.type, message.trackId]); } },
+    media: { trackId: 42, canSkipPrevious: false, canSkipNext: true, canSeek: false },
+    previewLine: null, scrub: null, wake() {},
+  };
+  const fn = script.slice(script.indexOf('  function skipTrack('), script.indexOf('  function togglePause('));
+  const binds = script.split('\n').filter(line => /(?:prev|next)TrackBtn\.addEventListener/.test(line));
+  runInNewContext([fn, ...binds].join('\n'), context);
+  posted.previous();
+  posted.next();
+  context.media.canSkipPrevious = true;
+  posted.previous();
+  context.previewLine = {};
+  posted.next();
+  context.previewLine = null;
+  context.scrub = {};
+  posted.previous();
+  assert.deepEqual(events, [['skipNext', 42], ['skipPrevious', 42]]);
+  assert.match(script, /if \(key === 'ArrowRight'\).*jumpLine\(1\)/);
+  assert.match(script, /if \(key === 'ArrowLeft'\).*jumpLine\(-1\)/);
 });

@@ -438,7 +438,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         Set(ref _lyricTimingOffsets, offsets, nameof(LyricTimingOffsets));
     }
 
-    internal void SetPlayerLyricTimingOffset(string playerKey, int tenths)
+    internal void SetPlayerLyricTimingOffset(string playerKey, int tenths, string? clearTrackKey = null)
     {
         if (string.IsNullOrWhiteSpace(playerKey))
             return;
@@ -447,7 +447,18 @@ public sealed class AppSettings : INotifyPropertyChanged
         var offsets = tenths == 0
             ? _playerLyricTimingOffsets.Remove(normalizedKey)
             : _playerLyricTimingOffsets.SetItem(normalizedKey, LyricTimingAdjustment.Normalize(tenths));
-        Set(ref _playerLyricTimingOffsets, offsets, nameof(PlayerLyricTimingOffsets));
+        // Both notifications can synchronously refresh the current lyric. Commit both values first.
+        var tracks = string.IsNullOrWhiteSpace(clearTrackKey)
+            ? _lyricTimingOffsets
+            : _lyricTimingOffsets.Remove(clearTrackKey);
+        bool playerChanged = !ReferenceEquals(_playerLyricTimingOffsets, offsets);
+        bool trackChanged = !ReferenceEquals(_lyricTimingOffsets, tracks);
+        _playerLyricTimingOffsets = offsets;
+        _lyricTimingOffsets = tracks;
+        if (playerChanged)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayerLyricTimingOffsets)));
+        if (trackChanged)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LyricTimingOffsets)));
     }
 
     private static IReadOnlyList<string>? NormalizeMonitorDeviceIds(IEnumerable<string>? deviceIds)

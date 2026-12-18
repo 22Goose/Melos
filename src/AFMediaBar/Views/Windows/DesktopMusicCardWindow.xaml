@@ -176,12 +176,31 @@
                 <Setter Property="HorizontalContentAlignment" Value="Left" />
             </Style>
 
-            <!-- Style Switcher 2x2 Tile Button -->
+            <Style x:Key="CardPreferenceRow" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="{DynamicResource CardPopoverInkStrongBrush}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="RowBg" Padding="6,0" CornerRadius="7" Background="Transparent">
+                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource CardPopoverTileBgBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="StyleTileButton" TargetType="Button">
                 <Setter Property="Background" Value="{DynamicResource CardPopoverTileBgBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Padding" Value="9,8" />
+                <Setter Property="Padding" Value="3,9" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
@@ -495,6 +514,7 @@
                          Direct desktop sibling of the expanded card: 1:1 full-bleed cover +
                          3D bilingual optical lyric cylinder + integrated bottom transport deck.
                          ========================================================================= -->
+                    <Grid x:Name="TurntableHost" Panel.ZIndex="2" Visibility="Collapsed" />
                     <Grid x:Name="FlagshipWidescreenStage" Panel.ZIndex="1" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="WideArtworkColumn" Width="236" />
@@ -780,17 +800,21 @@
                                             <StackPanel.RenderTransform>
                                                 <ScaleTransform x:Name="WideActiveLyricScale" ScaleX="1" ScaleY="1" />
                                             </StackPanel.RenderTransform>
-                                            <TextBlock x:Name="WideCurrentLyricText" FontSize="19" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource CardCurrentLyricBrush}"
-                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                                            <TextBlock x:Name="WideCurrentSubText" Margin="0,3,0,0" FontSize="12" FontWeight="Normal" Opacity="{DynamicResource CardWideSubOpacity}"
-                                                       Foreground="{DynamicResource CardSecondaryLyricBrush}"
-                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed">
-                                                <TextBlock.RenderTransform>
-                                                    <TranslateTransform x:Name="WideCurrentSubShift" />
-                                                </TextBlock.RenderTransform>
-                                            </TextBlock>
+                                            <components:LyricScrollViewport x:Name="WideCurrentLyricTextViewport">
+                                                <TextBlock x:Name="WideCurrentLyricText" FontSize="19" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource CardCurrentLyricBrush}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                            </components:LyricScrollViewport>
+                                            <components:LyricScrollViewport x:Name="WideCurrentSubTextViewport">
+                                                <TextBlock x:Name="WideCurrentSubText" Margin="0,3,0,0" FontSize="12" FontWeight="Normal" Opacity="{DynamicResource CardWideSubOpacity}"
+                                                           Foreground="{DynamicResource CardSecondaryLyricBrush}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed">
+                                                    <TextBlock.RenderTransform>
+                                                        <TranslateTransform x:Name="WideCurrentSubShift" />
+                                                    </TextBlock.RenderTransform>
+                                                </TextBlock>
+                                            </components:LyricScrollViewport>
                                         </StackPanel>
 
                                         <!-- Next lyric + sub -->
@@ -1199,34 +1223,38 @@
                                                 <TranslateTransform x:Name="CurrentLyricShift" />
                                             </TransformGroup>
                                         </StackPanel.RenderTransform>
-                                        <TextBlock
-                                            x:Name="CurrentLyricText"
-                                            Height="22"
-                                            FontSize="15"
-                                            FontWeight="SemiBold"
-                                            Opacity="1.0"
-                                            Foreground="{DynamicResource CardCurrentLyricBrush}"
-                                            TextAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            TextWrapping="NoWrap"
-                                            TextTrimming="CharacterEllipsis"
-                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                                        <TextBlock
-                                            x:Name="CurrentSubLyricText"
-                                            Height="16"
-                                            Margin="0,1.5,0,0"
-                                            FontSize="11"
-                                            FontWeight="Normal"
-                                            Opacity="{DynamicResource CardPortraitSubOpacity}"
-                                            Foreground="{DynamicResource CardSecondaryLyricBrush}"
-                                            TextAlignment="Center"
-                                            TextWrapping="NoWrap"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="Collapsed">
-                                            <TextBlock.RenderTransform>
-                                                <TranslateTransform x:Name="CurrentSubLyricShift" />
-                                            </TextBlock.RenderTransform>
-                                        </TextBlock>
+                                        <components:LyricScrollViewport x:Name="CurrentLyricTextViewport">
+                                            <TextBlock
+                                                x:Name="CurrentLyricText"
+                                                Height="22"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Opacity="1.0"
+                                                Foreground="{DynamicResource CardCurrentLyricBrush}"
+                                                TextAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                TextWrapping="NoWrap"
+                                                TextTrimming="CharacterEllipsis"
+                                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                        </components:LyricScrollViewport>
+                                        <components:LyricScrollViewport x:Name="CurrentSubLyricTextViewport">
+                                            <TextBlock
+                                                x:Name="CurrentSubLyricText"
+                                                Height="16"
+                                                Margin="0,1.5,0,0"
+                                                FontSize="11"
+                                                FontWeight="Normal"
+                                                Opacity="{DynamicResource CardPortraitSubOpacity}"
+                                                Foreground="{DynamicResource CardSecondaryLyricBrush}"
+                                                TextAlignment="Center"
+                                                TextWrapping="NoWrap"
+                                                TextTrimming="CharacterEllipsis"
+                                                Visibility="Collapsed">
+                                                <TextBlock.RenderTransform>
+                                                    <TranslateTransform x:Name="CurrentSubLyricShift" />
+                                                </TextBlock.RenderTransform>
+                                            </TextBlock>
+                                        </components:LyricScrollViewport>
                                     </StackPanel>
 
                                     <Button
@@ -1445,13 +1473,17 @@
 
                         <!-- Center 2-Line Lyric Focus (Active + Bilingual Translation / Next Preview) -->
                         <StackPanel x:Name="BarLyricTextStack" Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,2">
-                            <TextBlock x:Name="BarPrimaryText" FontSize="15" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource CardCurrentLyricBrush}"
-                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                            <TextBlock ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" x:Name="BarSecondaryText" Margin="0,2,0,0" FontSize="11.5" Opacity="{DynamicResource CardBarSubOpacity}"
-                                       Foreground="{DynamicResource CardSecondaryLyricBrush}"
-                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            <components:LyricScrollViewport x:Name="BarPrimaryTextViewport">
+                                <TextBlock x:Name="BarPrimaryText" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource CardCurrentLyricBrush}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                            </components:LyricScrollViewport>
+                            <components:LyricScrollViewport x:Name="BarSecondaryTextViewport">
+                                <TextBlock ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" x:Name="BarSecondaryText" Margin="0,2,0,0" FontSize="11.5" Opacity="{DynamicResource CardBarSubOpacity}"
+                                           Foreground="{DynamicResource CardSecondaryLyricBrush}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            </components:LyricScrollViewport>
                         </StackPanel>
 
                         <!-- Right Compact Transport + Whisper Utility Actions -->
@@ -1635,9 +1667,11 @@
                                 </ui:Button>
                             </Grid>
 
-                            <TextBlock x:Name="SquareLyricText" Margin="0,5,0,0" FontSize="11.5" FontWeight="Medium"
-                                       Foreground="{DynamicResource CardSquareLyricInk}" Opacity="0.90"
-                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            <components:LyricScrollViewport x:Name="SquareLyricTextViewport">
+                                <TextBlock x:Name="SquareLyricText" Margin="0,5,0,0" FontSize="11.5" FontWeight="Medium"
+                                           Foreground="{DynamicResource CardSquareLyricInk}" Opacity="0.90"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            </components:LyricScrollViewport>
 
                             <Grid x:Name="SquareProgressHitHost" Height="8" Margin="0,5,0,0" Background="Transparent"
                                   MouseLeftButtonDown="HairlineProgress_MouseLeftButtonDown"
@@ -1986,157 +2020,100 @@
                             BorderBrush="{DynamicResource CardPopoverBorderBrush}"
                             BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.PopoverTitle}"
-                                       FontSize="11.5" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource CardPopoverInkStrongBrush}"
-                                       Margin="2,0,0,8" />
-
-                            <!-- Landscape is shown in its native proportions above the 2x2 family. -->
-                            <Button x:Name="PopStyleLandscape" Margin="0,0,0,8" Style="{StaticResource StyleTileButton}"
-                                    Tag="{x:Static settings:DesktopCardStyle.LandscapeVinyl}" Click="StyleChoice_Click">
-                                <DockPanel>
-                                    <Border Width="78" Height="26" Margin="0,0,14,0" CornerRadius="4"
-                                            BorderBrush="{DynamicResource CardPopoverInkMutedBrush}" BorderThickness="1">
-                                        <Grid Margin="2">
-                                            <Ellipse Width="18" Height="18" HorizontalAlignment="Left" Margin="1,0,0,0"
-                                                     Stroke="{DynamicResource CardPopoverInkStrongBrush}" StrokeThickness="4" />
-                                            <Path Data="M 22,2 L 21,10 16,16" Stroke="{DynamicResource CardPopoverInkMutedBrush}" StrokeThickness="1.5"/>
-                                            <StackPanel Margin="28,0,2,0" VerticalAlignment="Center">
-                                                <Border Height="2" Width="25" HorizontalAlignment="Left" CornerRadius="1" Background="{DynamicResource CardPopoverInkStrongBrush}" />
-                                                <Border Height="1.5" Margin="0,4,0,5" Background="{DynamicResource CardPopoverInkMutedBrush}" />
-                                                <Border Height="2" Width="14" HorizontalAlignment="Left" CornerRadius="1" Background="{DynamicResource CardPopoverInkMutedBrush}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel>
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource CardPopoverInkStrongBrush}" />
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl.Hint}" FontSize="10" Margin="0,1.5,0,0"
-                                                   Foreground="{DynamicResource CardPopoverInkMutedBrush}" />
-                                    </StackPanel>
-                                </DockPanel>
-                            </Button>
-                            <UniformGrid Columns="2" Rows="2">
-                                <!-- 1. Flagship Widescreen -->
-                                <Button x:Name="PopStyleWide" Margin="0,0,4,4" Style="{StaticResource StyleTileButton}"
-                                        Tag="{x:Static settings:DesktopCardStyle.FlagshipWidescreen}" Click="StyleChoice_Click">
-                                    <StackPanel>
-                                        <Grid Height="26" Margin="0,0,0,6">
-                                            <Border Width="44" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="4"
-                                                    BorderBrush="{DynamicResource CardPopoverInkMutedBrush}" BorderThickness="1">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="18" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" CornerRadius="3,0,0,3" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.45" />
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="3,0">
-                                                        <Border Height="2" CornerRadius="1" Background="{DynamicResource CardPopoverInkStrongBrush}" Opacity="0.85" />
-                                                        <Border Height="1.5" Width="11" HorizontalAlignment="Left" Margin="0,2.5,0,0" CornerRadius="0.75" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.65" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </Border>
-                                        </Grid>
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource CardPopoverInkStrongBrush}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen.Hint}" FontSize="9.5" Margin="0,1.5,0,0"
-                                                   Foreground="{DynamicResource CardPopoverInkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                            <DockPanel Margin="5,0,4,9">
+                                <Button x:Name="PopFocusLaunchButton" DockPanel.Dock="Right" Padding="9,0" Height="26"
+                                        FontSize="11" FontWeight="Normal" Style="{StaticResource SizePillButton}"
+                                        Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
+                                        Content="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click" />
+                                <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.PopoverTitle}" FontSize="14"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource CardPopoverInkStrongBrush}"/>
+                            </DockPanel>
+                            <UniformGrid Rows="2" Columns="3">
+                                <Button x:Name="PopStyleTurntable" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.Turntable}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.Turntable}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.Turntable.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="Turntable" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.Turntable}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Button>
-
-                                <!-- 2. Portrait Vinyl -->
-                                <Button x:Name="PopStylePortrait" Margin="4,0,0,4" Style="{StaticResource StyleTileButton}"
-                                        Tag="{x:Static settings:DesktopCardStyle.PortraitVinyl}" Click="StyleChoice_Click">
-                                    <StackPanel>
-                                        <Grid Height="26" Margin="0,0,0,6">
-                                            <Border Width="20" Height="26" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="4"
-                                                    BorderBrush="{DynamicResource CardPopoverInkMutedBrush}" BorderThickness="1">
-                                                <StackPanel Margin="2">
-                                                    <Border Height="11" CornerRadius="2" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.45" />
-                                                    <Border Height="2" Margin="1,3,1,0" CornerRadius="1" Background="{DynamicResource CardPopoverInkStrongBrush}" Opacity="0.85" />
-                                                    <Border Height="1.5" Margin="3,2,3,0" CornerRadius="0.75" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.65" />
-                                                </StackPanel>
-                                            </Border>
-                                        </Grid>
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource CardPopoverInkStrongBrush}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl.Hint}" FontSize="9.5" Margin="0,1.5,0,0"
-                                                   Foreground="{DynamicResource CardPopoverInkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="PopStyleLandscape" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.LandscapeVinyl}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="LandscapeVinyl" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.LandscapeVinyl}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Button>
-
-                                <!-- 3. Minimal Lyric Bar -->
-                                <Button x:Name="PopStyleBar" Margin="0,4,4,0" Style="{StaticResource StyleTileButton}"
-                                        Tag="{x:Static settings:DesktopCardStyle.MinimalLyricBar}" Click="StyleChoice_Click">
-                                    <StackPanel>
-                                        <Grid Height="26" Margin="0,0,0,6">
-                                            <Border Width="44" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5"
-                                                    BorderBrush="{DynamicResource CardPopoverInkMutedBrush}" BorderThickness="1">
-                                                <Grid Margin="2.5,0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="7" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="7" Height="7" CornerRadius="2" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.55" />
-                                                    <Border Grid.Column="1" Height="2" Margin="3,0,2,0" CornerRadius="1" Background="{DynamicResource CardPopoverInkStrongBrush}" Opacity="0.85" />
-                                                </Grid>
-                                            </Border>
-                                        </Grid>
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource CardPopoverInkStrongBrush}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar.Hint}" FontSize="9.5" Margin="0,1.5,0,0"
-                                                   Foreground="{DynamicResource CardPopoverInkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="PopStyleWide" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.FlagshipWidescreen}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="Wide" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Button>
-
-                                <!-- 4. Square Sleeve -->
-                                <Button x:Name="PopStyleSquare" Margin="4,4,0,0" Style="{StaticResource StyleTileButton}"
-                                        Tag="{x:Static settings:DesktopCardStyle.SquareSleeve}" Click="StyleChoice_Click">
-                                    <StackPanel>
-                                        <Grid Height="26" Margin="0,0,0,6">
-                                            <Border Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5"
-                                                    BorderBrush="{DynamicResource CardPopoverInkMutedBrush}" BorderThickness="1"
-                                                    Background="{DynamicResource CardPopoverTileBgBrush}">
-                                                <Grid>
-                                                    <Border CornerRadius="4" Background="{DynamicResource CardPopoverInkMutedBrush}" Opacity="0.35" />
-                                                    <Border Height="2" Width="12" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="3,0,0,3.5"
-                                                            CornerRadius="1" Background="{DynamicResource CardPopoverInkStrongBrush}" Opacity="0.9" />
-                                                </Grid>
-                                            </Border>
-                                        </Grid>
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.SquareSleeve}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource CardPopoverInkStrongBrush}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.SquareSleeve.Hint}" FontSize="9.5" Margin="0,1.5,0,0"
-                                                   Foreground="{DynamicResource CardPopoverInkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="PopStylePortrait" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.PortraitVinyl}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="PortraitVinyl" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="PopStyleBar" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.MinimalLyricBar}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="MinimalLyricBar" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="PopStyleSquare" Margin="3" Style="{StaticResource StyleTileButton}"
+                                        Tag="{x:Static settings:DesktopCardStyle.SquareSleeve}" Click="StyleChoice_Click"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Style.SquareSleeve}"
+                                        ToolTip="{DynamicResource Loc.DesktopCard.Style.SquareSleeve.Hint}">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <components:CardLayoutGlyph Layout="SquareSleeve" Width="74" Height="41" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.SquareSleeve}" FontSize="11"
+                                                   Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Button>
                             </UniformGrid>
-
-                            <!-- Quick Footer Actions (Lyrics toggle + Hide Artwork toggle + Focus Mode launch) -->
-                            <Grid Margin="0,10,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="PopLyricsToggleButton" Grid.Column="0" Height="28" Style="{StaticResource SizePillButton}"
-                                        Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
-                                        Content="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}" Click="PopLyricsToggleButton_Click" />
-                                <Button x:Name="PopHideArtworkToggleButton" Grid.Column="2" Height="28" Style="{StaticResource SizePillButton}"
-                                        Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
-                                        Content="{DynamicResource Loc.DesktopCard.Settings.HideArtwork.Title}" Click="PopHideArtworkToggleButton_Click" />
-                            </Grid>
-                            <Button x:Name="PopFocusLaunchButton" Margin="0,6,0,0" Height="28" Style="{StaticResource SizePillButton}"
-                                    Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
-                                    Content="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click" />
-
-                            <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.ResizeHint}"
-                                       Margin="2,8,2,0"
-                                       FontSize="10"
-                                       HorizontalAlignment="Center"
-                                       TextAlignment="Center"
-                                       Foreground="{DynamicResource CardPopoverInkMutedBrush}"
-                                       Opacity="0.82" />
+                            <TextBlock x:Name="SelectedStyleHint" Margin="6,8,6,9" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource CardPopoverInkMutedBrush}" />
+                            <Button x:Name="PopLyricsToggleButton" Style="{StaticResource CardPreferenceRow}"
+                                    AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}"
+                                    Click="PopLyricsToggleButton_Click">
+                                <Grid>
+                                    <TextBlock Text="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}" VerticalAlignment="Center" />
+                                    <Border x:Name="PopLyricsTrack" Width="29" Height="16" CornerRadius="8" HorizontalAlignment="Right">
+                                        <Ellipse x:Name="PopLyricsDot" Width="12" Height="12" Margin="2,0" />
+                                    </Border>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="PopHideArtworkToggleButton" Style="{StaticResource CardPreferenceRow}"
+                                    AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Settings.HideArtwork.Title}"
+                                    Click="PopHideArtworkToggleButton_Click">
+                                <Grid>
+                                    <TextBlock Text="{DynamicResource Loc.DesktopCard.Settings.HideArtwork.Title}" VerticalAlignment="Center" />
+                                    <Border x:Name="PopHideArtworkTrack" Width="29" Height="16" CornerRadius="8" HorizontalAlignment="Right">
+                                        <Ellipse x:Name="PopHideArtworkDot" Width="12" Height="12" Margin="2,0" />
+                                    </Border>
+                                </Grid>
+                            </Button>
+                            <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.ResizeHint}" Margin="6,8,6,2"
+                                       TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource CardPopoverInkMutedBrush}" />
                         </StackPanel>
                     </Border>
                 </Grid>

@@ -50,6 +50,12 @@ internal static partial class KugouClientControls
         finally { Access.Release(); }
     }
 
+    // KuGou 20 hides the track label in the expanded lyrics view. The window caption
+    // is still checked before and after the footer scan, including on transport requests.
+    internal static bool IsDetailFooter(string artist, bool expanded, string? clock, bool ambiguous) =>
+        expanded && !ambiguous && !string.IsNullOrWhiteSpace(artist) && clock is not null &&
+        TryReadClock(clock, out _, out var duration) && duration > 0;
+
     private static Track? InspectTransport(MediaSnapshot? expected, MediaTransportCommand? command,
         CancellationToken token, Func<bool>? current)
     {
@@ -62,7 +68,8 @@ internal static partial class KugouClientControls
                 FindFooter(root, FooterSearchDepth, token, acquired) is not { } footer) return null;
 
             IAccessible? toggle = null, previous = null, next = null;
-            bool playing = false, matched = false;
+            bool playing = false, matched = false, expanded = false, ambiguous = false;
+            string? clock = null;
             foreach (var node in Descendants(footer, 4, MaxFooterScanNodes, token, acquired, visibleOnly: true))
             {
                 var role = Role(node);
@@ -70,13 +77,23 @@ internal static partial class KugouClientControls
                 var label = Name(node);
                 if (role is LinkRole or TextRole)
                 {
-                    if (!matched && !string.IsNullOrWhiteSpace(label) && !TryReadClock(label, out _, out _))
+                    if (string.IsNullOrWhiteSpace(label)) continue;
+                    if (role == TextRole && TryReadClock(label, out _, out _))
+                    {
+                        ambiguous |= clock is not null && clock != label;
+                        clock = label;
+                    }
+                    else if (!matched)
+                    {
                         matched = MatchesBody(label, title, artist) || TitlesMatchLoosely(label, title);
+                        ambiguous |= !matched;
+                    }
                 }
                 else if ((State(node) & 1) == 0)
                 {
                     switch (label)
                     {
+                        case "收起歌曲详情页": expanded = true; break;
                         case "上一首": previous = node; break;
                         case "下一首": next = node; break;
                         case "播放" or "暂停": toggle = node; playing = label == "暂停"; break;
@@ -85,6 +102,7 @@ internal static partial class KugouClientControls
                 if (matched && toggle is not null && next is not null && previous is not null) break;
             }
 
+            matched |= IsDetailFooter(artist, expanded, clock, ambiguous);
             if (!matched || toggle is null || !BackgroundPlayerWindow.Owns(window, pid) ||
                 !MatchesCaption(ReadCaption(window), title, artist)) return null;
             var track = new Track(title, artist, playing, previous is not null, next is not null);

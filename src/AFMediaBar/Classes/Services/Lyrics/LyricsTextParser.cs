@@ -101,7 +101,7 @@ public static class LyricsTextParser
             }
 
             var start = startMilliseconds / 1000d;
-            var text = line.SubLine is not null ? line.FullText : line.Text;
+            var text = DecodeText(line.SubLine is not null ? line.FullText : line.Text, rawType);
             if (string.IsNullOrWhiteSpace(text))
             {
                 drafts.Add(new LyricLineDraft(start, null, string.Empty));
@@ -116,13 +116,13 @@ public static class LyricsTextParser
                 continue;
             }
 
-            var translation = CleanSecondaryLyricText(ResolveInlineTranslation(line) ?? FindNearbyText(translations, start) ?? FindNearbyText(fallbackTranslations, start));
-            var romanization = CleanSecondaryLyricText(ResolveInlineRomanization(line) ?? FindNearbyText(romanizations, start) ?? FindNearbyText(fallbackRomanizations, start));
+            var translation = CleanSecondaryLyricText(DecodeText(ResolveInlineTranslation(line), rawType) ?? FindNearbyText(translations, start) ?? FindNearbyText(fallbackTranslations, start));
+            var romanization = CleanSecondaryLyricText(DecodeText(ResolveInlineRomanization(line), rawType) ?? FindNearbyText(romanizations, start) ?? FindNearbyText(fallbackRomanizations, start));
             drafts.Add(new LyricLineDraft(
                 start,
                 line.EndTime is { } endMilliseconds ? endMilliseconds / 1000d : null,
                 text,
-                ResolveWords(line),
+                ResolveWords(line, rawType, text),
                 translation,
                 romanization,
                 line.SubLine is not null));
@@ -168,7 +168,7 @@ public static class LyricsTextParser
         {
             if (line.StartTime is { } startMilliseconds && !string.IsNullOrWhiteSpace(line.Text))
             {
-                fragments.Add((startMilliseconds / 1000d, line.Text.Trim()));
+                fragments.Add((startMilliseconds / 1000d, DecodeText(line.Text, rawType)!.Trim()));
             }
         }
 
@@ -178,6 +178,8 @@ public static class LyricsTextParser
 
     private static LyricsData? ParseTimedLyrics(string body, LyricsRawTypes rawType)
     {
+        if (rawType != LyricsRawTypes.Ttml)
+            body = LyricTextEncoding.RestoreFrenchSpacing(body);
         var data = ParseHelper.ParseLyrics(body, NormalizeRawType(rawType));
         // QRC may contain an empty timed row. Lyricify 0.2.0 reads First()/Last()
         // for its boundaries, so discard that row before any timestamp or credit lookup.
@@ -229,7 +231,14 @@ public static class LyricsTextParser
         return bestText;
     }
 
-    private static IReadOnlyList<LyricWord> ResolveWords(ILineInfo line)
+    // Decode only parsed text. Decoding raw input can turn escaped brackets into
+    // timing tags. TTML's XML parser already resolves character references.
+    private static string? DecodeText(string? value, LyricsRawTypes type) =>
+        value is null ? null : type == LyricsRawTypes.Ttml
+            ? LyricTextEncoding.Repair(value)
+            : LyricTextEncoding.DecodePlain(value);
+
+    private static IReadOnlyList<LyricWord> ResolveWords(ILineInfo line, LyricsRawTypes rawType, string text)
     {
         if (line is not SyllableLineInfo syllableLine || syllableLine.Syllables is not { Count: > 0 } syllables)
         {
@@ -244,9 +253,10 @@ public static class LyricsTextParser
                 continue;
             }
 
-            words.Add(new LyricWord(syllable.StartTime / 1000d, syllable.EndTime / 1000d, syllable.Text));
+            words.Add(new LyricWord(syllable.StartTime / 1000d, syllable.EndTime / 1000d, DecodeText(syllable.Text, rawType)!));
         }
 
+        LyricTextEncoding.RepairWordBoundaries(words, text);
         return words;
     }
 

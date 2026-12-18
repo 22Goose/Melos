@@ -82,12 +82,17 @@ public sealed class FocusLyricsWindow : Window
 
     /// <summary>专注页完成初始化并就绪时触发，供跨屏过渡幕布精确衔接淡出。/ Raised when the Focus page reports ready so the flight curtain can cross-fade cleanly.</summary>
     internal static event Action? StageReady;
+    internal static event Action? PresentationChanged;
+
+    internal static IntPtr FullscreenOn(MonitorUtil.MonitorInfo screen) =>
+        _current is { _closed: false, _fullScreen: true, IsVisible: true, WindowState: not WindowState.Minimized } current &&
+        current.IsOnSameMonitor(screen) ? new WindowInteropHelper(current).Handle : IntPtr.Zero;
 
     /// <summary>
     /// 若专注歌词窗口已打开，直接激活（并在指定了不同目标屏时平滑切换显示器）而不再重复触发飞屏。
     /// If Focus lyrics is already open, activates it (and moves it if an explicit different monitor was requested) without re-running a flight animation.
     /// </summary>
-    public static bool TryActivateExisting(MonitorUtil.MonitorInfo? targetMonitor = null)
+    public static bool TryActivateExisting(MonitorUtil.MonitorInfo? targetMonitor = null, bool enterFullscreen = false)
     {
         if (_current is not { _closed: false } existing)
             return false;
@@ -103,6 +108,7 @@ public sealed class FocusLyricsWindow : Window
             existing.WindowState = WindowState.Normal;
         }
 
+        if (enterFullscreen && !existing._fullScreen) existing.ToggleFullScreen();
         existing.Activate();
         if (existing._occluded || existing._core is { IsSuspended: true } ||
             (existing.IsPageReady && !existing._browserDisposed && existing._browser.Visibility != Visibility.Visible))
@@ -419,6 +425,7 @@ public sealed class FocusLyricsWindow : Window
         NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, 0,
             (int)(area.Left + (area.Width - width) / 2), (int)(area.Top + (area.Height - height) / 2),
             width, height, flags);
+        PresentationChanged?.Invoke();
     }
 
     private void MoveToMonitor(MonitorUtil.MonitorInfo monitor)
@@ -819,6 +826,14 @@ public sealed class FocusLyricsWindow : Window
                 case "window-switch-monitor":
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SwitchToNextMonitor));
                     break;
+                case "skipPrevious" when snapshot is { IsConnected: true, CanSkipPrevious: true } &&
+                    MatchesDisplayedTrack(message, snapshot):
+                    await _media.SkipPreviousAsync();
+                    break;
+                case "skipNext" when snapshot is { IsConnected: true, CanSkipNext: true } &&
+                    MatchesDisplayedTrack(message, snapshot):
+                    await _media.SkipNextAsync();
+                    break;
                 case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true } &&
                     MatchesDisplayedTrack(message, snapshot):
                     if (message.TryGetProperty("play", out var play) &&
@@ -830,7 +845,21 @@ public sealed class FocusLyricsWindow : Window
                         position.TryGetDouble(out var target) && double.IsFinite(target))
                     {
                         var version = Interlocked.Increment(ref _seekVersion);
-                        await _media.SeekWithReadbackAsync(target, () => !_closed && version == Volatile.Read(ref _seekVersion));
+                        var track = _trackId;
+                        var sequence = message.TryGetProperty("sequence", out var seq) && seq.TryGetInt64(out var value) ? value : 0;
+                        bool Current() => !_closed && version == Volatile.Read(ref _seekVersion) && track == _trackId;
+                        var result = await _media.SeekWithReadbackAsync(target, Current);
+                        if (!Current() || !IsPageReady) break;
+
+                        // Even a successful seek may leave the timeline unchanged (e.g. clicking the current time).
+                        if (result is SeekDispatchResult.Verified or SeekDispatchResult.PendingAsync)
+                        {
+                            PublishState(forceFullState: false, syncClock: true);
+                            break;
+                        }
+                        var error = result is SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked
+                            ? "seekBackground" : "seekFailed";
+                        _core?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "seekResult", trackId = track, sequence, error }, JsonOptions));
                     }
                     break;
             }
@@ -872,6 +901,7 @@ public sealed class FocusLyricsWindow : Window
     {
         base.OnStateChanged(e);
         if (_closed) return;
+        PresentationChanged?.Invoke();
         ApplyDwmAttributes();
         UpdateMaximizedContentInset();
         UpdateOcclusionMonitoring();
@@ -1246,7 +1276,7 @@ public sealed class FocusLyricsWindow : Window
 
     private void PublishState() => PublishState(forceFullState: false);
 
-    private void PublishState(bool forceFullState)
+    private void PublishState(bool forceFullState, bool syncClock = false)
     {
         if (!IsPageReady || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
@@ -1264,6 +1294,8 @@ public sealed class FocusLyricsWindow : Window
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
             snapshot.Duration, rate, _fullScreen, !_fullScreen && WindowState == WindowState.Maximized, _hasMultipleMonitors)
         {
+            CanSkipPrevious = snapshot.CanSkipPrevious,
+            CanSkipNext = snapshot.CanSkipNext,
             Locale = FocusLocale,
             PositionLimit = snapshot.AppleMusicClock?.Limit,
             PerformanceTier = HardwarePerformanceTierPolicy.CurrentBudget.FocusTierName,
@@ -1282,7 +1314,7 @@ public sealed class FocusLyricsWindow : Window
             _lastState.TrackId != state.TrackId || _lastState.Title != state.Title ||
             _lastState.Artist != state.Artist || _lastState.IsConnected != state.IsConnected;
         bool sendLyrics = mustForceFull || newDocument;
-        if (!_sleeveChanged && !mustForceFull && !sendLyrics && _lastState is { } last &&
+        if (!syncClock && !_sleeveChanged && !mustForceFull && !sendLyrics && _lastState is { } last &&
             (state with { Position = last.Position, StateSeq = last.StateSeq }) == last)
         {
             // The page extrapolates its own clock smoothly; only resync on real seeks, rate jumps,
@@ -1341,6 +1373,7 @@ public sealed class FocusLyricsWindow : Window
         _closed = true;
         _suspendVersion++;
         _current = null;
+        PresentationChanged?.Invoke();
         _media.SnapshotChanged -= OnSnapshotChanged;
         if (_pruneCoordinator is not null)
             _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
@@ -1585,6 +1618,8 @@ public sealed class FocusLyricsWindow : Window
         public long StateSeq { get; init; }
         public double? PositionLimit { get; init; }
         public string PerformanceTier { get; init; } = "high";
+        public bool CanSkipPrevious { get; init; }
+        public bool CanSkipNext { get; init; }
         public bool BilingualEnabled { get; init; }
         public string FontFamilyCss { get; init; } = string.Empty;
         public string LatinFont { get; init; } = string.Empty;

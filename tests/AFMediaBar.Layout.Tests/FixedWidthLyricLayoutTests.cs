@@ -592,6 +592,142 @@ public sealed class FixedWidthLyricLayoutTests
         });
     }
 
+    [STATestMethod]
+    public void Bug529_DesktopLyrics_ExposeTheWholeLineWithoutChangingSizeOrLosingTheVerticalTransform()
+    {
+        var shift = new TranslateTransform(0, 2);
+        string original = string.Concat(Enumerable.Repeat("冬の花 · 세상 · cœur · звезда 🎶 ", 4));
+        var label = new TextBlock { Text = original, FontSize = 16, TextTrimming = TextTrimming.CharacterEllipsis, RenderTransform = shift };
+        var viewport = new LyricScrollViewport { Child = label };
+        void Arrange(double width)
+        {
+            viewport.Measure(new Size(width, 36));
+            viewport.Arrange(new Rect(0, 0, width, 36));
+            viewport.UpdateLayout();
+        }
+
+        viewport.Follow(0, true, true);
+        Arrange(172);
+        Assert.IsTrue(viewport.ClipToBounds && label.ActualWidth > viewport.ActualWidth);
+        Assert.AreEqual(0d, shift.X);
+        viewport.Follow(.55, true, false);
+        var middle = shift.X;
+        Assert.IsTrue(middle < 0);
+        viewport.Follow(.55, true, false);
+        Assert.AreEqual(middle, shift.X);
+        viewport.Follow(1, true, false);
+        Assert.IsTrue(shift.X < middle && shift.X + label.ActualWidth <= 172);
+        Assert.AreEqual(2d, shift.Y);
+        Assert.AreEqual(original, label.Text);
+        Arrange(2400);
+        Assert.AreEqual(0d, shift.X);
+        Arrange(172);
+        Assert.IsTrue(shift.X < 0);
+        label.Text = "星光如初";
+        Arrange(172);
+        Assert.AreEqual(0d, shift.X);
+        label.Text = original;
+        viewport.Follow(null, true, false);
+        Arrange(172);
+        Assert.AreEqual(0d, shift.X);
+        Assert.IsTrue(label.ActualWidth <= 172);
+    }
+
+    [TestMethod]
+    public void Bug529_ReadWindow_ReachesTheLastCharacterAndNeverSkipsAPage()
+    {
+        foreach (bool continuous in new[] { true, false })
+        {
+            double previous = 0;
+            for (int i = 0; i <= 100; ++i)
+            {
+                double x = LyricScrollViewport.Offset(884, 210, i / 100d, continuous);
+                Assert.IsTrue(x >= previous && x - previous < 210 && x <= 675);
+                previous = x;
+            }
+            Assert.AreEqual(675d, previous);
+            Assert.AreEqual(0d, LyricScrollViewport.Offset(80, 210, .7, continuous));
+            Assert.AreEqual(0d, LyricScrollViewport.Offset(884, 0, .7, continuous));
+            Assert.AreEqual(0d, LyricScrollViewport.Offset(884, 210, double.NaN, continuous));
+        }
+    }
+
+    [STATestMethod]
+    public void Bug529_Island_PausedSeekMovesBothRowsOnlyWhenTheyBelongToTheSameLine()
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 400, LyricsTextAlignment.Left, TaskbarMediaTextAlignment.Left, false, true);
+        SettingsManager.Current.TwoLineLyricsEnabled = true;
+        string line = new string('月', 72) + "到家";
+        string translation = new string('光', 80) + "入梦";
+        WithHostedControl(400, (control, host) =>
+        {
+            control.ApplyLayout(WindowMode.DynamicIsland, LayoutOrientation.Horizontal, 100, 100);
+            var lyrics = CreateLyrics(new LyricLine(0, 10, line) { Translation = translation }, new LyricLine(10, 20, "星光"));
+            var snapshot = CreateSnapshot("歌曲", "歌手", lyrics, .1, 20, false, DateTimeOffset.UtcNow);
+            control.UpdateSongInfo(snapshot);
+            control.ApplyPrimaryLength(400);
+            host.UpdateLayout();
+            var primary = GetElement<TextBlock>(control, "SongLyrics");
+            var secondary = GetElement<TextBlock>(control, "SongLyricsSecondary");
+            Assert.AreEqual(line, primary.Text);
+            Assert.AreEqual(translation, secondary.Text);
+            control.UpdateSongInfo(snapshot with { Position = 9.9, TimelineUpdatedAt = DateTimeOffset.UtcNow });
+            host.UpdateLayout();
+            Assert.IsTrue(primary.Text.Length < line.Length && primary.Text.EndsWith("到家", StringComparison.Ordinal), primary.Text);
+            Assert.IsTrue(secondary.Text.Length < translation.Length && secondary.Text.EndsWith("入梦", StringComparison.Ordinal), secondary.Text);
+            foreach (var text in new[] { primary, secondary })
+            {
+                // The suffix can be wider than the viewport by a fractional glyph.
+                // The moving layout clip would hide that glyph after translating.
+                Assert.IsNull(VisualTreeHelper.GetClip(text));
+                Assert.IsTrue(text.ActualWidth + text.RenderTransform.Value.OffsetX <= text.Width + 1);
+            }
+            Assert.IsTrue(GetElement<Border>(control, "SongLyricsContainer").ClipToBounds);
+            Assert.IsTrue(GetElement<Border>(control, "SongLyricsSecondaryContainer").ClipToBounds);
+            control.UpdateSongInfo(snapshot with { TimelineUpdatedAt = DateTimeOffset.UtcNow });
+            Assert.AreEqual(line, primary.Text);
+            Assert.AreEqual(translation, secondary.Text);
+        }, autoApplyDesiredSize: false);
+    }
+
+    [STATestMethod]
+    public void Bug529_OtherMonitor_KeepsOnlyTheLyricProgressClockAndHonorsDisplayOff()
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 400, LyricsTextAlignment.Left, TaskbarMediaTextAlignment.Left, false, true);
+        WithHostedControl(400, (control, host) =>
+        {
+            var lyrics = CreateLyrics(new LyricLine(0, 10, new string('光', 80) + "结尾"));
+            var snapshot = CreateSnapshot("歌曲", "歌手", lyrics, 2, 12, true, DateTimeOffset.UtcNow);
+            control.UpdateSongInfo(snapshot);
+            host.UpdateLayout();
+            System.Windows.Threading.DispatcherTimer Timer(string name) =>
+                (System.Windows.Threading.DispatcherTimer)typeof(TaskBarMediaControl).GetField(name,
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(control)!;
+            var progress = Timer("_progressTimer");
+            control.SetFullscreenGameSuspension(true, false);
+            Assert.IsFalse(progress.IsEnabled);
+            control.SetFullscreenGameSuspension(true, true);
+            Assert.IsTrue(progress.IsEnabled && progress.Interval.TotalMilliseconds >= 100);
+            Assert.IsFalse(Timer("_marqueeTimer").IsEnabled || Timer("_lyricHighlightTimer").IsEnabled);
+            control.ApplyBackgroundPruneLevel(AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff);
+            Assert.IsFalse(progress.IsEnabled);
+            control.ApplyBackgroundPruneLevel(AFMediaBar.Classes.Abstractions.MemoryPruneLevel.None);
+            Assert.IsTrue(progress.IsEnabled);
+            control.UpdateSongInfo(snapshot with { IsPlaying = false, TimelineUpdatedAt = DateTimeOffset.UtcNow });
+            Assert.IsFalse(progress.IsEnabled);
+        });
+    }
+
+    [TestMethod]
+    public void Bug529_FullscreenBounds_RespectNegativeOriginsAndSpanningGames()
+    {
+        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, -1920, 1032, 0, 1080));
+        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, -45, 1920, 0));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(-1920, 0, 1920, 1080, -1920, 1032, 0, 1080));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 1032, 1920, 1080));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 0, 0, 0));
+    }
+
     private static void ConfigureSettings(
         TaskbarLengthMode lengthMode,
         double fixedLengthDip,

@@ -11,6 +11,30 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class LyricsRecordingSearchTests
 {
+    [TestMethod]
+    public async Task Bug535_QuotedChorusRequiresAllCreditsAndClockWithoutAlbum()
+    {
+        const string full = "隐喻 (我在等你读懂我的隐喻)";
+        var track = new TrackMetadata { Title = full, Artist = "廖泽蓝、蘑菇鼠牙", DurationMs = 200000 };
+        var correct = Song("隐喻", ["廖泽蓝", "蘑菇鼠牙"], "", 200985);
+        var hit = await LyricsSearch.FindAsync(track, q => Task.FromResult<List<ISearchResult>?>(
+            q == "隐喻 廖泽蓝" ? [correct] : []), MatchType.High, default);
+        Assert.AreSame(correct, hit);
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(track, correct));
+        Assert.AreEqual(full, track.Title);
+        foreach (var other in new[] { Song("隐喻", ["廖泽蓝"]), Song("隐喻", ["廖泽蓝", "其他歌手"]),
+            Song("隐喻", ["廖泽蓝", "蘑菇鼠牙"], "", 201500), Song("隐喻 (Live)", ["廖泽蓝", "蘑菇鼠牙"]) })
+            Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, other));
+        foreach (var title in new[] { "隐喻（唱出我的故事）", "隐喻 (隐喻演唱会现场)", "隐喻（我的隐喻伴奏）" })
+        {
+            track.Title = title;
+            Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, correct));
+        }
+        track.Title = full;
+        track.Artist = "廖泽蓝";
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("隐喻", ["廖泽蓝"])));
+    }
+
     private static QQMusicSearchResult Song(string title, string[] artists, string album = "Album", int ms = 200000) =>
         new(title, artists, album, null, ms, "1", "mid");
 

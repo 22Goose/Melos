@@ -85,12 +85,7 @@ public sealed partial class GradFlowSurface : Decorator
             _gpu.Effect = _shader;
         }
         if (_shader is null) return;
-        var colors = ResolveMaterialColors(theme, _material, accent);
-        if (useFocusPalette)
-            colors = (Soften(colors.Item1, 0.65), Soften(colors.Item2, 0.40), Soften(colors.Item3, 0.70));
-        static Point3D Soften(Point3D color, double maxLightness) => Rgb(PanelColorFieldPolicy.SoftenColor(
-            FromPoint(color),
-            0.56, 0.075, maxLightness: maxLightness));
+        var colors = ResolveMaterialColors(theme, _material, accent, useFocusPalette);
         _shader.Noise = _material.Noise;
         if (!_material.FollowPointer || _material.Paused) { _shader.Pointer = new(.5,.5,0); _pointerTarget = new(.5,.5,0); }
         int version = ++_paletteVersion;
@@ -120,14 +115,21 @@ public sealed partial class GradFlowSurface : Decorator
 
     private static Point3D Rgb(Color color) => new(color.R / 255d, color.G / 255d, color.B / 255d);
 
-    private static Color FromPoint(Point3D p) => Color.FromRgb((byte)Math.Round(p.X * 255),
+    internal static Color FromPoint(Point3D p) => Color.FromRgb((byte)Math.Round(p.X * 255),
         (byte)Math.Round(p.Y * 255), (byte)Math.Round(p.Z * 255));
 
-    private static (Point3D Primary, Point3D Ground, Point3D Crest) ResolveMaterialColors(
-        PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent) =>
-        material.FollowArtwork ? ResolveColors(theme, artworkAccent) :
+    internal static (Point3D Primary, Point3D Ground, Point3D Crest) ResolveMaterialColors(
+        PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent, bool useFocusPalette = false)
+    {
+        var colors = material.FollowArtwork ? ResolveColors(theme, artworkAccent) :
             (Rgb(GradFlowMaterialSettings.ParseColor(material.Color1)), Rgb(GradFlowMaterialSettings.ParseColor(material.Color2)),
              Rgb(GradFlowMaterialSettings.ParseColor(material.Color3)));
+        if (!useFocusPalette) return colors;
+        return (Soften(colors.Item1, 0.65), Soften(colors.Item2, 0.40), Soften(colors.Item3, 0.70));
+
+        static Point3D Soften(Point3D color, double maxLightness) => Rgb(PanelColorFieldPolicy.SoftenColor(
+            FromPoint(color), 0.56, 0.075, maxLightness: maxLightness));
+    }
 
     internal static (Color Surface, Color Accent) ResolveSettingsPigments(
         PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent)
@@ -136,7 +138,7 @@ public sealed partial class GradFlowSurface : Decorator
         return (GradFlowReferenceRenderer.SamplePlayerSurface(theme, first, ground, crest, material.Scale), FromPoint(first));
     }
 
-    // Same album family for both surfaces; missing/neutral art intentionally retains each reference's cool material.
+    // Only a missing cover uses the original reference colors. A gray album keeps its own silver highlights.
     internal static PanelColorFieldPolicy.ColorFieldPalette ResolveMaterialField(
         PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent)
     {
@@ -146,12 +148,14 @@ public sealed partial class GradFlowSurface : Decorator
 
     internal static (Point3D,Point3D,Point3D) ResolveColors(PlayerVisualTheme theme, Color? accent)
     {
-        if (accent is not { } color || Math.Max(color.R,Math.Max(color.G,color.B))-Math.Min(color.R,Math.Min(color.G,color.B)) < 22)
+        if (accent is not { } color)
             return theme == PlayerVisualTheme.Caustics
                 ? (new(.078,.588,.745),new(.016,.045,.082),new(.745,1,.96))
                 : (new(.235,.863,.784),new(.016,.031,.075),new(.275,.431,1));
         var light = PanelArtworkPalettePolicy.ResolveAmbient(color);
-        var p = Rgb(light.Primary); var s = Rgb(light.Secondary); var sheen = Rgb(light.Sheen);
+        if (OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(color).C))
+            return (Rgb(light.Secondary), new(.035, .035, .035), Rgb(light.Sheen));
+        var p = Rgb(light.Primary); var sheen = Rgb(light.Sheen);
         var auroraCrest = AuroraCrest(color);
         return theme == PlayerVisualTheme.Caustics
             ? (p,new(.020+p.X*.022,.020+p.Y*.022,.024+p.Z*.022),sheen)

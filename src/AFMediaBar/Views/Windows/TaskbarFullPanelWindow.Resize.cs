@@ -638,7 +638,7 @@ public partial class TaskbarFullPanelWindow
         bool compact = HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 380;
         var targetAlign = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
         // Aligned on the exact vertical centerline of PanelMoreButton (Margin=0,12,16,0, H=28) in open upper-right gallery space.
-        var targetMargin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0, 14, 50, 0);
+        var targetMargin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0, 14, 82, 0);
         if (PanelResizeScaleBadge.HorizontalAlignment != targetAlign)
             PanelResizeScaleBadge.HorizontalAlignment = targetAlign;
         if (PanelResizeScaleBadge.VerticalAlignment != VerticalAlignment.Top)

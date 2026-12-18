@@ -112,5 +112,5 @@ public static class NetEaseLyricMerge
         LyricsRawTypes.LyricifySyllable or
         LyricsRawTypes.Ttml;
 
-    private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim(' ', '\t', '\r', '\n');
 }

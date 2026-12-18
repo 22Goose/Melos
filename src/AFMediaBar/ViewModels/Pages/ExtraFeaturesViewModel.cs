@@ -38,6 +38,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private string? _sourceStatusKey;
     private string? _diagnosticStatusKey;
     private bool _watchingDiagnostics;
+    private bool _lastServiceDisabled;
     private (string? SourceId, bool HasTitle) _lastDiagnosticSource;
 
     /// <summary>QQ 音乐凭据的状态行文案键。/ Text key of the QQ Music credential status line.</summary>
@@ -162,6 +163,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         get
         {
+            if (_mediaSessions.SystemMediaServiceDisabled && _diagnosticStatusKey != "Panel.Connect.Status.Reconnecting")
+                return $"{Translations.Get("Panel.Connect.ServiceDisabled")}\n{Translations.Get("Media.Diagnostic.ServiceDisabled")}";
             if (_diagnosticStatusKey is null) return string.Empty;
             if (_diagnosticStatusKey == "Media.Diagnostic.Status.Refreshed")
             {
@@ -696,8 +699,24 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         if (_watchingDiagnostics == visible) return;
         _watchingDiagnostics = visible;
-        if (visible) _mediaSessions.SnapshotChanged += OnDiagnosticSnapshotChanged;
-        else _mediaSessions.SnapshotChanged -= OnDiagnosticSnapshotChanged;
+        if (visible)
+        {
+            _mediaSessions.SnapshotChanged += OnDiagnosticSnapshotChanged;
+            _mediaSessions.SystemMediaAvailabilityChanged += UpdateSystemMediaStatus;
+            UpdateSystemMediaStatus();
+        }
+        else
+        {
+            _mediaSessions.SnapshotChanged -= OnDiagnosticSnapshotChanged;
+            _mediaSessions.SystemMediaAvailabilityChanged -= UpdateSystemMediaStatus;
+        }
+    }
+
+    private void UpdateSystemMediaStatus()
+    {
+        if (_lastServiceDisabled == _mediaSessions.SystemMediaServiceDisabled) return;
+        _lastServiceDisabled = _mediaSessions.SystemMediaServiceDisabled;
+        OnPropertyChanged(nameof(DiagnosticStatusText));
     }
 
     // A track change or timeline tick alone does not warrant a process and audio scan.

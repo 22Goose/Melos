@@ -238,8 +238,9 @@ public sealed partial class MediaSessionService
                 if (outcome.State is { } state)
                 {
                     _kugouNullReads = 0;
-                    _kugouState = state;
-                    _nativeMode = state.RepeatMode;
+                    _kugouState = KugouClientControls.ReconcileClock(
+                        _kugouState, state, snapshot.IsPlaying, snapshot.PlaybackRate);
+                    _nativeMode = _kugouState.RepeatMode;
                 }
                 else if (_kugouState is not null)
                 {

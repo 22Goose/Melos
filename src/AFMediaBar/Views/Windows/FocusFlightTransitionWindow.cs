@@ -66,6 +66,7 @@ public sealed class FocusFlightTransitionWindow : Window
     private readonly Border _ambientBaseLayer;
     private readonly Grid _ambientAuraLayer;
     private readonly Image _cardSnapshotImage;
+    private readonly Viewbox? _carriedLine;
     private readonly Border _rimBorder;
 
     private IntPtr _hwnd;
@@ -179,7 +180,7 @@ public sealed class FocusFlightTransitionWindow : Window
         // Guard 2: If Focus Mode is already open, bring it to front / move cleanly without re-flying a duplicate card!
         if (FocusLyricsWindow.IsOpen)
         {
-            FocusLyricsWindow.TryActivateExisting(fallbackTarget);
+            FocusLyricsWindow.TryActivateExisting(fallbackTarget, enterFullscreen: sourceWindow is TaskbarFullPanelWindow);
             if (dismissSourceWindow && sourceWindow is not null)
             {
                 try
@@ -194,6 +195,7 @@ public sealed class FocusFlightTransitionWindow : Window
         }
 
         if (SystemParameters.HighContrast ||
+            sourceWindow is GameCapsuleWindow && !MotionPolicy.ResolveCurrent().UseDecorativeEffects ||
             !SystemParameters.ClientAreaAnimation ||
             sourceWindow is null ||
             !sourceWindow.IsVisible ||
@@ -508,10 +510,17 @@ public sealed class FocusFlightTransitionWindow : Window
         _cardSnapshotImage = new Image
         {
             Source = cardSnapshot,
-            Stretch = Stretch.Fill,
+            Stretch = sourceWindow is GameCapsuleWindow ? Stretch.Uniform : Stretch.Fill,
             Opacity = 1.0,
             IsHitTestVisible = false
         };
+        if (sourceWindow is GameCapsuleWindow)
+        {
+            // Keep the cover round and the type at its native aspect. The field,
+            // not a bitmap of the controls, is what grows to fill the screen.
+            _cardSnapshotImage.MaxWidth = startRect.Width / Math.Max(.5,sourceDpi.DpiScaleX) * 1.14;
+            _cardSnapshotImage.MaxHeight = startRect.Height / Math.Max(.5,sourceDpi.DpiScaleY) * 1.14;
+        }
         RenderOptions.SetBitmapScalingMode(_cardSnapshotImage, BitmapScalingMode.HighQuality);
 
         _rimBorder = new Border
@@ -533,6 +542,32 @@ public sealed class FocusFlightTransitionWindow : Window
         _vesselClipGrid.Children.Add(_ambientBaseLayer);
         _vesselClipGrid.Children.Add(_ambientAuraLayer);
         _vesselClipGrid.Children.Add(_cardSnapshotImage);
+        if (sourceWindow is GameCapsuleWindow capsule)
+        {
+            // Carry the actual line across the gap before the lyrics stage
+            // paints. Keep it typeset, even when the source was scrolling.
+            var control = capsule.Controls;
+            var lyric = control.SongLyrics;
+            bool showLyric = lyric.IsVisible && !string.IsNullOrWhiteSpace(lyric.Text);
+            var text = showLyric ? lyric.Text : control.SongTitle.Text;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                bool light = .2126*opaqueMid.ScR+.7152*opaqueMid.ScG+.0722*opaqueMid.ScB > .22;
+                _carriedLine = new Viewbox
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Stretch = Stretch.Uniform, Opacity = 0,
+                    Child = new TextBlock
+                    {
+                        Text = text, FontSize = 48, FontWeight = FontWeights.Medium,
+                        FontFamily = showLyric ? lyric.FontFamily : control.SongTitle.FontFamily,
+                        Foreground = light ? Brushes.Black : Brushes.White
+                    }
+                };
+                _vesselClipGrid.Children.Add(_carriedLine);
+            }
+        }
         _vesselClipGrid.Children.Add(_rimBorder);
 
         _cardVessel = new Border
@@ -636,11 +671,32 @@ public sealed class FocusFlightTransitionWindow : Window
         _lastPhysicalWindowRect = (x, y, w, h);
     }
 
+    private FocusFlightFrame FlightAt(double progress) => _sourceWindow is GameCapsuleWindow
+        ? CapsuleFlight.Frame(_startRect,_targetRect,progress,_startCornerRadiusPhysical)
+        : FocusFlightPathPolicy.Evaluate(_startRect,_targetRect,progress,_startCornerRadiusPhysical);
+
+    private void CarryLine(FocusFlightFrame frame,double scaleX,double scaleY)
+    {
+        if (_carriedLine == null)
+        {
+            _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+            return;
+        }
+        var (image,reveal) = CapsuleFlight.TypeHandoff(frame.AmbientFieldOpacity);
+        _cardSnapshotImage.Opacity = image;
+        _carriedLine.Opacity = .9*reveal;
+        if (reveal <= 0) return;
+        double open = Math.Clamp(frame.Height/_targetRect.Height,0,1);
+        double lineHeight = Math.Min(_targetRect.Height*.079,_targetRect.Width*.084);
+        _carriedLine.MaxHeight = Math.Min(frame.Height*.62,lineHeight*(.52+.48*Math.Sqrt(open)))/scaleY;
+        _carriedLine.MaxWidth = frame.Width*.81/scaleX;
+    }
+
     private void ApplyStationaryFrame(double progress)
     {
         if (_closed || _hwnd == IntPtr.Zero) return;
         _lastAppliedProgress = progress;
-        var frame = FocusFlightPathPolicy.Evaluate(_startRect, _targetRect, progress, _startCornerRadiusPhysical);
+        var frame = FlightAt(progress);
         var dpi = _stationaryCanvasDpi.DpiScaleX > 0.1 ? _stationaryCanvasDpi : VisualTreeHelper.GetDpi(this);
         double scaleX = Math.Max(0.5, dpi.DpiScaleX);
         double scaleY = Math.Max(0.5, dpi.DpiScaleY);
@@ -662,7 +718,7 @@ public sealed class FocusFlightTransitionWindow : Window
         _rimBorder.CornerRadius = new CornerRadius(cornerRadiusDip);
         _glowHalo.Margin = new Thickness(-frame.GlowOpacity * 14.0);
         _glowHalo.CornerRadius = new CornerRadius(cornerRadiusDip + 12.0);
-        _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+        CarryLine(frame,scaleX,scaleY);
         if (frame.CardImageOpacity <= 0.001 && _cardSnapshotImage.Source is not null)
             _cardSnapshotImage.Source = null;
 
@@ -671,11 +727,14 @@ public sealed class FocusFlightTransitionWindow : Window
             : Math.Clamp(frame.AmbientFieldOpacity * 2.6, 0.0, 1.0);
         _ambientBaseLayer.Opacity = backingOpacity;
         _ambientAuraLayer.Opacity = frame.AmbientFieldOpacity;
-        _glowHalo.Opacity = frame.GlowOpacity;
+        // The sleeve has an open seam and no rectangular housing. Let its
+        // album field fill the gap before revealing the edge of Focus.
+        var outline = _sourceWindow is DesktopMusicCardWindow or GameCapsuleWindow ? backingOpacity : 1;
+        _glowHalo.Opacity = frame.GlowOpacity * outline;
         _rimBorder.Opacity = Math.Clamp(
             frame.CardImageOpacity * 0.35 + frame.GlowOpacity * 0.22,
             0.0,
-            0.55) * (cornerRadiusDip > 0.25 ? 1.0 : 0.0);
+            0.55) * outline * (cornerRadiusDip > 0.25 ? 1.0 : 0.0);
 
         SyncClipGeometry(dipW, dipH, cornerRadiusDip);
     }
@@ -756,7 +815,7 @@ public sealed class FocusFlightTransitionWindow : Window
                 bounds.H,
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
             ApplyVisualStateForFrame(
-                FocusFlightPathPolicy.Evaluate(_startRect, _targetRect, _lastAppliedProgress, _startCornerRadiusPhysical),
+                FlightAt(_lastAppliedProgress),
                 newDpi,
                 _lastPadX,
                 _lastPadY,
@@ -822,6 +881,8 @@ public sealed class FocusFlightTransitionWindow : Window
         double fadeElapsed = Stopwatch.GetElapsedTime(_fadeStartTimestamp).TotalMilliseconds;
         double fadeProgress = Math.Clamp(fadeElapsed / FocusFlightPathPolicy.ArrivalFadeDurationMilliseconds, 0.0, 1.0);
         double smoothFade = fadeProgress * fadeProgress * (3.0 - 2.0 * fadeProgress);
+        // Retire this line just ahead of the first live line, avoiding double type.
+        if (_carriedLine != null) _carriedLine.Opacity = .9 * Math.Max(0,1-3.4*fadeProgress);
         _rootContainer.Opacity = 1.0 - smoothFade;
 
         if (fadeProgress >= 1.0)
@@ -837,7 +898,7 @@ public sealed class FocusFlightTransitionWindow : Window
             return;
 
         _lastAppliedProgress = progress;
-        var frame = FocusFlightPathPolicy.Evaluate(_startRect, _targetRect, progress, _startCornerRadiusPhysical);
+        var frame = FlightAt(progress);
         var dpi = VisualTreeHelper.GetDpi(this);
         ComputeGutterPixels(frame, dpi, out int padX, out int padY);
 
@@ -911,7 +972,7 @@ public sealed class FocusFlightTransitionWindow : Window
         _glowHalo.CornerRadius = new CornerRadius(cornerRadiusDip + 12.0);
         _tiltTransform.Angle = frame.TiltDegrees;
 
-        _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+        CarryLine(frame,scaleX,scaleY);
         if (frame.CardImageOpacity <= 0.001 && _cardSnapshotImage.Source is not null)
             _cardSnapshotImage.Source = null;
 
@@ -922,11 +983,14 @@ public sealed class FocusFlightTransitionWindow : Window
             : Math.Clamp(frame.AmbientFieldOpacity * 2.6, 0.0, 1.0);
         _ambientBaseLayer.Opacity = backingOpacity;
         _ambientAuraLayer.Opacity = frame.AmbientFieldOpacity;
-        _glowHalo.Opacity = frame.GlowOpacity;
+        // The sleeve has an open seam and no rectangular housing. Let its
+        // album field fill the gap before revealing the edge of Focus.
+        var outline = _sourceWindow is DesktopMusicCardWindow or GameCapsuleWindow ? backingOpacity : 1;
+        _glowHalo.Opacity = frame.GlowOpacity * outline;
         _rimBorder.Opacity = Math.Clamp(
             frame.CardImageOpacity * 0.35 + frame.GlowOpacity * 0.22,
             0.0,
-            0.55) * (cornerRadiusDip > 0.25 ? 1.0 : 0.0);
+            0.55) * outline * (cornerRadiusDip > 0.25 ? 1.0 : 0.0);
 
         double vesselWidthDip = _cardVessel.ActualWidth > 0.5
             ? _cardVessel.ActualWidth
@@ -1046,7 +1110,7 @@ public sealed class FocusFlightTransitionWindow : Window
             catch (Exception ex) { AppLogService.Current?.Warn("FocusFlight", ex.Message); }
         }
 
-        if (_flightStarted && !_cancelled)
+        if ((_flightStarted && !_cancelled) || _sourceWindow is GameCapsuleWindow)
             _onFlightCompleted?.Invoke();
 
         base.OnClosed(e);
