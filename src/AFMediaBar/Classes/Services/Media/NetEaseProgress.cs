@@ -563,9 +563,23 @@ internal static partial class NetEaseProgress
         var down = SendPointerWithWindowDpi(targetBar.Renderer, 0x201, 1, clickX, targetBar.Y);
         // The reattached child can take more than one frame to handle the press.
         // Release on the original renderer even if selection changed, never on a replacement.
-        await Task.Delay(primed ? 65 : PointerSettleDelayMs).ConfigureAwait(false);
-        var up = Owns(targetBar.Renderer, processId) &&
-            SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
+        bool up;
+        try
+        {
+            // Keep the same press alive through a CEF hover transition, never replay a click.
+            if (primed && down)
+            {
+                await Task.Delay(35).ConfigureAwait(false);
+                if (stillSelected() && Owns(targetBar.Renderer, processId))
+                    SendPointerWithWindowDpi(targetBar.Renderer, 0x200, 1, clickX, targetBar.Y);
+            }
+            await Task.Delay(primed ? 70 : PointerSettleDelayMs).ConfigureAwait(false);
+        }
+        finally
+        {
+            up = Owns(targetBar.Renderer, processId) &&
+                SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
+        }
         return down && up;
     }
 

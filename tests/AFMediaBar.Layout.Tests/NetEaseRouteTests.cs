@@ -236,6 +236,34 @@ public sealed class NetEaseRouteTests
     }
 
     [TestMethod]
+    public void Bug610_BackgroundSessionDiscoveryDoesNotCancelStandaloneSeekOrAuthorizeHandover()
+    {
+        static T Shell<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+        var media = Shell<MediaSessionService>();
+        var selection = Shell<MediaSessionSelectionService>();
+        var player = Shell<NetEaseMediaProvider>();
+        var sample = Sample(Info("A"));
+        void Set(string name, object? value) => typeof(MediaSessionService).GetField(name, Members)!.SetValue(media, value);
+        Set("_selection", selection);
+        Set("_sessionSnapshot", MediaSnapshot.Disconnected);
+        Set("_sourceProviders", new IMediaSourceProvider[] { player });
+        Set("_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?> { [player] = sample });
+        typeof(MediaSessionService).GetProperty(nameof(media.CurrentSnapshot))!.SetValue(media, sample);
+        var original = selection.SelectedKey;
+        Assert.IsTrue(media.RetainsNetEaseSeekOwner(player, original, null));
+        typeof(MediaSessionSelectionService).GetProperty(nameof(selection.SelectedKey))!.SetValue(selection, "other-player");
+        Set("_sessionSnapshot", SystemClock(180) with { SourceId = "other-player" });
+        Assert.IsTrue(media.RetainsNetEaseSeekOwner(player, original, null));
+        Assert.IsFalse(media.RetainsNetEaseSeekOwner(Shell<NetEaseMediaProvider>(), original, null));
+        Assert.IsFalse(media.RetainsNetEaseSeekOwner(player, original, player.ProviderKey));
+        Set("_sessionSnapshot", sample);
+        Assert.IsFalse(media.RetainsNetEaseSeekOwner(player, original, null));
+        Set("_sessionSnapshot", MediaSnapshot.Disconnected);
+        typeof(MediaSessionSelectionService).GetProperty(nameof(selection.IsManualSelection))!.SetValue(selection, true);
+        Assert.IsFalse(media.RetainsNetEaseSeekOwner(player, original, null));
+    }
+
+    [TestMethod]
     public void UnmatchedOrUnverifiedSystemRowsDoNotOfferSeeking()
     {
         var sample = Sample(Info("A"));

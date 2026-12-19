@@ -798,9 +798,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         var key = _selection.SelectedKey;
         var connectionVersion = _catalog.ConnectionVersion;
         var standaloneProvider = GetActiveDisplayedStandaloneProvider(displayed);
-        bool StillSelected() => isCurrentRequest() &&
-            (standaloneProvider is not null || connectionVersion == _catalog.ConnectionVersion) &&
-            key == _selection.SelectedKey && IsDisplayedRecording(displayed);
+        var pinnedKey = _selectedProviderKey;
+        bool StillSelected() => isCurrentRequest() && IsDisplayedRecording(displayed) &&
+            (standaloneProvider is NetEaseMediaProvider netEase
+                ? RetainsNetEaseSeekOwner(netEase, key, pinnedKey)
+                : (standaloneProvider is not null || connectionVersion == _catalog.ConnectionVersion) &&
+                  key == _selection.SelectedKey);
         if (GetQQSeekOwner(displayed) is { } owner && TryGetSelectedControlSession(out var qqSession))
         {
             bool SameQQTrack() => StillSelected() && GetQQSeekOwner(displayed) == owner;
@@ -941,6 +944,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         return SeekDispatchResult.PendingAsync;
     }
+
+    // BUG-610: a different player's SMTC key may arrive during standalone playback.
+    // Keep the command only while the same provider owns the displayed recording.
+    internal bool RetainsNetEaseSeekOwner(NetEaseMediaProvider owner, string? systemKey, string? pinnedKey) =>
+        pinnedKey == _selectedProviderKey && (!_selection.IsManualSelection || systemKey == _selection.SelectedKey) &&
+        ReferenceEquals(GetActiveDisplayedStandaloneProvider(CurrentSnapshot), owner);
 
     private async Task<SeekDispatchResult> TrySeekNetEaseAsync(
         NetEaseMediaProvider player,
