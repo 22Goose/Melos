@@ -28,7 +28,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private readonly IReadOnlyList<IMediaSourceProvider> _sourceProviders;
     private readonly KugouMusicMediaProvider? _kugouProvider;
     private readonly MediaSourceActivationService _sourceActivator;
-    private readonly RunningPlayerDiagnosticService? _diagnosticService;
+    private readonly PlayerPresenceProbe<RunningPlayerDiagnosticService.Presence>? _diagnosticProbe;
     private readonly Dispatcher _dispatcher;
     private readonly object _publishGate = new();
     private readonly ProviderSnapshotDispatcher _providerUpdates;
@@ -221,8 +221,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _sourceProviders = sourceProviders.ToArray();
         _kugouProvider = _sourceProviders.OfType<KugouMusicMediaProvider>().FirstOrDefault();
         _sourceActivator = sourceActivator;
-        _diagnosticService = diagnosticService;
         _dispatcher = Application.Current.Dispatcher;
+        if (diagnosticService is not null)
+            _diagnosticProbe = new(_dispatcher, diagnosticService.Scan);
         _providerUpdates = new ProviderSnapshotDispatcher(_dispatcher, OnSourceSnapshotChanged);
         _appleSnapshotTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
         _appleSnapshotTimer.Tick += OnAppleSnapshotTick;
@@ -250,6 +251,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _catalog.FocusedSessionChanged += OnFocusedSessionChanged;
         _catalog.AnyTimelinePropertyChanged += OnAnyTimelinePropertyChanged;
         _selection.RefreshRequested += OnSelectionRefreshRequested;
+        _selection.AudioPresenceReady += OnAudioPresenceReady;
         _snapshotBuilder.EnrichmentCompleted += OnSnapshotEnrichmentCompleted;
         SpotifyTransport.Current.ConnectionChanged += OnSpotifyConnectionChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
@@ -382,10 +384,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     /// 检测正在运行但尚未传出有效歌名（或被允许列表拦截、或标题为空）的本地音乐播放器，供统一面板、菜单与设置页给出排查引导。
     /// Detects running local music players without a titled media session (or blocked by the allow-list, or reporting an empty title)
     /// so panels, menus, and settings can display actionable troubleshooting guidance.
+    /// 系统状态未就绪时先返回空列表，完成后通知调用方重新读取。
+    /// Returns an empty list while collecting system state. On completion, titlesReady can re-read current sessions.
     /// </summary>
     public IReadOnlyList<UnconnectedPlayerDiagnostic> GetUnconnectedPlayerDiagnostics(Action? titlesReady = null)
     {
-        if (_diagnosticService is null)
+        if (_isDisposed || _diagnosticProbe is null)
         {
             return Array.Empty<UnconnectedPlayerDiagnostic>();
         }
@@ -453,11 +457,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .ToArray();
 
-        return _diagnosticService.Diagnose(
+        return _diagnosticProbe.Read(titlesReady)?.Evaluate(
             activeTitledIds,
             discoveredIds,
             SettingsManager.Current.SmtcSourceFilter,
-            emptyTitleIds);
+            emptyTitleIds) ?? [];
     }
 
     /// <summary>
@@ -1037,6 +1041,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             }
 
             _isDisposed = true;
+            _diagnosticProbe?.Dispose();
             _providerUpdates.Dispose();
             if (ReferenceEquals(Current, this))
                 Current = null;
@@ -1082,6 +1087,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _catalog.FocusedSessionChanged -= OnFocusedSessionChanged;
         _catalog.AnyTimelinePropertyChanged -= OnAnyTimelinePropertyChanged;
         _selection.RefreshRequested -= OnSelectionRefreshRequested;
+        _selection.AudioPresenceReady -= OnAudioPresenceReady;
         _snapshotBuilder.EnrichmentCompleted -= OnSnapshotEnrichmentCompleted;
         _snapshotBuilder.Build(null, false, null);
         SpotifyTransport.Current.ConnectionChanged -= OnSpotifyConnectionChanged;
@@ -1392,6 +1398,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         GlobalSystemMediaTransportControlsSessionTimelineProperties properties) => ScheduleRefresh();
 
     private void OnSelectionRefreshRequested() => ScheduleSessionsRefresh();
+    private void OnAudioPresenceReady() => ScheduleSessionsRefresh(refreshArtwork: false);
 
     private bool ClearExpiredBrowserDisplay()
     {

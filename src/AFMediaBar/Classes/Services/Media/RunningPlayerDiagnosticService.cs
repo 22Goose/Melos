@@ -279,6 +279,19 @@ public sealed class RunningPlayerDiagnosticService
         IReadOnlyCollection<string> discoveredSourceIds,
         SmtcSourceFilterSettings filterSettings,
         IReadOnlyCollection<string>? emptyTitleSessionSourceIds = null)
+        => Scan().Evaluate(activeSessionSourceIds, discoveredSourceIds, filterSettings, emptyTitleSessionSourceIds);
+
+    // Only collect system state on the worker. Selection, metadata, filters and
+    // translation must still be resolved from the current dispatcher snapshot.
+    internal sealed record Presence(IReadOnlyCollection<string> Running, IReadOnlyCollection<string> Audible, bool NetEase32)
+    {
+        internal IReadOnlyList<UnconnectedPlayerDiagnostic> Evaluate(
+            IReadOnlyCollection<string> active, IReadOnlyCollection<string> discovered,
+            SmtcSourceFilterSettings filter, IReadOnlyCollection<string>? empty) =>
+            RunningPlayerDiagnosticPolicy.Evaluate(Running, Audible, active, discovered, filter, empty, NetEase32);
+    }
+
+    internal Presence Scan()
     {
         var runningProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -303,7 +316,7 @@ public sealed class RunningPlayerDiagnosticService
         }
         catch
         {
-            return Array.Empty<UnconnectedPlayerDiagnostic>();
+            return new([], [], false);
         }
 
         var audioProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -335,14 +348,7 @@ public sealed class RunningPlayerDiagnosticService
             }
         }
 
-        return RunningPlayerDiagnosticPolicy.Evaluate(
-            runningProcesses,
-            audioProcesses,
-            activeSessionSourceIds,
-            discoveredSourceIds,
-            filterSettings,
-            emptyTitleSessionSourceIds,
-            activeNetEaseIs32Bit);
+        return new(runningProcesses, audioProcesses, activeNetEaseIs32Bit);
     }
 
     internal static bool IsActive32BitNetEaseHost(int hostPid, IReadOnlyDictionary<uint, string> activeById,

@@ -36,7 +36,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// The refresh period while pruned: the grace periods are decided from timestamps, so slowing down only delays the resolution instead of losing it.</summary>
     private static readonly TimeSpan PrunedRefreshInterval = TimeSpan.FromSeconds(1);
     private readonly MediaSessionCatalog _catalog;
-    private readonly RunningPlayerDiagnosticService? _diagnosticService;
+    private readonly PlayerPresenceProbe<IReadOnlyCollection<string>>? _audioProbe;
     private readonly MediaSourceProcessResolver? _processResolver;
     private readonly DispatcherTimer _timer;
     private string? _pendingAutoSwitchKey;
@@ -62,6 +62,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     public bool IsManualSelection { get; private set; }
 
     public event Action? RefreshRequested;
+    internal event Action? AudioPresenceReady;
 
     /// <summary>
     /// 创建会话选择状态机，并使用共享目录提供焦点会话与刷新信号。
@@ -73,7 +74,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         MediaSourceProcessResolver? processResolver = null)
     {
         _catalog = catalog;
-        _diagnosticService = diagnosticService;
+        if (diagnosticService is not null)
+            _audioProbe = new(Application.Current.Dispatcher, diagnosticService.GetActiveAudioProcessNames);
         _processResolver = processResolver;
         _timer = new DispatcherTimer(DispatcherPriority.Background, Application.Current.Dispatcher)
         {
@@ -425,6 +427,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         }
 
         _isDisposed = true;
+        _audioProbe?.Dispose();
         _timer.Stop();
         _timer.Tick -= OnTimerTick;
     }
@@ -597,13 +600,13 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
     private bool HasActiveAudioSessionForSource(string sourceId, ref HashSet<string>? activeAudioProcesses)
     {
-        if (_diagnosticService is null)
+        if (_audioProbe is null)
         {
             return false;
         }
 
         activeAudioProcesses ??= new HashSet<string>(
-            _diagnosticService.GetActiveAudioProcessNames(),
+            _audioProbe.Read(OnAudioPresenceReady) ?? [],
             StringComparer.OrdinalIgnoreCase);
         if (activeAudioProcesses.Count == 0)
         {
@@ -620,6 +623,13 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         }
 
         return false;
+    }
+
+    private void OnAudioPresenceReady()
+    {
+        // Re-run selection against the current sessions. Never transfer a
+        // playing claim from the session that triggered the background read.
+        if (!_isDisposed) AudioPresenceReady?.Invoke();
     }
 
     /// <summary>读取时间轴最后更新时间；会话读取失败时返回默认零值（= 从未佐证）。
