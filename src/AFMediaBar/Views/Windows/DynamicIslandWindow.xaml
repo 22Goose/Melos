@@ -26,6 +26,12 @@
                          Header="{DynamicResource Loc.Common.SwitchMediaSource}"
                          Icon="{ui:SymbolIcon MusicNote216}" />
             <Separator />
+            <ui:MenuItem x:Name="PreviousItem" Header="{DynamicResource Loc.Common.PreviousTrack}"
+                         Command="{Binding ViewModel.SkipPreviousCommand}" />
+            <ui:MenuItem x:Name="NextItem" Header="{DynamicResource Loc.Common.NextTrack}"
+                         Command="{Binding ViewModel.SkipNextCommand}" />
+            <ui:MenuItem Header="{DynamicResource Loc.Layout.WindowMode.Taskbar}" Click="ReturnToTaskbar" />
+            <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
                          Icon="{ui:SymbolIcon PlugConnected24}"
                          Command="{Binding ViewModel.ReconnectMediaSessionCommand}" />
@@ -38,8 +44,35 @@
                          Command="{Binding ViewModel.ExitApplicationCommand}" />
         </ContextMenu>
     </Window.ContextMenu>
-    <Canvas Background="Transparent"
-            MouseLeftButtonDown="Canvas_MouseLeftButtonDown">
-        <controls:TaskBarMediaControl x:Name="MediaControl" />
-    </Canvas>
+    <Grid>
+        <Canvas x:Name="IslandSurface" Background="Transparent" MouseLeftButtonDown="Canvas_MouseLeftButtonDown">
+            <controls:TaskBarMediaControl x:Name="MediaControl" />
+        </Canvas>
+        <Button x:Name="BallButton" Visibility="Collapsed" Width="56" Height="56" Cursor="Hand"
+                AutomationProperties.Name="{DynamicResource Loc.Common.PlayPause}"
+                Click="Ball_Click" PreviewMouseLeftButtonDown="Ball_Pressed" PreviewMouseMove="Ball_Move">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Ellipse Fill="#F4141519" Stroke="#50FFFFFF" />
+                        <Ellipse Margin="3" Stroke="#50FFFFFF" StrokeThickness="0.75" />
+                        <ContentPresenter />
+                        <Ellipse x:Name="Rim" Stroke="#A0FFFFFF" Opacity="0" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rim" Property="Opacity" Value="1" /></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Rim" Property="Opacity" Value="1" /></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <Grid Width="48" Height="48">
+                <Path Data="M 28,12 V 31 C 28,37 16,39 16,33 C 16,28 22,27 25,28 V 14 L 35,11 V 16 L 28,18 Z" Fill="#F0FFFFFF" />
+                <Ellipse><Ellipse.Fill><ImageBrush x:Name="BallArt" Stretch="UniformToFill" /></Ellipse.Fill></Ellipse>
+                <Grid x:Name="BallPaused" Visibility="Collapsed" IsHitTestVisible="False">
+                    <Ellipse Fill="#76000000" />
+                    <Path Fill="White" Data="M 19,15 L 33,24 19,33 Z" />
+                </Grid>
+            </Grid>
+        </Button>
+    </Grid>
 </Window>

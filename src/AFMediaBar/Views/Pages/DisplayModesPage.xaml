@@ -1225,6 +1225,32 @@
                         Icon="{ui:SymbolIcon Desktop24}"
                         Style="{StaticResource AfSettingsFoldoutStyle}">
                         <StackPanel>
+                            <components:SettingsRow Stacked="True" Title="{DynamicResource Loc.DisplayModes.Host.Title}"
+                                                    Description="{Binding ViewModel.PlacementHint}">
+                                <Border Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                                    <UniformGrid Columns="3">
+                                        <RadioButton GroupName="CapsulePlacement" Style="{StaticResource AfSettingsCompactOptionStyle}"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Mode.Taskbar}" MinHeight="36" Padding="3,6"
+                                            IsChecked="{Binding ViewModel.CapsulePlacement, Mode=OneWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Taskbar}"
+                                            Command="{Binding ViewModel.ChooseCapsuleHostCommand}" CommandParameter="{x:Static settings:CapsuleHost.Taskbar}">
+                                            <TextBlock Text="{DynamicResource Loc.DisplayModes.Mode.Taskbar}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </RadioButton>
+                                        <RadioButton GroupName="CapsulePlacement" Style="{StaticResource AfSettingsCompactOptionStyle}"
+                                            AutomationProperties.Name="{DynamicResource Loc.Common.DynamicIsland}" MinHeight="36" Padding="3,6"
+                                            IsChecked="{Binding ViewModel.CapsulePlacement, Mode=OneWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Island}"
+                                            Command="{Binding ViewModel.ChooseCapsuleHostCommand}" CommandParameter="{x:Static settings:CapsuleHost.Island}">
+                                            <TextBlock Text="{DynamicResource Loc.Common.DynamicIsland}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </RadioButton>
+                                        <RadioButton GroupName="CapsulePlacement" Style="{StaticResource AfSettingsCompactOptionStyle}"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Mode.FloatingBall}" MinHeight="36" Padding="3,6"
+                                            IsChecked="{Binding ViewModel.CapsulePlacement, Mode=OneWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Ball}"
+                                            Command="{Binding ViewModel.ChooseCapsuleHostCommand}" CommandParameter="{x:Static settings:CapsuleHost.Ball}">
+                                            <TextBlock Text="{DynamicResource Loc.DisplayModes.Mode.FloatingBall}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </RadioButton>
+                                    </UniformGrid>
+                                </Border>
+                            </components:SettingsRow>
+                            <StackPanel Visibility="{Binding ViewModel.IsTaskbarHostingActive, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <components:SettingsRow
                                 Description="{DynamicResource Loc.DisplayModes.Placement.Row.Enabled.Description}"
                                 Icon="{ui:SymbolIcon Eye24}"
@@ -1347,6 +1373,7 @@
                                     Style="{StaticResource AfSettingsButtonStyle}" />
                             </components:SettingsRow>
 
+                            </StackPanel>
                         </StackPanel>
                     </components:SettingsGroup>
                     <components:SettingsGroup x:Name="HoverGroup"

@@ -32,7 +32,8 @@ public partial class DynamicIslandWindow : Window
     private readonly DispatcherTimer _sizeAnimationTimer;
     private readonly DispatcherTimer _foregroundSamplingTimer;
     private readonly AdaptiveForegroundSamplingSession _foregroundSamplingSession;
-    private bool _isExpanded;
+    private bool _isExpanded = SettingsManager.Current.DynamicIslandLeft is null ||
+        !SettingsManager.Current.DynamicIslandEdgeDocked;
     private bool _isClosing;
     private bool _isDragging;
     private bool _dpiRecoveryQueued;
@@ -43,6 +44,9 @@ public partial class DynamicIslandWindow : Window
     private double _appliedLengthScalePercent = double.NaN;
     private double _appliedThicknessScalePercent = double.NaN;
     private int _appliedMediaFontSizePercent;
+    internal bool IsBall { get; } = SettingsManager.Current.CapsulePlacement == CapsuleHost.Ball;
+    private Point _ballPress;
+    private bool _restoreUpdate;
 
     /// <summary>
     /// 创建灵动岛媒体宿主窗口。
@@ -59,6 +63,15 @@ public partial class DynamicIslandWindow : Window
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
         _viewModel = viewModel;
+        if (IsBall)
+        {
+            Width = BallButton.Width;
+            Height = BallButton.Height;
+            IslandSurface.Visibility = Visibility.Collapsed;
+            BallButton.Visibility = Visibility.Visible;
+            _isExpanded = true;
+        }
+        PreviousItem.IsEnabled = NextItem.IsEnabled = false;
         _pruneCoordinator = pruneCoordinator;
         _trayAudio = trayAudio;
         _trayAudio.OutputDeviceChanged += SyncTrayOutput;
@@ -87,7 +100,7 @@ public partial class DynamicIslandWindow : Window
         {
             RestoreSavedPosition();
             ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
-            MediaControl.ApplyAppearanceSettings();
+            if (!IsBall) MediaControl.ApplyAppearanceSettings();
             SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
             ApplyPruneLevel(_pruneCoordinator.CurrentLevel);
         };
@@ -112,6 +125,7 @@ public partial class DynamicIslandWindow : Window
             return;
         }
 
+        if (IsBall) return;
         _foregroundSamplingTimer.Start();
         MediaControl.RefreshDesiredSize();
         if (!_isDragging)
@@ -178,7 +192,7 @@ public partial class DynamicIslandWindow : Window
         var workArea = GetCurrentWorkArea();
         var center = _dpiNormalizedCenter ?? new Point(0.5, 0);
         _dpiNormalizedCenter = null;
-        var dockedEdge = SettingsManager.Current.DynamicIslandEdgeDocked
+        var dockedEdge = !IsBall && SettingsManager.Current.DynamicIslandEdgeDocked
             ? SettingsManager.Current.DynamicIslandEdge
             : (DynamicIslandEdge?)null;
         var restoredPosition = DynamicIslandPositionCalculator.GetDpiRestoredPosition(
@@ -228,6 +242,21 @@ public partial class DynamicIslandWindow : Window
             _menuVolume = null;
             _trayAudioMenu.Dismiss();
         }
+        PreviousItem.IsEnabled = snapshot.IsConnected && snapshot.CanSkipPrevious;
+        NextItem.IsEnabled = snapshot.IsConnected && snapshot.CanSkipNext;
+        if (IsBall)
+        {
+            if (refreshAppearance || _lastSnapshot?.Title != snapshot.Title || _lastSnapshot?.Artist != snapshot.Artist)
+            {
+                BallArt.ImageSource = snapshot.IsConnected ? snapshot.Artwork : null;
+                BallPaused.Visibility = snapshot.IsConnected && !snapshot.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+                BallButton.ToolTip = snapshot.IsConnected
+                    ? string.Join(" · ", new[] { snapshot.Title, snapshot.Artist }.Where(s => !string.IsNullOrWhiteSpace(s)))
+                    : null;
+            }
+            _lastSnapshot = snapshot;
+            return;
+        }
         _lastSnapshot = snapshot;
         if (!snapshot.IsConnected)
         {
@@ -274,6 +303,7 @@ public partial class DynamicIslandWindow : Window
     /// </summary>
     public void ApplyLayoutSettings(LayoutOrientationMode mode)
     {
+        if (IsBall) return;
         var orientation = mode == LayoutOrientationMode.Vertical
             ? LayoutOrientation.Vertical
             : LayoutOrientation.Horizontal;
@@ -315,6 +345,7 @@ public partial class DynamicIslandWindow : Window
     /// </summary>
     public void ApplyAppearanceSettings()
     {
+        if (IsBall) return;
         MediaControl.ApplyAppearanceSettings();
         if (SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic &&
             SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent)
@@ -329,7 +360,7 @@ public partial class DynamicIslandWindow : Window
 
     private AdaptiveForegroundSamplingSession.Region? GetAdaptiveForegroundSampleBounds()
     {
-        if (_isClosing || DisplaySuspended || _isDragging || _dpiRecoveryQueued || _positionAnimationActive ||
+        if (IsBall || _isClosing || DisplaySuspended || _isDragging || _dpiRecoveryQueued || _positionAnimationActive ||
             _sizeAnimationTimer.IsEnabled || Visibility != Visibility.Visible ||
             SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic ||
             SettingsManager.Current.DynamicIslandBackgroundMode != DynamicIslandBackgroundMode.Transparent)
@@ -419,7 +450,7 @@ public partial class DynamicIslandWindow : Window
 
     private void Collapse(bool animated)
     {
-        if (_isDragging)
+        if (_isDragging || IsBall || SettingsManager.Current.DynamicIslandLeft is null)
             return;
 
         if (_sizeAnimationTimer.IsEnabled)
@@ -446,6 +477,39 @@ public partial class DynamicIslandWindow : Window
             return;
         }
 
+        MovePlayer();
+    }
+
+    private void ReturnToTaskbar(object sender, RoutedEventArgs e)
+    {
+        SettingsManager.Current.TaskbarBarEnabled = true;
+        SettingsManager.Current.CapsulePlacement = CapsuleHost.Taskbar;
+    }
+
+    private void Ball_Click(object sender, RoutedEventArgs e)
+    {
+        if (_restoreUpdate) UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);
+        else if (_lastSnapshot is { IsConnected: true, CanPlayPause: true }) Execute(_viewModel.TogglePlayPauseCommand);
+        else if (_lastSnapshot is not { IsConnected: true }) Execute(_viewModel.OpenSettingsCommand);
+    }
+
+    private void Ball_Pressed(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+        _ballPress = e.GetPosition(BallButton);
+
+    private void Ball_Move(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!BallButton.IsMouseCaptured || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || _isDragging)
+            return;
+        var delta = e.GetPosition(BallButton) - _ballPress;
+        if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        e.Handled = true;
+        BallButton.ReleaseMouseCapture();
+        MovePlayer();
+    }
+
+    private void MovePlayer()
+    {
         _isDragging = true;
         _foregroundSamplingSession.Invalidate(clearDecision: false);
         StopPositionAnimationAtCurrentPosition();
@@ -464,6 +528,13 @@ public partial class DynamicIslandWindow : Window
             _isDragging = false;
         }
 
+        if (IsBall)
+        {
+            SaveCurrentExpandedPosition();
+            SettingsManager.Current.DynamicIslandEdgeDocked = false;
+            SetPosition(GetExpandedPosition(), animated: false);
+            return;
+        }
         var edgeDocked = SaveDraggedPositionAndEdge();
         if (!MediaControl.IsPlaying && edgeDocked)
         {
@@ -517,7 +588,11 @@ public partial class DynamicIslandWindow : Window
     public event EventHandler? UpdateOverlayRestoreRequested;
 
     /// <summary>同步最小化后的软件更新胶囊进度状态到灵动岛。 / Applies minimized software-update progress state onto the Dynamic Island capsule.</summary>
-    public void ApplyUpdateOverlay(CapsuleUpdateBannerState state) => MediaControl.ApplyUpdateOverlay(state);
+    public void ApplyUpdateOverlay(CapsuleUpdateBannerState state)
+    {
+        if (IsBall) _restoreUpdate = state.IsActive;
+        else MediaControl.ApplyUpdateOverlay(state);
+    }
 
     private void MediaControl_UpdateOverlayRestoreRequested(object? sender, EventArgs e) =>
         UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);

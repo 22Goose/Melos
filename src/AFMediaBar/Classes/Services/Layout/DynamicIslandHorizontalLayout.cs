@@ -34,11 +34,11 @@ public static class DynamicIslandHorizontalLayout
             Width = 288,
             Height = 52,
             Background = "#01000000",
-            CornerRadius = 8,
+            CornerRadius = 26,
             Border = new BorderConfig
             {
-                Thickness = 1.5,
-                Color = "#60FFFFFF",
+                Thickness = 0.75,
+                Color = "#30FFFFFF",
                 TopOnly = false
             },
             Effects = new EffectsConfig
@@ -71,7 +71,7 @@ public static class DynamicIslandHorizontalLayout
                 Id = "song-info",
                 Type = "MediaText",
                 AutoSizePrimary = true,
-                Bounds = new ComponentBounds(52, 6, 228, 40),
+                Bounds = new ComponentBounds(52, 6, 218, 40),
                 Properties = new Dictionary<string, object>
                 {
                     ["showTitle"] = true,

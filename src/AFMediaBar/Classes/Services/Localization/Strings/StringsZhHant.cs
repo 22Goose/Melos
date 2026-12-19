@@ -419,6 +419,10 @@ internal static class StringsZhHant
         table.Add("Common.CapsuleAlbumBackground", "膠囊背景跟隨封面");
         table.Add("Common.Clear", "清除");
         table.Add("Common.DynamicIsland", "動態島");
+        table.Add("DisplayModes.Host.Title", "膠囊形態");
+        table.Add("DisplayModes.Host.Taskbar", "顯示在工作列，點選展開卡片。");
+        table.Add("DisplayModes.Host.Island", "拖到桌面任意位置。靠邊放置時，暫停後自動收起。");
+        table.Add("DisplayModes.Host.Ball", "拖曳圓形封面移動位置，點選播放或暫停，按右鍵可切歌。");
         table.Add("Common.Exit", "結束");
         table.Add("Common.FullLayer", "展開播放器");
         table.Add("Common.Group.Application", "一般");

@@ -60,6 +60,20 @@ public partial class DisplayModesViewModel : ObservableObject
     public string MonitorPickerHint => Translations.Get(HasMonitorMap
         ? "DisplayModes.Monitor.PickerHint" : "DisplayModes.Placement.Row.Monitor.Description");
     public WindowMode CurrentWindowMode => SettingsManager.Current.WindowMode;
+    public CapsuleHost CapsulePlacement => SettingsManager.Current.CapsulePlacement;
+    public string PlacementHint => Translations.Get("DisplayModes.Host." + CapsulePlacement);
+
+    [RelayCommand]
+    private void ChooseCapsuleHost(CapsuleHost host)
+    {
+        if (!Enum.IsDefined(host) || host == CapsulePlacement) return;
+        EditCapsule(() => SettingsManager.Current.CapsulePlacement = host);
+        OnPropertyChanged(nameof(CapsulePlacement));
+        OnPropertyChanged(nameof(PlacementHint));
+        OnPropertyChanged(nameof(HostingModeText));
+        OnPropertyChanged(nameof(CurrentWindowMode));
+        OnPropertyChanged(nameof(IsTaskbarHostingActive));
+    }
     public DisplayModeSelection SelectedMode => _selectedMode;
     public bool IsTaskbarMode => SelectedMode == DisplayModeSelection.Taskbar;
     public bool IsDynamicIslandMode => SelectedMode == DisplayModeSelection.DynamicIsland;
@@ -165,7 +179,8 @@ public partial class DisplayModesViewModel : ObservableObject
     /// </summary>
     public string HostingModeText => Translations.Format(
         "DisplayModes.Status.Current",
-        Translations.Get(CurrentWindowMode == WindowMode.Taskbar ? "DisplayModes.Mode.Taskbar" : "Common.DynamicIsland"));
+        Translations.Get(CapsulePlacement == CapsuleHost.Ball ? "DisplayModes.Mode.FloatingBall" :
+            CurrentWindowMode == WindowMode.Taskbar ? "DisplayModes.Mode.Taskbar" : "Common.DynamicIsland"));
 
     /// <summary>
     /// 任务栏是否就是当前运行模式。模式卡片用它决定“当前模式”芯片是否显示，
@@ -1612,6 +1627,7 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(IsDesktopCardMode)); OnPropertyChanged(nameof(IsFloatingBallMode)); OnPropertyChanged(nameof(IsUnimplementedMode));
             OnPropertyChanged(nameof(HostingModeText)); OnPropertyChanged(nameof(IsTaskbarHostingActive));
             OnPropertyChanged(nameof(DynamicIslandBackgroundMode)); OnPropertyChanged(nameof(DynamicIslandEdge));
+            OnPropertyChanged(nameof(CapsulePlacement)); OnPropertyChanged(nameof(PlacementHint));
             OnPropertyChanged(nameof(IslandSurfaceStyle)); OnPropertyChanged(nameof(IslandSurfaceOpacityPercent));
             OnPropertyChanged(nameof(IslandSurfaceCornerRadiusDip));
             SyncSolidCapsuleColorFromSettings();

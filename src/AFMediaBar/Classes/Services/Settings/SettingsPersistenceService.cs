@@ -887,6 +887,7 @@ public sealed class SettingsPersistenceService : IDisposable
                 typeof(TEnum) == typeof(TrackChangeNotificationPosition) ? TrackChangeNotificationPosition.BottomLeft :
                 typeof(TEnum) == typeof(NotificationTargetMode) ? NotificationTargetMode.Fixed :
                 typeof(TEnum) == typeof(WindowMode) ? WindowMode.Taskbar :
+                typeof(TEnum) == typeof(CapsuleHost) ? CapsuleHost.Taskbar :
                 typeof(TEnum) == typeof(DynamicIslandEdge) ? DynamicIslandEdge.Top :
                 typeof(TEnum) == typeof(LatinFontPreset) ? LatinFontPreset.SegoeUi :
                 typeof(TEnum) == typeof(CjkFontPreset) ? CjkFontPreset.SystemDefault :

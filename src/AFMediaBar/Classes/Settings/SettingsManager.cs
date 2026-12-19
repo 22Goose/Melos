@@ -12,6 +12,8 @@ namespace AFMediaBar.Classes.Settings;
 public enum TaskbarBarPosition { Start = 0, Center = 1, End = 2, Auto = 3 }
 /// <summary>布局方向模式。 / Layout orientation mode.</summary>
 public enum LayoutOrientationMode { Auto = 0, Horizontal = 1, Vertical = 2 }
+/// <summary>用户明确选择的胶囊形态。 / Explicit capsule placement, independent of legacy window hints.</summary>
+public enum CapsuleHost { Taskbar, Island, Ball }
 /// <summary>灵动岛背景模式。 / Dynamic-island background mode.</summary>
 public enum DynamicIslandBackgroundMode { SystemTheme = 0, Transparent = 1 }
 /// <summary>托盘滚轮行为。 / Tray-wheel behavior.</summary>
@@ -67,6 +69,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private int _taskbarBarManualPadding;
     private double? _taskbarBarSlotCenter;
     private WindowMode _windowMode = WindowMode.Taskbar;
+    private CapsuleHost _capsuleHost;
     private LayoutOrientationMode _layoutOrientationMode = LayoutOrientationMode.Auto;
     private double _layoutLengthScalePercent = 100;
     private double _layoutThicknessScalePercent = 100;
@@ -157,6 +160,16 @@ public sealed class AppSettings : INotifyPropertyChanged
     }
     public int TaskbarBarManualPadding { get => _taskbarBarManualPadding; set => Set(ref _taskbarBarManualPadding, value); }
     public WindowMode WindowMode { get => _windowMode; set => Set(ref _windowMode, value); }
+    public CapsuleHost CapsulePlacement
+    {
+        get => _capsuleHost;
+        set
+        {
+            if (!Enum.IsDefined(value)) value = CapsuleHost.Taskbar;
+            WindowMode = value == CapsuleHost.Taskbar ? WindowMode.Taskbar : WindowMode.DynamicIsland;
+            Set(ref _capsuleHost, value);
+        }
+    }
     public LayoutOrientationMode LayoutOrientationMode { get => _layoutOrientationMode; set => Set(ref _layoutOrientationMode, value); }
     public double LayoutLengthScalePercent { get => _layoutLengthScalePercent; set => Set(ref _layoutLengthScalePercent, value); }
     public double LayoutThicknessScalePercent { get => _layoutThicknessScalePercent; set => Set(ref _layoutThicknessScalePercent, value); }
@@ -322,7 +335,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         if (!Enum.IsDefined(result.LyricsLanguageMode)) result.LyricsLanguageMode = defaults.LyricsLanguageMode;
         if (!Enum.IsDefined(result.Position)) result.Position = defaults.Position;
         if (result.Position != TaskbarBarPosition.Center) result.TaskbarBarSlotCenter = null;
-        result.WindowMode = WindowMode.Taskbar;
+        // Older settings sometimes carry a dormant island WindowMode. Only a new explicit choice activates it.
+        result.WindowMode = result.CapsulePlacement == CapsuleHost.Taskbar ? WindowMode.Taskbar : WindowMode.DynamicIsland;
         if (!Enum.IsDefined(result.LayoutOrientationMode)) result.LayoutOrientationMode = defaults.LayoutOrientationMode;
         if (!Enum.IsDefined(result.DynamicIslandBackgroundMode)) result.DynamicIslandBackgroundMode = defaults.DynamicIslandBackgroundMode;
         if (!Enum.IsDefined(result.DynamicIslandEdge)) result.DynamicIslandEdge = defaults.DynamicIslandEdge;
@@ -386,6 +400,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         TaskbarBarSlotCenter = TaskbarBarSlotCenter,
         TaskbarBarManualPadding = TaskbarBarManualPadding,
         WindowMode = WindowMode,
+        CapsulePlacement = CapsulePlacement,
         LayoutOrientationMode = LayoutOrientationMode,
         LayoutLengthScalePercent = LayoutLengthScalePercent,
         LayoutThicknessScalePercent = LayoutThicknessScalePercent,
@@ -668,6 +683,7 @@ public static class SettingsManager
     {
         var next = Current.Clone(); var defaults = Defaults;
         next.TaskbarBarEnabled = defaults.TaskbarBarEnabled;
+        next.CapsulePlacement = defaults.CapsulePlacement;
         next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
         next.TaskbarTargetMonitorDeviceId = defaults.TaskbarTargetMonitorDeviceId;
         next.TaskbarDock = defaults.TaskbarDock;
@@ -718,6 +734,7 @@ public static class SettingsManager
             case nameof(AppSettings.Update): UpdateSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.DesktopCard): DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.PerformanceMode): PerformanceModeChanged?.Invoke(null, EventArgs.Empty); break;
+            case nameof(AppSettings.CapsulePlacement):
             case nameof(AppSettings.TaskbarBarEnabled):
             case nameof(AppSettings.Position):
             case nameof(AppSettings.TaskbarBarSlotCenter):

@@ -209,6 +209,7 @@ public static class SettingsSearchIndex
         Row("DisplayModes.CapsuleMotion.Intensity.Title", "剧场动效强度", "intensity");
 
         Group(6, "Common.Group.ScreenAndPlacement", "Search.DisplayModes.ScreenAndPlacement.Description", "位置设置", "螢幕位置");
+        Row("DisplayModes.Host.Title", "灵动岛", "動態島", "悬浮球", "懸浮球", "dynamic island", "floating ball");
         Row("DisplayModes.Placement.Row.Position.Title", "停靠位置", "智能自动", "自动位置", "手动拖动", "auto", "靠左", "居中", "靠右", "靠上", "靠下", "空位居中", "置中",
             "胶囊位置", "膠囊位置", "贴近时钟", "靠近时钟", "靠近時鐘", "position", "left", "center", "right", "dock", "taskbar position", "near clock");
         Row("DisplayModes.Placement.Row.Enabled.Title", "没显示", "沒顯示", "隐藏胶囊", "显示胶囊", "关闭胶囊", "只用桌面卡片", "隱藏膠囊", "顯示膠囊",

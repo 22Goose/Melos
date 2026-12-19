@@ -301,7 +301,12 @@ public class SettingsSearchQueryTests
         Assert.IsTrue(wheels.Any(r => r.GroupKey == "Common.TrayIcon"));
         Assert.IsTrue(wheels.Any(r => r.GroupKey == "Common.Group.InAppRestLayer"));
         Assert.AreEqual("Lyrics.Row.TwoLine.Title", SettingsSearchPolicy.Search("双行歌词", entries).First().TargetKey);
-        Assert.AreEqual(0, SettingsSearchPolicy.Search("灵动岛", entries).Count);
+        foreach (var query in new[] { "灵动岛", "悬浮球", "動態島", "懸浮球", "dynamic island", "floating ball" })
+        {
+            var host = SettingsSearchPolicy.Search(query, entries).First();
+            Assert.AreEqual("DisplayModes.Host.Title", host.TargetKey, query);
+            Assert.AreEqual(SettingsSearchMode.Taskbar, host.Mode, query);
+        }
         Assert.IsFalse(SettingsSearchPolicy.Search("便携版", entries, false).Any(r => r.TargetKey == "Update.Portable.Title"));
     }
 

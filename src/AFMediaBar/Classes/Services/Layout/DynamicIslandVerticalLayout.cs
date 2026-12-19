@@ -40,11 +40,11 @@ public static class DynamicIslandVerticalLayout
             Width = 88,
             Height = 194,
             Background = "#01000000",
-            CornerRadius = 8,
+            CornerRadius = 22,
             Border = new BorderConfig
             {
-                Thickness = 1.5,
-                Color = "#60FFFFFF",
+                Thickness = 0.75,
+                Color = "#30FFFFFF",
                 TopOnly = false
             },
             Effects = new EffectsConfig

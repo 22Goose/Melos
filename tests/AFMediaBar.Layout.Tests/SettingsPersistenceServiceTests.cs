@@ -667,6 +667,45 @@ public sealed partial class SettingsPersistenceServiceTests
             "清除快照之后重置必须回到程序内置默认值。");
     }
     [TestMethod]
+    public void Bug600_NewPlacementPersistsAndLegacyWindowHintsCannotActivateIt()
+    {
+        Assert.AreEqual(WindowMode.Taskbar, new AppSettings { WindowMode = WindowMode.DynamicIsland }.Normalize().WindowMode);
+        Assert.AreEqual(CapsuleHost.Taskbar, new AppSettings { CapsulePlacement = (CapsuleHost)999 }.Normalize().CapsulePlacement);
+        foreach (var host in new[] { CapsuleHost.Island, CapsuleHost.Ball, CapsuleHost.Taskbar })
+        {
+            using (var writer = new SettingsPersistenceService(_directory))
+            {
+                writer.Initialize();
+                SettingsManager.Current.CapsulePlacement = host;
+                writer.Flush();
+            }
+            SettingsManager.ResetAll();
+            using var reader = new SettingsPersistenceService(_directory);
+            reader.Initialize();
+            Assert.AreEqual(host, SettingsManager.Current.CapsulePlacement);
+            Assert.AreEqual(host == CapsuleHost.Taskbar ? WindowMode.Taskbar : WindowMode.DynamicIsland, SettingsManager.Current.WindowMode);
+        }
+    }
+
+    [TestMethod]
+    public void Bug600_PlacementIsIndependentOfSettingsTabAndSupportsUndo()
+    {
+        SettingsManager.Replace(new AppSettings());
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService(), new LocalizationService());
+        vm.SwitchToTaskbarModeCommand.Execute(null);
+        vm.ChooseCapsuleHostCommand.Execute(CapsuleHost.Island);
+        Assert.IsTrue(vm.IsTaskbarMode);
+        Assert.IsFalse(vm.IsTaskbarHostingActive);
+        vm.ChooseCapsuleHostCommand.Execute(CapsuleHost.Ball);
+        Assert.AreEqual(CapsuleHost.Ball, vm.CapsulePlacement);
+        Assert.IsTrue(vm.Edits.CanUndo(SettingsResetScope.DisplayModes));
+        vm.Edits.Undo(SettingsResetScope.DisplayModes);
+        Assert.AreEqual(CapsuleHost.Island, vm.CapsulePlacement);
+        SettingsManager.ResetLayout();
+        Assert.AreEqual(CapsuleHost.Taskbar, vm.CapsulePlacement);
+    }
+
+    [TestMethod]
     public void UnimplementedDisplayModeSelectionDoesNotChangeRuntimeModeOrTaskbarSettings()
     {
         SettingsManager.Replace(new AppSettings());

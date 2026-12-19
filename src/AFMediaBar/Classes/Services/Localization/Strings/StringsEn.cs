@@ -419,6 +419,10 @@ internal static class StringsEn
         table.Add("Common.CapsuleAlbumBackground", "Album-colored capsule");
         table.Add("Common.Clear", "Clear");
         table.Add("Common.DynamicIsland", "Dynamic island");
+        table.Add("DisplayModes.Host.Title", "Capsule style");
+        table.Add("DisplayModes.Host.Taskbar", "Click the taskbar capsule to open the player.");
+        table.Add("DisplayModes.Host.Island", "Drag the island anywhere. At an edge it tucks away when paused.");
+        table.Add("DisplayModes.Host.Ball", "Drag the cover to move it. Click to play or pause, right-click to skip tracks.");
         table.Add("Common.Exit", "Exit");
         table.Add("Common.FullLayer", "Expanded player");
         table.Add("Common.Group.Application", "General");

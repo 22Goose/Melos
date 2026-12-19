@@ -58,6 +58,23 @@ public sealed class IslandLyricsDisplayTests
     }
 
     [STATestMethod]
+    public void Bug600_ArtworkClipFollowsIslandLayoutInBothOrientations()
+    {
+        SettingsManager.Current.CapsulePlacement = CapsuleHost.Island;
+        var control = CreateIsland(Song);
+        foreach (var orientation in new[] { LayoutOrientation.Horizontal, LayoutOrientation.Vertical })
+        {
+            control.ApplyLayout(WindowMode.DynamicIsland, orientation);
+            control.UpdateSongInfo(Song);
+            var disc = control.SongImageBorder;
+            var clip = control.SongImageBorderClip;
+            Assert.AreEqual(disc.Width, clip.RadiusX * 2, 0.01);
+            Assert.AreEqual(disc.Height, clip.RadiusY * 2, 0.01);
+            Assert.AreEqual(new Point(disc.Width / 2, disc.Height / 2), clip.Center);
+        }
+    }
+
+    [STATestMethod]
     public void HorizontalCapsuleKeepsTheTwoRowsInsideTheTaskbarAndRestoresSingleLine()
     {
         SettingsManager.Current.WindowMode = WindowMode.Taskbar;

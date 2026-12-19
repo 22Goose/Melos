@@ -75,6 +75,7 @@ internal static class SettingsResetPolicy
             case SettingsResetScope.DisplayModes:
                 next.TaskbarExperience = CapsulePreferences(current, source);
                 next.LayoutOrientationMode = source.LayoutOrientationMode;
+                next.CapsulePlacement = source.CapsulePlacement;
                 next.TaskbarTargetMonitorDeviceIds = source.TaskbarTargetMonitorDeviceIds;
                 next.TaskbarTargetMonitorDeviceId = source.TaskbarTargetMonitorDeviceId;
                 next.TaskbarDock = source.TaskbarDock;
@@ -108,6 +109,7 @@ internal static class SettingsResetPolicy
         (a.TaskbarTargetMonitorDeviceIds ?? []).SequenceEqual(b.TaskbarTargetMonitorDeviceIds ?? [], StringComparer.OrdinalIgnoreCase);
 
     internal static bool SameCapsulePlacement(AppSettings a, AppSettings b) =>
+        a.CapsulePlacement == b.CapsulePlacement &&
         a.LayoutOrientationMode == b.LayoutOrientationMode && a.TaskbarDock == b.TaskbarDock &&
         a.TaskbarBarCrossAxisOffsetDip == b.TaskbarBarCrossAxisOffsetDip &&
         a.TaskbarBarAvoidIcons == b.TaskbarBarAvoidIcons && a.TaskbarBarPositionLocked == b.TaskbarBarPositionLocked;

@@ -284,17 +284,7 @@ namespace AFMediaBar.Views.Windows
             }
 
             CloseTaskbarWindows();
-            var dynamicIslandWindow = _dynamicIslandWindow;
-            _dynamicIslandWindow = null;
-            if (dynamicIslandWindow is not null)
-            {
-                dynamicIslandWindow.TrayAudioMenuVisibilityChanged -= DynamicIslandWindow_TrayAudioMenuVisibilityChanged;
-                dynamicIslandWindow.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
-                dynamicIslandWindow.PlayerMenu.Opened -= IslandMenu_Opened;
-                dynamicIslandWindow.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
-                dynamicIslandWindow.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
-                dynamicIslandWindow.Close();
-            }
+            CloseIslandWindow();
             CloseAudioControlFlyoutWindow();
             CloseFullPanelWindows();
             CloseDesktopMusicCardWindow();
@@ -621,6 +611,7 @@ namespace AFMediaBar.Views.Windows
                 if (_isClosing)
                     return;
 
+                if (e.WindowMode != SettingsManager.Current.WindowMode) return;
                 ActivateWindowMode(e.WindowMode);
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.ApplyLayoutSettings(e.WindowMode, e.OrientationMode);
@@ -688,6 +679,9 @@ namespace AFMediaBar.Views.Windows
 
         private void ActivateWindowMode(WindowMode mode)
         {
+            if (_dynamicIslandWindow is { } active &&
+                (mode != WindowMode.DynamicIsland || active.IsBall != (SettingsManager.Current.CapsulePlacement == CapsuleHost.Ball)))
+                CloseIslandWindow();
             if (mode == WindowMode.DynamicIsland)
             {
                 _taskbarRecoveryCancellation?.Cancel();
@@ -715,6 +709,12 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
+            if (_taskbarWindows.Count == 0)
+                ReconcileTaskbarWindows();
+        }
+
+        private void CloseIslandWindow()
+        {
             if (_dynamicIslandWindow is { } closingIsland)
             {
                 _dynamicIslandWindow = null;
@@ -725,8 +725,6 @@ namespace AFMediaBar.Views.Windows
                 closingIsland.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
                 closingIsland.Close();
             }
-            if (_taskbarWindows.Count == 0)
-                ReconcileTaskbarWindows();
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)

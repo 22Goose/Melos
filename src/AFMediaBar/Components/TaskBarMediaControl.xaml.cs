@@ -2614,10 +2614,11 @@ namespace AFMediaBar.Components
         /// </summary>
         private void ApplyTaskbarArtworkAspect()
         {
-            if (_currentMode != WindowMode.Taskbar)
-                return;
-
-            var discSize = _isVertical ? SongImageBorder.Width : ResolveTaskbarDiscSize(ResolveHorizontalTaskbarHeight());
+            // The island layout chooses its own diameter. Resize the clip too, or the original
+            // 32-DIP mask cuts the bottom and right of a 40/66-DIP album.
+            var discSize = _isVertical || _currentMode != WindowMode.Taskbar
+                ? SongImageBorder.Width : ResolveTaskbarDiscSize(ResolveHorizontalTaskbarHeight());
+            if (!double.IsFinite(discSize) || discSize <= 0) return;
             var radius = discSize / 2.0;
 
             if (Math.Abs(SongImageBorder.Width - discSize) > 0.01)
