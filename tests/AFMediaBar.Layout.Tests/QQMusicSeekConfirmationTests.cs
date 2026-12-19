@@ -9,6 +9,21 @@ public sealed class QQMusicSeekConfirmationTests
     private static readonly DateTimeOffset Dispatch = DateTimeOffset.UnixEpoch.AddMinutes(1);
 
     [TestMethod]
+    [DataRow(4.891, 16.891, 16.795, 18.065, true)]
+    [DataRow(33.097, 20.192, 20.912, 22.175, false)]
+    [DataRow(21.360, 32.192, 33.097, 33.097, true)]
+    public void Bug609_PausedClockCanMoveAfterTheStatusAlreadyChanged(
+        double origin, double target, double early, double settled, bool confirmed)
+    {
+        var previous = Dispatch.AddSeconds(-1);
+        Assert.IsTrue(QQMusicSeekConfirmation.PauseSettleDelay > TimeSpan.FromMilliseconds(300));
+        Assert.IsTrue(QQMusicSeekConfirmation.IsConfirmed(origin, target, 164.662, false,
+            Dispatch, previous, early, Dispatch.AddMilliseconds(247), 424));
+        Assert.AreEqual(confirmed, QQMusicSeekConfirmation.IsConfirmed(origin, target, 164.662, false,
+            Dispatch, previous, settled, Dispatch.AddMilliseconds(300), 424));
+    }
+
+    [TestMethod]
     [DataRow(100.350, 112.350, 112.692, 200, true)]
     [DataRow(112.692, 100.350, 100.941, 220, true)]
     [DataRow(100.350, 112.350, 100.550, 200, false)] // User resumed, no seek.

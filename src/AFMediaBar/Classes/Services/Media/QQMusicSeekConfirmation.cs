@@ -2,6 +2,10 @@ namespace AFMediaBar.Classes.Services;
 
 internal static class QQMusicSeekConfirmation
 {
+    // QQ 22.93 published a corrected pause clock ~300ms after accepting Pause,
+    // even though its playback state was already Paused at ~247ms.
+    internal static readonly TimeSpan PauseSettleDelay = TimeSpan.FromMilliseconds(400);
+
     internal static double Project(double seconds, DateTimeOffset updatedAt, DateTimeOffset at, bool playing, double duration)
     {
         var elapsed = playing && updatedAt != default ? Math.Max(0, (at - updatedAt).TotalSeconds) : 0;

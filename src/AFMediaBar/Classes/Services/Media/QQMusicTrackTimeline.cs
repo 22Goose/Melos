@@ -4,7 +4,11 @@ namespace AFMediaBar.Classes.Services;
 /// accepted clock so the published position and the lyrics request use the same track.</summary>
 internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
 {
-    internal readonly record struct Reading(double Position, double Duration, DateTimeOffset UpdatedAt);
+    internal readonly record struct Reading(double Position, double Duration, DateTimeOffset UpdatedAt)
+    {
+        // Seek-only evidence. Strip it before comparing clocks in the handover history.
+        internal (bool Playing, DateTimeOffset ObservedAt)? VerifiedPlayback { get; init; }
+    }
 
     // Recorded handovers take ~1.3 s. Bound the wait when two recordings have the same
     // duration and position, or QQ corrects a duration without changing the metadata.

@@ -23,6 +23,40 @@ public sealed class QQMusicTransitionTests
     };
 
     [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Bug609_SeekPublishesVerifiedTransportUnlessANewerObservationWins(bool confirmedPlaying)
+    {
+        var clock = new Clock();
+        var session = new object();
+        var song = Song("A", !confirmedPlaying);
+        Sample? report = new(!confirmedPlaying, 4.891, 164.662, clock.Now, "A", "Test");
+        using var monitor = new QQMusicPlaybackMonitor(() => Task.FromResult(report), clock);
+        monitor.Select(session, song);
+        await monitor.RefreshAsync();
+        var displayed = monitor.Apply(song);
+        var confirmed = new Reading(18.065, 164.662, clock.Tick(300))
+            { VerifiedPlayback = (confirmedPlaying, clock.Tick(130)) };
+        Assert.IsTrue(monitor.ApplyConfirmedSeek(displayed, confirmed));
+        Assert.AreEqual(confirmedPlaying, monitor.Apply(song).IsPlaying);
+        Assert.AreEqual(confirmedPlaying, monitor.GetPlaying(session));
+        Assert.AreEqual(18.065, monitor.Apply(song).Position);
+
+        // The user changes transport after the seek read, without a new timeline.
+        clock.Tick(10);
+        report = new(!confirmedPlaying, confirmed.Position, confirmed.Duration, confirmed.UpdatedAt, "A", "Test");
+        await monitor.RefreshAsync();
+        Assert.IsFalse(monitor.ApplyConfirmedSeek(displayed, confirmed));
+        Assert.AreEqual(!confirmedPlaying, monitor.GetPlaying(session));
+
+        // A pending transport command must not be cleared by a late seek result.
+        monitor.Invalidate();
+        Assert.IsFalse(monitor.ApplyConfirmedSeek(displayed, confirmed with
+            { VerifiedPlayback = (confirmedPlaying, clock.Tick(1)) }));
+        Assert.IsTrue(monitor.WaitingForCommandSample);
+    }
+
+    [DataTestMethod]
     [DataRow(true, 2.0)]
     [DataRow(false, 2.0)]
     [DataRow(true, 110.0)]

@@ -37,6 +37,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     private string _title = "";
     private string _artist = "";
     private Sample? _fresh;
+    private DateTimeOffset _stateObservedAt;
     private int _recordingVersion;
     public bool NeedsTrackRefresh => _fresh is { } fresh && (fresh.Title != _title || fresh.Artist != _artist ||
         _trackTimeline.IsDifferentEdition(fresh.Album, fresh.TrackNumber));
@@ -68,6 +69,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         Select(null, MediaSnapshot.Disconnected);
         Select(selected, snapshot);
         _fresh = sample;
+        _stateObservedAt = _clock.GetUtcNow();
         Accept(sample, snapshot);
     }
     public bool WaitingForCommandSample { get; private set; }
@@ -167,6 +169,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
         var generation = _generation;
         _readingGeneration = generation;
+        var observedAt = _clock.GetUtcNow();
         try
         {
             var sample = await _readAsync();
@@ -179,6 +182,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             // Only one QQ session with this AUMID was present. Its first identified
             // sample is enough to read the full new recording through that session.
             _fresh = sample is { } report && !string.IsNullOrWhiteSpace(report.Title) ? report : null;
+            _stateObservedAt = observedAt;
             var wasAvailable = HasSample;
             if (_fresh is { } identified && !NeedsTrackRefresh)
                 Accept(identified, before);
@@ -205,6 +209,13 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
     internal bool ApplyConfirmedSeek(MediaSnapshot displayed, QQMusicTrackTimeline.Reading reading)
     {
+        // The status may change without advancing the clock. A newer Play/Pause
+        // request or observation must win even if its timeline stamp is identical.
+        var playback = reading.VerifiedPlayback;
+        if (playback is { } state && (WaitingForCommandSample ||
+            (_stateObservedAt > state.ObservedAt && _fresh?.Playing != state.Playing)))
+            return false;
+        reading = reading with { VerifiedPlayback = null };
         if (_fresh is not { } sample || displayed.SourceId != SourceId || _title != displayed.Title ||
             _artist != displayed.Artist || NeedsTrackRefresh ||
             (displayed.QQRecordingVersion is { } version && version != _trackTimeline.RecordingVersion) ||
@@ -216,6 +227,13 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         // transport or metadata after a verified jump.
         _generation++;
         WaitingForCommandSample = false;
+        if (playback is { } confirmed && confirmed.ObservedAt >= _stateObservedAt)
+        {
+            _stateObservedAt = confirmed.ObservedAt;
+            sample = sample with { Playing = confirmed.Playing };
+            _waitingForResumeTimeline = false;
+            if (!confirmed.Playing) _lastObservedPause = confirmed.ObservedAt;
+        }
         _fresh = _sample = _lastTimeline = sample with
         {
             Position = accepted.Position, Duration = accepted.Duration, UpdatedAt = accepted.UpdatedAt
