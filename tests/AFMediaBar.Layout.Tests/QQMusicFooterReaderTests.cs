@@ -9,6 +9,62 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class QQMusicFooterReaderTests
 {
+    [TestMethod]
+    public async Task Bug607_QuickReleaseTakesPriorityAndTheOldHoverCannotRestart()
+    {
+        var reader = new QQMusicFooterReader();
+        var hover = reader.WaitForHoverAsync(reader.SeekGeneration);
+        Assert.IsFalse(reader.IsBusy);
+        reader.InvalidatePrewarm();
+        int walks = 0;
+        Assert.AreEqual(1, await reader.ReadAsync(_ => Interlocked.Increment(ref walks),
+            () => true, QQMusicProgress.SeekLayoutBudget));
+        Assert.IsFalse(await hover);
+        Assert.AreEqual(1, walks);
+        Assert.IsTrue(await reader.WaitForHoverAsync(reader.SeekGeneration));
+    }
+
+    [TestMethod]
+    public async Task Bug607_ActiveSeekCancelsAnAlreadyStartedHoverAtTheNextBoundary()
+    {
+        var reader = new QQMusicFooterReader();
+        int generation = reader.SeekGeneration;
+        var read = reader.ReadAsync<int?>(keepReading =>
+        {
+            Assert.IsTrue(keepReading());
+            reader.InvalidatePrewarm();
+            Assert.IsFalse(keepReading());
+            return 66;
+        }, () => generation == reader.SeekGeneration, TimeSpan.FromSeconds(2));
+        Assert.IsNull(await read);
+        Assert.IsFalse(reader.IsBusy);
+    }
+
+    [TestMethod]
+    public void Bug607_CachedBoundsSkipUnrelatedClockNamesAndAllowNegativeMonitorOrigins()
+    {
+        var first = new System.Windows.Rect(-947, 2510, 80, 63);
+        Assert.IsTrue(QQMusicProgress.CanBracketSlider(first, new(-512, 2510, 88, 63), 976, 1618));
+        Assert.IsFalse(QQMusicProgress.CanBracketSlider(first, new(-820, 2510, 88, 63), 976, 1618));
+        Assert.IsFalse(QQMusicProgress.CanBracketSlider(first, new(-512, 2410, 88, 63), 976, 1618));
+        Assert.IsFalse(QQMusicProgress.CanBracketSlider(first, System.Windows.Rect.Empty, 976, 1618));
+        Assert.IsTrue(QQMusicProgress.CanBracketSlider(new(-490, -95, 46, 22), new(-344.2, -94, 40, 22), -850, 820));
+    }
+
+    [TestMethod]
+    public void Bug607_StaleCoordinatesAloneCannotTriggerASecondClick()
+    {
+        var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/QQMusicProgress.cs"));
+        var moved = seek.IndexOf("if (geometryMoved)", StringComparison.Ordinal);
+        var confirm = seek.IndexOf("QQMusicSeekConfirmation.IsNativeClockConfirmed", moved, StringComparison.Ordinal);
+        var retry = seek.IndexOf("QQMusicSeekConfirmation.ShouldRetryNativeClick", moved, StringComparison.Ordinal);
+        var click = seek.IndexOf("DispatchSliderClick(window", moved, StringComparison.Ordinal);
+        Assert.IsTrue(moved > 0 && confirm > moved && retry > confirm && click > retry);
+        StringAssert.Contains(seek[confirm..retry], "!pauseRestored && currentStatus == playback");
+        Assert.AreEqual(click, seek.LastIndexOf("DispatchSliderClick(window", StringComparison.Ordinal));
+    }
+
     [STATestMethod]
     public void Bug604_OnlyReuseTheFooterInItsOriginalClientSizeAndDpi()
     {
@@ -160,7 +216,8 @@ public sealed class QQMusicFooterReaderTests
         {
             var blocked = reader.ReadAsync(Read, () => true, TimeSpan.FromMilliseconds(300));
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(2)));
-            await Assert.ThrowsExceptionAsync<TimeoutException>(() => blocked);
+            var timeout = await Assert.ThrowsExceptionAsync<TimeoutException>(() => blocked);
+            Assert.AreEqual("footer lookup expired", timeout.Message);
             await Assert.ThrowsExceptionAsync<TimeoutException>(() => reader.ReadAsync(Read, () => true, TimeSpan.FromSeconds(1)));
             Assert.AreEqual(1, calls);
         }

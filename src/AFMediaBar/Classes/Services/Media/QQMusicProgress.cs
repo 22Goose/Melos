@@ -147,11 +147,8 @@ internal static class QQMusicProgress
 
     internal static void PrewarmBarCache(MediaSnapshot snapshot, QQMusicProcessRecovery.Owner owner)
     {
-        if (Footer.IsBusy || !Supports(owner) || snapshot.Duration <= 0)
-            return;
-        var window = QQMusicPlaybackMode.FindPlayer(out var processId);
-        if (window == 0 || processId != owner.Pid ||
-            !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
+        int generation = Footer.SeekGeneration;
+        if (Footer.IsBusy || snapshot.Duration <= 0 ||
             Volatile.Read(ref _prewarmRunning) != 0 ||
             Volatile.Read(ref _activeSeekCount) > 0)
             return;
@@ -163,25 +160,31 @@ internal static class QQMusicProgress
         if (Interlocked.CompareExchange(ref _lastPrewarmAttemptTicks, now, prev) != prev)
             return;
 
-        _ = Task.Run(async () =>
+        _ = PrewarmAfterHoverAsync();
+
+        async Task PrewarmAfterHoverAsync()
         {
-            if (Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
+            if (!await Footer.WaitForHoverAsync(generation).ConfigureAwait(false) ||
+                Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
                 return;
             try
             {
-                if (Volatile.Read(ref _activeSeekCount) > 0 ||
-                    !Owns(window, processId) ||
+                if (generation != Footer.SeekGeneration || Volatile.Read(ref _activeSeekCount) > 0 || !Supports(owner))
+                    return;
+                var window = QQMusicPlaybackMode.FindPlayer(out var processId);
+                if (window == 0 || processId != owner.Pid || !Owns(window, processId) ||
                     !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window))
                     return;
                 using var process = Process.GetProcessById(owner.Pid);
                 if (!IsOwner(process, owner) || TryGetCachedBar(window, owner.Pid).HasValue)
                     return;
                 bool ShouldContinuePrewarm() =>
+                    generation == Footer.SeekGeneration &&
                     Volatile.Read(ref _activeSeekCount) == 0 &&
                     Owns(window, processId) &&
                     NativeMethods.IsWindowVisible(window) &&
                     !NativeMethods.IsIconic(window);
-                if (QQMusicFooterReader.Responsive(window, processId) &&
+                if (QQMusicFooterReader.Responsive(window, processId) && ShouldContinuePrewarm() &&
                     await ReadFooterAsync(window, snapshot.Duration, ShouldContinuePrewarm, OptionalFooterBudget).ConfigureAwait(false) is { } found &&
                     ShouldContinuePrewarm())
                     CacheBar(window, owner.Pid, found);
@@ -194,7 +197,7 @@ internal static class QQMusicProgress
             {
                 Interlocked.Exchange(ref _prewarmRunning, 0);
             }
-        });
+        }
     }
 
     internal static async Task<bool?> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds,
@@ -204,6 +207,7 @@ internal static class QQMusicProgress
         if (!stillSelected())
             return Skip("superseded before queue");
         Interlocked.Increment(ref _activeSeekCount);
+        Footer.InvalidatePrewarm();
         try
         {
             await Gate.WaitAsync().ConfigureAwait(false);
@@ -439,17 +443,10 @@ internal static class QQMusicProgress
                         {
                             bar = verifyBar;
                             CacheBar(window, owner.Pid, verifyBar);
-                            if (!retried && CanSend())
-                            {
-                                dispatchedAt = DateTimeOffset.UtcNow;
-                                if (!Responsive()) return Unconfirmed("window unresponsive before retry");
-                                if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before retry");
-                                (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
-                                if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
-                                retried = true;
-                            }
                         }
-                        else if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
+                        // A changed footer means the old geometry was stale. It does
+                        // not prove the first click missed. Check movement first.
+                        if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
                             dispatchedAt, verifyBar.Elapsed, nowUtc, bar.Width - 1))
                         {
                             nativeClockConfirmed = verifyBar.Elapsed;
@@ -461,7 +458,7 @@ internal static class QQMusicProgress
                                 return true;
                             }
                         }
-                        else if (!retried &&
+                        else if (!retried && !pauseRestored && currentStatus == playback &&
                             QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
                                 dispatchedAt, verifyBar.Elapsed, nowUtc) &&
                             CanSend())
@@ -609,6 +606,7 @@ internal static class QQMusicProgress
             if (!ClientToScreen(window, ref origin) || !GetClientRect(window, out var client)) return null;
             var layout = new BarLayout(client.Right - client.Left, client.Bottom - client.Top, GetDpiForWindow(window));
             if (!layout.IsValid) return null;
+            if (!shouldContinue()) return null;
             var element = AutomationElement.FromHandle(window);
             if (!shouldContinue()) return null;
             var result = TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
@@ -654,10 +652,11 @@ internal static class QQMusicProgress
                 if (type == ControlType.Text && i >= 2 && IsSliderHost(children[i - 1].Cached.ControlType) &&
                     children[i - 2].Cached.ControlType == ControlType.Text)
                 {
-                    if (rect.IsEmpty || rect.Bottom < origin.Y + client.Bottom * .75 || !shouldContinue() ||
+                    if (!CanBracketSlider(children[i - 2].Cached.BoundingRectangle, rect, origin.Y, client.Bottom) ||
+                        !shouldContinue() ||
                         !MatchesDuration(child.Current.Name, duration) || !shouldContinue()) continue;
                     var candidate = TryBuildBarFromClockNode(children[i - 2], children[i - 1], child,
-                        cache, origin, client, window, duration);
+                        cache, origin, client, window, duration, shouldContinue);
                     if (!candidate.HasValue) continue;
                     if (found.HasValue) return null;
                     found = candidate;
@@ -683,20 +682,41 @@ internal static class QQMusicProgress
     internal static bool IsSliderHost(ControlType type) =>
         type == ControlType.Pane || type == ControlType.Slider;
 
+    // Reject pairs that cannot possibly bracket a 100px track before asking
+    // TXGui for their names. This uses only the already-cached sibling bounds.
+    internal static bool CanBracketSlider(System.Windows.Rect first, System.Windows.Rect last, int top, int height) =>
+        !first.IsEmpty && !last.IsEmpty &&
+        last.Left - first.Right >= 99 &&
+        Math.Max(first.Top, last.Top) <= Math.Min(first.Bottom, last.Bottom) &&
+        last.Bottom >= top + height * .75;
+
     private static Bar? TryBuildBarFromClockNode(AutomationElement elapsed, AutomationElement group,
         AutomationElement clock, CacheRequest cache, Point origin, NativeMethods.RECT client,
-        nint window, double duration)
+        nint window, double duration, Func<bool> shouldContinue)
     {
-        if (!TryParseClock(elapsed.Current.Name, out var seconds) || seconds > Math.Ceiling(duration))
+        if (!TryParseClock(elapsed.Current.Name, out var seconds) || seconds > Math.Ceiling(duration) ||
+            !shouldContinue())
             return null;
         // Accept an explicit Slider or the older anonymous Pane. Both still need
         // two aligned clocks, a unique footer row and a matching recording.
-        var control = group.Cached.ControlType == ControlType.Slider
-            ? group : TreeWalker.ControlViewWalker.GetFirstChild(group, cache);
-        if (control is null || !IsSliderHost(control.Cached.ControlType) ||
-            (control.Cached.ControlType == ControlType.Pane && !string.IsNullOrEmpty(control.Current.Name)) ||
-            control.Current.IsOffscreen)
-            return null;
+        var control = group;
+        if (group.Cached.ControlType == ControlType.Slider)
+        {
+            if (group.Current.IsOffscreen) return null;
+        }
+        else
+        {
+            // Fetch the anonymous TXGui pane and both of its remaining properties
+            // together. Do not request names for every node in the player.
+            var sliderCache = cache.Clone();
+            sliderCache.Add(AutomationElement.NameProperty);
+            sliderCache.Add(AutomationElement.IsOffscreenProperty);
+            control = TreeWalker.ControlViewWalker.GetFirstChild(group, sliderCache);
+            if (control is null || !IsSliderHost(control.Cached.ControlType) ||
+                (control.Cached.ControlType == ControlType.Pane && !string.IsNullOrEmpty(control.Cached.Name)) ||
+                control.Cached.IsOffscreen)
+                return null;
+        }
         var bounds = control.Cached.BoundingRectangle;
         if (bounds.IsEmpty) return null;
         var x = (int)Math.Round(bounds.Left - origin.X);

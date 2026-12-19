@@ -10,6 +10,19 @@ internal sealed class QQMusicFooterReader
     private TaskCompletionSource? _reading;
     internal bool IsBusy => Volatile.Read(ref _reading) is not null;
 
+    // Hover/press often precedes release by only one or two input frames. Give
+    // the click priority before entering a synchronous accessibility provider.
+    // A seek invalidates pending hover work even if it finishes before the timer.
+    private int _seekGeneration;
+    internal int SeekGeneration => Volatile.Read(ref _seekGeneration);
+    internal void InvalidatePrewarm() => Interlocked.Increment(ref _seekGeneration);
+
+    internal async Task<bool> WaitForHoverAsync(int generation)
+    {
+        await Task.Delay(125).ConfigureAwait(false);
+        return generation == SeekGeneration && !IsBusy;
+    }
+
     // Wait for the cancelled hover's current provider call, never for a new traversal.
     internal async Task<bool> WaitForReleaseAsync(TimeSpan budget)
     {
@@ -52,13 +65,14 @@ internal sealed class QQMusicFooterReader
             if (!InTime()) throw new TimeoutException("footer lookup expired");
             return current() ? value! : default!;
         }
-        catch (TimeoutException)
+        catch (TimeoutException timeout)
         {
             Volatile.Write(ref expired, 1);
             _ = work.ContinueWith(t => _ = t.Exception,
                 CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
-            throw;
+            // WaitAsync's platform/localized message is not a stable diagnostic key.
+            throw new TimeoutException("footer lookup expired", timeout);
         }
     }
 
