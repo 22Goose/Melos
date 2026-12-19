@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.12
+
+- Reduced stalls when hovering over the capsule or reopening the player. On Windows 10, the capsule now docks in a separate window. On Windows 11, you can enable “Dock the capsule independently” in Settings → Application → General if the taskbar stops responding, then restart Melos.
+- Improved seeking when NetEase Cloud Music is minimized. If a promotion covers the timeline, you can choose to dismiss it and retry. QQ Music seeking now works more reliably with a hidden window and tries to keep paused tracks paused.
+- Choose the taskbar capsule, Dynamic Island or floating ball in display settings. Widening a detached capsule now gives lyrics more room. Improved dragging between displays, hover previews and player transitions.
+- Use a local picture as the Focus background. Right-click the capsule to open music recognition in a browser, or Shift+right-click for settings. Tray clicks and scrolling can be disabled separately.
+- Improved lyric matching for collaborations, Apple Music artwork refresh and Spotify controls. Reduced artwork queued during track changes and added an optional software rendering setting for troubleshooting display issues.
+
 ## V2.0.11
 
 - Reduced taskbar delays and the risk of freezing when opening or reopening the player above 30 fps. Fixed cases where the capsule disappeared or its ends were clipped.

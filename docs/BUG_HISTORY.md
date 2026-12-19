@@ -1411,7 +1411,7 @@
 - **来源**　希望在桌面以灵动岛或圆形封面控制播放，并保留任务栏作为默认形态。
 - **涉及文件**　SettingsManager、SettingsResetPolicy、SettingsPersistenceService、SettingsSearchIndex、DisplayModesPage、DisplayModesViewModel、MainWindow、DynamicIslandWindow、DynamicIslandHorizontalLayout、DynamicIslandVerticalLayout、TaskBarMediaControl 及三份语言资源。
 - **根因**　旧版窗口模式在载入时统一恢复任务栏。编辑页选择只影响预览，独立窗口缺少可用的切换入口。独立窗口的封面还沿用固定 32 个逻辑像素的遮罩，会切掉大尺寸封面的一部分。
-- **修复**　在「屏幕与位置」提供三种胶囊形态。仅按新选项切换窗口，旧设置保留默认任务栏。提供撤销、重置和右键返回任务栏。灵动岛按自身布局同步圆形裁切，支持拖动贴边。悬浮球区分点击与拖动，右键可切歌，不启用隐藏歌词布局的背景取色。设置可搜索两种形态。
+- **修复**　在「胶囊与卡片 → 位置」提供三种胶囊形态。仅按新选项切换窗口，旧设置保留默认任务栏。提供撤销、重置和右键返回任务栏。灵动岛按自身布局同步圆形裁切，支持拖动贴边。悬浮球区分点击与拖动，右键可切歌，不启用隐藏歌词布局的背景取色。设置可搜索两种形态。
 - **回归锚点**　SettingsPersistenceServiceTests.Bug600、IslandLyricsDisplayTests、SettingsSearchQueryTests.Bug107。隔离桌面使用模拟曲目检查两种真实窗口的播放、暂停与未连接状态。跨屏及全屏游戏仍需真实场景复测。
 
 ### BUG-601｜缩放压力测试将进程绘图资源减少误报为增长
