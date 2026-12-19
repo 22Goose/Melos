@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Settings;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using AFMediaBar.Classes.Services;
@@ -54,6 +57,7 @@ internal sealed partial class GameCapsuleWindow
     {
         if (Opacity == 0) return;
         StopMotion();
+        _dragGrip = null;
         EndCarry();
         Cue(null);
         Opacity = 0;
@@ -67,11 +71,66 @@ internal sealed partial class GameCapsuleWindow
     {
         EndCarry();
         Settle();
+        if (_dragGrip != null && _current.dpiX > 0 && _current.dpiX != Math.Round(96 * _dpi))
+        {
+            // A pickup may finish inside Rendering. Let the move and that frame unwind.
+            _landing = true;
+            AcceptDrag(false);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(CompleteDesktopDrop));
+            return;
+        }
+        _dragGrip = null;
         ApplyWidth(_preferredWidth);
         var point = _animating ? _goal : _position;
         var fit = GameCapsuleGesture.Constrain(point,DesktopBounds,
             (int)Math.Ceiling(ActualWidth*_dpi),(int)Math.Ceiling(ActualHeight*_dpi),_dpi);
         if (point != fit) GlideBack(fit,false);
+        else ConfirmPosition(fit);
+    }
+
+    private void CompleteDesktopDrop()
+    {
+        if (_closed || _returning || _inFlight || !_landing || _dragGrip is not { } grip) return;
+        _landing = false;
+        _dragGrip = null;
+        using var operation = new UiFreezeWatchdog.Operation("Capsule.DropDpi");
+        // A held window may have crossed back and forth. Use the final monitor, never
+        // a cached WM_DPICHANGED pointer or the suggested origin from a previous frame.
+        _current = MonitorUtil.GetMonitorAt(new() { X = grip.Cursor.X, Y = grip.Cursor.Y });
+        var dpi = _current.dpiX;
+        var scale = Math.Max(1, dpi / 96d);
+        var width = (int)Math.Ceiling(ActualWidth * scale);
+        var height = (int)Math.Ceiling(ActualHeight * scale);
+        var point = GameCapsuleGesture.Constrain(new(grip.Cursor.X - (int)(grip.X * scale),
+            grip.Cursor.Y - (int)(grip.Y * scale)), DesktopBounds, width, height, scale);
+        if (dpi > 0 && dpi != Math.Round(96 * VisualTreeHelper.GetDpi(this).DpiScaleX))
+        {
+            var rect = new NativeMethods.RECT { Left = point.X, Top = point.Y,
+                Right = point.X + width, Bottom = point.Y + height };
+            NativeMethods.SendWindowDpiChange(_handle, NativeMethods.WM_DPICHANGED, (nint)(dpi | dpi << 16), ref rect);
+            if (_closed) return;
+        }
+        _dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        ApplyWidth(_preferredWidth);
+        _goal = point;
+        MoveTo(point);
+        ConfirmPosition(point);
+        SyncFocus();
+    }
+
+    // A previously queued layered frame can leave the HWND at its old origin.
+    // Check at handoff only, never on every pointer sample.
+    private void ConfirmPosition(Pixel expected)
+    {
+        // Let the current frame finish first. A newer gesture always owns the window.
+        // Only a visible mismatch needs a full WPF position notification.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_closed || _returning || _inFlight || _position != expected) return;
+            if (NativeMethods.GetWindowRect(_handle, out var bounds) &&
+                (bounds.Left != expected.X || bounds.Top != expected.Y))
+                PositionWindow(expected, 0);
+        }));
     }
 
     private void Settle()
@@ -86,6 +145,7 @@ internal sealed partial class GameCapsuleWindow
     internal void ReturnToDock()
     {
         if (_closed || _returning) return;
+        _dragGrip = null;
         EndCarry();
         if (Opacity == 0 || !Animate || DockPoint?.Invoke() is not { } dock) { Close(); return; }
         AcceptDrag(false);
@@ -122,17 +182,30 @@ internal sealed partial class GameCapsuleWindow
         CompositionTarget.Rendering -= MotionFrame;
     }
 
+    private void FollowGrip()
+    {
+        // Only the rendering callback advances the album shape. A new sample changes position only.
+        if (_animating) MoveAlongStroke(CapsuleFlight.Pickup(Stopwatch.GetElapsedTime(_motionStart).TotalMilliseconds));
+        else if (_position != _goal) MoveTo(_goal);
+    }
+
+    private void MoveAlongStroke(double t)
+    {
+        int Mix(int a,int b) => (int)Math.Round(a+(b-a)*t);
+        Pixel next = new(Mix(_from.X,_goal.X),Mix(_from.Y,_goal.Y));
+        if (next != _position) MoveTo(next);
+    }
+
     private void MotionFrame(object? sender,EventArgs e)
     {
         if (!_animating || _closed) return;
         double elapsed = Stopwatch.GetElapsedTime(_motionStart).TotalMilliseconds;
         double t = _gliding ? CapsuleFlight.Dock(elapsed) : CapsuleFlight.Pickup(elapsed);
-        int Mix(int a,int b) => (int)Math.Round(a+(b-a)*t);
-        Pixel next = new(Mix(_from.X,_goal.X),Mix(_from.Y,_goal.Y));
-        if (next != _position) MoveTo(next);
+        MoveAlongStroke(t);
         if (_returning) Opacity = Math.Min(1,(1-t)*2);
         if (!_gliding && !AdvanceCarry(elapsed)) return;
         if (t < 1) return;
+        if (!_returning) ConfirmPosition(_goal);
         StopMotion();
         if (_returning) Close();
         else if (_landing)
@@ -166,14 +239,17 @@ internal sealed partial class GameCapsuleWindow
             return;
         }
 
-        FrameworkElement slot = _bar.TaskbarMediaControlsSurface.IsVisible ?
-            _bar.TaskbarMediaControlsSurface : _bar.SongInfoStackPanel;
-        if (!slot.IsVisible || slot.ActualWidth < 16) return;
+        // Never replace the current lyric. Use the transport or spectrum slot, then the
+        // empty end padding of a text-only layout, keeping the same window and grip.
+        FrameworkElement? slot = _bar.TaskbarMediaControlsSurface is { IsVisible: true, ActualWidth: >= 16 }
+            ? _bar.TaskbarMediaControlsSurface
+            : _bar.TaskbarSpectrumHoverSurface is { IsVisible: true, ActualWidth: >= 12 }
+                ? _bar.TaskbarSpectrumHoverSurface : null;
         if (_cueSlot != slot)
         {
             if (_cueSlot != null) Fade(_cueSlot,1,90);
             _cueSlot = slot;
-            Fade(slot,0,62);
+            if (slot != null) Fade(slot,0,62);
         }
         (string key,string arrow,int dx,int dy) = hint switch
         {
@@ -182,8 +258,35 @@ internal sealed partial class GameCapsuleWindow
             "Turntable.Here" => ("Top","↑",0,-1),
             _ => ("Dock","↓",0,1)
         };
-        double width = Math.Min(slot.ActualWidth,86);
-        double x = slot.TranslatePoint(new(slot.ActualWidth/2,slot.ActualHeight/2),_face).X-width/2;
+        double width, x;
+        if (slot != null)
+        {
+            width = Math.Min(slot.ActualWidth,86);
+            x = slot.TranslatePoint(new(slot.ActualWidth/2,slot.ActualHeight/2),_face).X-width/2;
+        }
+        else
+        {
+            var text = _bar.SongInfoStackPanel;
+            var textEnd = text.TranslatePoint(new(text.ActualWidth,0),_face).X;
+            var artwork = _bar.SongImageBorder;
+            if (artwork.IsVisible)
+                textEnd = Math.Max(textEnd, artwork.TranslatePoint(new(artwork.ActualWidth,0),_face).X);
+            width = Math.Clamp(_face.ActualWidth - textEnd - 2, 0, 18);
+            x = _face.ActualWidth - width - 2;
+            if (width < 10)
+            {
+                // No free end padding (e.g. the cover is last). Keep the artwork visible.
+                if (_bar.SongImageBorder is not { IsVisible: true, ActualWidth: >= 14 } cover)
+                {
+                    Fade(_cue,0,68);
+                    return;
+                }
+                _cueSlot = cover;
+                Fade(cover,.22,62);
+                width = cover.ActualWidth;
+                x = cover.TranslatePoint(new(0,0),_face).X;
+            }
+        }
         _cue.Width = width;
         _cue.Foreground = _back.Background == Dark ? Brushes.White : Brushes.Black;
         _cue.Text = width < 64 ? arrow : Translations.Get("FloatingCapsule."+key);
@@ -216,13 +319,14 @@ internal sealed partial class GameCapsuleWindow
     {
         if (!_landed || _closed || _returning || _inFlight || _landing) return;
         bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0;
-        AcceptDrag(!_passive && !covered);
+        AcceptDrag(!_passive && !covered,
+            _passive && !covered && SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
         if (Topmost == covered) Topmost = !covered;
         if (covered || Opacity < 1)
         {
             _back.BeginAnimation(OpacityProperty,null);
             if (!covered && Animate)
-                _back.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(153))
+                _back.BeginAnimation(OpacityProperty,new DoubleAnimation(0,_back.Opacity,TimeSpan.FromMilliseconds(153))
                     { FillBehavior = FillBehavior.Stop });
             Opacity = covered ? 0 : 1;
         }

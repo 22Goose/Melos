@@ -30,6 +30,7 @@ namespace AFMediaBar.ViewModels.Pages
                 OnPropertyChanged(nameof(StartupDescription));
                 OnPropertyChanged(nameof(StartupRetryLabel));
                 OnPropertyChanged(nameof(StartupStatusText));
+                OnPropertyChanged(nameof(SoftwareRenderingDescription));
             };
         }
 
@@ -58,6 +59,27 @@ namespace AFMediaBar.ViewModels.Pages
         // An unregistered copy must opt in before using the saved preference.
         // Windows startup approval is separate and stays under the user's control.
         public bool SettingsReady => !_settingsPersistence.IsStartupReadPending;
+
+        public bool UseSoftwareRendering
+        {
+            get => SettingsManager.Current.UseSoftwareRendering;
+            set
+            {
+                if (SettingsReady && value != UseSoftwareRendering)
+                    SettingsManager.Current.UseSoftwareRendering = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SoftwareRenderingDescription));
+            }
+        }
+
+        public string SoftwareRenderingDescription => Translations.Get(
+            (HardwarePerformanceTierPolicy.CurrentCapabilities.IsSoftwareRendering, UseSoftwareRendering) switch
+            {
+                (false, true) => "About.SoftwareRendering.EnablePending",
+                (true, false) => "About.SoftwareRendering.DisablePending",
+                (true, true) => "About.SoftwareRendering.Active",
+                _ => "About.SoftwareRendering.Description"
+            });
         public bool ShowsStartupControls => _startupRegistration is { IsIsolated: false };
         private bool CanReadStartup => SettingsReady && ShowsStartupControls;
         public bool CanChangeStartup => CanReadStartup && _startupState != StartupRegistrationState.Unknown;
@@ -111,6 +133,8 @@ namespace AFMediaBar.ViewModels.Pages
             _startupState = CanReadStartup ? _startupRegistration.ReadState() : StartupRegistrationState.Unknown;
             if (Registered is { } confirmed) _settingsPersistence.ConfirmRecoveredStartup(confirmed);
             OnPropertyChanged(nameof(SettingsReady));
+            OnPropertyChanged(nameof(UseSoftwareRendering));
+            OnPropertyChanged(nameof(SoftwareRenderingDescription));
             OnPropertyChanged(nameof(LaunchAtStartup));
             OnPropertyChanged(nameof(CanChangeStartup));
             OnPropertyChanged(nameof(CanRetryStartup));

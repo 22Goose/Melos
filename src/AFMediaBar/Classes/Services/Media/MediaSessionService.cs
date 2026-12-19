@@ -46,6 +46,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private readonly DispatcherTimer _systemResyncTimer;
     private readonly DispatcherTimer _appleSnapshotTimer;
     private DispatcherTimer? _appleArtworkTimer;
+    private bool _appleArtworkRetryAvailable;
     private DateTimeOffset _lastAppleNativeEventAt;
     private static readonly TimeSpan[] SystemRetryDelays =
         [TimeSpan.FromMilliseconds(1200), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6)];
@@ -1270,6 +1271,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             _appleArtworkTimer.Tick += OnAppleArtworkTick;
         }
         _appleArtworkTimer.Stop();
+        _appleArtworkRetryAvailable = true;
         _appleArtworkTimer.Start();
     }
 
@@ -1281,6 +1283,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             _selection.SelectedKey != selected.Id || !MediaSessionGuard.IsUsable(selected)) return;
 
         // Coalesce with outstanding reads. A track event or a newer command still wins.
+        AppLogService.Current?.Info("Artwork", "apple.verify.requested");
         _ = RefreshNativeSnapshotAsync(selected, refreshMetadata: true, appleTimerPoll: true, verifyArtwork: true);
     }
 
@@ -1956,10 +1959,21 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             return;
         }
 
-        if (metadata.IsReading) return; // ReadMetadataAsync schedules a refresh when it completes.
         var revision = metadata.Revision;
-        var ticket = _nativeSnapshotReads.TryBeginSnapshot(metadata, refreshMetadata, appleTimerPoll);
-        if (ticket is not { } read) return;
+        var ticket = metadata.IsReading ? null :
+            _nativeSnapshotReads.TryBeginSnapshot(metadata, refreshMetadata, appleTimerPoll);
+        if (ticket is not { } read)
+        {
+            // BUG-572: a coalesced metadata refresh does not carry verifyArtwork.
+            // Defer once, without superseding the command already in flight.
+            if (verifyArtwork && _appleArtworkRetryAvailable && ReferenceEquals(_snapshotSession, selected))
+            {
+                _appleArtworkRetryAvailable = false;
+                _appleArtworkTimer?.Start();
+                AppLogService.Current?.Info("Artwork", "apple.verify.deferred");
+            }
+            return;
+        }
         var connection = _catalog.ConnectionVersion;
         try
         {
@@ -1972,7 +1986,13 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             // before it can overwrite even the cached metadata (including on display-off).
             if (verifyArtwork && (properties is null || _pruneLevel >= MemoryPruneLevel.DisplayOff ||
                 !ReferenceEquals(_snapshotSession, selected) ||
-                !MatchesAppleArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist))) return;
+                !MatchesAppleArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist)))
+            {
+                AppLogService.Current?.Info("Artwork", "apple.verify.stale");
+                return;
+            }
+            if (verifyArtwork)
+                AppLogService.Current?.Info("Artwork", "apple.verify.matched");
             if (properties is not null)
             {
                 var readAt = DateTimeOffset.UtcNow;

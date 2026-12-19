@@ -104,6 +104,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _launchAtStartup = true;
     private InterfaceLanguage _interfaceLanguage = InterfaceLanguage.System;
     private PerformanceTierPreference _performanceMode = PerformanceTierPreference.Auto;
+    private bool _useSoftwareRendering;
 
     public AppearanceSettings Appearance { get => _appearance; set => Set(ref _appearance, value.Normalize()); }
     public TrayWheelBehavior TrayWheelBehavior { get => _trayWheelBehavior; set => Set(ref _trayWheelBehavior, value); }
@@ -306,6 +307,9 @@ public sealed class AppSettings : INotifyPropertyChanged
     /// </summary>
     public PerformanceTierPreference PerformanceMode { get => _performanceMode; set => Set(ref _performanceMode, value); }
 
+    /// <summary>下次启动时让 WPF 使用软件渲染。 / Request software rendering for WPF on next launch.</summary>
+    public bool UseSoftwareRendering { get => _useSoftwareRendering; set => Set(ref _useSoftwareRendering, value); }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public AppSettings Normalize()
@@ -418,7 +422,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         NetEaseFavorite = NetEaseFavorite,
         LaunchAtStartup = LaunchAtStartup,
         InterfaceLanguage = InterfaceLanguage,
-        PerformanceMode = PerformanceMode
+        PerformanceMode = PerformanceMode,
+        UseSoftwareRendering = UseSoftwareRendering
     };
 
     private static int NormalizeTrackDelta(int tenths)

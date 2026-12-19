@@ -212,8 +212,7 @@ public class SettingsSearchQueryTests
                     foreach (var row in group.Descendants(components + "SettingsRow"))
                     {
                         string? title = Key(row.Attribute("Title")?.Value);
-                        if (title == null || key == "About.Product.Group" || page == SettingsPageKey.Sponsor ||
-                            title is "Lyrics.Row.TwoLine.Title" or "Lyrics.Row.SecondLine.Title" or "Lyrics.SecondLine.Reset.Title")
+                        if (title == null || key == "About.Product.Group" || page == SettingsPageKey.Sponsor)
                             continue;
                         Assert.IsTrue(candidates.Any(e => e.TargetKey == title), $"{key}: missing {title}.");
                     }
@@ -301,7 +300,7 @@ public class SettingsSearchQueryTests
         var wheels = SettingsSearchPolicy.Search("普通滚轮", entries);
         Assert.IsTrue(wheels.Any(r => r.GroupKey == "Common.TrayIcon"));
         Assert.IsTrue(wheels.Any(r => r.GroupKey == "Common.Group.InAppRestLayer"));
-        Assert.AreEqual(0, SettingsSearchPolicy.Search("双行歌词", entries).Count);
+        Assert.AreEqual("Lyrics.Row.TwoLine.Title", SettingsSearchPolicy.Search("双行歌词", entries).First().TargetKey);
         Assert.AreEqual(0, SettingsSearchPolicy.Search("灵动岛", entries).Count);
         Assert.IsFalse(SettingsSearchPolicy.Search("便携版", entries, false).Any(r => r.TargetKey == "Update.Portable.Title"));
     }

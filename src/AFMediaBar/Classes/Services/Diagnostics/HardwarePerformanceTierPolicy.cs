@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
@@ -123,9 +126,9 @@ public sealed class HardwarePerformanceTierChangedEventArgs(
 }
 
 /// <summary>
-/// 硬件自适应三档性能策略的唯一权威：结合启动时一次探测的硬件快照、实时供电/节电/RDP 状态与用户设置，
+/// 硬件自适应性能策略结合最新的硬件快照、实时供电/节电/RDP 状态与用户设置，
 /// 解析当前生效的 <see cref="HardwarePerformanceTier"/> 与 <see cref="PerformanceTierBudget"/>。
-/// Single authority for hardware-adaptive performance tiering: combines the one-shot startup hardware snapshot,
+/// Single authority for hardware-adaptive performance tiering: combines the latest hardware snapshot,
 /// live power/Battery Saver/RDP state, and user preference into the active <see cref="HardwarePerformanceTier"/> and <see cref="PerformanceTierBudget"/>.
 /// </summary>
 public static class HardwarePerformanceTierPolicy
@@ -137,6 +140,8 @@ public static class HardwarePerformanceTierPolicy
     private static int _currentTier = (int)HardwarePerformanceTier.Balanced;
     private static int _initialized;
     private static PowerStateMonitor? _powerMonitor;
+    private static bool _graphicsRefreshPending;
+    private static bool _graphicsRefreshRunning;
     private static AppLogService? _log;
 
     /// <summary>当前生效的不可变资源预算（O(1) 无锁读取）。/ Currently active immutable resource budget (O(1) lock-free read).</summary>
@@ -145,7 +150,7 @@ public static class HardwarePerformanceTierPolicy
     /// <summary>当前生效的性能档位（O(1) 无锁读取）。/ Currently active performance tier (O(1) lock-free read).</summary>
     public static HardwarePerformanceTier CurrentTier => (HardwarePerformanceTier)Volatile.Read(ref _currentTier);
 
-    /// <summary>启动时探测到的本机硬件能力快照。/ Host hardware capability snapshot captured at startup.</summary>
+    /// <summary>最近一次探测的本机硬件能力快照。/ Latest observed host hardware capabilities.</summary>
     public static HardwareCapabilitySnapshot CurrentCapabilities => _currentCapabilities;
 
     /// <summary>最近一次同步的供电与远程会话状态快照。/ Latest observed power and remote-session snapshot.</summary>
@@ -292,9 +297,9 @@ public static class HardwarePerformanceTierPolicy
     }
 
     /// <summary>
-    /// 在应用启动阶段一次性探测硬件并订阅用户设置与电源状态变化（幂等，应在 <see cref="SettingsPersistenceService.Initialize"/> 之后、
+    /// 启动时探测硬件并订阅用户设置、电源和渲染能力变化（幂等，应在 <see cref="SettingsPersistenceService.Initialize"/> 之后、
     /// <see cref="DisplayRefreshRatePolicy.InitializeAndApplyGlobalDefault(int)"/> 之前调用）。
-    /// Probes host hardware once at startup and subscribes to settings and power-profile changes (idempotent; call after
+    /// Probes hardware at startup and subscribes to settings, power and render-tier changes (idempotent; call after
     /// <see cref="SettingsPersistenceService.Initialize"/> and before <see cref="DisplayRefreshRatePolicy.InitializeAndApplyGlobalDefault(int)"/>).
     /// </summary>
     /// <param name="powerMonitor">电源状态监听器（可选，提供后可响应插拔电源、节电模式与 RDP 变化）。/ Optional power-state monitor for live battery/Battery Saver/RDP transitions.</param>
@@ -303,6 +308,10 @@ public static class HardwarePerformanceTierPolicy
     {
         if (Interlocked.CompareExchange(ref _initialized, 1, 0) == 0)
         {
+            // Apply once before probing. On opt-out leave the system default alone. Never switch live windows.
+            if (SettingsManager.Current.UseSoftwareRendering)
+                RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
             var capabilities = HardwareCapabilityProbe.Probe();
             var power = powerMonitor?.CurrentPowerProfile ?? PowerStateMonitor.ReadCurrentPowerProfile();
             var preference = SettingsManager.Current.PerformanceMode;
@@ -318,6 +327,7 @@ public static class HardwarePerformanceTierPolicy
             ApplyResolved(capabilities, power, preference, raiseEvent: false);
 
             SettingsManager.SettingsChanged += OnSettingsChanged;
+            RenderCapability.TierChanged += OnRenderTierChanged;
             if (powerMonitor is not null)
             {
                 powerMonitor.PowerProfileChanged += OnPowerProfileChanged;
@@ -543,14 +553,26 @@ public static class HardwarePerformanceTierPolicy
         return HardwarePerformanceTier.Balanced;
     }
 
+    internal static PerformanceTierBudget ResolveEffectiveBudget(HardwareCapabilitySnapshot capabilities,
+        PowerProfileSnapshot power, PerformanceTierPreference preference)
+    {
+        var tier = ResolveTier(capabilities, power, preference);
+        var budget = ResolveBudget(tier, capabilities, power);
+        // On battery, preserve the interactive clock, lyrics and visible spectrum.
+        // Don't keep sampling just to light the rim of an otherwise idle capsule.
+        if (preference == PerformanceTierPreference.Auto && power.IsOnBattery && tier == HardwarePerformanceTier.Balanced)
+            return budget with { AmbientOrbTargetFps = 15, KeepLoopbackForAmbientGlow = false };
+        return budget;
+    }
+
     private static bool ApplyResolved(
         HardwareCapabilitySnapshot capabilities,
         PowerProfileSnapshot power,
         PerformanceTierPreference preference,
         bool raiseEvent)
     {
-        var nextTier = ResolveTier(capabilities, power, preference);
-        var nextBudget = ResolveBudget(nextTier, capabilities, power);
+        var nextBudget = ResolveEffectiveBudget(capabilities, power, preference);
+        var nextTier = nextBudget.Tier;
 
         bool changed;
         lock (LifecycleGate)
@@ -576,5 +598,59 @@ public static class HardwarePerformanceTierPolicy
         }
     }
 
-    private static void OnPowerProfileChanged(object? sender, EventArgs e) => Reevaluate();
+    private static void OnPowerProfileChanged(object? sender, EventArgs e)
+    {
+        var previous = CurrentPowerProfile;
+        Reevaluate();
+        if (previous.IsOnBattery != CurrentPowerProfile.IsOnBattery)
+            RequestGraphicsRefresh();
+    }
+
+    private static void OnRenderTierChanged(object? sender, EventArgs e) => RequestGraphicsRefresh();
+
+    internal static void RequestGraphicsRefresh()
+    {
+        if (_initialized == 0 || Application.Current?.Dispatcher is not { HasShutdownStarted: false } dispatcher)
+            return;
+
+        // DisplaySettingsChanged may come from a system thread. Do not enumerate
+        // adapters or update WPF from inside a display/power notification.
+        dispatcher.BeginInvoke(() =>
+        {
+            _graphicsRefreshPending = true;
+            if (!_graphicsRefreshRunning)
+                _ = RefreshGraphicsAsync(dispatcher);
+        }, DispatcherPriority.Background);
+    }
+
+    private static async Task RefreshGraphicsAsync(Dispatcher dispatcher)
+    {
+        _graphicsRefreshRunning = true;
+        try
+        {
+            while (_graphicsRefreshPending && !dispatcher.HasShutdownStarted)
+            {
+                // A single dock or MUX switch can fan out into several notifications.
+                await Task.Delay(400);
+                if (dispatcher.HasShutdownStarted) return;
+                _graphicsRefreshPending = false;
+                var next = await HardwareCapabilityProbe.RefreshGraphicsAsync(_currentCapabilities);
+                if (dispatcher.HasShutdownStarted) return;
+                if (_graphicsRefreshPending || next == _currentCapabilities) continue;
+
+                _currentCapabilities = next;
+                var budget = Reevaluate();
+                _log?.Info("Perf", $"显示环境变化 / graphics changed: gpu={next.AdapterName}, " +
+                    $"wpfTier={next.WpfRenderTier}, tier={budget.Tier}, maxFps={budget.MaxAnimationFrameRateHz}Hz");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log?.Warn("Perf", $"Graphics refresh failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            _graphicsRefreshRunning = false;
+        }
+    }
 }

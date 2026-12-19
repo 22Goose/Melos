@@ -36,6 +36,18 @@ public sealed class PassiveWindowDpiTests
     }
 
     [TestMethod]
+    public void Bug589_TrayAndCapsulePreviewsShareTheDpiActivationGuard()
+    {
+        var host = Source("Views/Windows/TrayTrackPreview.cs");
+        var factory = host[host.IndexOf("internal static Window CreateWindow(", StringComparison.Ordinal)..];
+        int guard = factory.IndexOf("WindowHelper.SetNoActivate(window)", StringComparison.Ordinal);
+        Assert.IsTrue(guard > 0 && guard < factory.IndexOf("return window;", StringComparison.Ordinal));
+        StringAssert.Contains(host, "WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT");
+        foreach (string file in new[] { "TaskbarWindow.CardPull.cs", "TaskbarWindow.CapsuleGuide.cs" })
+            StringAssert.Contains(Source("Views/Windows/" + file), "TrayTrackPreview.CreateWindow(");
+    }
+
+    [TestMethod]
     public void Bug184_SecondaryCardInstallsProtectionBeforeItsFirstMixedDpiMove()
     {
         string card = Source("Views/Windows/DesktopMusicCardWindow.xaml.cs");

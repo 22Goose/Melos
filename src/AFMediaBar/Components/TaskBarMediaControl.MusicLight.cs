@@ -119,7 +119,7 @@ public partial class TaskBarMediaControl
 
     private bool CanPresentCapsuleLight => _currentMode == WindowMode.Taskbar && _isConnected &&
         IsLoaded && IsVisible && !SystemParameters.HighContrast &&
-        SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled &&
+        SurfaceExperience.CapsuleRimLightEnabled &&
         ArtworkAuroraPulsePolicy.ShouldPulse(true, CurrentMotion.UseContinuousMotion, IsAdvancePruned);
 
     private bool ShouldRunCapsuleLight => CanPresentCapsuleLight && BelievedPlaying;
@@ -136,7 +136,7 @@ public partial class TaskBarMediaControl
             StopArtworkAuroraPulseForUnload();
             return;
         }
-        if (!SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
+        if (!SurfaceExperience.CapsuleRimLightEnabled)
         {
             StopCapsuleMusicLight(animate: false);
             UpdateCapsuleVisualTheme();
@@ -513,7 +513,7 @@ public partial class TaskBarMediaControl
             return; // Finish the visible frame through the shared release.
         }
         _capsuleLightEntrance = 0;
-        if (!_isConnected || !SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
+        if (!_isConnected || !SurfaceExperience.CapsuleRimLightEnabled)
         {
             _companionEase = _listeningSeconds = 0;
             CapsuleRimGlow.CompanionDepth = 0;

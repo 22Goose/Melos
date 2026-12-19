@@ -153,8 +153,10 @@ public static class SettingsSearchIndex
         // Capsules and cards are editing scopes. Selecting one must not open a playback window.
         Page(SettingsPageKey.DisplayModes);
         Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
-            "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "width and finish");
+            "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "宽度与材质", "寬度與材質", "width and material", "width and finish");
         Row("DisplayModes.GameCapsule.Title", "游戏常驻", "全屏胶囊", "游戏歌词", "遊戲常駐", "全螢幕膠囊", "game overlay", "fullscreen capsule");
+        Row("DisplayModes.GameCapsule.Click.Title", "全屏允许点击", "游戏切歌", "鼠标穿透", "允許點擊", "fullscreen controls", "click through");
+        Row("DisplayModes.Corner.Title", "左下角", "盲点", "贴边", "无边框", "左下角貼齊", "bottom left", "borderless");
         Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
         Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
         Row("DisplayModes.CapsuleBackground.Title", "材质", "材質", "背景样式", "不透明度", "material", "background", "opacity");
@@ -367,6 +369,9 @@ public static class SettingsSearchIndex
             "word highlighting", "syllable highlighting");
         Row("Lyrics.Row.LanguageMode.Title", "双语", "雙語", "翻译", "翻譯", "音译", "中文", "translation", "romanization", "bilingual");
         Row("Lyrics.Row.LyricDrum.Title", "滚轮歌词", "3D", "3D 歌词", "3D滚轮", "drum");
+        Row("Lyrics.Row.TwoLine.Title", "打开双行歌词", "開啟雙行歌詞", "双行歌词", "雙行歌詞", "双行双语", "两行歌词", "two lines", "two-line lyrics", "two line lyrics", "two lines of lyrics");
+        Row("Lyrics.Row.SecondLine.Title", "第二行内容", "第二行內容", "第二行", "second line", "translation order");
+        Row("Lyrics.SecondLine.Reset.Title");
         Row("Lyrics.Row.CapsuleNextLine.Title", "下一句", "下句预告", "下句預告", "next line");
         Group(1, "Common.Group.LyricsAlignment", "Search.Lyrics.Alignment.Description",
             "对齐", "align", "左", "中", "右", "居中", "left", "center", "right");
@@ -425,6 +430,8 @@ public static class SettingsSearchIndex
         if (!isolated) Row("About.Startup.OpenWindows");
         Row("About.PerformanceMode.Title", "性能模式", "效能模式", "省电", "省電", "轻量", "极简", "極簡", "低配", "30hz", "60hz",
             "120hz", "240hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps", "power saver");
+        Row("About.SoftwareRendering.Title", "硬件加速", "硬體加速", "兼容模式", "相容模式", "显卡", "顯示卡",
+            "GPU", "hardware acceleration", "compatibility mode", "software rendering");
 
         Group(1, "Common.Group.SettingsFile", "Search.Application.SettingsFile.Description", "默认设置", "預設設定", "defaults");
         Row("About.Row.SaveDefaults.Title", "保存默认", "覆盖我的默认设置", "覆寫我的預設設定", "replace defaults");
@@ -437,6 +444,7 @@ public static class SettingsSearchIndex
         Row("About.Row.OpenFolder.Button", "settings.json", "settings.json.bak", "user-defaults.json",
             "设置目录", "設定目錄", "备份", "备份设置", "设置备份", "备份文件", "備份", "備份設定", "設定備份", "備份檔案",
             "open the settings folder", "backup", "back up settings", "settings backup");
+        Row("Diagnostics.Title", "卡死", "卡顿", "卡頓", "诊断摘要", "診斷摘要", "生成摘要", "freeze", "diagnostic summary");
         Row("About.Row.LogFolder.Title", "日志", "日誌", "log", "logs", "导出");
         Row("About.Row.LogFolder.Button", "日志目录", "日誌目錄", "app.log", "logs\\app.log", "open the log folder",
             "诊断", "診斷", "diagnostics", "报错", "崩溃", "崩潰", "crash", "上报", "报告", "排查");
@@ -458,10 +466,11 @@ public static class SettingsSearchIndex
             "开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl");
 
         Page(SettingsPageKey.Sponsor);
-        Group(0, "Sponsor.Qr.Group", "Search.Sponsor.Qr.Description",
+        Group(0, "Thanks.Link", "Thanks.LinkBody", "感谢页", "感謝頁", "补登", "補登", "署名", "代号", "代號", "留名", "thanks", "supporter", "alias");
+        Group(1, "Sponsor.Qr.Group", "Search.Sponsor.Qr.Description",
             "打赏", "打賞", "赞助", "贊助", "投喂", "投餵", "请喝奶茶", "請喝奶茶", "奶茶", "咖啡", "冰美式", "微信", "支付宝", "支付寶",
             "收款码", "收款碼", "二维码", "二維碼", "sponsor", "tip", "tip jar", "donate", "coffee", "milk tea", "wechat", "alipay");
-        Group(1, "Sponsor.More.Group", "Search.Sponsor.More.Description", "爱发电", "愛發電", "afdian", "ifdian", "留名", "证书", "證書", "免费", "免費", "support", "monthly");
+        Group(2, "Sponsor.More.Group", "Search.Sponsor.More.Description", "爱发电", "愛發電", "afdian", "ifdian", "留名", "证书", "證書", "免费", "免費", "support", "monthly");
         return entries.ToArray();
     }
 }

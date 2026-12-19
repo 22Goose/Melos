@@ -22,6 +22,34 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
     [TestMethod]
+    public void CornerNeedsTheLeftEdgeAndEnoughSpaceForTheCapsule()
+    {
+        foreach (double dpi in new[] { 1d, 1.25, 1.75, 2.0 })
+        {
+            int start = TaskbarWindow.ResolveEdgePaddingPixels(dpi);
+            int width = (int)Math.Ceiling(168 * dpi);
+            Assert.IsTrue(TaskbarWindow.FreeCorner(new(start, start + width), dpi, 168));
+            Assert.IsFalse(TaskbarWindow.FreeCorner(new(start, start + width - 1), dpi, 168));
+            Assert.IsFalse(TaskbarWindow.FreeCorner(new(start + 1, start + width + 200), dpi, 168));
+            Assert.IsFalse(TaskbarWindow.FreeCorner(default, dpi, 168));
+        }
+    }
+
+    [TestMethod]
+    public void DetachedCapsuleRightClickNeverInvokesGlobalSettings()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string shell = File.ReadAllText(Path.Combine(windows, "GameCapsuleWindow.cs"));
+        string owner = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.GameCapsule.cs"));
+        var rightClick = shell[shell.IndexOf("override void OnMouseRightButtonUp", StringComparison.Ordinal)..
+            shell.IndexOf("override void OnLostMouseCapture", StringComparison.Ordinal)];
+        StringAssert.Contains(rightClick, "if (!_unlocked || _closed) return;");
+        StringAssert.Contains(rightClick, "ShowCapsuleSettings();");
+        Assert.IsFalse(rightClick.Contains("OpenSettings", StringComparison.Ordinal));
+        Assert.IsFalse(owner.Contains("OpenSettingsCommand", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Bug555_FocusConsumesTheSourceButAnOrdinaryDropStaysOnTheDesktop()
     {
         string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
@@ -402,6 +430,16 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         string host = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
         int show = host.IndexOf("OpenFullPanelRequested?.Invoke(this, releaseId)", StringComparison.Ordinal);
         StringAssert.Contains(host[..show], "if (await CanDispatchPanelAsync(binding, Current))");
+    }
+
+    [TestMethod]
+    public void Bug594_ReopeningUsesTheRemainingFadeAndRespectsIntensity()
+    {
+        var full = TaskbarFullPanelWindow.TaskbarFadeIn(0, 1);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(202), full);
+        Assert.AreEqual(full / 2, TaskbarFullPanelWindow.TaskbarFadeIn(.75, 1));
+        Assert.AreEqual(TimeSpan.Zero, TaskbarFullPanelWindow.TaskbarFadeIn(1, 1));
+        Assert.IsTrue(TaskbarFullPanelWindow.TaskbarFadeIn(0, .25) < full);
     }
 
     [TestMethod]

@@ -98,14 +98,15 @@ internal sealed class QQMusicTrackPreview
 
 internal static class QQMusicTrackPreviewWindow
 {
+    private const string Delimiter = " - ";
+
     internal static QQMusicTrackPreview.Track? Parse(string text)
     {
         var trimmed = text.Trim();
-        const string delimiter = " - ";
-        var split = trimmed.IndexOf(delimiter, StringComparison.Ordinal);
-        if (split <= 0 || split != trimmed.LastIndexOf(delimiter, StringComparison.Ordinal))
+        var split = trimmed.IndexOf(Delimiter, StringComparison.Ordinal);
+        if (split <= 0 || split != trimmed.LastIndexOf(Delimiter, StringComparison.Ordinal))
             return null;
-        var track = QQMusicTrackPreview.Track.From(trimmed[..split], trimmed[(split + delimiter.Length)..]);
+        var track = QQMusicTrackPreview.Track.From(trimmed[..split], trimmed[(split + Delimiter.Length)..]);
         return track.Title.Length > 0 && track.Artist.Length > 0 ? track : null;
     }
 
@@ -141,13 +142,32 @@ internal static class QQMusicTrackPreviewWindow
         return window == 0 ? null : () => Read(window, pid);
     }
 
-    internal static QQMusicTrackPreview.Track? Read(nint hwnd, int pid)
+    internal static QQMusicTrackPreview.Track? Read(nint hwnd, int pid) =>
+        ReadCaption(hwnd, pid) is { } caption ? Parse(caption) : null;
+
+    // A seek already has both fields. Verify the entire caption at that exact
+    // title boundary, even if a title or artist contains another " - ".
+    // Passive track discovery still rejects ambiguous captions in Parse.
+    internal static bool Matches(nint hwnd, int pid, QQMusicTrackPreview.Track expected) =>
+        ReadCaption(hwnd, pid) is { } caption && MatchesCaption(caption, expected);
+
+    internal static bool MatchesCaption(string caption, QQMusicTrackPreview.Track expected)
+    {
+        if (string.IsNullOrWhiteSpace(expected.Title) || string.IsNullOrWhiteSpace(expected.Artist)) return false;
+        var text = caption.Trim();
+        if (!text.StartsWith(expected.Title, StringComparison.Ordinal)) return false;
+        var split = text.IndexOf(Delimiter, expected.Title.Length, StringComparison.Ordinal);
+        return split >= 0 &&
+            QQMusicTrackPreview.Track.From(text[..split], text[(split + Delimiter.Length)..]) == expected;
+    }
+
+    private static string? ReadCaption(nint hwnd, int pid)
     {
         NativeMethods.GetWindowThreadProcessId(hwnd, out int owner);
         if (owner != pid) return null;
         var text = new StringBuilder(512);
         var count = GetWindowText(hwnd, text, text.Capacity);
-        return count > 0 && count < text.Capacity - 1 ? Parse(text.ToString()) : null;
+        return count > 0 && count < text.Capacity - 1 ? text.ToString() : null;
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]

@@ -9,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
@@ -220,7 +221,9 @@ public sealed class FocusFlightTransitionWindow : Window
             return;
         }
 
-        var snapshot = TryCaptureCardSnapshot(cardElement, sourceDpi);
+        BitmapSource? snapshot;
+        using (new UiFreezeWatchdog.Operation("Focus.Capture"))
+            snapshot = TryCaptureCardSnapshot(cardElement, sourceDpi);
         if (snapshot is null)
         {
             FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
@@ -625,6 +628,7 @@ public sealed class FocusFlightTransitionWindow : Window
 
     private void Launch()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Focus.Launch");
         try
         {
             _hwnd = new WindowInteropHelper(this).EnsureHandle();
@@ -783,6 +787,8 @@ public sealed class FocusFlightTransitionWindow : Window
         SyncClipGeometry(e.NewSize.Width, e.NewSize.Height);
     }
 
+    private bool _canvasRelockPending;
+
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
@@ -792,8 +798,17 @@ public sealed class FocusFlightTransitionWindow : Window
         if (_useStationaryCanvas)
         {
             _stationaryCanvasDpi = newDpi;
-            LockStationaryCanvasBounds(forceTopmost: false);
-            ApplyStationaryFrame(_lastAppliedProgress);
+            // SetWindowPos itself can deliver WM_DPICHANGED. Do not issue
+            // another synchronous resize from that notification.
+            if (_canvasRelockPending) return;
+            _canvasRelockPending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                _canvasRelockPending = false;
+                if (_closed || _cancelled) return;
+                LockStationaryCanvasBounds(forceTopmost: false);
+                ApplyStationaryFrame(_lastAppliedProgress);
+            }));
             return;
         }
 
@@ -860,13 +875,10 @@ public sealed class FocusFlightTransitionWindow : Window
                 ApplyStationaryFrame(1.0);
             else
                 ApplyFrame(1.0, forceTopmost: false);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(OpenFocusUnderneath));
         }
 
-        if (!_focusOpened)
-        {
-            OpenFocusUnderneath();
-            return;
-        }
+        if (!_focusOpened) return;
 
         // Phase 3: Hold the opaque curtain briefly until WebView2 paints its first frame (or ceiling timeout), then velvet fade-out.
         double sinceLandingMs = Stopwatch.GetElapsedTime(_landingTimestamp).TotalMilliseconds;
@@ -888,7 +900,7 @@ public sealed class FocusFlightTransitionWindow : Window
         if (fadeProgress >= 1.0)
         {
             CompositionTarget.Rendering -= OnRendering;
-            Close();
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (!_closed) Close(); }));
         }
     }
 
@@ -1042,9 +1054,10 @@ public sealed class FocusFlightTransitionWindow : Window
 
     private void OpenFocusUnderneath()
     {
-        if (_focusOpened || _cancelled)
+        if (_focusOpened || _cancelled || _closed)
             return;
 
+        using var operation = new UiFreezeWatchdog.Operation("Focus.Open");
         _focusOpened = true;
         try
         {

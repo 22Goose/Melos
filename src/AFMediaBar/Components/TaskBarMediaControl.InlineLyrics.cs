@@ -18,7 +18,7 @@ public partial class TaskBarMediaControl
     private Brush? _inlineLyricForeground;
 
     private bool HasInlineLyricPreview => _currentMode == WindowMode.Taskbar && !_isVertical &&
-        SettingsManager.Current.CapsuleNextLinePreviewEnabled &&
+        !HasTwoTaskbarRows && SettingsManager.Current.CapsuleNextLinePreviewEnabled &&
         !string.IsNullOrWhiteSpace(_activeLyric) && !string.IsNullOrWhiteSpace(_nextLyric) &&
         !string.Equals(_activeLyric, _nextLyric, StringComparison.Ordinal);
 
@@ -120,7 +120,8 @@ public partial class TaskBarMediaControl
             return;
         }
         var bright = solid.Color;
-        var preview = _capsuleField?.LyricContext ?? bright;
+        // Solid capsules keep the album palette for the spectrum, but use their own text colour.
+        var preview = CapsuleGlyphInk.AlbumField?.LyricContext ?? bright;
         preview.A = (byte)Math.Round(bright.A * 0.62);
         var gradient = new LinearGradientBrush
         {

@@ -171,7 +171,7 @@ public static class LyricsSearch
             : null;
         searchWindow?.CancelAfter(searchBudget ?? SearchBudget);
         var searchToken = searchWindow?.Token ?? cancellationToken;
-        var plans = BuildQueryPlans(track, artistSeparators, includeAliases)
+        var plans = BuildQueryPlans(track, artistSeparators, includeAliases, boundedRecordingSearch)
             .DistinctBy(static plan => plan.Keyword, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var tentative = new List<ISearchResult>();
@@ -380,11 +380,25 @@ public static class LyricsSearch
         return best;
     }
 
+    // Search summaries may only list four performers. Do not put an entire
+    // ensemble into a search box. This never changes the metadata used for scoring.
+    internal static bool HasLongCredits(string? artist, IReadOnlyList<string>? separators) =>
+        artist is { Length: > 0 } &&
+            ArtistSeparatorPolicy.Split(artist, separators is { Count: > 0 }
+                ? separators : ArtistSeparatorSettings.Default.Separators).Length > 4;
+
     private static IEnumerable<QueryPlan> BuildQueryPlans(
-        TrackMetadata track, IReadOnlyList<string>? separators, bool includeAliases)
+        TrackMetadata track, IReadOnlyList<string>? separators, bool includeAliases, bool recordingSearch)
     {
         var hasAlbum = !string.IsNullOrWhiteSpace(track.Album);
-        var artist = track.Artist?.Replace(", ", " ");
+        var compact = recordingSearch && HasLongCredits(track.Artist, separators);
+        var primary = CleanArtist(track.Artist, separators);
+        var title = recordingSearch ? LyricsMatchPolicy.SearchTitleHint(track.Title)
+            : LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title), searchHint: true);
+        var cleaned = $"{title} {primary}".Replace(" - ", " ").Trim();
+        var artist = compact ? primary : track.Artist?.Replace(", ", " ");
+        if (compact)
+            yield return new QueryPlan(cleaned, IncludesAlbum: false);
         var titleAndArtist = $"{track.Title} {artist}".Trim();
         var exact = titleAndArtist.Replace(" - ", " ").Trim();
         if (hasAlbum)
@@ -399,9 +413,6 @@ public static class LyricsSearch
             yield break;
         }
 
-        var title = LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title), searchHint: true);
-        var primary = CleanArtist(track.Artist, separators);
-        var cleaned = $"{title} {primary}".Replace(" - ", " ").Trim();
         var firstCredit = ArtistSeparatorPolicy.PrimaryArtist(track.Artist,
             separators is { Count: > 0 } ? separators : ArtistSeparatorSettings.Default.Separators);
         var alias = ExtractArtistAlias(firstCredit);

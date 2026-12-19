@@ -48,6 +48,18 @@ public sealed class MatteVinylDisc : FrameworkElement
         set => SetValue(RimColorProperty, value);
     }
 
+    internal double RimIntensity
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _rimDirty = true;
+            InvalidateVisual();
+        }
+    } = 1;
+
     public bool IsPlaying
     {
         get => (bool)GetValue(IsPlayingProperty);
@@ -141,7 +153,7 @@ public sealed class MatteVinylDisc : FrameworkElement
         Color coreColor = Lerp(accent, Colors.White, 0.62);
         Color glowColor = Lerp(accent, Colors.White, 0.28);
 
-        double playScale = IsPlaying ? 1.0 : 0.60;
+        double playScale = (IsPlaying ? 1.0 : 0.60) * RimIntensity;
 
         _rimCorePen = CreateCrescentPen(coreColor,
             (byte)Math.Round(226 * playScale),

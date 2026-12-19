@@ -1,0 +1,100 @@
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Credits;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>验证本机诊断及公开署名边界。 / Checks local report and public alias boundaries.</summary>
+[TestClass]
+public sealed class SupportDiagnosticsTests
+{
+    private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
+
+    [TestMethod]
+    public void ReportRebuildsKnownFieldsWithoutLeakingLogContents()
+    {
+        var events = SupportDiagnostics.RecentEvents([
+            @"2026-12-19 11:00:00.120 [WRN] [Watchdog] UI thread unresponsive (3400 ms, stage 1, operation=C:\Users\Private, lastPanel=ResumeFromIdle, ageMs=61)",
+            "2026-12-19 11:00:01.100 [INF] [Watchdog] UI thread recovered after 4200 ms",
+            "2026-12-19 11:00:02.000 [INF] [QQSeek] Click layoutMs=842 cached=False down=True up=True paused=True width=87 origin=13.5 duration=183.25",
+            "2026-12-19 11:00:03.000 [INF] [Transport] QQ seek target=40.3 native=True readback=40.4",
+            "2026-12-19 11:00:04.000 [INF] [Artwork] apple.verify.deferred",
+            "2026-12-19 11:00:05.000 [INF] [PanelOpen] blocked waitMs=600 title=Hidden",
+            "2026-12-19 11:00:06.000 [INF] [QQSeek] Unconfirmed: no matching readback for 31.5s song=Hidden",
+            "2026-12-19 11:00:07.000 [INF] [Other] Click layoutMs=99",
+            "2026-12-19 11:00:08.000 [ERR] [Artwork] apple.verify.matched private",
+            "2026-12-19 11:00:09.000 [INF] [App] exception: secret account"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:00  ui.stall  3400 ms stage 1 lastPanel=ResumeFromIdle ageMs=61",
+            "12-19 11:00:01  ui.recovered  4200 ms",
+            "12-19 11:00:02  qq.click  layoutMs=842 cached=False down=True up=True paused=True",
+            "12-19 11:00:03  qq.nativeConfirmed",
+            "12-19 11:00:04  apple.verify.deferred",
+            "12-19 11:00:05  panel.blocked  waitMs=600",
+            "12-19 11:00:06  qq.noMovementProof"
+        }, events);
+    }
+
+    [TestMethod]
+    public void ReportLimitsEachKindAndRejectsFutureOldAndOversizeLines()
+    {
+        var lines = new List<string> {
+            "2026-12-18 11:59:59.000 [INF] [Prune] idle prune L1",
+            "2026-12-18 12:00:00.000 [INF] [Prune] back to normal operation",
+            "2026-12-19 12:00:01.000 [INF] [Prune] idle prune L1",
+            "2026-12-19 11:59:58.000 [INF] [Prune] idle prune L1 " + new string('z', 2048)
+        };
+        lines.AddRange(Enumerable.Range(0, 10).Select(i =>
+            $"2026-12-19 11:20:0{i}.123 [INF] [Transport] Spotify next completed=True route=smtc"));
+        var events = SupportDiagnostics.RecentEvents(lines, Now);
+        Assert.AreEqual(5, events.Length);
+        Assert.AreEqual("12-18 12:00:00  idle.resume", events[0]);
+        StringAssert.Contains(events[1], "11:20:06  spotify.control  completed=True route=smtc");
+    }
+
+    [TestMethod]
+    public void ReportSeparatesPanelReclaimFromGlobalIdleAndOnlyIncludesNumericCounters()
+    {
+        const string sample = "WorkSet 221.1 MB / Private 711.1 MB / GC 77.7 MB / 句柄 handles 1200 / 线程 threads 51";
+        const string after = "WorkSet 1,8 MB / Private 701,2 MB / GC 25,0 MB / 句柄 handles 1190 / 线程 threads 49";
+        var events = SupportDiagnostics.RecentEvents([
+            $"2026-12-19 11:00:01.000 [INF] [Prune] panel idle expired 深度 deep {sample} → （{after}；private song）",
+            $"2026-12-19 11:01:01.000 [INF] [Prune] panel idle expired 温和 gentle {sample}",
+            $"2026-12-19 11:02:01.000 [INF] [Prune] idle prune L1 {sample}"
+        ], Now);
+        Assert.AreEqual(3, events.Length);
+        Assert.AreEqual("12-19 11:00:01  panel.idle.deep  WS=221.1 private=711.1 GC=77.7 MiB handles=1200 threads=51 → WS=1,8 private=701,2 GC=25,0 MiB handles=1190 threads=49", events[0]);
+        StringAssert.Contains(events[1], "panel.idle.gentle");
+        StringAssert.Contains(events[2], "idle.enter");
+    }
+
+    [TestMethod]
+    public void PublicAliasesRequireExplicitConsentAndCannotAddThemselves()
+    {
+        var before = SupporterRoll.Names.ToArray();
+        Assert.IsNull(SupporterRoll.Draft("听众", false, "{0}"));
+        Assert.IsNull(SupporterRoll.Draft("19876543210", true, "{0}"));
+        Assert.AreEqual("同意「听众·QA」", SupporterRoll.Draft(" 听众·ＱＡ ", true, "同意「{0}」"));
+        foreach (var input in new[] { " ", "123", "A12345", "a\nb", "a\u202e", "a@b", "https://example.org", new string('a',17) })
+            Assert.IsNull(SupporterRoll.Normalize(input));
+        CollectionAssert.AreEqual(before, SupporterRoll.Names.ToArray());
+    }
+
+    [TestMethod]
+    public void EmbeddedListIsThePublicFileAndFiltersInvalidOrDuplicateEntries()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "AFMediaBar.slnx")))
+            root = root.Parent;
+        Assert.IsNotNull(root);
+        var json = File.ReadAllText(Path.Combine(root.FullName, "docs", "supporters.json"));
+        using var stream = typeof(SupporterRoll).Assembly.GetManifestResourceStream("Melos.Supporters.json");
+        Assert.IsNotNull(stream);
+        using var reader = new StreamReader(stream);
+        Assert.AreEqual(json, reader.ReadToEnd());
+        CollectionAssert.AreEqual(System.Text.Json.JsonSerializer.Deserialize<string[]>(json)!, SupporterRoll.Names.ToArray());
+        CollectionAssert.AreEqual(new[] { "听众", "QA" },
+            SupporterRoll.Parse("""["听众","ＱＡ","qa",null,"@private","订单12345"]""").ToArray());
+    }
+}

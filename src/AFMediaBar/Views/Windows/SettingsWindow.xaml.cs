@@ -383,41 +383,16 @@ namespace AFMediaBar.Views.Windows
                     }
             }
             SearchResults.SelectedIndex = hits.Count > 0 ? index : -1;
-            _alternative = null;
-            if (hits.Count == 0 && !browsing)
-            {
-                if (SettingsSearchPolicy.AsksForTwoLineLyrics(SearchInput.Text))
-                    _alternative = SettingsSearchIndex.FindTarget("Lyrics.Row.CapsuleNextLine.Title");
-
-                bool offerPreview = _alternative.HasValue;
-                SearchEmpty.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty,
-                    offerPreview ? "Loc.Settings.Search.TwoLineUnavailable" : "Loc.Settings.Search.NoResults");
-                SearchRecovery.SetResourceReference(ContentControl.ContentProperty,
-                    offerPreview ? "Loc.Settings.Search.PreviewNextLine" : "Loc.Settings.Search.Sections");
-                SearchRecovery.SetResourceReference(AutomationProperties.NameProperty,
-                    offerPreview ? "Loc.Settings.Search.PreviewNextLine" : "Loc.Settings.Search.Clear");
-            }
             SearchPopup.IsOpen = (!browsing || hits.Count > 0) && SearchInput.IsKeyboardFocusWithin;
             if (SearchPopup.IsOpen && hits.Count > 0)
                 SearchResults.ScrollIntoView(SearchResults.SelectedItem);
         }
 
-        private SettingsSearchHit? _alternative;
-
         private void SearchRecovery_Click(object sender, RoutedEventArgs e) => RecoverSearch();
 
         private void RecoverSearch()
         {
-            if (!SearchPopup.IsOpen || SearchResults.HasItems) return;
-            if (_alternative is not { } hit)
-            {
-                SearchInput.Clear();
-                return;
-            }
-
-            // A related control is not a match. Only follow it on explicit request, never on Enter.
-            SearchPopup.IsOpen = false;
-            OpenSearchHit(hit);
+            if (SearchPopup.IsOpen && !SearchResults.HasItems) SearchInput.Clear();
         }
 
         private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e)

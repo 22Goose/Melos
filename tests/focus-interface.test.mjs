@@ -5,6 +5,34 @@ import { runInNewContext } from 'node:vm';
 
 const read = name => readFileSync(new URL('../src/AFMediaBar/Assets/Focus/' + name, import.meta.url), 'utf8');
 
+test('BUG-596 local pictures stay outside the scrolling list and only bounded pixels are kept', async () => {
+  const html = read('focus.html');
+  const viewer = read('viewer.js');
+  const button = html.indexOf('id="picture-pick"');
+  assert.ok(button > 0 && button < html.indexOf('class="gallery-scroll"'));
+  let closed = 0, decoded = 0, failed = false;
+  const bitmap = { width: 4608, height: 2592, close() { closed++; } };
+  const canvas = {
+    getContext: () => ({ drawImage(image) { assert.equal(image, bitmap); } }),
+    toBlob(done, type) { done(failed ? null : { type }); }
+  };
+  const start = viewer.indexOf('async function preparePicture');
+  const end = viewer.indexOf('async function changePicture', start);
+  assert.ok(start > 0 && end > start);
+  const prepare = runInNewContext(viewer.slice(start, end) + '\npreparePicture', {
+    document: { createElement: () => canvas },
+    async createImageBitmap() { decoded++; return bitmap; }
+  });
+  await assert.rejects(prepare({ type: 'image/svg+xml', size: 100 }));
+  await assert.rejects(prepare({ type: 'image/webp', size: 21 * 1024 * 1024 }));
+  assert.equal(decoded, 0);
+  assert.equal((await prepare({ type: 'image/png', size: 512 })).type, 'image/jpeg');
+  assert.deepEqual([canvas.width, canvas.height], [2560, 1440]);
+  failed = true;
+  await assert.rejects(prepare({ type: 'image/jpeg', size: 512 }));
+  assert.equal(closed, 2);
+});
+
 function loadViewerText() {
   const window = {};
   for (const module of ['interface-text.js', 'atmosphere/preset.js', 'stage-catalog.js', 'emoji-catalog.js', 'song-scene.js']) {

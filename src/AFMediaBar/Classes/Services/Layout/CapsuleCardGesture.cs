@@ -13,6 +13,9 @@ internal static class CapsuleCardGesture
     internal const int HoldMs = 350;
     // Start folding while the button is still down. Only HoldMs authorizes a drag.
     internal const int PressMs = 158;
+    // A stationary press can prepare the transparent window during the existing fold.
+    // Directional pulls still bypass the wait. An ordinary click never has to wait for a timer.
+    internal static int RemainingHold(long elapsedMs) => (int)Math.Clamp(HoldMs - elapsedMs, 0, HoldMs);
     internal const int FoldMs = 252;
     internal const int SpinPeriodMs = 1800;
     internal const double HeldSpeed = 360000d / SpinPeriodMs;

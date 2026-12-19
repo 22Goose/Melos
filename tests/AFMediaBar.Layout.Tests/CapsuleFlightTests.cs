@@ -11,6 +11,39 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class CapsuleFlightTests
 {
     [TestMethod]
+    public void Bug575_GripCatchesUpBeforeTheAlbumFinishesFolding()
+    {
+        Assert.AreEqual(0d, CapsuleFlight.Pickup(0));
+        Assert.AreEqual(.875, CapsuleFlight.Pickup(36), .001);
+        Assert.AreEqual(1d, CapsuleFlight.Pickup(72));
+        Assert.IsTrue(CapsuleLift.Gather(72) < 1);
+        Assert.IsTrue(CapsuleFlight.Dock(72) < 1);
+    }
+
+    [TestMethod]
+    public void FloatingOpacityPersistsAndOldOrInvalidSettingsStayVisible()
+    {
+        var settings = TaskbarExperienceSettings.Default;
+        Assert.AreEqual(100, settings.FloatingCapsuleOpacityPercent);
+        Assert.AreEqual(100, (settings with { FloatingCapsuleOpacityPercent = 0 }).Normalize().FloatingCapsuleOpacityPercent);
+        Assert.AreEqual(40, (settings with { FloatingCapsuleOpacityPercent = 1 }).Normalize().FloatingCapsuleOpacityPercent);
+        Assert.AreEqual(100, (settings with { FloatingCapsuleOpacityPercent = 120 }).Normalize().FloatingCapsuleOpacityPercent);
+        var json = System.Text.Json.JsonSerializer.Serialize(settings with { FloatingCapsuleOpacityPercent = 72 });
+        Assert.AreEqual(72, System.Text.Json.JsonSerializer.Deserialize<TaskbarExperienceSettings>(json)
+            .Normalize().FloatingCapsuleOpacityPercent);
+    }
+
+    [TestMethod]
+    public void DoubleClickDocksOnlyOnTheDetachedCapsuleBody()
+    {
+        Assert.IsTrue(GameCapsuleGesture.ShouldDock(2, 0, false));
+        Assert.IsFalse(GameCapsuleGesture.ShouldDock(1, 0, false));
+        Assert.IsFalse(GameCapsuleGesture.ShouldDock(2, 0, true));
+        Assert.IsFalse(GameCapsuleGesture.ShouldDock(2, -1, false));
+        Assert.IsFalse(GameCapsuleGesture.ShouldDock(2, 1, false));
+    }
+
+    [TestMethod]
     public void Bug557_DetachedSizeSurvivesSettingsAndFitsEvenOnASmallSecondaryScreen()
     {
         var defaults = TaskbarExperienceSettings.Default;

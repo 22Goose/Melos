@@ -3,6 +3,7 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.ViewModels.Pages;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -45,6 +46,33 @@ public sealed class SettingsResetBoundaryTests
         SettingsManager.Replace(_original);
     }
 
+    [STATestMethod]
+    public void DetachedCapsulePreviewsChangesAndSavesOnlyItsOwnSettingsOnDismiss()
+    {
+        var before = SettingsManager.Current.TaskbarExperience;
+        (int Width, int Opacity) preview = default;
+        int docked = 0;
+        FloatingCapsuleSettingsWindow Open() => new(true, (w, o) => preview = (w, o), () => docked++);
+        var panel = Open();
+        panel.WidthSlider.Value = 492;
+        panel.OpacitySlider.Value = 72;
+        Assert.AreEqual((492, 72), preview);
+        Assert.AreEqual(before, SettingsManager.Current.TaskbarExperience);
+        SettingsManager.SetTaskbarExperienceSettings(before with { MediaFontSizePercent = 116 });
+        panel.DismissButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Assert.AreEqual(0, docked);
+        Assert.AreEqual(before with { MediaFontSizePercent = 116, FloatingCapsuleWidth = 492, FloatingCapsuleOpacityPercent = 72 },
+            SettingsManager.Current.TaskbarExperience);
+        panel = Open();
+        Assert.AreEqual(492d, panel.WidthSlider.Value);
+        Assert.AreEqual(72d, panel.OpacitySlider.Value);
+        panel.ResetButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Assert.AreEqual((384, 100), preview);
+        panel.DockButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Assert.AreEqual(1, docked);
+        Assert.AreEqual(before with { MediaFontSizePercent = 116 }, SettingsManager.Current.TaskbarExperience);
+    }
+
     [TestMethod]
     public void Bug137_CancelAStaleGroupAndKeepTheNewPositionAndExistingUndo()
     {
@@ -74,6 +102,8 @@ public sealed class SettingsResetBoundaryTests
         current.TaskbarExperience = current.TaskbarExperience with
         {
             IdleComponents = [], ComponentSpacingDip = 14, CapsuleSolidColor = "#AABBCC",
+            FloatingCapsuleWidth = 480, FloatingCapsuleOpacityPercent = 70,
+            TaskbarCornerEnabled = true, FullscreenCapsuleClickable = true,
             CapsuleMotionIntensityPercent = 60, VolumeVisible = true, HoverLayerEnabled = !current.TaskbarExperience.HoverLayerEnabled
         };
         var plan = new SurfaceResetPlan(scope);
@@ -91,6 +121,10 @@ public sealed class SettingsResetBoundaryTests
         Assert.IsTrue(history.Reset(plan));
         var saved = SettingsManager.Current;
         Assert.AreEqual(TaskbarExperienceSettings.Default.CapsuleSolidColor, saved.TaskbarExperience.CapsuleSolidColor);
+        Assert.IsFalse(saved.TaskbarExperience.TaskbarCornerEnabled);
+        Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleClickable);
+        Assert.AreEqual(100, saved.TaskbarExperience.FloatingCapsuleOpacityPercent);
+        Assert.AreEqual(384, saved.TaskbarExperience.FloatingCapsuleWidth);
         Assert.AreEqual(TaskbarExperienceSettings.Default.ComponentSpacingDip, saved.TaskbarExperience.ComponentSpacingDip);
         Assert.AreEqual(0, saved.TaskbarExperience.IdleComponents!.Count);
         Assert.AreEqual(71, saved.TaskbarBarManualPadding);

@@ -413,7 +413,7 @@ public partial class TaskbarFullPanelWindow
             }
             else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
             {
-                ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
+                ShowAudioFeedback(PanelSeekConfirmation.UnconfirmedFeedback(_snapshot), error: true);
                 UpdateProgress();
                 UpdateLyrics();
             }
@@ -422,7 +422,7 @@ public partial class TaskbarFullPanelWindow
         {
             if (intent.IsCurrent && !_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
             {
-                ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
+                ShowAudioFeedback(PanelSeekConfirmation.UnconfirmedFeedback(_snapshot), error: true);
                 UpdateProgress();
                 UpdateLyrics();
             }

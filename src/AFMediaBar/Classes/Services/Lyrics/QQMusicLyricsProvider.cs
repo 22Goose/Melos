@@ -23,7 +23,8 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
     private readonly Func<LyricsRequest, CancellationToken, Task<(QQMusicSearchResult? Candidate, bool Ambiguous)>> _desktopLookup;
     private readonly Func<LyricsRequest, CancellationToken, Task<QQMusicSearchResult?>> _catalogLookup;
     private readonly Func<TrackMetadata, CompareHelper.MatchType, CancellationToken, IReadOnlyList<string>?, Task<QQMusicSearchResult?>> _fallbackSearch;
-    private readonly Func<QQMusicSearchResult, bool, CancellationToken, Task<(string? Main, string? Translation)>> _lyricFetcher;
+    private readonly Func<QQMusicSearchResult, CancellationToken, Task<(string? Main, string? Translation)>> _lyricFetcher;
+    private readonly Func<string, CancellationToken, Task<(string? Main, string? Translation)>> _legacyFetcher;
 
     public QQMusicLyricsProvider()
     {
@@ -34,18 +35,21 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
             await LyricsSearch.MatchWithFallbackAsync(track, Searchers.QQMusic, minimumMatch, token, separators)
                 .ConfigureAwait(false) as QQMusicSearchResult;
         _lyricFetcher = FetchLyricAsync;
+        _legacyFetcher = FetchLegacyLyricAsync;
     }
 
     internal QQMusicLyricsProvider(
         Func<LyricsRequest, CancellationToken, Task<(QQMusicSearchResult? Candidate, bool Ambiguous)>> desktopLookup,
         Func<LyricsRequest, CancellationToken, Task<QQMusicSearchResult?>> catalogLookup,
         Func<TrackMetadata, CompareHelper.MatchType, CancellationToken, IReadOnlyList<string>?, Task<QQMusicSearchResult?>> fallbackSearch,
-        Func<QQMusicSearchResult, bool, CancellationToken, Task<(string? Main, string? Translation)>> lyricFetcher)
+        Func<QQMusicSearchResult, CancellationToken, Task<(string? Main, string? Translation)>> lyricFetcher,
+        Func<string, CancellationToken, Task<(string? Main, string? Translation)>> legacyFetcher)
     {
         _desktopLookup = desktopLookup;
         _catalogLookup = catalogLookup;
         _fallbackSearch = fallbackSearch;
         _lyricFetcher = lyricFetcher;
+        _legacyFetcher = legacyFetcher;
     }
 
     public string SourceName => LyricsSourceCatalog.QQMusic;
@@ -85,18 +89,8 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var (main, translation) = await _lyricFetcher(qq, desktop.Candidate is not null, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(main))
-        {
-            return null;
-        }
-
-        var document = LyricsTextParser.Parse(
-            main,
-            translation,
-            request: request,
-            durationSeconds: request.DurationSeconds,
-            filterInfoLines: request.FilterInfoLines);
+        var document = await FetchDocumentAsync(qq, request, desktop.Candidate is not null, cancellationToken)
+            .ConfigureAwait(false);
         return document.Lines.Count > 0
             ? new LyricsResult(SourceName, document, LyricsAdoptionPolicy.ToScore(qq.MatchType))
             {
@@ -105,44 +99,55 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
             : null;
     }
 
-    private async Task<(string? Main, string? Translation)> FetchLyricAsync(
-        QQMusicSearchResult match,
-        bool eagerLegacy,
-        CancellationToken cancellationToken)
+    private async Task<LyricDocument> FetchDocumentAsync(
+        QQMusicSearchResult match, LyricsRequest request, bool eagerLegacy, CancellationToken cancellationToken)
     {
-        // For a verified native recording, prime LRC while the more precise QRC request runs.
-        using var legacyCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var legacyTask = eagerLegacy ? FetchLegacyLyricAsync(match.Mid, legacyCancellation.Token) : null;
-        LyricifyHttpTimeoutConfig.ObserveFault(legacyTask);
-
-        if (!string.IsNullOrWhiteSpace(match.Id))
+        LyricDocument Parse((string? Main, string? Translation) text)
         {
-            try
-            {
-                // 新接口（QRC 逐字歌词）：部分曲目或服务端异常时内部 HttpClient 会挂起长达 100 秒。
-                // 限制在 1.5 秒内，若超时立即进入旧接口回退，避免吃光上层提供器预算。
-                // New endpoint (QRC syllable lyrics): on some tracks or server issues the internal HttpClient hangs for up to 100s.
-                // Bound to 1.5s so a timeout falls back to the legacy endpoint immediately without exhausting the provider budget.
-                var response = await LyricifyHttpTimeoutConfig
-                    .AwaitObservingFaultAsync(_api.GetLyricsAsync(match.Id), TimeSpan.FromMilliseconds(1500), cancellationToken)
-                    .ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(response?.Lyrics))
-                {
-                    legacyCancellation.Cancel();
-                    return (response.Lyrics, response.Trans);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                // 新接口失败时继续尝试旧接口。 / A failed new endpoint still leaves the legacy endpoint to try.
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return LyricsTextParser.Parse(text.Main, text.Translation, request: request,
+                durationSeconds: request.DurationSeconds, filterInfoLines: request.FilterInfoLines);
         }
 
-        return await (legacyTask ?? FetchLegacyLyricAsync(match.Mid, cancellationToken)).ConfigureAwait(false);
+        // A nonempty response can contain only credits, a placeholder or invalid
+        // timestamps. Keep this recording's LRC until the QRC is actually usable.
+        using var legacy = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var canUseLegacy = !string.IsNullOrWhiteSpace(match.Mid);
+        var pending = eagerLegacy && canUseLegacy ? _legacyFetcher(match.Mid!, legacy.Token) : null;
+        LyricifyHttpTimeoutConfig.ObserveFault(pending);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(match.Id))
+            {
+                var precise = Parse(await _lyricFetcher(match, cancellationToken).ConfigureAwait(false));
+                if (precise.Lines.Count > 0) return precise;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!canUseLegacy) return LyricDocument.Empty;
+            return Parse(await (pending ?? _legacyFetcher(match.Mid!, legacy.Token)).ConfigureAwait(false));
+        }
+        finally { legacy.Cancel(); }
+    }
+
+    private async Task<(string? Main, string? Translation)> FetchLyricAsync(
+        QQMusicSearchResult match, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Leave time in the source budget for line-synced lyrics.
+            var response = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(_api.GetLyricsAsync(match.Id), TimeSpan.FromMilliseconds(1500), cancellationToken)
+                .ConfigureAwait(false);
+            return (response?.Lyrics, response?.Trans);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return default;
+        }
     }
 
     private async Task<(string? Main, string? Translation)> FetchLegacyLyricAsync(

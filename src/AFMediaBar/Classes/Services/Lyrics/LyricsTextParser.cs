@@ -309,7 +309,19 @@ public static class LyricsTextParser
         try
         {
             var flagged = InfoLines.CheckInfoLines(lines, track);
-            return flagged.Count == lines.Count ? LyricInfoLinePolicy.ResolveDropMask(flagged) : new bool[lines.Count];
+            if (flagged.Count != lines.Count) return new bool[lines.Count];
+            // Some ensemble headers list only the first few singers. Match a
+            // complete prefix ending on a credit boundary, never a sung line.
+            if (lines.Count > 1 && !flagged[0] && lines[0].StartTime is >= 0 and < 2000 &&
+                track.Title is { Length: > 0 } title && track.Artist is { Length: > 0 } artists &&
+                lines[0].Text?.Trim() is { } text && text.StartsWith(title + " - ", StringComparison.OrdinalIgnoreCase))
+            {
+                var credits = text[(title.Length + 3)..].Trim();
+                if (credits.Count(ch => ch == '/') >= 3 &&
+                    artists.StartsWith(credits + "/", StringComparison.OrdinalIgnoreCase))
+                    flagged[0] = true;
+            }
+            return LyricInfoLinePolicy.ResolveDropMask(flagged);
         }
         catch
         {

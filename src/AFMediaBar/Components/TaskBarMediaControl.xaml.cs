@@ -103,6 +103,7 @@ namespace AFMediaBar.Components
         public TaskBarMediaControl()
         {
             InitializeComponent();
+            AttachProgressInput(TaskbarRestProgressHitRail);
 
             WireTransportPressFeedback();
 
@@ -317,6 +318,7 @@ namespace AFMediaBar.Components
         private readonly ToolTip _progressSeekTooltip;
         private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled, bool EfficiencyReflection)? _lastCapsuleStyleKey;
         private bool _isProgressRailHovered;
+        private UIElement? _progressCapture;
         private bool _isProgressScrubbing;
         private double _progressScrubPreviewSeconds;
         private readonly PanelSeekConfirmation _capsuleSeek = new();
@@ -1178,7 +1180,7 @@ namespace AFMediaBar.Components
             {
                 // Cache the current background for later edits. Small changes to the
                 // taskbar must not rebuild the player unless the visible ink changes.
-                var experience = SettingsManager.Current.TaskbarExperience;
+                var experience = SurfaceExperience;
                 if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast) return;
                 if (experience.CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor)
                 {
@@ -1479,16 +1481,14 @@ namespace AFMediaBar.Components
             ApplyConfiguredTextAlignment(SongLyricsSecondary, lyricsAlignment);
             if (isHorizontalTaskbar)
             {
-                // The capsule has one content row, for both metadata and lyrics.
+                // Metadata uses one row. Preserve the current lyric rows when density or appearance changes.
                 FitTaskbarFonts();
                 SongTitleContainer.ClearValue(FrameworkElement.HeightProperty);
                 SongTitleContainer.MinHeight = 22;
                 SongTitleContainer.ClipToBounds = true;
                 ApplySongTitleText(ResolveCurrentTitleText());
                 SongArtistContainer.Visibility = Visibility.Collapsed;
-                SongLyricsSecondaryContainer.Visibility = Visibility.Collapsed;
-                Grid.SetRowSpan(SongLyricsContainer, 2);
-                ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, dualRow: false);
+                ConfigureTaskbarLyricRowGeometry(ResolveHorizontalTaskbarContentHeight(), HasTwoTaskbarRows);
             }
             else
             {
@@ -1819,7 +1819,7 @@ namespace AFMediaBar.Components
             SongLyricsSecondaryContainer.Width = textWidth;
             if (lyricsRowVisible)
             {
-                ConfigureTaskbarLyricRowGeometry(contentHeight, dualRow: false);
+                ConfigureTaskbarLyricRowGeometry(contentHeight, HasTwoTaskbarRows);
             }
             else
             {
@@ -1873,9 +1873,8 @@ namespace AFMediaBar.Components
             HoverRevealHost.VerticalAlignment = VerticalAlignment.Top;
             HoverRevealHost.Margin = new Thickness(textLeft, 0, 0, 0);
             HoverRevealHost.Height = contentHeight;
-            // One quiet rail ties the single content row together.
             SongMetadataPanel.Margin = new Thickness(0);
-            SongLyricsPanel.Margin = new Thickness(0);
+            if (HasTwoTaskbarRows) rowVisualHeight = contentHeight;
             // Keep at least 2.25 DIP below the 1.5 DIP rail (center at 3.0 DIP from bottom) so the 6 DIP scrub thumb
             // sits dead-center on the rail without bottom clipping on compact 40 DIP taskbars.
             double progressBottom = Math.Max(2.25, (contentHeight - rowVisualHeight) / 2 - rowToRailGap - railHeight);
@@ -2378,6 +2377,12 @@ namespace AFMediaBar.Components
                 : experience.MediaTextAlignment;
 
             var fit = metrics.Fit(visible, _isConnected, availableWidth, leadingInset, _measuredMediaTextWidth, sectionGap);
+            if (_fullscreenTransport && fit.PlayOnly)
+            {
+                // Sacrifice optional widgets before either skip button in a narrow interactive overlay.
+                visible.RemoveAll(item => item is not (TaskbarRestComponent.Artwork or TaskbarRestComponent.MediaText or TaskbarRestComponent.MediaControls));
+                fit = metrics.Fit(visible, _isConnected, availableWidth, leadingInset, _measuredMediaTextWidth, sectionGap);
+            }
             double WidthOf(TaskbarRestComponent component) => fit.PlayOnly && component == TaskbarRestComponent.MediaControls
                 ? metrics.PlayOnlyWidth : metrics.WidthOf(component);
             if (fit.IconsOnly)
@@ -2485,6 +2490,15 @@ namespace AFMediaBar.Components
                    SongInfoStackPanel.Width + 0.01 >= required;
         }
 
+        private bool _fullscreenTransport;
+
+        internal void SetFullscreenTransport(bool visible)
+        {
+            if (_fullscreenTransport == visible) return;
+            _fullscreenTransport = visible;
+            ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+        }
+
         /// <summary>把当前设置与快照解析成静置层显隐判定所需的输入。/ Resolves the current settings and snapshot into the rest-layer visibility inputs.</summary>
         private TaskbarRestLayoutPolicy.Visibility ResolveRestVisibility(in TaskbarExperienceSettings experience) =>
             new(
@@ -2498,13 +2512,27 @@ namespace AFMediaBar.Components
                 experience.PerformanceVisible,
                 experience.OutputDeviceVisible,
                 experience.VolumeVisible,
-                experience.MediaControlsVisible,
+                _fullscreenTransport || experience.MediaControlsVisible,
                 experience.HideCapsuleArtwork,
                 experience.FavoriteVisible && _favoriteState.IsVisible);
 
         private TaskbarRestMetrics ResolveRestMetrics(TaskbarInformationDensity density) =>
             new(SongImageBorder.Width, SpectrumSurfaceWidth, TaskbarDensityMetrics.From(density).ButtonSize,
                 TaskbarRestPlayPauseButton.Width);
+
+        internal bool MatchesCornerInsets { get; private set; }
+
+        // A detached capsule keeps its own finish and width. Match the space available for text,
+        // even if the host was height-limited or used the full borderless corner.
+        internal void ApplyFloatingLayout(TaskBarMediaControl? dock)
+        {
+            MatchesCornerInsets = dock?.IsTaskbarCorner == true;
+            double thickness = dock?.CurrentLayout is { Orientation: LayoutOrientation.Horizontal } layout
+                ? layout.Canvas.Height / TaskbarHorizontalLayout.HeightDip * 100
+                : SettingsManager.Current.LayoutThicknessScalePercent;
+            ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal,
+                SettingsManager.Current.LayoutLengthScalePercent, thickness);
+        }
 
         private void SyncTaskbarBorderThickness()
         {
@@ -2513,7 +2541,8 @@ namespace AFMediaBar.Components
 
             // 先于 ApplyTaskbarSectionGeometry 落地权威边框厚度，确保 contentHeight、封面同心圆顶距与文字/播控中轴完全一致。
             // Commit the authoritative border thickness before ApplyTaskbarSectionGeometry so contentHeight, concentric disc top, and row centering stay exact.
-            var target = _isConnected ? new Thickness(TaskbarVerticalLayout.ConnectedBorderDip) : new Thickness(0);
+            var target = _isConnected && !IsTaskbarCorner && !MatchesCornerInsets
+                ? new Thickness(TaskbarVerticalLayout.ConnectedBorderDip) : new Thickness(0);
             if (MainBorder.BorderThickness != target)
                 MainBorder.BorderThickness = target;
         }
@@ -2707,7 +2736,7 @@ namespace AFMediaBar.Components
         /// Indicates whether the capsule currently needs exterior paint padding for rim light; when inactive, keeping zero padding avoids invisible rim hit margins.
         /// </summary>
         internal bool NeedsExteriorRimLightRegion =>
-            _currentMode == WindowMode.Taskbar &&
+            !IsTaskbarCorner && _currentMode == WindowMode.Taskbar &&
             _isConnected &&
             SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled &&
             !SystemParameters.HighContrast &&
@@ -2935,7 +2964,7 @@ namespace AFMediaBar.Components
             }
             SyncVolumeWaterPalette();
             var appearance = SettingsManager.Current.Appearance.Normalize();
-            var taskbarExperience = SettingsManager.Current.TaskbarExperience.Normalize();
+            var taskbarExperience = SurfaceExperience.Normalize();
             bool isSolidCapsule = _currentMode == WindowMode.Taskbar &&
                                   _isConnected &&
                                   !SystemParameters.HighContrast &&
@@ -3068,7 +3097,7 @@ namespace AFMediaBar.Components
                         ArtworkAuroraGlow.CornerRadius = innerRadius;
                     }
                     // 新胶囊设计自带 1px 高光描边（横竖都保留）：宽度归零会让描边画刷的悬停动画完全不可见。
-                    MainBorder.BorderThickness = new Thickness(1);
+                    SyncTaskbarBorderThickness();
                     UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: true);
                 }
                 else
@@ -3499,7 +3528,7 @@ namespace AFMediaBar.Components
                         ArtworkAuroraGlow.CornerRadius = innerRadius;
                     }
                     // 新胶囊设计自带 1px 高光描边（横竖都保留）：宽度归零会让描边画刷的悬停动画完全不可见。
-                    MainBorder.BorderThickness = new Thickness(1);
+                    SyncTaskbarBorderThickness();
                     SyncAmbientGlowColor(pulseOnColorChange: !artworkChanged);
                     UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: false);
                 }
@@ -3642,8 +3671,8 @@ namespace AFMediaBar.Components
             // 第二行按用户在歌词页里排的顺序取第一个有内容的来源（默认 翻译 → 音译 → 下一句）：某个来源缺失时不再空着。
             // The second line takes the first source with content along the order the user arranged on the Lyrics page (translation,
             // romanization, next line by default), so a missing source no longer leaves the row blank.
-            bool singleLineTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
-            _secondaryLyric = singleLineTaskbar ? string.Empty : LyricsSecondaryLinePolicy.Resolve(
+            bool horizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
+            _secondaryLyric = !settings.TwoLineLyricsEnabled ? string.Empty : LyricsSecondaryLinePolicy.Resolve(
                 settings.LyricsSecondaryLine,
                 _nextLyric,
                 _translatedLyric,
@@ -3675,7 +3704,7 @@ namespace AFMediaBar.Components
             // Motion enabled, lyrics visible, text actually changed → play fade-out → fade-in with a micro upward translate.
             // Stop and hide the highlight layer during fade-out to prevent the new timeline from advancing against the old text.
             // A newly opened island has no outgoing lyric to fade. Show the first line immediately.
-            if (animate && !singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics &&
+            if (animate && !horizontalTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics &&
                 !string.IsNullOrEmpty(SongLyrics.Text) && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
             {
                 _lyricTransitionPending = true;
@@ -3689,9 +3718,9 @@ namespace AFMediaBar.Components
             {
                 if (_lyricTransitionPending || !showLyrics) CancelLyricLineTransition();
                 // Horizontal lyrics are populated by ApplyMarqueeLayout, including styled previews.
-                if (!singleLineTaskbar || !showLyrics) SongLyrics.Text = newPrimary;
+                if (!horizontalTaskbar || !showLyrics) SongLyrics.Text = newPrimary;
                 SongLyricsSecondary.Text = newSecondary;
-                if (singleLineTaskbar)
+                if (horizontalTaskbar)
                 {
                     // 横向任务栏在元数据与歌词之间切换（或固定宽度/限宽模式下宿主长度未变）时，
                     // 必须走同一套节区几何重算，才能把歌词容器、跑马灯视口与渐隐遮罩同步展开至完整文字区。
@@ -3706,7 +3735,7 @@ namespace AFMediaBar.Components
                     ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
                 }
                 RefreshLyricHighlightPresentation();
-                if (singleLineTaskbar && showLyrics && (lyricChanged || !BelievedPlaying))
+                if (horizontalTaskbar && showLyrics && (lyricChanged || !BelievedPlaying))
                     SetCapsuleLyricArrival(lyricChanged && BelievedPlaying && IsVisible && !IsAdvancePruned &&
                         !_skipCapsuleLineEntrance && _currentLyricLine is { } line &&
                         TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow) - line.Start <= 0.22, CurrentMotion);
@@ -4743,7 +4772,25 @@ namespace AFMediaBar.Components
                 _progressSeekTooltip.IsOpen = true;
         }
 
-        private void CancelProgressScrub(bool immediate = false)
+        internal void AttachProgressInput(UIElement surface)
+        {
+            surface.MouseEnter += TaskbarRestProgressHitRail_MouseEnter;
+            surface.MouseLeave += TaskbarRestProgressHitRail_MouseLeave;
+            surface.PreviewMouseLeftButtonDown += TaskbarRestProgressHitRail_PreviewMouseLeftButtonDown;
+            surface.PreviewMouseMove += TaskbarRestProgressHitRail_PreviewMouseMove;
+            surface.PreviewMouseLeftButtonUp += TaskbarRestProgressHitRail_PreviewMouseLeftButtonUp;
+            surface.LostMouseCapture += TaskbarRestProgressHitRail_LostMouseCapture;
+        }
+
+        private void ReleaseProgressCapture()
+        {
+            var surface = _progressCapture;
+            _progressCapture = null;
+            if (surface?.IsMouseCaptured == true)
+                surface.ReleaseMouseCapture();
+        }
+
+        internal void CancelProgressScrub(bool immediate = false)
         {
             bool wasScrubbing = _isProgressScrubbing;
             bool wasActive = _isProgressScrubbing || _isProgressRailHovered;
@@ -4751,8 +4798,7 @@ namespace AFMediaBar.Components
             _isProgressRailHovered = false;
             if (wasScrubbing)
                 UpdateProgressTimerState();
-            if (TaskbarRestProgressHitRail is not null && TaskbarRestProgressHitRail.IsMouseCaptured)
-                TaskbarRestProgressHitRail.ReleaseMouseCapture();
+            ReleaseProgressCapture();
             if (_progressSeekTooltip is not null)
                 _progressSeekTooltip.IsOpen = false;
             if (wasActive && TaskbarRestProgressScale is not null)
@@ -4777,7 +4823,16 @@ namespace AFMediaBar.Components
         {
             _isProgressRailHovered = false;
             if (_isProgressScrubbing)
+            {
+                // A non-activating host may be denied capture. A click inside
+                // the rail still works, but leaving it must cancel that press.
+                if (_progressCapture?.IsMouseCaptured != true)
+                {
+                    CancelProgressScrub(immediate: true);
+                    UpdateTaskbarProgress();
+                }
                 return;
+            }
 
             _progressSeekTooltip.IsOpen = false;
             AnimateProgressRailHoverState(active: false, scrubbing: false);
@@ -4788,13 +4843,14 @@ namespace AFMediaBar.Components
             if (e.ChangedButton != MouseButton.Left || !CanSeekRestProgress)
                 return;
 
+            if (sender is not UIElement surface) return;
+            _progressCapture = surface.CaptureMouse() ? surface : null;
             _capsuleSeek.Cancel();
             _isProgressScrubbing = true;
             _isProgressRailHovered = true;
             UpdateProgressTimerState();
             _hoverOpenTimer.Stop();
             CloseWheelTooltips();
-            TaskbarRestProgressHitRail.CaptureMouse();
             ProgressSeekPrewarmRequested?.Invoke(this, EventArgs.Empty);
 
             var pointer = e.GetPosition(TaskbarRestProgressHitRail);
@@ -4835,8 +4891,7 @@ namespace AFMediaBar.Components
             var targetSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);
             _isProgressScrubbing = false;
             UpdateProgressTimerState();
-            if (TaskbarRestProgressHitRail.IsMouseCaptured)
-                TaskbarRestProgressHitRail.ReleaseMouseCapture();
+            ReleaseProgressCapture();
 
             SuppressNextSurfaceClick();
             _progressScrubPreviewSeconds = targetSeconds;
@@ -4844,7 +4899,7 @@ namespace AFMediaBar.Components
             TaskbarRestProgress.Value = targetSeconds;
             ProgressSeekRequested?.Invoke(this, targetSeconds);
 
-            if (TaskbarRestProgressHitRail.IsMouseOver)
+            if (sender is UIElement { IsMouseOver: true })
             {
                 _isProgressRailHovered = true;
                 PositionProgressScrubVisuals(pointer.X, targetSeconds);
@@ -4889,10 +4944,17 @@ namespace AFMediaBar.Components
             {
                 bool current = _capsuleSeek.Fail(request);
                 // Reuse the pointer's existing time label. Never open a window or a new tooltip.
-                if (current && _progressSeekTooltip.IsOpen && _isProgressRailHovered &&
-                    (result != SeekDispatchResult.Failed || NetEaseTransport.IsSource(_snapshot.SourceId)))
-                    _progressSeekTooltip.Content = Translations.Get(result == SeekDispatchResult.NetEasePromotionBlocked
-                        ? "Taskbar.Progress.NetEasePromotion" : "Taskbar.Progress.NetEaseBackground");
+                if (current && _progressSeekTooltip.IsOpen && _isProgressRailHovered)
+                {
+                    var key = result switch
+                    {
+                        SeekDispatchResult.NetEasePromotionBlocked => "Taskbar.Progress.NetEasePromotion",
+                        SeekDispatchResult.NetEaseWindowRequired => "Taskbar.Progress.NetEaseBackground",
+                        _ when NetEaseTransport.IsSource(_snapshot.SourceId) => "Taskbar.Progress.NetEaseBackground",
+                        _ => PanelSeekConfirmation.UnconfirmedFeedback(_snapshot)
+                    };
+                    _progressSeekTooltip.Content = Translations.Get(key);
+                }
             }
             UpdateTaskbarProgress(advanceLyrics: false, forceVisualSync: true);
             UpdateProgressTimerState();

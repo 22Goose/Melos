@@ -12,6 +12,35 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricsRecordingSearchTests
 {
     [TestMethod]
+    public async Task Bug584_SharedSearchSendsCompactQueriesAndScoresTheOriginalRelease()
+    {
+        const string title = "合唱 (周年纪念版)";
+        var singers = Enumerable.Range(1, 9).Select(i => $"歌手{i}").ToArray();
+        var track = new TrackMetadata { Title = title, Artist = string.Join(" feat. ", singers), Album = title, DurationMs = 270000 };
+        string[] separators = [" feat. "];
+        ISearchResult[] correct =
+        [
+            new NeteaseSearchResult(title, singers, title, null, 270000, "100"),
+            new KugouSearchResult(title, singers, title, null, 270000, "hash"),
+            new QQMusicSearchResult(title, singers, title, null, 270000, "200", "mid")
+        ];
+        var wrong = new NeteaseSearchResult(title, [.. singers.Take(8), "替唱"], title, null, 270000, "999");
+        foreach (var candidate in correct)
+        {
+            var queries = new List<string>();
+            var hit = await LyricsSearch.FindAsync(track, q =>
+            {
+                queries.Add(q);
+                return Task.FromResult<List<ISearchResult>?>([wrong, candidate]);
+            }, MatchType.High, default, separators);
+            Assert.AreSame(candidate, hit);
+            Assert.AreEqual("合唱 歌手1", queries.Single());
+        }
+        Assert.AreEqual(title, track.Title);
+        Assert.AreEqual(string.Join(" feat. ", singers), track.Artist);
+    }
+
+    [TestMethod]
     public async Task Bug535_QuotedChorusRequiresAllCreditsAndClockWithoutAlbum()
     {
         const string full = "隐喻 (我在等你读懂我的隐喻)";

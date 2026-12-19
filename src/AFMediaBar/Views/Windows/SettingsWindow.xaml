@@ -228,7 +228,8 @@
                                         <TextBlock x:Name="SearchEmpty" Margin="10,8,10,5" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                                                    AutomationProperties.LiveSetting="Polite" Text="{DynamicResource Loc.Settings.Search.NoResults}" />
-                                        <Button x:Name="SearchRecovery" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
+                                        <Button x:Name="SearchRecovery" Content="{DynamicResource Loc.Settings.Search.Sections}"
+                                                AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Clear}" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
                                                 AutomationProperties.AcceleratorKey="Alt+Down" HorizontalAlignment="Stretch" MinHeight="34"
                                                 Foreground="{DynamicResource AfSettingsPopupTextBrush}">
                                             <Button.Template>

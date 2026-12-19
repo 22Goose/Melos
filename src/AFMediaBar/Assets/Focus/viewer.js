@@ -189,6 +189,15 @@
   // Runtime state
   const defaultStage = 'sea';
   let activeStage = catalog.resolveStage(defaultStage);
+  const pictureStage = { ...catalog.resolveStage('cyber'), id: 'personal', group: 'curated',
+    engine: 'picture', polarity: 'dark', softFocus: 0, poster: null };
+  const pictureFile = document.querySelector('#picture-file');
+  const picturePick = document.querySelector('#picture-pick');
+  const pictureUse = document.querySelector('#picture-use');
+  const pictureRemove = document.querySelector('#picture-remove');
+  let picture = null;
+  let pictureGeneration = 0;
+  let stageRevision = 0;
   let inkOverride = 'auto';
   let semanticMode = 'cute';
   let semanticChoice = null;
@@ -536,9 +545,11 @@
     document.documentElement.style.setProperty('--stage-accent', activeStage.accent || '#6edcff');
 
     const grad = swatchGradient(activeStage.swatch);
-    setScenePreview(document.body, idx, activeStage);
-    setScenePreview(galleryActiveSwatch, idx, activeStage);
-    const scene = ui.stage(activeStage);
+    setScenePreview(document.body, Math.max(0, idx), activeStage);
+    setScenePreview(galleryActiveSwatch, Math.max(0, idx), activeStage);
+    const personal = activeStage === pictureStage;
+    pictureUse.setAttribute('aria-pressed', String(personal));
+    const scene = personal ? { name: t('personalScene'), note: t('pictureHint') } : ui.stage(activeStage);
     stageTrigger.title = scene.name + ' · ' + t('changeScene');
     stageTrigger.setAttribute('aria-label', t('backgroundButton') + ' · ' + scene.name);
 
@@ -552,7 +563,7 @@
       btn.hidden = motionQuery.matches && btn.dataset.sceneMode === 'rotate';
       btn.setAttribute('aria-pressed', String(btn.dataset.sceneMode === effectiveMode));
     });
-    galleryActiveMeta.textContent = `${idx + 1} / ${catalog.STAGES.length}`;
+    galleryActiveMeta.textContent = personal ? '' : `${idx + 1} / ${catalog.STAGES.length}`;
 
     const activePreset = resolveActivePresetKey();
     presetButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === activePreset)));
@@ -1170,7 +1181,13 @@
   function paintBackground(frame, dt) {
     bgCtx.save();
     try {
-      if (activeStage.engine === 'gradflow') {
+      if (activeStage === pictureStage && picture) {
+        const scale = Math.max(width / picture.naturalWidth, height / picture.naturalHeight);
+        const w = picture.naturalWidth * scale, h = picture.naturalHeight * scale;
+        bgCtx.drawImage(picture, (width - w) / 2, (height - h) / 2, w, h);
+        bgCtx.fillStyle = 'rgba(8, 10, 16, .56)';
+        bgCtx.fillRect(0, 0, width, height);
+      } else if (activeStage.engine === 'gradflow') {
         const targetMaxEdge = Math.max(bgCanvas.width, bgCanvas.height);
         const src = window.focusGradFlow.render(
           width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge
@@ -1312,7 +1329,10 @@
       frame.reduced ||
       activeStage.engine === 'sea' ||
       Boolean(backgroundDissolve || gradflowReveal);
-    if (forceBgPaint || !lastBgPaintStamp || (lastStamp - lastBgPaintStamp + 0.5 >= bgIntervalMs)) {
+    const repaint = activeStage === pictureStage
+      ? bgNeedsRepaint || !lastBgPaintStamp || Boolean(backgroundDissolve)
+      : forceBgPaint || !lastBgPaintStamp || (lastStamp - lastBgPaintStamp + 0.5 >= bgIntervalMs);
+    if (repaint) {
       const effBgDt = Math.min(0.08, bgDtAcc || dt);
       bgDtAcc = 0;
       bgNeedsRepaint = false;
@@ -1469,7 +1489,7 @@
     const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
     const playhead = timeline.positionAt(media, stamp);
     const animatingCue = rest && ((restStyle === 'dots' && playhead < rest.start + .28) || playhead >= cueStart);
-    const needsFrames = activeStage.engine !== 'sea' || animatingCue || (phrase && !rest && !quietVerses);
+    const needsFrames = (activeStage.engine !== 'sea' && activeStage !== pictureStage) || animatingCue || (phrase && !rest && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
@@ -1498,6 +1518,7 @@
 
   function revealGalleryTile() {
     if (!isPopoverOpen(galleryPopover)) return;
+    if (activeStage === pictureStage && galleryScroll) galleryScroll.scrollTop = 0;
     const tile = document.activeElement?.closest('.stage-tile') || tileButtons.get(activeStage.id);
     tile?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
@@ -1511,8 +1532,96 @@
 
   galleryPopover.addEventListener('change', showSelectedGallery);
 
+  // Only the resized pixels stay in the local WebView profile. No file paths, EXIF or host messages.
+  function pictureStore(value) {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open('melos-personal-scene', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('images');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const tx = db.transaction('images', value === undefined ? 'readonly' : 'readwrite');
+          const store = tx.objectStore('images');
+          const op = value === undefined ? store.get('current')
+            : value === null ? store.delete('current') : store.put(value, 'current');
+          tx.oncomplete = () => resolve(op.result);
+          tx.onabort = () => reject(tx.error);
+        } catch (err) { reject(err); }
+        finally { db.close(); }
+      };
+    });
+  }
+
+  async function preparePicture(file) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024)
+      throw new Error('Invalid picture');
+    const bitmap = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const result = await new Promise(done => canvas.toBlob(done, 'image/jpeg', .9));
+      if (!result) throw new Error('Cannot encode picture');
+      return result;
+    } finally { bitmap.close(); }
+  }
+
+  async function changePicture(file, restore = false) {
+    const generation = ++pictureGeneration, revision = stageRevision;
+    let url;
+    picturePick.disabled = pictureRemove.disabled = true;
+    try {
+      const blob = restore ? await pictureStore() : file ? await preparePicture(file) : null;
+      if (restore && !blob) return;
+      const next = blob ? new Image(42, 28) : null;
+      if (next) {
+        next.alt = '';
+        next.src = url = URL.createObjectURL(blob);
+        await next.decode();
+      }
+      if (generation !== pictureGeneration) return;
+      if (!restore) await pictureStore(blob);
+      if (generation !== pictureGeneration) return;
+      const previous = picture;
+      if (!next && activeStage === pictureStage) setSceneMode('fixed', defaultStage);
+      previous?.remove();
+      if (previous) URL.revokeObjectURL(previous.src);
+      picture = next;
+      pictureStage.poster = url || null;
+      url = null;
+      pictureUse.hidden = pictureRemove.hidden = !next;
+      if (!next) return;
+      pictureUse.prepend(next);
+      if (revision === stageRevision && (!restore || location.hash === '#personal' ||
+        (savedScene.stage === pictureStage.id && !location.hash && sceneMode === 'fixed'))) {
+        if (activeStage === pictureStage) chooseStage(pictureStage.id);
+        else setSceneMode('fixed', pictureStage.id);
+      }
+    } catch {
+      stageStatus.textContent = t(file ? 'pictureError' : 'pictureStoreError');
+      scheduleStatusDismiss();
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      if (generation === pictureGeneration) picturePick.disabled = pictureRemove.disabled = false;
+    }
+  }
+
+  picturePick.addEventListener('click', () => pictureFile.click());
+  pictureFile.addEventListener('change', () => {
+    const file = pictureFile.files[0];
+    pictureFile.value = '';
+    if (file) changePicture(file);
+  });
+  pictureUse.addEventListener('click', () => setSceneMode('fixed', pictureStage.id));
+  pictureRemove.addEventListener('click', () => changePicture(null));
+
   function chooseStage(id, fromUrl = false) {
-    const next = catalog.resolveStage(id);
+    stageRevision++;
+    const next = id === pictureStage.id && picture ? pictureStage : catalog.resolveStage(id);
+    bgNeedsRepaint = true;
     const prevEngine = activeStage?.engine;
     const sameGradflow = prevEngine === 'gradflow' && next.engine === 'gradflow';
     if (!verses.visible && next.id !== activeStage.id) lyricDissolve = captureDissolve(lyricCanvas, lyricDissolve, 0.32);
@@ -1588,7 +1697,8 @@
 
   function stepStage(delta) {
     const idx = catalog.STAGES.indexOf(activeStage);
-    const nextIdx = (idx + delta + catalog.STAGES.length) % catalog.STAGES.length;
+    const nextIdx = (idx < 0 ? (delta < 0 ? catalog.STAGES.length - 1 : 0)
+      : (idx + delta + catalog.STAGES.length) % catalog.STAGES.length);
     selectManualStage(catalog.STAGES[nextIdx].id);
   }
 
@@ -1681,6 +1791,8 @@
   }
 
   function setSceneMode(value, id = activeStage.id) {
+    if (value !== 'fixed' && id === pictureStage.id) id = defaultStage;
+    stageRevision++;
     sceneMode = value;
     clearSongWait();
     songChoice = null;
@@ -2489,6 +2601,10 @@
   host?.addEventListener('message', receiveMediaState);
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;
   chooseStage(location.hash.slice(1) || initialStage, true);
+  if (savedScene.stage === pictureStage.id || location.hash === '#personal') changePicture(null, true);
+  else galleryPopover.addEventListener('toggle', () => {
+    if (!pictureGeneration) changePicture(null, true);
+  }, { once: true });
   scheduleIdleWork(warmScenePreviews, 180);
   postHostReady();
   window.dispatchEvent(new Event('focusviewerready'));

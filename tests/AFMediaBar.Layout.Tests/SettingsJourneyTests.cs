@@ -382,9 +382,10 @@ public sealed class SettingsJourneyTests
         var groups = page.Descendants(c + "SettingsGroup").ToArray();
         CollectionAssert.AreEqual(new[] { "Common.Group.Application", "Common.Group.SettingsFile", "Common.Group.Diagnostics" }
             .Select(Resource).ToArray(), groups.Select(el => (string?)el.Attribute("Header")).ToArray());
-        AssertRows(0, "About.Language.Title", "About.Row.Startup.Title", "About.PerformanceMode.Title");
+        AssertRows(0, "About.Language.Title", "About.Row.Startup.Title", "About.PerformanceMode.Title",
+            "About.SoftwareRendering.Title");
         AssertRows(1, "About.Row.SaveDefaults.Title", "About.Row.ClearDefaults.Title", "About.Row.ResetAll.Title");
-        AssertRows(2, "About.Row.OpenFolder.Title", "About.Row.LogFolder.Title", "About.Row.ClickCheck.Title", "About.Row.TrimMemory.Title");
+        AssertRows(2, "About.Row.OpenFolder.Title", "Diagnostics.Title", "About.Row.LogFolder.Title", "About.Row.ClickCheck.Title", "About.Row.TrimMemory.Title");
         var save = ActionButton("SaveDefaults_Click");
         var clear = ActionButton("ClearDefaults_Click");
         var reset = ActionButton("ResetAllButton_Click");

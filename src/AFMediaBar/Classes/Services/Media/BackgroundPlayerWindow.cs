@@ -43,6 +43,16 @@ internal sealed class BackgroundPlayerWindow(
         return new(window, processId, changes, visible ? 7 : 0, existingVisible, !visible && minimized); // SW_SHOWMINNOACTIVE / SW_HIDE
     }
 
+    // Use only after a nonactivating restore, for a player that still considers
+    // its controls hidden. Never signal a minimized window or a replacement HWND.
+    internal bool NotifyLayoutVisible()
+    {
+        const uint WM_SHOWWINDOW = 0x0018, SMTO_ABORTIFHUNG = 0x0002;
+        return NeedsLayout && Owns(window, processId) && NativeMethods.IsWindowVisible(window) &&
+            !NativeMethods.IsIconic(window) &&
+            SendMessageTimeoutW(window, WM_SHOWWINDOW, 1, 0, SMTO_ABORTIFHUNG, 300, out _) != 0;
+    }
+
     public void Dispose()
     {
         if (temporaryStyle == 0 || !Owns(window, processId)) return;

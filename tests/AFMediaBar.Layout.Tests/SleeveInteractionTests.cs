@@ -15,6 +15,11 @@ public sealed class SleeveInteractionTests
     {
         var settings = TaskbarExperienceSettings.Default;
         Assert.IsFalse(settings.FullscreenCapsuleEnabled);
+        Assert.IsFalse(settings.FullscreenCapsuleClickable);
+        Assert.IsFalse(settings.TaskbarCornerEnabled);
+        var opts = (settings with { FullscreenCapsuleClickable = true, TaskbarCornerEnabled = true }).Normalize();
+        Assert.IsTrue(opts.FullscreenCapsuleClickable && opts.TaskbarCornerEnabled);
+        Assert.IsFalse(opts.FullscreenCapsuleEnabled);
         Assert.IsTrue((settings with { FullscreenCapsuleEnabled=true }).Normalize().FullscreenCapsuleEnabled);
     }
 

@@ -213,6 +213,16 @@ public static partial class LyricsMatchPolicy
         return edition.Length == 0 ? primary : primary + " " + edition;
     }
 
+    // Catalog suggestions can omit a version label. This is a query hint only.
+    // Evaluate and MatchesRecording always see the original title, including the edition.
+    internal static string SearchTitleHint(string? title)
+    {
+        var cleaned = WithoutTitleTranslation(LyricsSearch.CleanTitle(title), searchHint: true);
+        var suffix = ReleaseSuffixRegex().Match(cleaned);
+        return suffix.Success && suffix.Index > 0 && VersionLabelRegex().IsMatch(suffix.Groups["label"].Value)
+            ? cleaned[..suffix.Index].TrimEnd() : cleaned;
+    }
+
     internal static string WithoutTitleTranslation(string title, bool searchHint = false)
     {
         var normalized = title.Normalize(NormalizationForm.FormKC).Trim();

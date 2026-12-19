@@ -120,12 +120,16 @@ internal static class QQMusicDesktopCatalog
         SearchLabel(request.Title, allowHanOnly: !string.IsNullOrWhiteSpace(request.Album) &&
             request.MatchStrictness != LyricsMatchStrictness.Exact && LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0);
 
+    private static string SearchArtist(LyricsRequest request) =>
+        LyricsSearch.HasLongCredits(request.Artist, request.ArtistSeparators)
+            ? LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators) : SearchLabel(request.Artist);
+
     internal static string BuildQuery(LyricsRequest request) => string.Join(" ",
-        new[] { SearchTitle(request), SearchLabel(request.Artist), SearchLabel(request.Album) }
+        new[] { SearchTitle(request), SearchArtist(request), SearchLabel(request.Album) }
             .Where(text => text.Length != 0));
 
     internal static string BuildAlbumFreeQuery(LyricsRequest request) => string.Join(" ",
-        new[] { SearchTitle(request), SearchLabel(request.Artist) }
+        new[] { LyricsMatchPolicy.SearchTitleHint(request.Title), SearchArtist(request) }
             .Where(text => text.Length != 0));
 
     internal static (QQMusicSearchResult? Candidate, bool Ambiguous) SelectRecording(

@@ -150,7 +150,9 @@ public sealed class AppLogService : IDisposable
     /// </summary>
     public void LogSessionStart()
     {
-        var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "unknown";
+        var assembly = Assembly.GetEntryAssembly();
+        var version = assembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
+            ?? assembly?.GetName().Version?.ToString() ?? "unknown";
         var isDebug = false;
 #if DEBUG
         isDebug = true;
@@ -181,6 +183,12 @@ public sealed class AppLogService : IDisposable
         {
             Warn("App", $"打开日志目录失败 / cannot open the log directory: {ex.Message}");
         }
+    }
+
+    // Snapshot on a worker. Never hold the writer lock while parsing or copying.
+    internal string[] SnapshotForDiagnostics()
+    {
+        lock (_ringGate) return _lines.ToArray();
     }
 
     /// <summary>等待队列写完并落盘（崩溃与退出路径使用，最多等待给定时间）。/ Waits for the queue to drain and the file to be written, used on the crash and exit paths with a bounded wait.</summary>

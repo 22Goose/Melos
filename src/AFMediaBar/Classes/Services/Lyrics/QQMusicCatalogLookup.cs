@@ -60,7 +60,7 @@ internal static class QQMusicCatalogLookup
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1500));
-        var cleanedTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(request.Title), searchHint: true);
+        var cleanedTitle = LyricsMatchPolicy.SearchTitleHint(request.Title);
         var primaryArtist = LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators);
         var queries = BuildSmartboxQueries(request, cleanedTitle, primaryArtist);
 
@@ -76,24 +76,34 @@ internal static class QQMusicCatalogLookup
                 if (suggestions?.Code != 0 || suggestions.Data?.Song?.Itemlist is not { } items || items.Length == 0)
                     continue;
 
-                var (mids, _) = SelectSuggestionMids(request, cleanedTitle, items);
-                if (mids.Length == 0)
+                var suggestionsToCheck = SelectSuggestions(request, cleanedTitle, items);
+                if (suggestionsToCheck.Length == 0)
                     continue;
 
                 var verified = new List<QQMusicSearchResult>();
                 var track = LyricsSearch.ToTrackMetadata(request);
                 var minimumMatch = LyricsMatchPolicy.ToMinimumMatch(request.MatchStrictness);
-                foreach (var mid in mids.Take(MaxResolvedMidsPerQuery))
+                foreach (var suggestion in suggestionsToCheck)
                 {
                     budget.Token.ThrowIfCancellationRequested();
-                    var candidate = await loadSongDetail(mid, budget.Token).ConfigureAwait(false);
-                    if (candidate is null)
+                    var candidate = await loadSongDetail(suggestion.Mid!, budget.Token).ConfigureAwait(false);
+                    budget.Token.ThrowIfCancellationRequested();
+                    if (candidate is null || candidate.Mid != suggestion.Mid)
                         continue;
                     if (requireSameRelease && !MatchesRecording(request, candidate))
+                    {
+                        if (IsVerifiedShortDisplay(request, suggestion, candidate))
+                        {
+                            candidate.MatchType = CompareHelper.MatchType.VeryHigh;
+                            verified.Add(candidate);
+                        }
                         continue;
+                    }
 
                     var sdkScore = CompareHelper.CompareTrack(track, candidate);
                     var policyScore = LyricsMatchPolicy.Evaluate(track, candidate, request.ArtistSeparators);
+                    if (!requireSameRelease && policyScore == CompareHelper.MatchType.NoMatch)
+                        continue;
                     candidate.MatchType = request.MatchStrictness == LyricsMatchStrictness.Exact
                         ? sdkScore
                         : (requireSameRelease ? (policyScore > sdkScore ? policyScore : sdkScore) : policyScore);
@@ -123,49 +133,65 @@ internal static class QQMusicCatalogLookup
     internal static string[] BuildSmartboxQueries(LyricsRequest request, string cleanedTitle, string primaryArtist)
     {
         var list = new List<string>(2);
-        var exact = $"{request.Title} {request.Artist}".Trim();
-        if (exact.Length > 0)
-            list.Add(exact);
-
+        var compact = LyricsSearch.HasLongCredits(request.Artist, request.ArtistSeparators);
+        var exact = $"{request.Title} {(compact ? primaryArtist : request.Artist)}".Trim();
         var cleaned = $"{cleanedTitle} {primaryArtist}".Trim();
-        if (cleaned.Length > 0 && !list.Contains(cleaned, StringComparer.OrdinalIgnoreCase))
-            list.Add(cleaned);
-
+        if (compact) (exact, cleaned) = (cleaned, exact);
+        if (exact.Length > 0) list.Add(exact);
+        if (cleaned.Length > 0 && !SameText(exact, cleaned)) list.Add(cleaned);
         return list.ToArray();
     }
 
-    private static (string[] Mids, bool ExactTitleMatches) SelectSuggestionMids(
+    // QQ can use its own compact display label for a large ensemble. Resolve
+    // that label only on this native lyric path, never for likes, seeks or
+    // another player. The same album and clock must independently identify it.
+    private static bool IsVerifiedShortDisplay(LyricsRequest request, Suggestion summary, QQMusicSearchResult detail)
+    {
+        if (request.MatchStrictness != LyricsMatchStrictness.Balanced ||
+            !MediaSourceKindPolicy.MatchesSourceId(request.SourceAppId, MediaSourceKindPolicy.QQMusicIdFragments) ||
+            !SameText(request.Album, detail.Album) || detail.DurationMs is not > 0 ||
+            LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is not { } duration ||
+            Math.Abs((long)duration - detail.DurationMs.Value) >= 1500 ||
+            detail.Artists is not { Length: > 4 } || detail.Artists.Any(string.IsNullOrWhiteSpace))
+            return false;
+
+        // The album itself must give the unabridged edition if the player omitted it.
+        if (!SameText(request.Title, detail.Title) &&
+            !(SameText(request.Title, summary.Name) && SameText(detail.Title, detail.Album) &&
+              SameText(request.Title, LyricsMatchPolicy.SearchTitleHint(detail.Title))))
+            return false;
+        if (SameArtists(request, detail.Artists)) return true;
+        var shown = summary.Singer?.Split('/');
+        return shown is { Length: 4 } && SameArtists(request, shown) &&
+            shown.Zip(detail.Artists).All(pair => SameText(pair.First, pair.Second));
+    }
+
+    private static Suggestion[] SelectSuggestions(
         LyricsRequest request, string cleanedTitle, Suggestion[] items)
     {
-        var exactMids = items.Where(s => SameText(request.Title, s.Name) &&
-                                         SameArtists(request, s.Singer?.Split('/'), allowAlias: false) &&
-                                         !string.IsNullOrWhiteSpace(s.Mid))
-            .Select(s => s.Mid!)
-            .Distinct(StringComparer.Ordinal)
-            .Take(MaxResolvedMidsPerQuery)
-            .ToArray();
-        if (exactMids.Length > 0)
-            return (exactMids, true);
-
-        // QQ Smartbox returns base song names (e.g. omitting "(Live)" or bilingual translation suffixes);
-        // allow cleaned/bilingual pre-filtering only as a fetch hint—every returned MID still undergoes
-        // full GetSong() detail verification via MatchesRecording / LyricsMatchPolicy.Evaluate.
+        // Smartbox displays only the first four credits, and sometimes just the
+        // base title. Never use these hints as the recording identity.
+        var expected = ArtistSeparatorPolicy.Split(request.Artist,
+            request.ArtistSeparators ?? ArtistSeparatorSettings.Default.Separators);
         var allowAlias = LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0 &&
             request.MatchStrictness != LyricsMatchStrictness.Exact;
-        var hasCleanedHint = !string.IsNullOrWhiteSpace(cleanedTitle) && !SameText(request.Title, cleanedTitle);
-        if (!hasCleanedHint && !allowAlias)
-            return ([], false);
 
-        var cleanedMids = items.Where(s =>
-                ((hasCleanedHint && SameText(cleanedTitle, s.Name)) ||
-                 (allowAlias && QQMusicDesktopCatalog.SameLabel(request.Title, s.Name, allowAlias: true))) &&
-                SameArtists(request, s.Singer?.Split('/'), allowAlias) &&
-                !string.IsNullOrWhiteSpace(s.Mid))
-            .Select(s => s.Mid!)
-            .Distinct(StringComparer.Ordinal)
+        bool MayBeSameArtists(string? text)
+        {
+            var singers = text?.Split('/');
+            if (SameArtists(request, singers, allowAlias)) return true;
+            return singers is { Length: 4 } && expected.Length > singers.Length &&
+                singers.Zip(expected).All(pair => QQMusicDesktopCatalog.SameLabel(pair.First, pair.Second, allowAlias));
+        }
+
+        return items.Where(s => !string.IsNullOrWhiteSpace(s.Mid) &&
+                (SameText(request.Title, s.Name) || SameText(cleanedTitle, s.Name) ||
+                 QQMusicDesktopCatalog.SameLabel(request.Title, s.Name, allowAlias)) &&
+                MayBeSameArtists(s.Singer))
+            .OrderByDescending(s => SameText(request.Title, s.Name))
+            .DistinctBy(s => s.Mid, StringComparer.Ordinal)
             .Take(MaxResolvedMidsPerQuery)
             .ToArray();
-        return (cleanedMids, false);
     }
 
     internal static bool MatchesRecording(LyricsRequest request, QQMusicSearchResult candidate) =>

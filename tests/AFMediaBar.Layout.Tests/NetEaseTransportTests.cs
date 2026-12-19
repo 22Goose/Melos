@@ -195,6 +195,27 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public void Bug598_LocalLoaderPreventsSecondaryLaunchWithoutLookingAtSystemLibraries()
+    {
+        var folder = Directory.CreateTempSubdirectory("melos-seek-");
+        var marker = Path.Combine(folder.FullName, "msimg32.dll");
+        var client = Path.Combine(folder.FullName, "cloudmusic.exe");
+        try
+        {
+            Assert.IsFalse(NetEaseTransport.HasLocalGraphicsLoader(client));
+            File.WriteAllBytes(marker, []);
+            Assert.IsTrue(NetEaseTransport.HasLocalGraphicsLoader(client));
+            Assert.IsTrue(NetEaseMediaProvider.CanReportSeekable(180, true, false, true));
+            Assert.IsFalse(NetEaseMediaProvider.CanReportSeekable(180, false, false, true));
+        }
+        finally
+        {
+            File.Delete(marker);
+            folder.Delete();
+        }
+    }
+
+    [TestMethod]
     public async Task BackgroundSeekNeverLaunchesTheProtocol()
     {
         Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetSeekProtocolUrl(10),

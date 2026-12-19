@@ -17,6 +17,10 @@ internal static class QQMusicProgress
     private static readonly SemaphoreSlim Gate = new(1);
     private static readonly object SupportGate = new();
     private static readonly QQMusicFooterReader Footer = new();
+    // QQ 22.93 can take >800 ms to enumerate a cold footer. Share one deadline
+    // across hover cancellation, layout and reveal within the 4 s surface timeout.
+    internal static readonly TimeSpan SeekLayoutBudget = TimeSpan.FromMilliseconds(1500);
+    internal static readonly TimeSpan OptionalFooterBudget = TimeSpan.FromMilliseconds(500);
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
@@ -180,7 +184,7 @@ internal static class QQMusicProgress
                     NativeMethods.IsWindowVisible(window) &&
                     !NativeMethods.IsIconic(window);
                 if (QQMusicFooterReader.Responsive(window, processId) &&
-                    await ReadFooterAsync(window, snapshot.Duration, ShouldContinuePrewarm).ConfigureAwait(false) is { } found &&
+                    await ReadFooterAsync(window, snapshot.Duration, ShouldContinuePrewarm, OptionalFooterBudget).ConfigureAwait(false) is { } found &&
                     ShouldContinuePrewarm())
                     CacheBar(window, owner.Pid, found);
             }
@@ -260,7 +264,7 @@ internal static class QQMusicProgress
 
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         var track = QQMusicTrackPreview.Track.From(snapshot.Title, snapshot.Artist);
-        bool HasTrack() => QQMusicTrackPreviewWindow.Read(window, owner.Pid) == track;
+        bool HasTrack() => QQMusicTrackPreviewWindow.Matches(window, owner.Pid, track);
         if (owner.Pid != processId || !HasTrack()) return Unconfirmed("window or recording changed");
         bool Responsive() => QQMusicFooterReader.Responsive(window, processId);
         if (!Responsive()) return Unconfirmed("window unresponsive before layout");
@@ -268,8 +272,14 @@ internal static class QQMusicProgress
             $"Window visible={NativeMethods.IsWindowVisible(window)} minimized={NativeMethods.IsIconic(window)} dpi={GetDpiForWindow(window)} prewarm={Volatile.Read(ref _prewarmRunning)}");
         // A single in-flight TXGui call can outlast a quick press/release. Cancel the
         // hover at its next boundary and resume immediately when it actually returns.
-        if (Footer.IsBusy && Volatile.Read(ref _prewarmRunning) != 0 &&
-            !await Footer.WaitForReleaseAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false))
+        long layoutStarted = Stopwatch.GetTimestamp();
+        TimeSpan RemainingLayoutBudget()
+        {
+            var remaining = SeekLayoutBudget - Stopwatch.GetElapsedTime(layoutStarted);
+            return remaining > TimeSpan.Zero ? remaining : throw new TimeoutException("seek layout expired");
+        }
+        if (Footer.IsBusy &&
+            !await Footer.WaitForReleaseAsync(RemainingLayoutBudget()).ConfigureAwait(false))
             return Unconfirmed("cancelled hover still in provider");
         if (Footer.IsBusy || !stillSelected() || !HasTrack() || !IsOwner(process, owner) || !Responsive())
             return Unconfirmed("previous footer lookup busy or selection changed");
@@ -279,9 +289,16 @@ internal static class QQMusicProgress
 
         // 托盘/最小化唤醒后需留足 TXGui 布局与命中区重建时间（95ms），再校验客户区尺寸并复用缓存坐标；窗口可见时零等待。
         // After waking from tray/minimized state, give TXGui 95ms to rebuild its layout & client rect before checking cached bar geometry; 0ms when already visible.
-        if (background.NeedsLayout)
-            await Task.Delay(95).ConfigureAwait(false);
         bool CanSend() => stillSelected() && HasTrack() && IsOwner(process, owner);
+        if (background.NeedsLayout)
+        {
+            // After SW_HIDE + minimize, QQ 22.93 can expose its entire footer
+            // while ignoring its slider until notified that the layout is visible.
+            // Only an explicit seek may wake it. Keep the existing readback proof.
+            if (!CanSend() || !background.NotifyLayoutVisible())
+                return Unconfirmed("player did not resume its layout");
+            await Task.Delay(95).ConfigureAwait(false);
+        }
         if (!CanSend()) return Unconfirmed("selection changed during layout");
 
         // 优先复用同窗口同客户区尺寸的近期进度条几何，避免每次拖拽都整棵树跑一次跨进程 UIA 全扫描。
@@ -297,7 +314,7 @@ internal static class QQMusicProgress
         {
             // Locate the native time row before reading the dispatch clock. QQ may
             // advance by several seconds during a cross-process accessibility query.
-            resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false);
+            resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected, RemainingLayoutBudget()).ConfigureAwait(false);
             if (resolved is null)
             {
                 if (!CanSend() || !Responsive() || !QQMusicPlaybackModeMenu.RevealControls(window, processId))
@@ -306,7 +323,7 @@ internal static class QQMusicProgress
                 // Read the actual control again after revealing it without moving the cursor.
                 await Task.Delay(200).ConfigureAwait(false);
                 if (!CanSend() || !Responsive()) return Unconfirmed("window unavailable after footer reveal");
-                resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false);
+                resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected, RemainingLayoutBudget()).ConfigureAwait(false);
             }
             if (resolved is { } found)
                 CacheBar(window, owner.Pid, found);
@@ -341,7 +358,7 @@ internal static class QQMusicProgress
         if (!CanSend()) return Unconfirmed("selection changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
         AppLogService.Current?.Info("QQSeek",
-            $"Click cached={usedCachedBar} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
+            $"Click layoutMs={Stopwatch.GetElapsedTime(layoutStarted).TotalMilliseconds:F0} cached={usedCachedBar} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
         if (!pressed || !released) return Unconfirmed("incomplete pointer dispatch");
         var effectivePreviousUpdate = snapshotNewerThanSmtc ? snapshot.TimelineUpdatedAt : timeline.LastUpdatedTime;
 
@@ -349,6 +366,22 @@ internal static class QQMusicProgress
         {
             var pauseRestored = false;
             var retried = false;
+            // A slow optional clock must not abort SMTC confirmation or the pause
+            // restore. Never start more walks after an unresponsive readback.
+            var clockTimedOut = false;
+            async Task<Bar?> ReadClockAsync()
+            {
+                if (clockTimedOut) return null;
+                try
+                {
+                    return await ReadFooterAsync(window, snapshot.Duration, stillSelected, OptionalFooterBudget).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    clockTimedOut = true;
+                    return null;
+                }
+            }
             var nativeVerifiedAttempted = false;
             var lateNativeVerifiedAttempted = false;
             int? nativeClockConfirmed = null;
@@ -408,7 +441,7 @@ internal static class QQMusicProgress
                 {
                     nativeVerifiedAttempted = true;
                     if (!Responsive()) return Unconfirmed("window unresponsive during readback");
-                    if (await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } verifyBar)
+                    if (await ReadClockAsync().ConfigureAwait(false) is { } verifyBar)
                     {
                         lastNativeElapsed = verifyBar.Elapsed;
                         var nowUtc = DateTimeOffset.UtcNow;
@@ -460,7 +493,7 @@ internal static class QQMusicProgress
                 {
                     lateNativeVerifiedAttempted = true;
 
-                    if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } lateBar)
+                    if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadClockAsync().ConfigureAwait(false) is { } lateBar)
                     {
                         var observedNow = DateTimeOffset.UtcNow;
                         lastNativeElapsed = lateBar.Elapsed;
@@ -503,7 +536,7 @@ internal static class QQMusicProgress
                     return true;
                 }
 
-                if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadFooterAsync(window, snapshot.Duration, stillSelected).ConfigureAwait(false) is { } finalBar)
+                if ((nativeClockConfirmed is null || pauseRestored) && Responsive() && await ReadClockAsync().ConfigureAwait(false) is { } finalBar)
                 {
                     var observedNow = DateTimeOffset.UtcNow;
                     lastNativeElapsed = finalBar.Elapsed;
@@ -569,8 +602,8 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Task<Bar?> ReadFooterAsync(nint window, double duration, Func<bool> current) =>
-        Footer.ReadAsync(keepReading => FindBar(window, duration, keepReading), current, TimeSpan.FromMilliseconds(500));
+    private static Task<Bar?> ReadFooterAsync(nint window, double duration, Func<bool> current, TimeSpan budget) =>
+        Footer.ReadAsync(keepReading => FindBar(window, duration, keepReading), current, budget);
 
     private static Bar? FindBar(nint window, double duration, Func<bool> shouldContinue)
     {

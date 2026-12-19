@@ -58,6 +58,55 @@ public sealed class HardwarePerformanceTierTests
         IsRemoteSession: false);
 
     [TestMethod]
+    public void Bug571_HybridDisplayChangeUpdatesGraphicsAndRetainsUserChoice()
+    {
+        var laptop = HardwareCapabilityProbe.MergeGraphics(HighSpecDgpu,
+            ("Intel(R) Iris(R) Xe Graphics", 128, 8192, false, 0x8086, true), (2, true, false));
+        Assert.AreEqual(HighSpecDgpu.TotalRamGiB, laptop.TotalRamGiB);
+        Assert.AreEqual(HighSpecDgpu.LogicalCoreCount, laptop.LogicalCoreCount);
+        Assert.AreEqual(HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveEffectiveBudget(laptop, AcLocal, PerformanceTierPreference.Auto).Tier);
+        var docked = HardwareCapabilityProbe.MergeGraphics(laptop,
+            (HighSpecDgpu.AdapterName, 12288, 16384, false, 0x10DE, true), (2, true, false));
+        Assert.AreEqual(HighSpecDgpu, docked);
+        Assert.AreEqual(HardwarePerformanceTier.High,
+            HardwarePerformanceTierPolicy.ResolveEffectiveBudget(docked, AcLocal, PerformanceTierPreference.Auto).Tier);
+        foreach (var device in new[] { laptop, docked })
+        {
+            Assert.AreEqual(60, HardwarePerformanceTierPolicy.ResolveEffectiveBudget(device, AcLocal, PerformanceTierPreference.Efficiency).MaxAnimationFrameRateHz);
+            Assert.AreEqual(30, HardwarePerformanceTierPolicy.ResolveEffectiveBudget(device, AcLocal, PerformanceTierPreference.Minimal).MaxAnimationFrameRateHz);
+        }
+    }
+
+    [TestMethod]
+    public void Bug571_DisconnectedDockKeepsDescriptionButHonorsSoftwareFallback()
+    {
+        var unavailable = (string.Empty, 0d, 0d, false, 0u, false);
+        Assert.AreEqual(HighSpecDgpu, HardwareCapabilityProbe.MergeGraphics(HighSpecDgpu, unavailable, (2, true, false)));
+        var fallback = HardwareCapabilityProbe.MergeGraphics(HighSpecDgpu, unavailable, (0, false, true));
+        var budget = HardwarePerformanceTierPolicy.ResolveEffectiveBudget(fallback, AcLocal, PerformanceTierPreference.Auto);
+        Assert.AreEqual(HardwarePerformanceTier.Minimal, budget.Tier);
+        var forced = HardwarePerformanceTierPolicy.ResolveEffectiveBudget(fallback, AcLocal, PerformanceTierPreference.High);
+        Assert.IsFalse(forced.AllowBlueNoiseDither);
+        Assert.IsFalse(forced.AllowLiveSettingsScene);
+    }
+
+    [TestMethod]
+    public void Bug571_AutoBatteryReducesAmbientWorkWithoutSlowingControls()
+    {
+        var battery = AcLocal with { IsOnBattery = true };
+        var automatic = HardwarePerformanceTierPolicy.ResolveEffectiveBudget(HighSpecDgpu, battery, PerformanceTierPreference.Auto);
+        var manual = HardwarePerformanceTierPolicy.ResolveEffectiveBudget(HighSpecDgpu, battery, PerformanceTierPreference.Balanced);
+        Assert.AreEqual(HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Balanced), manual);
+        Assert.AreEqual(manual with { AmbientOrbTargetFps = 15, KeepLoopbackForAmbientGlow = false }, automatic);
+        Assert.AreEqual(120, automatic.MaxAnimationFrameRateHz);
+        Assert.AreEqual(HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Efficiency),
+            HardwarePerformanceTierPolicy.ResolveEffectiveBudget(ModernIgpuLaptop, battery, PerformanceTierPreference.Auto));
+        Assert.AreEqual(HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Efficiency),
+            HardwarePerformanceTierPolicy.ResolveEffectiveBudget(HighSpecDgpu, battery with { IsBatterySaverActive = true }, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
     public void AutoTier_HighSpecDgpuOnAc_ResolvesHigh()
     {
         var tier = HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Auto);

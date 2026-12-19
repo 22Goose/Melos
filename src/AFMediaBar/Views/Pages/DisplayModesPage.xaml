@@ -587,12 +587,26 @@
                     <components:SettingsGroup Header="{DynamicResource Loc.Settings.Capsule.Taskbar}" Style="{StaticResource AfSettingsVisualGroupStyle}"
                                               GotKeyboardFocus="OnPlayingOptionFocused">
                         <StackPanel>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Corner.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.Corner.Description}"
+                                Icon="{ui:SymbolIcon TextAlignLeft24}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Corner.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.TaskbarCornerEnabled, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
                                 Description="{DynamicResource Loc.DisplayModes.GameCapsule.Description}"
                                 Icon="{ui:SymbolIcon FullScreenMaximize24}">
                                 <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.FullscreenCapsuleEnabled, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Description}"
+                                Icon="{ui:SymbolIcon CursorClick24}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.FullscreenCapsuleClickable, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow x:Name="WidthModeRow" Title="{DynamicResource Loc.Common.Group.MediaBarWidth}">
                                 <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
@@ -720,6 +734,7 @@
                                             <DataTrigger Binding="{Binding ViewModel.IsFrostedCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Frost}" /></DataTrigger>
                                             <DataTrigger Binding="{Binding ViewModel.IsAlbumCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Art}" /></DataTrigger>
                                             <DataTrigger Binding="{Binding ViewModel.IsSolidCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Solid}" /></DataTrigger>
+                                            <DataTrigger Binding="{Binding ViewModel.TaskbarCornerEnabled}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.Corner.MaterialHint}" /></DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>

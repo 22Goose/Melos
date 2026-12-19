@@ -22,13 +22,17 @@ internal sealed partial class GameCapsuleWindow
         _arrivalScale = Math.Clamp(sourceWidth / _back.ActualWidth, .35, 1);
         _grip = anchor * _back.ActualWidth;
         _lastCarryMs = _opened = 0;
+        // Cross-fade the contents without losing the user's opacity on release or cancellation.
+        _carryLayer.Opacity = _back.Opacity;
         _hadAlbum = _bar.SongImageBorder is { IsVisible: true, ActualWidth: > 0 };
         var artwork = _snapshot?.Artwork;
         var tone = PanelArtworkPalettePolicy.Resolve(artwork);
-        var ink = PanelArtworkPalettePolicy.ResolveSurface(tone.Accent);
-        var lit = Color.FromRgb(
-            (byte)((tone.Accent.R + ink.R * 2) / 3), (byte)((tone.Accent.G + ink.G * 2) / 3),
-            (byte)((tone.Accent.B + ink.B * 2) / 3));
+        // Match the resting face on a light desktop too. Carry just a little of the album tint.
+        var ink = _back.Background == Pale ? Pale.Color
+            : PanelArtworkPalettePolicy.ResolveSurface(tone.Accent);
+        var lit = Color.FromArgb(ink.A,
+            (byte)((tone.Accent.R + ink.R * 5) / 6), (byte)((tone.Accent.G + ink.G * 5) / 6),
+            (byte)((tone.Accent.B + ink.B * 5) / 6));
         var shell = new LinearGradientBrush(lit, ink, 44);
         shell.Freeze();
         var edge = new SolidColorBrush(tone.Highlight) { Opacity = .37 };
@@ -49,7 +53,7 @@ internal sealed partial class GameCapsuleWindow
             vinyl.Freeze();
             _record.Fill = vinyl;
         }
-        _surface = new Border { Background = shell, BorderBrush = edge, BorderThickness = new Thickness(.85) };
+        _surface = new Border { Background = shell };
         _tile = new Border
         {
             Child = new Grid
@@ -111,7 +115,7 @@ internal sealed partial class GameCapsuleWindow
             : new Point(_grip, source.Y + source.Height / 2);
         var shape = CapsuleLift.Frame(source, album,
             _hadAlbum ? image.TransformToVisual(_carryLayer).TransformBounds(new Rect(image.RenderSize)).Width / 2 : 0, _grip, fold);
-        _back.Opacity = shape.Content;
+        _back.Opacity = _carryLayer.Opacity * shape.Content;
         _surface.Opacity = shape.Surface;
         _surface.CornerRadius = new(shape.Corner);
         var offset = (TranslateTransform)_tile.RenderTransform;
@@ -134,6 +138,6 @@ internal sealed partial class GameCapsuleWindow
         _record = null;
         _bar.SongImageBorder.ClearValue(OpacityProperty);
         _arrival.ScaleX = _arrival.ScaleY = 1;
-        _back.Opacity = 1;
+        _back.Opacity = _carryLayer.Opacity;
     }
 }

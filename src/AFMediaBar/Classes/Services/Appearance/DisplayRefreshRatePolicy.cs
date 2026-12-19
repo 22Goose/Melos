@@ -147,7 +147,11 @@ public static class DisplayRefreshRatePolicy
         return rate;
     }
 
-    private static void OnDisplaySettingsChanged(object? sender, EventArgs e) => RefreshFromSystem();
+    private static void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        RefreshFromSystem();
+        HardwarePerformanceTierPolicy.RequestGraphicsRefresh();
+    }
 
     private static void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) =>
         SetFrameRateCeiling(e.Budget.MaxAnimationFrameRateHz);

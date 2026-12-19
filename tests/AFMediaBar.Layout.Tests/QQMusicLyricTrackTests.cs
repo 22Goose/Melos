@@ -72,7 +72,8 @@ public sealed class QQMusicLyricTrackTests
             },
             (_, _) => Task.FromResult<QQMusicSearchResult?>(Candidate("first")),
             (_, _, _, _) => Task.FromResult<QQMusicSearchResult?>(Candidate("first")),
-            (song, _, _) => Task.FromResult<(string?, string?)>(($"[00:01.00]lyrics {song.Mid}\n[00:02.00]more", null)));
+            (song, _) => Task.FromResult<(string?, string?)>(($"[00:01.00]lyrics {song.Mid}\n[00:02.00]more", null)),
+            (_, _) => Task.FromResult<(string?, string?)>(default));
         var builder = new MediaSnapshotBuilder(new LyricsService(provider));
         var timeline = builder.QQTimeline;
         var session = new object();

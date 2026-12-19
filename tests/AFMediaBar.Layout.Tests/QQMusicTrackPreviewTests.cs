@@ -84,6 +84,35 @@ public sealed class QQMusicTrackPreviewTests
         Assert.AreEqual(2, reads);
     }
 
+    [TestMethod]
+    public void Bug581_KnownRecordingUsesTheWholeTitleAndEveryArtistEvenWithMultipleSeparators()
+    {
+        const string title = "Three - Merry Christmas Mr. Lawrence (劳伦斯先生圣诞快乐|圣诞快乐，劳伦斯先生)";
+        const string artist = "坂本龙一 (さかもと りゅういち)";
+        var track = Track.From(title, artist + "/Jaques Morelenbaum/Judy Kang");
+        var caption = $"{title} - {artist} / Jaques Morelenbaum / Judy Kang   ";
+        Assert.IsNull(QQMusicTrackPreviewWindow.Parse(caption), "Passive preview cannot infer the separator");
+        Assert.IsTrue(QQMusicTrackPreviewWindow.MatchesCaption(caption, track));
+        Assert.IsFalse(QQMusicTrackPreviewWindow.MatchesCaption(caption, Track.From(title, artist)));
+        Assert.IsFalse(QQMusicTrackPreviewWindow.MatchesCaption(caption, Track.From("Three", track.Artist)));
+        Assert.IsFalse(QQMusicTrackPreviewWindow.MatchesCaption(caption.Replace("Three - ", ""), track));
+        Assert.IsFalse(QQMusicTrackPreviewWindow.MatchesCaption(caption.Replace("Judy Kang", "Other"), track));
+    }
+
+    [DataTestMethod]
+    [DataRow("  Title   - Singer / Guest   ", "Title", "Singer/Guest", true)]
+    [DataRow("Title - Singer - Band", "Title", "Singer - Band", true)]
+    [DataRow("Title - Mix - Singer - Band", "Title - Mix", "Singer - Band", true)]
+    [DataRow("Title - Mix - Singer", "Title", "Singer", false)]
+    [DataRow("Title - Singer", "Title", "", false)]
+    [DataRow("Title - Singer", "", "Singer", false)]
+    [DataRow("Title", "Title", "Singer", false)]
+    [DataRow("Title - Singer / Guest", "Title", "Guest/Singer", false)]
+    public void Bug581_KnownCaptionRequiresBothCompleteFields(string caption, string title, string artist, bool matches)
+    {
+        Assert.AreEqual(matches, QQMusicTrackPreviewWindow.MatchesCaption(caption, Track.From(title, artist)));
+    }
+
     [DataTestMethod]
     [DataRow("QQ音乐")]
     [DataRow("已开始播放提示")]

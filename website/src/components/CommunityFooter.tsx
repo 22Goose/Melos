@@ -11,6 +11,7 @@ import {
   UPSTREAM_AF_REPO_URL,
   UPSTREAM_FLUENT_REPO_URL,
 } from '../data/release';
+import supporters from '../../../docs/supporters.json';
 import { MELOS_SPONSOR } from '../data/sponsor';
 import { SegmentedControl } from './SegmentedControl';
 
@@ -202,29 +203,57 @@ export function CommunityFooter({ locale, sponsorTriggerRef }: CommunityFooterPr
               <div className="sponsor-dialog__codes">
                 {MELOS_SPONSOR.wechatQr && (
                   <figure>
-                    <img
-                      src={MELOS_SPONSOR.wechatQr}
-                      alt={zh ? 'Melos 微信赞赏码' : 'Melos WeChat Pay QR'}
-                      width={754}
-                      height={1024}
-                      loading="lazy"
-                    />
+                    <a href={MELOS_SPONSOR.wechatQr} target="_blank" rel="noreferrer"
+                       title={zh ? '打开原图扫码' : 'Open full-size code'}>
+                      <img
+                        src={MELOS_SPONSOR.wechatQr}
+                        alt={zh ? 'Melos 微信赞赏码' : 'Melos WeChat Pay QR'}
+                        width={754}
+                        height={1024}
+                        loading="lazy"
+                      />
+                    </a>
                     <figcaption>{copy.sponsorModal.wechat}</figcaption>
                   </figure>
                 )}
                 {MELOS_SPONSOR.alipayQr && (
                   <figure>
-                    <img
-                      src={MELOS_SPONSOR.alipayQr}
-                      alt={zh ? 'Melos 支付宝赞赏码' : 'Melos Alipay QR'}
-                      width={683}
-                      height={1024}
-                      loading="lazy"
-                    />
+                    <a href={MELOS_SPONSOR.alipayQr} target="_blank" rel="noreferrer"
+                       title={zh ? '打开原图扫码' : 'Open full-size code'}>
+                      <img
+                        src={MELOS_SPONSOR.alipayQr}
+                        alt={zh ? 'Melos 支付宝赞赏码' : 'Melos Alipay QR'}
+                        width={683}
+                        height={1024}
+                        loading="lazy"
+                      />
+                    </a>
                     <figcaption>{copy.sponsorModal.alipay}</figcaption>
                   </figure>
                 )}
               </div>
+
+              <section className="sponsor-thanks">
+                <h2>{zh ? '谢谢你，让 Melos 继续播放' : 'Thank you for keeping Melos playing'}</h2>
+                <p>{zh
+                  ? '谢谢每一位请过我喝奶茶的朋友，也特别谢谢没有留下名字的你。'
+                  : 'Thank you for the milk tea, especially if you never left a name.'}</p>
+                {supporters.length > 0 && (
+                  <ul>{supporters.map(name => <li key={name}>{name}</li>)}</ul>
+                )}
+                <details>
+                  <summary>{zh ? '想留名或补登记？无需再付款' : 'Add your name, including for past support'}</summary>
+                  <p>{zh
+                    ? '想匿名的话，什么都不用做。想留名，请在 B 站或小红书私信作者，附上支付平台和大致时间。无需发完整账单。核对到账后，代号会随名单更新展示。'
+                    : 'Anonymity is the default. To join, privately message the author on Bilibili or Xiaohongshu with the payment platform and approximate date. No repeat payment or full receipt needed. Your alias appears after verification and the next update.'}</p>
+                  <p>{zh
+                    ? '私信示例 › 我支持过 Melos，同意在软件、官网和公开仓库的感谢名单里署名「你的代号」。'
+                    : 'Sample message › I supported Melos and agree to be credited as “your alias” in the app, website and public repository.'}</p>
+                  <p>{zh
+                    ? '代号最多 16 个字，请勿填真名或联系方式。改名或撤下请在原私信里联系，旧版本和公开仓库历史可能保留原代号。'
+                    : 'Choose up to 16 characters, without real names or contact details. Request changes or removal in the same thread. Earlier releases and public repository history may retain your old alias.'}</p>
+                </details>
+              </section>
 
               {MELOS_SPONSOR.afdianUrl && (
                 <div className="sponsor-dialog__footer-links">

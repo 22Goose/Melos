@@ -1,6 +1,11 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -60,16 +65,16 @@ public sealed class TrayInteractionBoundsTests
             card.Arrange(new System.Windows.Rect(0, 0, card.Width, card.Height));
             card.UpdateLayout();
             Assert.AreEqual("100%", card.Level.Text);
-            Assert.AreEqual(1d, card.FillScale.ScaleX);
+            Assert.AreEqual(100d, card.Filled.Width.Value);
             Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Hint.Visibility);
             Assert.IsTrue(card.Meter.ActualWidth > 18);
             Assert.IsTrue(card.Level.TranslatePoint(new System.Windows.Point(card.Level.ActualWidth, card.Level.ActualHeight), card).X < card.Width);
             card.UpdateHint(tip, new PreviewVolume(0));
             Assert.AreEqual("0%", card.Level.Text);
-            Assert.AreEqual(0d, card.FillScale.ScaleX);
+            Assert.AreEqual(0d, card.Filled.Width.Value);
             card.UpdateHint(tip, new PreviewVolume(72, Muted: true));
             Assert.AreNotEqual("72%", card.Level.Text);
-            Assert.AreEqual(0d, card.FillScale.ScaleX);
+            Assert.AreEqual(0d, card.Filled.Width.Value);
             card.UpdateHint(tip, new PreviewVolume(null));
             Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Meter.Visibility);
             Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Level.Visibility);
@@ -81,6 +86,223 @@ public sealed class TrayInteractionBoundsTests
         Assert.AreEqual(System.Windows.Visibility.Visible, card.Paused.Visibility);
         card.UpdateHint(null);
         Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Footer.Visibility);
+    }
+
+    [STATestMethod]
+    public void Bug590_VolumeChangesKeepTheSameRailAndUseRealRoundedWidths()
+    {
+        var preview = new TrayPreviewContent();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, Title = "法兰西多士", Artist = "告五人" };
+        void Draw(PreviewVolume level)
+        {
+            preview.Update(song, null, level);
+            preview.Measure(new Size(preview.Width, preview.Height));
+            preview.Arrange(new Rect(0, 0, preview.Width, preview.Height));
+            preview.UpdateLayout();
+        }
+
+        Draw(new PreviewVolume(100));
+        double width = preview.Meter.ActualWidth;
+        double right = preview.Level.TranslatePoint(new Point(preview.Level.ActualWidth, 0), preview).X;
+        Assert.IsTrue(width > 110);
+        foreach (int value in new[] { 0, 1, 8, 49, 50, 99, 100 })
+        {
+            Draw(new PreviewVolume(value));
+            Assert.AreEqual(Visibility.Collapsed, preview.Gesture.Visibility);
+            Assert.AreEqual(width, preview.Meter.ActualWidth, .01);
+            Assert.AreEqual(right, preview.Level.TranslatePoint(new Point(preview.Level.ActualWidth, 0), preview).X, .01);
+            Assert.AreEqual(width * value / 100, preview.VolumeInk.ActualWidth, 1.1);
+            Assert.IsTrue(preview.VolumeInk.RenderTransform.Value.IsIdentity);
+            Assert.AreEqual(value == 0, preview.Silent.Visibility == Visibility.Visible);
+            Assert.AreEqual(value >= 50, preview.Loud.Visibility == Visibility.Visible);
+        }
+        Draw(new PreviewVolume(84, Muted: true));
+        Assert.AreEqual(0d, preview.VolumeInk.ActualWidth);
+        Assert.AreEqual(Visibility.Collapsed, preview.Loud.Visibility);
+        Draw(new PreviewVolume(null));
+        Assert.AreEqual(Visibility.Visible, preview.Gesture.Visibility);
+        Draw(new PreviewVolume(75, Modifier: InteractionModifier.Shift));
+        Assert.AreEqual(Visibility.Visible, preview.Gesture.Visibility);
+        Assert.IsTrue(preview.Meter.ActualWidth < width);
+    }
+
+    [STATestMethod]
+    public void CapsuleHintsFitBothTitleLinesInEveryLanguage()
+    {
+        var before = Translations.ActiveLanguage;
+        try
+        {
+            var card = new TrayPreviewContent();
+            var song = MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, Title = "Sweeter Than Fiction (From One Chance)", Artist = "Taylor Swift"
+            };
+            foreach (var language in Enum.GetValues<LocalizationLanguage>())
+            foreach (var key in new[] { "DesktopCard.Pull.Hint", "DesktopCard.Pull.Ready" })
+            {
+                Translations.SetActiveLanguage(language);
+                card.Update(song, Translations.Get(key), pullHint: true);
+                card.Measure(new Size(card.Width, card.Height));
+                card.Arrange(new Rect(0, 0, card.Width, card.Height));
+                card.UpdateLayout();
+                var hint = card.Hint;
+                var line = new FormattedText(hint.Text, Translations.ActiveCulture, hint.FlowDirection,
+                    new Typeface(hint.FontFamily, hint.FontStyle, hint.FontWeight, hint.FontStretch),
+                    hint.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(hint).PixelsPerDip);
+                Assert.IsTrue(line.Width <= ((Grid)hint.Parent).ActualWidth, $"{language} {key}");
+                Assert.IsNull(((Grid)hint.Parent).OpacityMask);
+                var bottom = card.Footer.TranslatePoint(new Point(0, card.Footer.ActualHeight), card.Plate).Y;
+                Assert.IsTrue(bottom <= card.Plate.ActualHeight - 5, $"{language} {key}");
+            }
+        }
+        finally { Translations.SetActiveLanguage(before); }
+    }
+
+    [STATestMethod]
+    public void Bug588_PreviewKeepsTheSleeveAndFeedbackSeparateFromLongTitles()
+    {
+        var art = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new[] { -1 }, 4);
+        var song = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, Artwork = art, Artist = "Taylor Swift",
+            Title = "Sweeter Than Fiction (From One Chance)"
+        };
+        var card = new TrayPreviewContent();
+        void Layout()
+        {
+            card.Measure(new Size(card.Width, card.Height));
+            card.Arrange(new Rect(0, 0, card.Width, card.Height));
+            card.UpdateLayout();
+        }
+        Rect Bounds(FrameworkElement element) => new(element.TranslatePoint(new Point(), card), element.RenderSize);
+        card.Update(song, Translations.Get("DesktopCard.Pull.Hint"), pullHint: true);
+        Layout();
+        Assert.AreEqual(Visibility.Visible, card.Lift.Visibility);
+        Assert.AreEqual(Visibility.Visible, card.Record.Visibility);
+        Assert.AreEqual(Visibility.Collapsed, card.Fallback.Visibility);
+        Assert.IsTrue(card.Disc.IsPlaying);
+        Assert.IsTrue(Bounds(card.Record).Contains(Bounds(card.Status)));
+        Assert.IsTrue(Bounds(card.Record).Right < Bounds(card.Track).Left);
+        Assert.AreEqual(TextWrapping.Wrap, card.Track.TextWrapping);
+        Assert.IsTrue(card.Track.ActualHeight > card.Track.LineHeight * 1.5);
+        Assert.IsTrue(Bounds(card.Track).Bottom <= Bounds(card.Artist).Top + 1);
+        Assert.IsTrue(Bounds(card.Artist).Bottom < Bounds(card.Footer).Top);
+        Assert.IsTrue(Bounds(card.Footer).Bottom < Bounds(card.Plate).Bottom);
+
+        var title = string.Concat(Enumerable.Repeat("Merry Christmas Mr. Lawrence (劳伦斯先生，圣诞快乐) ", 3));
+        card.Update(song with { Title = title, IsPlaying = false }, null, new PreviewVolume(100));
+        Layout();
+        var surface = card.Plate.Background;
+        Assert.IsFalse(card.Disc.IsPlaying);
+        Assert.AreEqual(Visibility.Collapsed, card.Lift.Visibility);
+        Assert.AreEqual("100%", card.Level.Text);
+        Assert.IsTrue(((Grid)card.Track.Parent).ClipToBounds);
+        if (card.Track.TextTrimming == TextTrimming.None)
+        {
+            Assert.IsTrue(card.Track.ActualWidth > ((Grid)card.Track.Parent).ActualWidth);
+            Assert.IsNull(LayoutInformation.GetLayoutClip(card.Track));
+        }
+        var reveal = card.Track.RenderTransform;
+        card.Update(song with { Title = title, Position = 7 }, null, new PreviewVolume(23));
+        Assert.AreSame(surface, card.Plate.Background);
+        Assert.AreSame(reveal, card.Track.RenderTransform);
+        card.Update(song with { Title = "法兰西多士", Artist = "告五人", Artwork = null }, null);
+        Layout();
+        Assert.AreEqual(Visibility.Collapsed, card.Record.Visibility);
+        Assert.AreEqual(Visibility.Visible, card.Fallback.Visibility);
+        Assert.IsTrue(Bounds(card.Fallback).Contains(Bounds(card.Status)));
+        Assert.IsNull(((Grid)card.Track.Parent).OpacityMask);
+        Assert.IsTrue(card.Track.RenderTransform.Value.IsIdentity);
+        Assert.IsTrue(double.IsNaN(card.Track.Width));
+        Assert.AreEqual(Visibility.Collapsed, card.Footer.Visibility);
+    }
+
+    [STATestMethod]
+    public void Bug591_PreviewFooterAndCaptionEdgeStayPutWhenTheSongChanges()
+    {
+        var art = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new[] { -1 }, 4);
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, Artwork = art, Title = "海上月光", Artist = "Melos" };
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            var card = new TrayPreviewContent();
+            VisualTreeHelper.SetRootDpi(card, new DpiScale(scale, scale));
+            Rect Bounds(FrameworkElement e) => new(e.TranslatePoint(new Point(), card), e.RenderSize);
+            Rect Draw(MediaSnapshot current, PreviewVolume? level = null)
+            {
+                card.Update(current, "长按拖出", level, pullHint: !level.HasValue);
+                var size = new Size(card.Width, card.Height);
+                card.Measure(size);
+                card.Arrange(new Rect(size));
+                card.UpdateLayout();
+                Assert.IsTrue(Bounds(card.Track).Top > Bounds(card.Plate).Top);
+                Assert.IsTrue(Bounds(card.Artist).Bottom < Bounds(card.Footer).Top);
+                Assert.AreEqual(Bounds(card.Track).Left, Bounds(card.Footer).Left, .01);
+                return Bounds(card.Footer);
+            }
+
+            var original = Draw(song);
+            Assert.AreEqual(10, Bounds(card.Plate).Bottom - original.Bottom, .9);
+            var longer = song with { Title = "Sweeter Than Fiction (From One Chance)" };
+            Assert.AreEqual(original, Draw(longer));
+            Assert.AreEqual(TextWrapping.Wrap, card.Track.TextWrapping);
+            Assert.AreEqual(original, Draw(song with { Artwork = null }, new PreviewVolume(48)));
+            var bare = Bounds(card.Fallback);
+            Assert.AreEqual(16, original.Left - bare.Right, 1);
+            Assert.AreEqual(bare.Left + bare.Width / 2, Bounds(card.Status).Left + card.Status.ActualWidth / 2, .6);
+            Assert.AreEqual(original, Draw(longer, new PreviewVolume(1)));
+            Assert.AreEqual(14, original.Left - Bounds(card.Record).Right, 1);
+            Assert.AreEqual(original, Draw(song, new PreviewVolume(100)));
+        }
+    }
+
+    [STATestMethod]
+    public void Bug591_SleeveSharesThePlateEdgesAndStatusCentersOnTheExposedRecord()
+    {
+        var art = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new[] { -1 }, 4);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            var card = new TrayPreviewContent();
+            VisualTreeHelper.SetRootDpi(card, new DpiScale(scale, scale));
+            card.Update(MediaSnapshot.Disconnected with { Artwork = art, Title = "海上月光" }, null);
+            var size = new Size(card.Width, card.Height);
+            card.Measure(size);
+            card.Arrange(new Rect(size));
+            card.UpdateLayout();
+
+            Rect Bounds(FrameworkElement e) => new(e.TranslatePoint(new Point(), card), e.RenderSize);
+            var face = Bounds(card.Plate);
+            var cover = Bounds(card.Sleeve);
+            Assert.AreEqual(face.TopLeft, cover.TopLeft);
+            Assert.AreEqual(face.Bottom, cover.Bottom, .01);
+            Assert.AreEqual(cover.Height, card.Sleeve.Clip.Bounds.Height, .01);
+            Assert.IsTrue(card.Sleeve.Clip.IsFrozen);
+            double seam = cover.Right - cover.Height / 12;
+            double center = (seam + Bounds(card.Record).Right) / 2;
+            Assert.AreEqual(center, Bounds(card.Status).Left + card.Status.ActualWidth / 2, .85);
+            Assert.IsTrue(card.Disc.RimIntensity is > 0 and < 1);
+            Assert.AreEqual(1d, new AFMediaBar.Components.MatteVinylDisc().RimIntensity);
+        }
+    }
+
+    [STATestMethod]
+    public void PreviewFitsTrayAndCapsuleAnchorsOnOffsetScreens()
+    {
+        var card = new TrayPreviewContent();
+        foreach (double scale in new[] { 1, 1.25, 1.75, 2 })
+        foreach (var area in new[] { new Rect(-1080, 363, 1080, 1872), new Rect(0, 0, 1920, 1032) })
+        foreach (var edge in Enum.GetValues<TaskbarEdge>())
+        {
+            Size size = new(card.Width * scale, card.Height * scale);
+            var anchor = edge switch
+            {
+                TaskbarEdge.Left => new Rect(area.Left - 40, area.Bottom - 35, 40, 35),
+                TaskbarEdge.Right => new Rect(area.Right, area.Top, 40, 35),
+                TaskbarEdge.Top => new Rect(area.Left, area.Top - 40, 320, 40),
+                _ => new Rect(area.Right - 32, area.Bottom, 32, 40)
+            };
+            var origin = TaskbarPopupPlacement.CalculateOrigin(area, anchor, size, 8, false, edge);
+            Assert.IsTrue(area.Contains(new Rect(origin, size)));
+        }
     }
 
     [STATestMethod]

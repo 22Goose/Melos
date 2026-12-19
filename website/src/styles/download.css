@@ -817,6 +817,41 @@ dialog.optical-dialog.sponsor-dialog {
   font-weight: 600;
 }
 
+.sponsor-dialog__codes a {
+  display: block;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+
+.sponsor-thanks {
+  display: grid;
+  gap: 6px;
+  color: #b4bdcc;
+  font-size: 0.83rem;
+  line-height: 1.65;
+}
+
+.sponsor-thanks h2 {
+  color: #edf0f5;
+  font-size: 0.96rem;
+}
+
+.sponsor-thanks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  color: #edf0f5;
+  overflow-wrap: anywhere;
+}
+
+.sponsor-thanks summary {
+  cursor: pointer;
+  color: #91d9cd;
+}
+
+.sponsor-thanks details p { margin-top: 6px; }
+
 .sponsor-dialog__footer-links {
   display: flex;
   flex-wrap: wrap;

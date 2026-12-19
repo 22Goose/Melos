@@ -117,6 +117,12 @@ public static class RunningPlayerDiagnosticPolicy
             ["vlc"], ["vlc"], "Media.Diagnostic.Guide.Vlc"),
         new("moekoemusic", null, "MoeKoe Music", "MoeKoe Music.exe",
             ["MoeKoe Music", "MoeKoeMusic"], MediaSourceKindPolicy.MoeKoeIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("neriplayer", "Service.MediaSource.NeriPlayer", "NeriPlayer", "neri-player-desktop.exe",
+            ["neri-player-desktop", "NeriPlayer"], MediaSourceKindPolicy.NeriPlayerIds, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("huaweimusic", "Service.MediaSource.HuaweiMusic", "HUAWEI Music", "HuaweiMusic.exe",
+            ["HuaweiMusic", "HUAWEI Music"], MediaSourceKindPolicy.HuaweiMusicIds, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("itunes", null, "iTunes", "iTunes.exe",
+            ["iTunes"], MediaSourceKindPolicy.ITunesIds, "Media.Diagnostic.Guide.ITunes"),
         new("yesplaymusic", null, "YesPlayMusic", "YesPlayMusic.exe",
             ["YesPlayMusic"], MediaSourceKindPolicy.YesPlayMusicIdFragments, "Media.Diagnostic.Guide.GenericSmtc")
     ];

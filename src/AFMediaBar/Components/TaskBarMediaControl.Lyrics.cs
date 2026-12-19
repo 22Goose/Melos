@@ -77,9 +77,14 @@ public partial class TaskBarMediaControl
     private static double ResolveTaskbarLyricRowClipHeight(double contentHeight) =>
         Math.Clamp(TaskbarLyricRowClipHeightDip, 22, Math.Max(22, contentHeight - 2));
 
-    /// <summary>
-    /// Center single-line lyrics at their natural height; other surfaces retain their secondary-row layout.
-    /// </summary>
+    private bool HasTwoTaskbarRows => _currentMode == WindowMode.Taskbar && !_isVertical &&
+        SongLyricsPanel.Visibility == Visibility.Visible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible;
+
+    private bool HasLyricRail => SettingsManager.Current.TaskbarExperience.RestProgressVisible && _snapshot.Duration > 0;
+
+    private double TaskbarLyricRowHeight(double height) =>
+        Math.Clamp((height - (HasLyricRail ? 5 : 1)) / 2, 1, TaskbarLyricDualRowClipHeightDip);
+
     private void ConfigureTaskbarLyricRowGeometry(double contentHeight, bool dualRow)
     {
         if (_currentMode == WindowMode.Taskbar && _isVertical)
@@ -92,24 +97,23 @@ public partial class TaskBarMediaControl
             return;
         }
 
-        if (dualRow)
-        {
-            SongLyricsPanel.VerticalAlignment = VerticalAlignment.Center;
-            SongLyricsPanel.Margin = new Thickness(0);
-            SongLyricsContainer.Height = ResolveTaskbarLyricDualRowClipHeight(contentHeight);
-            SongLyricsContainer.VerticalAlignment = VerticalAlignment.Stretch;
-            return;
-        }
-
         SongLyricsPanel.VerticalAlignment = VerticalAlignment.Center;
-        SongLyricsPanel.Margin = new Thickness(0);
-        SongLyricsContainer.ClearValue(FrameworkElement.HeightProperty);
+        SongLyricsPanel.Margin = dualRow && HasLyricRail ? new Thickness(0, 0, 0, 4) : new Thickness(0);
+        SongLyricsContainer.MinHeight = dualRow ? 0 : TaskbarLyricDualRowClipHeightDip;
         SongLyricsContainer.Padding = new Thickness(0);
         SongLyricsContainer.VerticalAlignment = VerticalAlignment.Center;
+        if (dualRow)
+        {
+            double rowHeight = TaskbarLyricRowHeight(contentHeight);
+            SongLyricsContainer.Height = rowHeight;
+            SongLyricsSecondaryContainer.SetCurrentValue(FrameworkElement.HeightProperty, rowHeight);
+        }
+        else
+        {
+            SongLyricsContainer.ClearValue(FrameworkElement.HeightProperty);
+            SongLyricsSecondaryContainer.SetCurrentValue(FrameworkElement.HeightProperty, double.NaN);
+        }
     }
-
-    private static double ResolveTaskbarLyricDualRowClipHeight(double contentHeight) =>
-        Math.Clamp(TaskbarLyricDualRowClipHeightDip, 18, Math.Max(18, (contentHeight - 4) / 2));
 
     /// <summary>裁剪矩形在容器高度不可用时的兜底高度。/ Fallback clip height used when the container height is unavailable.</summary>
     private const double LyricHighlightFallbackHeight = TaskbarLyricRowClipHeightDip;

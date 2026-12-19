@@ -32,6 +32,32 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
+    public void Bug592_SoftwareRenderingIsOptInAndIndependentOfFrameRate()
+    {
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            Assert.IsFalse(SettingsManager.Current.UseSoftwareRendering);
+            SettingsManager.Current.PerformanceMode = PerformanceTierPreference.Balanced;
+            SettingsManager.Current.UseSoftwareRendering = true;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using (var reader = new SettingsPersistenceService(_directory))
+        {
+            reader.Initialize();
+            Assert.IsTrue(SettingsManager.Current.UseSoftwareRendering);
+            Assert.AreEqual(PerformanceTierPreference.Balanced, SettingsManager.Current.PerformanceMode);
+            SettingsManager.Current.UseSoftwareRendering = false;
+            reader.Flush();
+        }
+        using var verify = new SettingsPersistenceService(_directory);
+        verify.Initialize();
+        Assert.IsFalse(SettingsManager.Current.UseSoftwareRendering);
+        Assert.AreEqual(PerformanceTierPreference.Balanced, SettingsManager.Current.PerformanceMode);
+    }
+
+    [TestMethod]
     [DataRow(-1340.5, 200.0)]
     [DataRow(360.0, -895.5)]
     [DataRow(-794.5, -112.5)]

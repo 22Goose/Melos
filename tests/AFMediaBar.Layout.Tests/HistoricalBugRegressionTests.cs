@@ -383,11 +383,59 @@ public sealed class HistoricalBugRegressionTests
     }
 
     [TestMethod]
+    public void Bug568_OnlyDispatchMayUseTheLongFooterBudget()
+    {
+        var code = ReadRepoFile("src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicProgress.cs");
+        StringAssert.Contains(code, "ShouldContinuePrewarm, OptionalFooterBudget)");
+        int start = code.IndexOf("long layoutStarted =", StringComparison.Ordinal);
+        int click = code.IndexOf("DispatchSliderClick(window, point, bar.Y)", start, StringComparison.Ordinal);
+        StringAssert.Contains(code[start..click], "WaitForReleaseAsync(RemainingLayoutBudget())");
+        Assert.AreEqual(2, code[start..click].Split("stillSelected, RemainingLayoutBudget())").Length - 1);
+        int verify = code.IndexOf("if (attempt >= 19", click, StringComparison.Ordinal);
+        StringAssert.Contains(code[click..verify], "catch (TimeoutException)");
+        StringAssert.Contains(code[click..verify], "if (clockTimedOut) return null;");
+        StringAssert.Contains(code[click..verify], "stillSelected, OptionalFooterBudget)");
+        Assert.IsFalse(code[verify..].Contains("await ReadFooterAsync(", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug570_RestartResourcesKeepHistoricalAndCurrentMeasurementsSeparate()
+    {
+        var script = ReadRepoFile("tools", "read-restart-evidence.ps1");
+        var historic = script.IndexOf("Get-Content -LiteralPath $logPath", StringComparison.Ordinal);
+        var live = script.IndexOf("if (-not $PSBoundParameters.ContainsKey('At'))", StringComparison.Ordinal);
+        StringAssert.Contains(script[historic..live], "$time -ge $filter.StartTime -and $time -le $At");
+        StringAssert.Contains(script[historic..live], "-Tail 5000");
+        StringAssert.Contains(script[live..], "pid_$($process.Id)_*");
+        StringAssert.Contains(script[live..], "$process.HasExited");
+        Assert.IsFalse(script.Contains("Get-Process |", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(script.Contains("Write-Output $_", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public void Bug592_StartVersionIsTimeBoundedAndSoftwareRenderingPrecedesTheProbe()
+    {
+        var script = ReadRepoFile("tools", "read-restart-evidence.ps1");
+        var limit = script.IndexOf("$time -ge $filter.StartTime -and $time -le $At", StringComparison.Ordinal);
+        Assert.IsTrue(limit >= 0);
+        StringAssert.Contains(script[limit..], "$time -gt $lastStart");
+        StringAssert.Contains(script[limit..], "$lastVersion = $Matches[1]");
+        StringAssert.Contains(script[limit..], "$body -cmatch $startPattern");
+        StringAssert.Contains(script, "session start: Melos ");
+        var policy = ReadRepoFile("src", "AFMediaBar", "Classes", "Services", "Diagnostics", "HardwarePerformanceTierPolicy.cs");
+        var init = policy.IndexOf("public static PerformanceTierBudget Initialize(", StringComparison.Ordinal);
+        var probe = policy.IndexOf("HardwareCapabilityProbe.Probe()", init, StringComparison.Ordinal);
+        StringAssert.Contains(policy[init..probe], "if (SettingsManager.Current.UseSoftwareRendering)");
+        StringAssert.Contains(policy[init..probe], "RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly");
+        Assert.IsFalse(policy[probe..].Contains("RenderOptions.ProcessRenderMode =", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Bug565_RestartEvidenceDoesNotExportMessagesOrChangeTheSystem()
     {
         var script = ReadRepoFile("tools", "read-restart-evidence.ps1");
         foreach (var expected in new[] { "Get-WinEvent", "Kernel-Power/41", "User32/1074", "BugCheck/1001",
-            "Display/4101", "WHEA-Logger/18", "Exhaustion-Detector/2004" })
+            "Display/4101", "WHEA-Logger/[0-9]+", "Exhaustion-Detector/2004" })
             StringAssert.Contains(script, expected);
         foreach (var forbidden in new[] { ".Message", "FormatDescription", "Invoke-WebRequest", "Invoke-RestMethod",
             "Set-ItemProperty", "wevtutil", "Restart-Computer", "Stop-Computer", "shutdown.exe" })

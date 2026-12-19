@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using Lyricify.Lyrics.Searchers;
 using Lyricify.Lyrics.Searchers.Helpers;
@@ -87,12 +89,11 @@ public sealed class QQMusicLyricsRecordingTests
                 fallbackCalled = true;
                 return Task.FromResult<QQMusicSearchResult?>(fallbackCandidate);
             },
-            lyricFetcher: (match, eagerLegacy, _) =>
+            lyricFetcher: (match, _) =>
             {
                 Assert.AreSame(fallbackCandidate, match);
-                Assert.IsFalse(eagerLegacy);
                 return Task.FromResult<(string?, string?)>(("[00:01.00]煤气灯不禁影照\n[00:05.00]街头一对", null));
-            });
+            }, legacyFetcher: (_, _) => throw new AssertFailedException("No legacy lookup for usable non-desktop lyrics."));
 
         var result = await provider.GetLyricsAsync(qqRequest, CancellationToken.None);
 
@@ -117,7 +118,8 @@ public sealed class QQMusicLyricsRecordingTests
             desktopLookup: (_, _) => Task.FromResult<(QQMusicSearchResult?, bool)>((null, true)),
             catalogLookup: (_, _) => Task.FromResult<QQMusicSearchResult?>(null),
             fallbackSearch: (_, _, _, _) => Task.FromResult<QQMusicSearchResult?>(wrongAlbumCandidate),
-            lyricFetcher: (_, _, _) => Task.FromResult<(string?, string?)>(("[00:01.00]should not be fetched", null)));
+            lyricFetcher: (_, _) => throw new AssertFailedException("Unexpected QRC lookup."),
+            legacyFetcher: (_, _) => throw new AssertFailedException("Unexpected LRC lookup."));
 
         var result = await provider.GetLyricsAsync(qqRequest, CancellationToken.None);
         Assert.IsNull(result);
@@ -251,6 +253,143 @@ public sealed class QQMusicLyricsRecordingTests
         Assert.IsFalse(ambiguous);
         Assert.IsNotNull(candidate);
         Assert.AreEqual("004CDgL23EjCbl", candidate.Mid);
+    }
+
+    [TestMethod]
+    [DataRow(579, 100)]
+    [DataRow(270, 7)]
+    public async Task Bug584_EnsembleSummaryIsOnlyAHintAndDetailsIdentifyTheEdition(int seconds, int count)
+    {
+        const string title = "合唱 (周年纪念版)";
+        var names = Enumerable.Range(1, count).Select(i => $"歌手{i}").ToArray();
+        var artist = string.Join("/", names);
+        var request = new LyricsRequest(title, artist, title, seconds, null, SourceAppId: "Tencent.QQMusic");
+        var correct = new QQMusicSearchResult(title, names, title, null, seconds * 1000, "1", "right");
+        var wrong = new QQMusicSearchResult("合唱", names, "合唱", null, 483000, "2", "other");
+        using var handler = new SmartboxStubHandler("合唱 歌手1",
+            """{"mid":"other","name":"合唱","singer":"歌手1/歌手2/歌手3/歌手4"},{"mid":"right","name":"合唱","singer":"歌手1/歌手2/歌手3/歌手4"}""");
+        using var client = new HttpClient(handler);
+        async Task<QQMusicSearchResult?> Lookup(LyricsRequest r, bool native = true) =>
+            (await QQMusicCatalogLookup.FindCandidateAsync(r, native, default, client,
+                (mid, _) => Task.FromResult<QQMusicSearchResult?>(mid == "right" ? correct : wrong))).Candidate;
+
+        Assert.AreSame(correct, await Lookup(request));
+        Assert.AreEqual("合唱 歌手1", handler.Keys.Single());
+        Assert.AreSame(correct, await Lookup(request with { SourceAppId = "Spotify.exe" }, false));
+        Assert.IsNull(await Lookup(request with { Artist = artist + "/另一人" }));
+        Assert.IsNull(await Lookup(request with { Artist = artist.Replace($"歌手{count}", "换人") }));
+        Assert.IsNull(await Lookup(request with { Title = "合唱 (伴奏版)" }));
+        Assert.IsNull(await Lookup(request with { DurationSeconds = seconds - 5 }));
+        var compact = request with { Title = "合唱", Artist = string.Join("/", names.Take(4)) };
+        Assert.AreSame(correct, await Lookup(compact));
+        Assert.IsFalse(QQMusicCatalogLookup.MatchesRecording(compact, correct));
+        foreach (var invalid in new[]
+        {
+            compact with { SourceAppId = "kuwo.exe" }, compact with { SourceAppId = "bodian_pc" },
+            compact with { Artist = "歌手1/歌手2/歌手3" }, compact with { Artist = "歌手2/歌手1/歌手3/歌手4" },
+            compact with { DurationSeconds = null }, compact with { DurationSeconds = seconds + 1.5 },
+            compact with { Album = "" }, compact with { Album = "合唱现场" },
+            compact with { MatchStrictness = LyricsMatchStrictness.Strict },
+            compact with { MatchStrictness = LyricsMatchStrictness.Exact }
+        })
+            Assert.IsNull(await Lookup(invalid), invalid.ToString());
+    }
+
+    [TestMethod]
+    public async Task Bug584_AmbiguousShortCreditsNeverChooseTheFirstRecording()
+    {
+        using var handler = new SmartboxStubHandler("Chorus",
+            """{"mid":"a","name":"Chorus","singer":"A/B/C/D"},{"mid":"b","name":"Chorus","singer":"A/B/C/D"}""");
+        using var client = new HttpClient(handler);
+        var request = new LyricsRequest("Chorus", "A/B/C/D", "Record", 270, null, SourceAppId: "QQMusic.exe");
+        var result = await QQMusicCatalogLookup.FindCandidateAsync(request, true, default, client,
+            (id, _) => Task.FromResult<QQMusicSearchResult?>(
+                new QQMusicSearchResult("Chorus", ["A","B","C","D",id + " guest"], "Record", null, 270000, id, id)));
+        Assert.IsNull(result.Candidate);
+        Assert.IsTrue(result.Ambiguous);
+    }
+
+    [TestMethod]
+    [DataRow(true, "[00:00.00]暂无歌词")]
+    [DataRow(false, "no timing")]
+    [DataRow(false, "")]
+    public async Task Bug585_UnusableWordLyricsKeepTheSameRecordingsLineFallback(bool desktop, string text)
+    {
+        var record = new QQMusicSearchResult("Chorus", ["Singer"], "Record", null, 270000, "1", "verified")
+            { MatchType = CompareHelper.MatchType.Perfect };
+        var calls = 0;
+        var provider = new QQMusicLyricsProvider(
+            (_, _) => Task.FromResult<(QQMusicSearchResult?, bool)>((desktop ? record : null, false)),
+            (_, _) => Task.FromResult<QQMusicSearchResult?>(record),
+            (_, _, _, _) => throw new AssertFailedException("No second recording search."),
+            (_, _) => Task.FromResult<(string?, string?)>((text, null)),
+            (mid, _) =>
+            {
+                calls++;
+                Assert.AreEqual(record.Mid, mid);
+                return Task.FromResult<(string?, string?)>(("[00:01.00]First verse\n[00:03.00]Next verse", null));
+            });
+        var lyrics = await provider.GetLyricsAsync(
+            new LyricsRequest("Chorus", "Singer", "Record", 270, null, SourceAppId: "QQMusic.exe"), default);
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual("QQMusic:mid:verified", lyrics?.TimingKey);
+        Assert.AreEqual(2, lyrics?.Document.Lines.Count);
+    }
+
+    [TestMethod]
+    public async Task Bug585_ChangingTracksDuringPrimaryFetchDoesNotStartLegacyLookup()
+    {
+        using var cancel = new CancellationTokenSource();
+        var record = new QQMusicSearchResult("Song", ["Singer"], "Record", null, 270000, "1", "id")
+            { MatchType = CompareHelper.MatchType.Perfect };
+        var provider = new QQMusicLyricsProvider(
+            (_, _) => Task.FromResult<(QQMusicSearchResult?, bool)>((null, false)),
+            (_, _) => Task.FromResult<QQMusicSearchResult?>(record),
+            (_, _, _, _) => throw new AssertFailedException(),
+            (_, _) => { cancel.Cancel(); return Task.FromResult<(string?, string?)>(default); },
+            (_, _) => throw new AssertFailedException("Cancelled lookup touched legacy endpoint."));
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => provider.GetLyricsAsync(
+            new LyricsRequest("Song", "Singer", "Record", 270, null), cancel.Token));
+    }
+
+    [TestMethod]
+    public async Task Bug584_AutomaticFallbackChecksTheSameReleaseAcrossPlayerFamilies()
+    {
+        const string title = "Ensemble (Anniversary Version)";
+        var names = new[] { "Alice", "Bob", "Carol", "Dana", "Eric", "Frank" };
+        using var handler = new SmartboxStubHandler("Ensemble Alice",
+            """{"mid":"same","name":"Ensemble","singer":"Alice/Bob/Carol/Dana"}""");
+        using var client = new HttpClient(handler);
+        var provider = new QQMusicLyricsProvider(
+            (_, _) => Task.FromResult<(QQMusicSearchResult?, bool)>((null, false)),
+            async (r, token) => (await QQMusicCatalogLookup.FindCandidateAsync(r,
+                LyricsSourcePolicy.ResolvePreferredSourceName(r.SourceAppId) == LyricsSourceCatalog.QQMusic,
+                token, client, (mid, _) => Task.FromResult<QQMusicSearchResult?>(
+                    new QQMusicSearchResult(title, names, title, null, 270000, "1", mid)))).Candidate,
+            (_, _, _, _) => Task.FromResult<QQMusicSearchResult?>(null),
+            (_, _) => Task.FromResult<(string?, string?)>(("[00:01.00]The first line\n[00:03.00]The second line", null)),
+            (_, _) => throw new AssertFailedException("No legacy needed."));
+        var service = new LyricsService(provider)
+        {
+            LocalLyrics = new MusicPlayer2LocalLyrics(_ => null) { MusicBeePath = () => null }
+        };
+        string[] sources =
+        [
+            "Tencent.QQMusic", "cloudmusic.exe", "KuGou.exe", "kwmusic.exe", "bodian_pc", "SodaMusic.exe",
+            "lx-music", "any-listen", "AIMP.exe", "foobar2000.exe", "MusicBee.exe", "MusicPlayer2.exe",
+            "SaltPlayer", "AppleMusic.exe", "cn.moekoe.music", MediaSourceKindPolicy.Listen1IdFragments[0],
+            "YesPlayMusic", "Spotify.exe", "Cider", "Tidal", "Qobuz", "Deezer", "SoundCloud", "music.youtube"
+        ];
+        foreach (var source in sources)
+        {
+            Assert.IsNotNull(MediaSourceKindPolicy.TryResolveCanonicalFamily(source), source);
+            var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(title, string.Join("/", names), source, title);
+            var request = new LyricsRequest(metadata.Title, metadata.Artist, title, 270.1, null, SourceAppId: source);
+            var result = await service.GetLyricsAsync(request, default);
+            Assert.AreEqual("QQMusic:mid:same", result?.TimingKey, source);
+            Assert.AreEqual(2, result?.Document.Lines.Count, source);
+            Assert.IsNull(await service.GetLyricsAsync(request with { DurationSeconds = 285 }, default), source);
+        }
     }
 
     private sealed class SmartboxStubHandler(

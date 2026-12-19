@@ -103,6 +103,7 @@
     <Resource Include="Assets\icon_white.ico" />
     <Resource Include="Assets\tray_dark.ico" />
     <Resource Include="Assets\tray_white.ico" />
+    <EmbeddedResource Include="..\..\docs\supporters.json" LogicalName="Melos.Supporters.json" />
     <Resource Include="Assets\Sponsor\*.png" />
     <Resource Include="Assets\Sponsor\*.jpg" />
     <Resource Include="Assets\Sponsor\*.jpeg" />

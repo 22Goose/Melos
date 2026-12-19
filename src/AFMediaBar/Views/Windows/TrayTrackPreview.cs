@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Utils;
 
 namespace AFMediaBar.Views.Windows;
 
@@ -83,15 +84,22 @@ internal sealed class TrayTrackPreview : IDisposable
 
     // WPF UI's implicit Window style forces 460×320 minimums, leaving a large
     // invisible margin between the surface and the notification icon.
-    internal static Window CreateWindow(FrameworkElement content) => new()
+    internal static Window CreateWindow(FrameworkElement content)
     {
-        Style = null, MinWidth = 0, MinHeight = 0,
-        WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
-        ShowActivated = false, Focusable = false, ShowInTaskbar = false,
-        AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent,
-        IsHitTestVisible = false, Topmost = true, Width = content.Width, Height = content.Height,
-        Content = content
-    };
+        var window = new Window
+        {
+            Style = null, MinWidth = 0, MinHeight = 0,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            Focusable = false, ShowInTaskbar = false,
+            AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent,
+            IsHitTestVisible = false, Topmost = true, Width = content.Width, Height = content.Height,
+            Content = content
+        };
+        // WPF can activate a passive flyout during its first mixed-DPI placement.
+        // Install the same scoped guard as the other passive windows before Show.
+        WindowHelper.SetNoActivate(window);
+        return window;
+    }
 
     internal static void PreparePassiveWindow(Window window)
     {

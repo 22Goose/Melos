@@ -267,6 +267,53 @@ public sealed class PerformanceAndStabilityRemediationTests
     }
 
     [TestMethod]
+    public void Bug569_PanelInputResumesIdleOnceWithoutPollingOrWakingLockedSessions()
+    {
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var level = typeof(MemoryPruneCoordinator).GetField("_level", flags)!;
+        int probes = 0, changes = 0;
+        coordinator.SetPlaybackActivityProvider(() => { probes++; return false; });
+        coordinator.LevelChanged += (_, _) => changes++;
+        foreach (var state in new[] { MemoryPruneLevel.Suspended, MemoryPruneLevel.DisplayOff, MemoryPruneLevel.None })
+        {
+            level.SetValue(coordinator, state);
+            coordinator.ResumeOnPanelInput();
+            Assert.AreEqual(state, coordinator.CurrentLevel);
+        }
+        level.SetValue(coordinator, MemoryPruneLevel.Idle);
+        foreach (string field in new[] { "_isSuspended", "_isSessionLocked", "_isDisplayOff" })
+        {
+            var signal = typeof(PowerStateMonitor).GetField(field, flags)!;
+            signal.SetValue(power, true);
+            coordinator.ResumeOnPanelInput();
+            Assert.AreEqual(MemoryPruneLevel.Idle, coordinator.CurrentLevel);
+            signal.SetValue(power, false);
+        }
+        Assert.AreEqual(0, changes);
+        coordinator.ResumeOnPanelInput();
+        coordinator.ResumeOnPanelInput();
+        Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+        Assert.AreEqual(1, changes);
+        Assert.AreEqual(0, probes);
+
+        var host = File.ReadAllText(Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        int queued = host.IndexOf("private void ScheduleOpenFullPanelRequested(", StringComparison.Ordinal);
+        int posted = host.IndexOf("Dispatcher.BeginInvoke(", queued, StringComparison.Ordinal);
+        int resume = host.IndexOf("_memoryPruneCoordinator.ResumeOnPanelInput()", posted, StringComparison.Ordinal);
+        int check = host.IndexOf("await CanDispatchPanelAsync(", resume, StringComparison.Ordinal);
+        int end = host.IndexOf("internal Task<bool> CheckPanelHostAsync", check, StringComparison.Ordinal);
+        StringAssert.Contains(host[posted..resume], "version != _panelRequestVersion");
+        StringAssert.Contains(host[check..end], "DispatcherPriority.Normal");
+        int controls = host.IndexOf("MediaControl.ApplyBackgroundPruneLevel(level)", StringComparison.Ordinal);
+        int timers = host.IndexOf("ResumeOperationalTimers();", controls, StringComparison.Ordinal);
+        StringAssert.Contains(host[controls..timers], "if (!wasSuspended && !IsBackgroundPruned)");
+    }
+
+    [TestMethod]
     public void Bug559_PanelIdleAndCloseKeepTheWorkingSetForTheNextClick()
     {
         Assert.AreEqual(7, (int)MemoryTrimTrigger.PanelIdleExpired);

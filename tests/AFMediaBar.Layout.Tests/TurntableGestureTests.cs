@@ -269,6 +269,69 @@ public sealed class TurntableGestureTests
     }
 
     [TestMethod]
+    public void Bug583_PauseAtSharedEdgeAfterLongVerticalCapsulePullOpensTheOtherScreen()
+    {
+        var portrait = new Screen { monitorArea = new(-1080, 363, 1080, 1920), dpiX = 96, dpiY = 96, deviceId = "portrait" };
+        foreach (int x in new[] { 38, 0, -1, -25 })
+        {
+            var route = new TurntableGesture(new(308, 2110), [portrait, Main]) { FromCapsule = true };
+            route.Sample(new(308, 2110), 0);
+            route.Sample(new(740, 1040), 1000);
+            route.Sample(new(x, 1040), 2600);
+            route.Sample(new(x, 1040), 3200);
+            Assert.AreEqual("portrait", route.Target?.deviceId, $"x={x}");
+            Assert.AreEqual("Turntable.Left", route.Hint);
+            route.Sample(new(-120, 1040), 3900);
+            Assert.IsNull(route.Target);
+        }
+        var right = new TurntableGesture(new(3530, 2110), [Main, Right]) { FromCapsule = true };
+        right.Sample(new(3802, 1040), 2000);
+        Assert.AreEqual("right", right.Target?.deviceId);
+        Assert.AreEqual("Turntable.Right", right.Hint);
+    }
+
+    [TestMethod]
+    public void Bug583_OnlyCapsulesMovingTowardAnAdjacentDisplayUseTheWiderBand()
+    {
+        var route = new TurntableGesture(new(308, 2110), [Left, Main]) { FromCapsule = true };
+        route.Sample(new(38, 1040), 1000); // Below the left monitor.
+        Assert.IsNull(route.Target);
+        route.Sample(new(100, 640), 2000); // Away from the seam.
+        Assert.IsNull(route.Target);
+        var vertical = new TurntableGesture(new(45, 2110), [Left, Main]) { FromCapsule = true };
+        vertical.Sample(new(38, 640), 1000);
+        Assert.IsNull(vertical.Target);
+        var deck = new TurntableGesture(new(308, 2110), [Left, Main]);
+        deck.Sample(new(38, 640), 1000);
+        Assert.IsNull(deck.Target);
+        route.Sample(new(38, 640), 3000);
+        Assert.AreEqual("left", route.Target?.deviceId);
+        route.Sample(new(38, 4), 4000);
+        Assert.AreEqual("Turntable.Here", route.Hint);
+    }
+
+    [TestMethod]
+    public void Bug586_ReturnFromLowerDpiScreenUsesTheReceivingScaleAndRequiresATouchingEdge()
+    {
+        var portrait = new Screen { monitorArea = new(-1080, 363, 1080, 1920), dpiX = 96, dpiY = 96, deviceId = "portrait" };
+        var route = new TurntableGesture(new(-300, 2220), [portrait, Main]) { FromCapsule = true };
+        route.Sample(new(38, 1040), 1000);
+        Assert.AreEqual("main", route.Target?.deviceId);
+        route.Sample(new(48, 1040), 1600);
+        Assert.IsNull(route.Target);
+        route.Sample(new(15, 300), 2500);
+        Assert.IsNull(route.Target);
+        var gap = new Screen { monitorArea = new(10, 0, 3840, 2160), dpiX = 168, dpiY = 168, deviceId = "gap" };
+        route = new TurntableGesture(new(-300, 2220), [portrait, gap]) { FromCapsule = true };
+        route.Sample(new(12, 1040), 1000);
+        Assert.IsNull(route.Target);
+        // Existing horizontal throws still work when display edges do not meet.
+        route.Sample(new(-310, 880), 2000);
+        route.Sample(new(-100, 880), 2060);
+        Assert.AreEqual("gap", route.Target?.deviceId);
+    }
+
+    [TestMethod]
     public void HorizontalMomentumExpiresAndSlowPlacementSurvivesASeam()
     {
         var gesture = new TurntableGesture(new(1700, 600), [Left, Main, Right]);

@@ -14,6 +14,25 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MediaSourceCompatibilityTests
 {
     [TestMethod]
+    [DataRow("moe.ouom.neriplayer.desktop", "neriplayer", "neri-player-desktop")]
+    [DataRow("NeriPlayer.exe", "neriplayer", "NeriPlayer")]
+    [DataRow("neri-player-desktop.exe", "neriplayer", "neri-player-desktop")]
+    [DataRow("华为音乐", "huaweimusic", "HuaweiMusic")]
+    [DataRow("HuaweiMusic.exe", "huaweimusic", "HuaweiMusic")]
+    [DataRow("iTunes.exe", "itunes", "iTunes")]
+    [DataRow("iTunes.SMTC.exe", "itunes", "iTunes")]
+    [DataRow("49586DaveAntoine.MediaControllerforiTunes_publisher!App", "itunes", "iTunes")]
+    public void Bug593_DesktopSessionsShareDiagnosticsAndAudioRouting(string id, string family, string process)
+    {
+        Assert.AreEqual(family, MediaSourceKindPolicy.TryResolveCanonicalFamily(id));
+        Assert.IsTrue(RunningPlayerDiagnosticPolicy.MatchesGuidePlayer(family, id));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(id, new(true, [process + ".exe"])));
+        CollectionAssert.Contains(new MediaSourceProcessResolver().ResolveProcessNames(id).ToArray(), process);
+        Assert.IsFalse(MediaSourceKindPolicy.IsSupportedMusicSource("MSEdge." + id));
+        Assert.IsFalse(MediaSourceKindPolicy.IsSupportedMusicSource(id + ".helper"));
+    }
+
+    [TestMethod]
     [DataRow("cn.MoeKoe.Music")]
     [DataRow("MoeKoe Music.exe")]
     [DataRow("MoeKoeMusic.exe")]

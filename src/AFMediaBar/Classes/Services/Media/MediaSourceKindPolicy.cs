@@ -33,6 +33,9 @@ public static class MediaSourceKindPolicy
         "ecamjejcnilmceaconfagfdflbgcpdhe"
     ];
     internal static readonly string[] MoeKoeIdFragments = ["cn.moekoe.music", "moekoe music", "moekoemusic", "moekoe-music"];
+    internal static readonly string[] NeriPlayerIds = ["NeriPlayer", "neri-player-desktop", "moe.ouom.neriplayer.desktop", "音理音理", "音理音理!"];
+    internal static readonly string[] HuaweiMusicIds = ["HuaweiMusic", "HUAWEI Music", "华为音乐", "華為音樂"];
+    internal static readonly string[] ITunesIds = ["iTunes", "iTunes.SMTC", "iTunes-SMTC", "AppleInc.iTunes", "49586DaveAntoine.MediaControllerforiTunes"];
     // Only an explicit extension identity is a music source. A generic Edge session still needs manual selection.
     private const string Listen1ExtensionId = "kpgjdijijmkpjjfdjdgmlilebmlggdka";
     internal static readonly string[] Listen1IdFragments = ["_crx_" + Listen1ExtensionId, "extension://" + Listen1ExtensionId + "/"];
@@ -91,6 +94,22 @@ public static class MediaSourceKindPolicy
     internal static bool MatchesSourceId(string? sourceId, string[] fragments)
     {
         if (sourceId is null) return false;
+
+        // Dedicated desktop identities only. A browser title or URL mentioning a player must not opt in.
+        if (fragments == NeriPlayerIds || fragments == HuaweiMusicIds || fragments == ITunesIds)
+        {
+            var id = sourceId.AsSpan().Trim();
+            if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) id = id[..^4];
+            foreach (var name in fragments)
+            {
+                if (id.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+                if (fragments == ITunesIds && name.Contains('.') && id.StartsWith(name, StringComparison.OrdinalIgnoreCase) &&
+                    id.Length > name.Length && id[name.Length] == '_' &&
+                    (id.EndsWith("!App", StringComparison.OrdinalIgnoreCase) ||
+                     id.EndsWith("!iTunes", StringComparison.OrdinalIgnoreCase))) return true;
+            }
+            return false;
+        }
 
         // 中文全名只在来源匹配时映射，播控仍使用原标识。
         // Match the exact localized desktop ID without changing the native session key used for transport.
@@ -172,6 +191,9 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
         if (MatchesSourceId(sourceId, MoeKoeIdFragments)) return "moekoemusic";
+        if (MatchesSourceId(sourceId, NeriPlayerIds)) return "neriplayer";
+        if (MatchesSourceId(sourceId, HuaweiMusicIds)) return "huaweimusic";
+        if (MatchesSourceId(sourceId, ITunesIds)) return "itunes";
         if (MatchesSourceId(sourceId, Listen1IdFragments)) return "listen1";
         if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";
         if (MatchesSourceId(sourceId, SpotifyIdFragments)) return "spotify";

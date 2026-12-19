@@ -58,7 +58,7 @@ public partial class TaskBarMediaControl
     {
         if (CapsuleGradFlow is null) return;
         var preferences = SettingsManager.Current.FullPanelPresentation;
-        var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+        var experience = SurfaceExperience.Normalize();
         var effectiveTheme = ResolveCapsuleShaderTheme(
             preferences.VisualTheme,
             experience.CapsuleBackgroundMode,

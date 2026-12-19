@@ -366,6 +366,17 @@ public sealed class PerfAlignmentAndCommunityPrTests
     // ==================== Task 4: Community PR #15 (BtcTaskbar Containment Policy) ====================
 
     [TestMethod]
+    public void Bug597_TrafficMonitorReservesOnlyItsContainedSlot()
+    {
+        var tray = new NativeMethods.RECT { Left = -1920, Top = 1032, Right = 0, Bottom = 1080 };
+        var slot = new NativeMethods.RECT { Left = -1830, Top = 1034, Right = -1560, Bottom = 1079 };
+        Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("TrafficMonitor.exe", slot, tray));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("TrafficMonitorHelper", slot, tray));
+        slot.Top = 921;
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("TrafficMonitor", slot, tray));
+    }
+
+    [TestMethod]
     public void OverlayOwnerPolicyAllowsContainedBtcTaskbarSlotsAndRejectsPopupsOrUnrelatedApps()
     {
         var horizontalTaskbar = new NativeMethods.RECT { Left = 0, Top = 1032, Right = 1920, Bottom = 1080 };

@@ -10,6 +10,27 @@ public partial class TaskBarMediaControl
 {
     internal void SetExteriorPaintBounds(Rect bounds) => CapsuleRimGlow.AvailablePaintBounds = bounds;
 
+    internal bool IsTaskbarCorner { get; private set; }
+
+    // Only the docked instance can claim a verified free corner. Detached and fullscreen
+    // copies keep the user's chosen material and rim.
+    internal void SetTaskbarCorner(bool active)
+    {
+        if (IsTaskbarCorner == active) return;
+        IsTaskbarCorner = active;
+        SyncTaskbarBorderThickness();
+        ApplyAppearanceSettings();
+        ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+    }
+
+    private TaskbarExperienceSettings SurfaceExperience => IsTaskbarCorner
+        ? SettingsManager.Current.TaskbarExperience with
+        {
+            CapsuleBackgroundMode = CapsuleBackgroundMode.Transparent,
+            CapsuleRimLightEnabled = false
+        }
+        : SettingsManager.Current.TaskbarExperience;
+
     private (ImageSource? Art, PlayerVisualTheme Theme, bool Follow, Color Accent, PlayerForegroundMode Ink, bool Focus, bool DarkBackdrop, CapsuleBackgroundMode BgMode, int AlbumOpacity)? _capsuleFieldKey;
     private bool _taskbarBackdropIsDark;
     private PanelColorFieldPolicy.ColorFieldPalette? _capsuleField;
@@ -24,7 +45,7 @@ public partial class TaskBarMediaControl
             SystemParameters.HighContrast ||
             SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic) return null;
 
-        var mode = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        var mode = SurfaceExperience.CapsuleBackgroundMode;
         bool transparent = mode == CapsuleBackgroundMode.Transparent ||
                            (mode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is null);
         return transparent ? CapsuleContrastPolicy.SampleClearSurface(decision) : null;
@@ -34,7 +55,7 @@ public partial class TaskBarMediaControl
     {
         var preferences = SettingsManager.Current.FullPanelPresentation;
         var theme = preferences.VisualTheme;
-        var experience = SettingsManager.Current.TaskbarExperience;
+        var experience = SurfaceExperience;
         var bgMode = experience.CapsuleBackgroundMode;
         bool follow = theme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork;
         if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast ||

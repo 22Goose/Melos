@@ -628,6 +628,12 @@ internal static class NetEaseTransport
         }
     }
 
+    // BetterNCM's documented installation places a local loader alongside cloudmusic.exe.
+    // Do not launch a second copy for seek in this configuration. Native window controls still work.
+    internal static bool HasLocalGraphicsLoader(string clientPath) =>
+        Path.GetDirectoryName(clientPath) is { Length: > 0 } folder &&
+        File.Exists(Path.Combine(folder, "msimg32.dll"));
+
     private static string? FindRunningClient(int expectedPlayerId)
     {
         try
@@ -649,7 +655,8 @@ internal static class NetEaseTransport
             using var player = Process.GetProcessById(playerId);
             using var current = Process.GetCurrentProcess();
             if (player.SessionId != current.SessionId || player.MainModule?.FileName is not { } path ||
-                !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase) ||
+                HasLocalGraphicsLoader(path))
                 return null;
 
             using var protocol = Registry.ClassesRoot.OpenSubKey("orpheus");

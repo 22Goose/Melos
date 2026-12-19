@@ -356,7 +356,7 @@ public partial class TaskBarMediaControl
     /// <summary>该元素是否可使用歌词时间轴跟随推进。/ Whether the element can follow the lyric timeline.</summary>
     /// <param name="element">文本元素。/ Text element.</param>
     private bool IsFollowMarqueeElement(TextBlock element) =>
-        ReferenceEquals(element, SongLyrics) || (_currentMode == WindowMode.DynamicIsland &&
+        ReferenceEquals(element, SongLyrics) || (
         ReferenceEquals(element, SongLyricsSecondary) && !string.IsNullOrWhiteSpace(_secondaryLyric) &&
         (_secondaryLyric == _translatedLyric || _secondaryLyric == _romanizedLyric));
 
@@ -1693,7 +1693,7 @@ public partial class TaskBarMediaControl
         var isPlaying = BelievedPlaying;
         bool useGlassShell = !SystemParameters.HighContrast;
 
-        var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+        var experience = SurfaceExperience.Normalize();
         var bgMode = experience.CapsuleBackgroundMode;
         bool rimLightEnabled = experience.CapsuleRimLightEnabled;
         bool isSolidColor = useGlassShell && bgMode == CapsuleBackgroundMode.SolidColor;
@@ -1752,7 +1752,7 @@ public partial class TaskBarMediaControl
         }
 
         SyncCapsuleShellGeometry();
-        CapsuleShellHost.Visibility = useGlassShell ? Visibility.Visible : Visibility.Collapsed;
+        CapsuleShellHost.Visibility = useGlassShell && !IsTaskbarCorner ? Visibility.Visible : Visibility.Collapsed;
         bool useGradientGlass = useGlassShell && !isSolidColor && !isFrostedGlass && (_isDarkAppearance || _capsuleField.HasValue);
         CapsuleShellFill.Fill = isFrostedGlass
             ? EnsureFrostedFillBrush()

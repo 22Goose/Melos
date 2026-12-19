@@ -40,7 +40,8 @@ public static class TaskbarOverlayOwnerPolicy
     {
         // BtcTaskbar 在任务栏带内以顶层工具窗占位（社区 PR #15，Passiflora_edulis / s17765152890-gif）。
         // BtcTaskbar reserves a taskbar slot via a top-level tool window (community PR #15 by Passiflora_edulis / s17765152890-gif).
-        "BtcTaskbar"
+        "BtcTaskbar",
+        "TrafficMonitor"
     };
 
     /// <summary>判断候选窗口是否由 Windows Shell 的任务栏体验进程拥有。/ Determines whether a candidate is owned by a Windows Shell taskbar experience process.</summary>

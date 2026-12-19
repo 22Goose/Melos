@@ -16,6 +16,8 @@ namespace AFMediaBar.ViewModels.Pages;
 public readonly record struct LyricSettingsExample(string Sung, string Unsung, string Translation, string Capsule, string Next)
 {
     public string Primary => Sung + Unsung;
+    public string SecondRow { get; init; } = string.Empty;
+    public bool ShowSecondRow => SecondRow.Length != 0;
     public string InlinePreview => string.IsNullOrEmpty(Next) ? string.Empty : "\u2002–\u2002" + Next;
 
     internal static LyricSettingsExample Create(LyricsLanguageMode mode, bool lyrics, bool next)
@@ -68,7 +70,17 @@ public partial class LyricsViewModel : ObservableObject
         RefreshSeparatorEntries();
     }
 
-    public LyricSettingsExample Example => LyricSettingsExample.Create(LanguageMode, LyricsEnabled, CapsuleNextLinePreviewEnabled);
+    public LyricSettingsExample Example
+    {
+        get
+        {
+            var sample = LyricSettingsExample.Create(LanguageMode, LyricsEnabled, CapsuleNextLinePreviewEnabled || CanConfigureSecondary);
+            if (!CanConfigureSecondary) return sample;
+            string second = LyricsSecondaryLinePolicy.Resolve(SettingsManager.Current.LyricsSecondaryLine,
+                sample.Next, LanguageMode == LyricsLanguageMode.Bilingual ? sample.Translation : null, null);
+            return sample with { SecondRow = second, Next = second.Length > 0 || !CapsuleNextLinePreviewEnabled ? string.Empty : sample.Next };
+        }
+    }
 
     // The expanded card stays left-aligned. The horizontal capsule falls back to
     // the independent title/artist alignment when it isn't showing a lyric.
@@ -161,10 +173,8 @@ public partial class LyricsViewModel : ObservableObject
     /// Whether no source is enabled: no lyric service is contacted then, and a callout on the page states that consequence.</summary>
     public bool IsEverySourceDisabled => SourceEntries.Count > 0 && SourceEntries.All(entry => !entry.IsEnabled);
 
-    /// <summary>The taskbar capsule uses one line; secondary-line controls apply to other surfaces.</summary>
-    public bool SupportsTwoLineLyrics => SettingsManager.Current.WindowMode != WindowMode.Taskbar;
-    public bool CanConfigureTwoLine => SupportsTwoLineLyrics && LyricsEnabled;
-    public bool CanConfigureSecondary => SupportsTwoLineLyrics && LyricsEnabled && TwoLineLyricsEnabled;
+    public bool CanConfigureTwoLine => LyricsEnabled;
+    public bool CanConfigureSecondary => LyricsEnabled && TwoLineLyricsEnabled;
 
     /// <summary>未唱部分不透明度只在启用逐字擦亮时可用：没有擦亮时它没有作用对象。/ The unsung opacity only applies while highlighting is on.</summary>
     public bool CanConfigureUnsungOpacity => SyllableHighlightEnabled;
@@ -207,7 +217,7 @@ public partial class LyricsViewModel : ObservableObject
         }
 
         if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.CapsuleNextLinePreviewEnabled)
-            or nameof(AppSettings.LyricsEnabled))
+            or nameof(AppSettings.LyricsEnabled) or nameof(AppSettings.TwoLineLyricsEnabled) or nameof(AppSettings.LyricsSecondaryLine))
             OnPropertyChanged(nameof(Example));
 
         if (e.PropertyName == nameof(AppSettings.LyricsEnabled))
@@ -251,7 +261,6 @@ public partial class LyricsViewModel : ObservableObject
         OnPropertyChanged(nameof(InfoLineFilterEnabled));
         OnPropertyChanged(nameof(MatchStrictness));
         OnPropertyChanged(nameof(CanConfigureTwoLine)); OnPropertyChanged(nameof(CanConfigureSecondary));
-        OnPropertyChanged(nameof(SupportsTwoLineLyrics));
         OnPropertyChanged(nameof(CanConfigureUnsungOpacity)); OnPropertyChanged(nameof(IsEverySourceDisabled));
     }
 

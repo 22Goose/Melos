@@ -266,11 +266,6 @@ public static class SettingsSearchPolicy
 
     private const int Missing = 1000;
 
-    internal static bool AsksForTwoLineLyrics(string query) =>
-        QuestionText(Fold(query)).ToLowerInvariant() is
-            "双行" or "双行歌词" or "第二行" or "第二行内容" or "雙行" or "雙行歌詞" or "第二行內容" or
-            "two-line" or "two line" or "two lines" or "two-line lyrics" or "two line lyrics" or "two lines of lyrics";
-
     internal static string Fold(string value)
     {
         string normalized;

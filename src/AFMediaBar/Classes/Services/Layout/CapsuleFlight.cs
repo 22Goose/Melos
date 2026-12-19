@@ -57,9 +57,8 @@ internal static class CapsuleFlight
     internal static (double Image,double Line) TypeHandoff(double field) =>
         (1-Math.Clamp(field/.57,0,1),Ease(field,.57,1));
 
-    // Catch up to the hand in an absolute interval, independent of pointer
-    // sampling rate. Once joined, never filter the hand's position again.
-    internal static double Pickup(double elapsedMs) => 1-Math.Pow(1-Math.Clamp(elapsedMs/132,0,1),3);
+    // Catch the hand early. The record can still fold and open at its own pace.
+    internal static double Pickup(double elapsedMs) => 1-Math.Pow(1-Math.Clamp(elapsedMs/72,0,1),3);
 
     internal static double Dock(double elapsedMs) => Ease(elapsedMs,0,218);
 }

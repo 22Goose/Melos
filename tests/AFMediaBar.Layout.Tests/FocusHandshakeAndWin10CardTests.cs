@@ -203,7 +203,8 @@ public sealed class FocusHandshakeAndWin10CardTests
         int end = css.IndexOf("@media (max-height: 320px)", start, StringComparison.Ordinal);
         Assert.IsTrue(end > start);
         string shortLayout = css[start..end];
-        StringAssert.Contains(shortLayout, "grid-template-rows: auto auto minmax(0, 1fr)");
+        // The local picture picker stays outside the last, scrollable row (BUG-596).
+        StringAssert.Contains(shortLayout, "grid-template-rows: auto auto auto minmax(0, 1fr)");
         StringAssert.Contains(shortLayout, ".gallery-libraries, .gallery-scroll { grid-column: 1 / -1; }");
         StringAssert.Contains(viewer, "measure(); tick(); revealGalleryTile();");
         StringAssert.Contains(viewer, "tile?.scrollIntoView({ block: 'nearest'");
@@ -258,7 +259,9 @@ public sealed class FocusHandshakeAndWin10CardTests
         int disclosure = html.IndexOf("id=\"advanced-toggle\"", StringComparison.Ordinal);
         Assert.IsTrue(disclosure >= 0 && disclosure < html.IndexOf("class=\"mood-cards\"", StringComparison.Ordinal));
         StringAssert.Contains(css, ".lab-presets { max-height: none; overflow: visible; }");
-        StringAssert.Contains(css, "grid-template-rows: auto auto minmax(0, 1fr)");
+        StringAssert.Contains(css, "grid-template-rows: auto auto auto minmax(0, 1fr)");
+        int picker = html.IndexOf("id=\"picture-pick\"", StringComparison.Ordinal);
+        Assert.IsTrue(picker >= 0 && picker < html.IndexOf("class=\"gallery-scroll\"", StringComparison.Ordinal));
         StringAssert.Contains(css, ".gallery-scroll { max-height: none; }");
         StringAssert.Contains(viewer, "labPopover.scrollTop = 0");
         StringAssert.Contains(viewer, "studioPopover.scrollTop = 0");
@@ -363,7 +366,10 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'stateAck'");
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
-        StringAssert.Contains(focusHtml, "handshake-v2");
+        // Keep the viewer and stylesheet on the same revision when the host caches assets.
+        const string revision = "?v=20261219-local-picture";
+        StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
+        StringAssert.Contains(focusHtml, "stage.css" + revision);
     }
 
     [TestMethod]

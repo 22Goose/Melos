@@ -23,6 +23,7 @@ public sealed class SettingsQuestionSearchTests
     [DataRow("频谱如何关闭", "Media.Spectrum.Visible.Title")]
     [DataRow("进度条怎么拖动", "DisplayModes.Row.CapsuleProgressSeek.Title")]
     [DataRow("怎麼顯示歌詞？", "Lyrics.Row.ShowLyrics.Title")]
+    [DataRow("怎么打开双行歌词？", "Lyrics.Row.TwoLine.Title")]
     [DataRow("如何同步歌词", "Panel.LyricTiming.Title")]
     [DataRow("How to start with Windows?", "About.Row.Startup.Title")]
     public void Bug309_QuestionsStillIdentifyTheSpecificAction(string query, string target)
@@ -51,7 +52,6 @@ public sealed class SettingsQuestionSearchTests
     [DataTestMethod]
     [DataRow("托盘滚轮怎么切歌")]
     [DataRow("如何自动接管网页")]
-    [DataRow("怎么打开双行歌词？")]
     [DataRow("怎么显示歌词xyz")]
     [DataRow("How do I show the lyrics zzzz?")]
     [DataRow("How to")]

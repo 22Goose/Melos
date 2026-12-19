@@ -67,7 +67,10 @@ internal sealed class SurfaceResetPlan
         Capsule("Settings.Capsule.Taskbar", (a, b) => a with
         {
             FullscreenCapsuleEnabled = b.FullscreenCapsuleEnabled,
+            FullscreenCapsuleClickable = b.FullscreenCapsuleClickable,
+            TaskbarCornerEnabled = b.TaskbarCornerEnabled,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
+            FloatingCapsuleOpacityPercent = b.FloatingCapsuleOpacityPercent,
             LengthMode = b.LengthMode, FixedLengthDip = b.FixedLengthDip, CapsuleBackgroundMode = b.CapsuleBackgroundMode,
             CapsuleFrostedIntensityPercent = b.CapsuleFrostedIntensityPercent, CapsuleAlbumOpacityPercent = b.CapsuleAlbumOpacityPercent,
             CapsuleSolidColor = b.CapsuleSolidColor, CapsuleSolidOpacityPercent = b.CapsuleSolidOpacityPercent

@@ -118,6 +118,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                             </Grid>
                         </Border>
@@ -167,11 +168,15 @@
                 <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon Power24, FontSize=15}"
                              Command="{Binding ExitApplicationCommand}" />
             </ui:MenuItem>
-            <ui:MenuItem x:Name="FullscreenLyricsMenuItem" Grid.Row="5" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="FullscreenLyricsMenuItem" Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.FullscreenLyrics}" Icon="{ui:SymbolIcon FullScreenMaximize20, FontSize=16}"
                          AutomationProperties.Name="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}"
                          Click="FullscreenLyricsMenuItem_Click" />
-            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="IdentifySongMenuItem" Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.Quick.IdentifySong}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
+                         ToolTip="{DynamicResource Loc.Quick.IdentifySongHint}" AutomationProperties.HelpText="{DynamicResource Loc.Quick.IdentifySongHint}"
+                         Click="IdentifySongMenuItem_Click" />
+            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="6" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.Launch}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          ToolTip="{DynamicResource Loc.Common.QuickOpen}" AutomationProperties.Name="{DynamicResource Loc.Common.QuickOpen}"
                          Visibility="Collapsed" />
@@ -185,5 +190,15 @@
                                       PreviewMouseMove="MediaControl_PreviewMouseMove"
                                       PreviewMouseLeftButtonUp="MediaControl_PreviewMouseLeftButtonUp"
                                       LostMouseCapture="MediaControl_LostMouseCapture" />
+        <!-- A non-zero alpha is required for hit testing on a layered window. -->
+        <Button x:Name="CornerTarget" Visibility="Collapsed" Focusable="False" IsTabStop="False"
+                Style="{x:Null}" Width="12" Height="12" Cursor="Hand"
+                AutomationProperties.Name="{DynamicResource Loc.Quick.Expand}" Click="CornerTarget_Click">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="#01000000" />
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
     </Canvas>
 </Window>

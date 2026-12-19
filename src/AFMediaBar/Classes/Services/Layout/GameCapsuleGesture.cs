@@ -6,6 +6,9 @@ namespace AFMediaBar.Classes.Services.Layout;
 
 internal static class GameCapsuleGesture
 {
+    internal static bool ShouldDock(int clickCount, int resizeEdge, bool onPlaybackButton) =>
+        clickCount == 2 && resizeEdge == 0 && !onPlaybackButton;
+
     // Choose the axis before the existing taskbar move handler takes capture.
     internal static bool IsPull(Pixel origin, Pixel point, TaskbarEdge edge, double dpi)
     {

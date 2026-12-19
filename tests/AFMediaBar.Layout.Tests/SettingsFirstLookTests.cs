@@ -22,14 +22,18 @@ public sealed class SettingsFirstLookTests
         var page = Page("LyricsPage");
         var samples = page.Descendants()
             .Where(e => (string?)e.Attribute("Style") == "{StaticResource LyricCapsuleSampleStyle}")
-            .Select(e => e.Elements().Single()).ToArray();
+            .ToArray();
         Assert.AreEqual(2, samples.Length);
-        foreach (var sample in samples)
+        var lines = samples.SelectMany(e => e.Descendants().Where(child => child.Name.LocalName == "TextBlock")).ToArray();
+        Assert.AreEqual(3, lines.Length);
+        var second = lines.Single(e => (string?)e.Attribute("Text") == "{Binding ViewModel.Example.SecondRow}");
+        StringAssert.Contains((string?)second.Attribute("Visibility"), "Example.ShowSecondRow");
+        foreach (var sample in lines)
             Assert.AreEqual("{StaticResource LyricCapsuleTextStyle}", (string?)sample.Attribute("Style"));
         var style = page.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == "LyricCapsuleTextStyle"));
         var ink = style.Elements().Single(e => (string?)e.Attribute("Property") == "Foreground");
         Assert.AreEqual("{DynamicResource AfSettingsCapsuleTextBrush}", (string?)ink.Attribute("Value"));
-        var hint = samples.SelectMany(e => e.Elements()).Single(e => ((string?)e.Attribute("Text"))?.Contains("InlinePreview") == true);
+        var hint = lines.SelectMany(e => e.Elements()).Single(e => ((string?)e.Attribute("Text"))?.Contains("InlinePreview") == true);
         Assert.AreEqual("{DynamicResource AfSettingsCapsuleHintBrush}", (string?)hint.Attribute("Foreground"));
 
         var resources = new ResourceDictionary();

@@ -1,5 +1,10 @@
 using System;
 using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Threading;
+using AFMediaBar.Views.Windows;
 using System.Windows.Media;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -10,6 +15,46 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class ArtworkRecoveryTests
 {
+    [STATestMethod]
+    public void Bug573_BusyPanelQueuesOneRefreshWithoutRetainingEveryArtworkAndSkipsRetiredViews()
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(TaskbarFullPanelWindow);
+        var panel = (TaskbarFullPanelWindow)RuntimeHelpers.GetUninitializedObject(type);
+        typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(panel, null);
+        var notify = type.GetMethod("OnSnapshotChanged", flags)!.CreateDelegate<EventHandler<MediaSnapshot>>(panel);
+        int posted = 0;
+        void Count(object? sender, DispatcherHookEventArgs e)
+        {
+            if (e.Operation.Priority == DispatcherPriority.Normal)
+                Interlocked.Increment(ref posted);
+        }
+
+        panel.Dispatcher.Hooks.OperationPosted += Count;
+        try
+        {
+            var discarded = Task.Run(() =>
+            {
+                var old = new List<WeakReference>();
+                for (int i = 0; i < 24; i++)
+                {
+                    var snapshot = MediaSnapshot.Disconnected with { Title = $"Test {i}", Artwork = new DrawingImage() };
+                    old.Add(new WeakReference(snapshot));
+                    notify(null, snapshot);
+                }
+                return old;
+            }).GetAwaiter().GetResult();
+            Assert.AreEqual(1, posted);
+            GC.Collect();
+            Assert.AreEqual(0, discarded.Count(item => item.IsAlive));
+            // No media service on this shell. A late callback would throw if it tried to render.
+            type.GetField("_surfaceDisposed", flags)!.SetValue(panel, true);
+            panel.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Assert.AreEqual(0, type.GetField("_snapshotRefreshQueued", flags)!.GetValue(panel));
+        }
+        finally { panel.Dispatcher.Hooks.OperationPosted -= Count; }
+    }
+
     [STATestMethod]
     public void Bug566_AppleMusicCanCorrectTheCoverWithoutChangingTheSongAgain()
     {
@@ -80,6 +125,30 @@ public sealed class ArtworkRecoveryTests
         var command = reads.Begin(state);
         Assert.IsFalse(reads.IsCurrent(check.Value));
         Assert.IsTrue(reads.IsCurrent(command));
+    }
+
+    [TestMethod]
+    public void Bug572_BusyAppleReadDefersVerificationOnceWithoutReplacingTheCommand()
+    {
+        var reads = new NativeSnapshotReads();
+        var owner = new SessionMetadataRead<string>();
+        var command = reads.Begin(owner);
+        Assert.IsNull(reads.TryBeginSnapshot(owner, refreshMetadata: true, appleTimerPoll: true));
+        Assert.IsTrue(reads.IsCurrent(command));
+        reads.End(command);
+        Assert.IsNotNull(reads.TryBeginSnapshot(owner, refreshMetadata: true, appleTimerPoll: true));
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "AFMediaBar.slnx")))
+            root = root.Parent;
+        Assert.IsNotNull(root);
+        var source = File.ReadAllText(Path.Combine(root.FullName, "src", "AFMediaBar", "Classes", "Services", "Media", "MediaSessionService.cs"));
+        var gate = source[source.IndexOf("var ticket = metadata.IsReading ? null", StringComparison.Ordinal)..];
+        gate = gate[..gate.IndexOf("var connection = _catalog.ConnectionVersion", StringComparison.Ordinal)];
+        StringAssert.Contains(gate, "verifyArtwork && _appleArtworkRetryAvailable && ReferenceEquals(_snapshotSession, selected)");
+        int consumed = gate.IndexOf("_appleArtworkRetryAvailable = false;", StringComparison.Ordinal);
+        Assert.IsTrue(consumed > 0 && consumed < gate.IndexOf("_appleArtworkTimer?.Start()", StringComparison.Ordinal));
+        Assert.AreEqual(2, source.Split("_appleArtworkRetryAvailable = true;").Length);
     }
 
     [TestMethod]

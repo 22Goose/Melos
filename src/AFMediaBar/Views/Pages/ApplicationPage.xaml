@@ -132,6 +132,18 @@
                                 <ComboBoxItem x:Name="PerformanceModeMinimalItem" Tag="{x:Static services:PerformanceTierPreference.Minimal}" />
                             </ComboBox>
                         </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Icon="{ui:SymbolIcon Desktop24}"
+                            Title="{DynamicResource Loc.About.SoftwareRendering.Title}"
+                            Description="{Binding ViewModel.SoftwareRenderingDescription}">
+                            <ui:ToggleSwitch x:Name="SoftwareRenderingToggle"
+                                AutomationProperties.Name="{DynamicResource Loc.About.SoftwareRendering.Title}"
+                                AutomationProperties.HelpText="{Binding ViewModel.SoftwareRenderingDescription}"
+                                Style="{StaticResource AfSettingsToggleStyle}"
+                                IsEnabled="{Binding ViewModel.SettingsReady}"
+                                IsChecked="{Binding ViewModel.UseSoftwareRendering, Mode=TwoWay}" />
+                        </components:SettingsRow>
                     </StackPanel>
                 </components:SettingsGroup>
 
@@ -213,6 +225,31 @@
                                 Icon="{ui:SymbolIcon FolderOpen24}"
                                 Style="{StaticResource AfSettingsButtonStyle}" />
                         </components:SettingsRow>
+                        <components:SettingsRow
+                            Title="{DynamicResource Loc.Diagnostics.Title}"
+                            Description="{DynamicResource Loc.Diagnostics.Body}"
+                            Icon="{ui:SymbolIcon Document24}">
+                            <ui:Button x:Name="BuildReportButton" Click="BuildReport_Click"
+                                Style="{StaticResource AfSettingsButtonStyle}"
+                                Content="{DynamicResource Loc.Diagnostics.Build}" />
+                        </components:SettingsRow>
+                        <StackPanel x:Name="ReportPreview" Visibility="Collapsed" Margin="0,6,0,12">
+                            <TextBlock Style="{StaticResource AfSettingsHintTextStyle}"
+                                Text="{DynamicResource Loc.Diagnostics.Scope}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            <TextBox x:Name="ReportText" Style="{StaticResource AfSettingsInputStyle}"
+                                AutomationProperties.Name="{DynamicResource Loc.Diagnostics.Title}"
+                                Padding="10" Height="190" FontFamily="Consolas" FontSize="13" IsReadOnly="True"
+                                AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" />
+                            <WrapPanel Margin="0,10,0,4">
+                                <ui:Button x:Name="CopyReportButton" Click="CopyReport_Click" Style="{StaticResource AfSettingsButtonStyle}"
+                                    Content="{DynamicResource Loc.Diagnostics.Copy}" Margin="0,0,8,4" />
+                                <ui:Button Click="CloseReport_Click" Style="{StaticResource AfSettingsButtonStyle}"
+                                    Content="{DynamicResource Loc.Diagnostics.Close}" Margin="0,0,8,4" />
+                            </WrapPanel>
+                            <TextBlock x:Name="ReportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                Style="{StaticResource AfSettingsHintTextStyle}" />
+                        </StackPanel>
                         <components:SettingsRow
                             Description="{DynamicResource Loc.About.Row.LogFolder.Description}"
                             Icon="{ui:SymbolIcon FolderOpen24}"

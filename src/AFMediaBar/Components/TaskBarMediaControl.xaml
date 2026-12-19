@@ -759,13 +759,7 @@
                   Cursor="Hand"
                   ClipToBounds="False"
                   Visibility="Collapsed"
-                  IsHitTestVisible="False"
-                  MouseEnter="TaskbarRestProgressHitRail_MouseEnter"
-                  MouseLeave="TaskbarRestProgressHitRail_MouseLeave"
-                  PreviewMouseLeftButtonDown="TaskbarRestProgressHitRail_PreviewMouseLeftButtonDown"
-                  PreviewMouseMove="TaskbarRestProgressHitRail_PreviewMouseMove"
-                  PreviewMouseLeftButtonUp="TaskbarRestProgressHitRail_PreviewMouseLeftButtonUp"
-                  LostMouseCapture="TaskbarRestProgressHitRail_LostMouseCapture">
+                  IsHitTestVisible="False">
                 <Canvas x:Name="TaskbarRestProgressScrubCanvas"
                         IsHitTestVisible="False"
                         ClipToBounds="False">

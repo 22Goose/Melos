@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace AFMediaBar.Classes.Services;
+
+// Reconstruct a report from known tokens. Never export arbitrary message text,
+// media titles, account identifiers, filenames, paths, PIDs or exception details.
+internal static class SupportDiagnostics
+{
+    private static readonly Regex Entry = new(
+        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune)\] (?<body>.+)$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Detail = new(
+        @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex Memory = new(
+        @"WorkSet ([0-9]+(?:[.,][0-9]+)?) MB / Private ([0-9]+(?:[.,][0-9]+)?) MB / GC ([0-9]+(?:[.,][0-9]+)?) MB / 句柄 handles ([0-9]+) / 线程 threads ([0-9]+)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static string MemoryFields(string body)
+    {
+        var samples = Memory.Matches(body).Take(2).Where(m => m.Length <= 116 &&
+            m.Groups.Cast<Group>().Skip(1).All(value => value.Length <= 9));
+        return string.Join(" → ", samples.Select(m =>
+            $"WS={m.Groups[1].Value} private={m.Groups[2].Value} GC={m.Groups[3].Value} MiB handles={m.Groups[4].Value} threads={m.Groups[5].Value}"));
+    }
+
+    internal static string Create(AppLogService log, string preference, string level)
+    {
+        var hw = HardwarePerformanceTierPolicy.CurrentCapabilities;
+        var power = HardwarePerformanceTierPolicy.CurrentPowerProfile;
+        var budget = HardwarePerformanceTierPolicy.CurrentBudget;
+        var version = typeof(SupportDiagnostics).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0];
+        var now = DateTime.Now;
+        var text = new StringBuilder();
+        text.AppendLine($"Melos {version} | Windows {Environment.OSVersion.Version} | {now:yyyy-MM-dd HH:mm:ss}");
+        var vendor = hw.VendorId switch { 0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", _ => "other" };
+        text.AppendLine($"GPU {vendor} {hw.DedicatedVramMiB:F0} MiB | WPF {hw.WpfRenderTier} | software={hw.IsSoftwareRendering || hw.IsSoftwareAdapter} | WPF SoftwareOnly={hw.IsSoftwareRendering}");
+        text.AppendLine($"RAM {hw.TotalRamGiB:F1} GiB | CPU x{hw.LogicalCoreCount} | battery={power.IsOnBattery} saver={power.IsBatterySaverActive} rdp={power.IsRemoteSession}");
+        text.AppendLine($"{preference} → {budget.Tier} | target={DisplayRefreshRatePolicy.CurrentDesiredFrameRate} Hz | cap={budget.MaxAnimationFrameRateHz} Hz | prune={level}");
+        using var process = Process.GetCurrentProcess();
+        text.AppendLine($"Melos private={process.PrivateMemorySize64 / 1048576} MiB handles={process.HandleCount} threads={process.Threads.Count}");
+        foreach (var player in new[] { "QQMusic", "cloudmusic", "Spotify", "AppleMusic" })
+        {
+            var status = PlayerVersion(player);
+            if (status is not null) text.AppendLine($"{player} {status}");
+        }
+
+        var events = RecentEvents(log.SnapshotForDiagnostics(), now);
+        text.AppendLine($"--- {events.Length} events / last 24 h ---");
+        foreach (var item in events) text.AppendLine(item);
+        return text.ToString().TrimEnd();
+    }
+
+    private static string? PlayerVersion(string name)
+    {
+        try
+        {
+            var clients = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var client in clients)
+                {
+                    try
+                    {
+                        if (client.MainModule?.FileVersionInfo is { } v)
+                            return $"{v.FileMajorPart}.{v.FileMinorPart}.{v.FileBuildPart}.{v.FilePrivatePart}";
+                    }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
+                }
+                return clients.Length == 0 ? null : "running";
+            }
+            finally { foreach (var client in clients) client.Dispose(); }
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    internal static string[] RecentEvents(IEnumerable<string> lines, DateTime now)
+    {
+        var records = new List<(string Kind, string Text)>();
+        foreach (var line in lines)
+        {
+            if (line.Length > 2048) continue;
+            var match = Entry.Match(line);
+            if (!match.Success || !DateTime.TryParseExact(match.Groups["time"].Value, "yyyy-MM-dd HH:mm:ss",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) || time > now || now - time > TimeSpan.FromDays(1)) continue;
+            var tag = match.Groups["tag"].Value;
+            var body = match.Groups["body"].Value;
+            string? kind = tag switch
+            {
+                "App" when body.Contains("session start: Melos ", StringComparison.Ordinal) => "session.start",
+                "Watchdog" when body.Contains("UI thread unresponsive", StringComparison.Ordinal) => "ui.stall",
+                "Watchdog" when body.Contains("UI thread recovered", StringComparison.Ordinal) => "ui.recovered",
+                "Prune" when body.Contains("panel idle expired", StringComparison.Ordinal) =>
+                    body.Contains("深度 deep", StringComparison.Ordinal) ? "panel.idle.deep" : "panel.idle.gentle",
+                "Prune" when body.Contains("panel closed", StringComparison.Ordinal) => "panel.closed",
+                "Prune" when body.Contains("idle prune L1", StringComparison.Ordinal) => "idle.enter",
+                "Prune" when body.Contains("back to normal operation", StringComparison.Ordinal) => "idle.resume",
+                "Perf" when body.Contains("graphics changed", StringComparison.Ordinal) => "gpu.change",
+                "Perf" when body.Contains("power profile changed", StringComparison.Ordinal) => "power.change",
+                "PanelOpen" when body.StartsWith("blocked ", StringComparison.Ordinal) => "panel.blocked",
+                "PanelOpen" when body.StartsWith("slow ", StringComparison.Ordinal) => "panel.slow",
+                "QQSeek" when body.StartsWith("Window ", StringComparison.Ordinal) => "qq.window",
+                "QQSeek" when body.StartsWith("Click ", StringComparison.Ordinal) => "qq.click",
+                "QQSeek" when body.StartsWith("Unconfirmed: footer unavailable", StringComparison.Ordinal) => "qq.sliderUnavailable",
+                "QQSeek" when body.StartsWith("Unconfirmed: no matching readback", StringComparison.Ordinal) => "qq.noMovementProof",
+                "QQSeek" when body.StartsWith("Unconfirmed: window unresponsive", StringComparison.Ordinal) => "qq.windowBusy",
+                "QQSeek" when body.StartsWith("Unconfirmed: previous footer lookup busy", StringComparison.Ordinal) ||
+                    body.StartsWith("Unconfirmed: cancelled hover", StringComparison.Ordinal) => "qq.lookupBusy",
+                "QQSeek" when body.StartsWith("Unconfirmed: incomplete pointer", StringComparison.Ordinal) => "qq.incompleteClick",
+                "QQSeek" when body.StartsWith("Unconfirmed:", StringComparison.Ordinal) => "qq.unconfirmed",
+                "Transport" when body.StartsWith("QQ seek ", StringComparison.Ordinal) =>
+                    body.Contains("native=True", StringComparison.Ordinal) ? "qq.nativeConfirmed" : "qq.nativeNotConfirmed",
+                "Transport" when body.StartsWith("NetEase seek ", StringComparison.Ordinal) =>
+                    body.Contains("native=Verified", StringComparison.Ordinal) ? "netease.verified" : "netease.unverified",
+                "Transport" when body.Contains("NetEase background transport busy", StringComparison.Ordinal) => "netease.busy",
+                "Transport" when body.StartsWith("Spotify ", StringComparison.Ordinal) && body.Contains("interrupted route=", StringComparison.Ordinal) => "spotify.interrupted",
+                "Transport" when body.Contains(" completed=", StringComparison.Ordinal) =>
+                    body.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "spotify.control" :
+                    body.Contains("netease", StringComparison.OrdinalIgnoreCase) || body.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ? "netease.control" : "player.control",
+                "Artwork" when body == "apple.verify.requested" => "apple.verify.requested",
+                "Artwork" when body == "apple.verify.deferred" => "apple.verify.deferred",
+                "Artwork" when body == "apple.verify.matched" => "apple.verify.matched",
+                "Artwork" when body == "apple.verify.stale" => "apple.verify.stale",
+                _ => null
+            };
+            if (kind is null) continue;
+            var fields = string.Join(" ", Detail.Matches(body).Take(10).Select(m => m.Value));
+            if (tag is "Prune" or "Watchdog") fields = (fields + " " + MemoryFields(body)).Trim();
+            records.Add((kind, $"{time:MM-dd HH:mm:ss}  {kind}  {fields}".TrimEnd()));
+        }
+        // A burst of successful transport commands should not evict the last stall.
+        return records.Select((item, index) => (item.Kind, item.Text, index))
+            .GroupBy(item => item.Kind).SelectMany(group => group.TakeLast(4))
+            .OrderBy(item => item.index).Select(item => item.Text).ToArray();
+    }
+}

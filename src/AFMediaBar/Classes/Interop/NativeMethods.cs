@@ -24,6 +24,7 @@ public static partial class NativeMethods
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_NOSENDCHANGING = 0x0400;
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_HIDEWINDOW = 0x0080;
     public const uint SWP_ASYNCWINDOWPOS = 0x4000;
@@ -590,6 +591,10 @@ public static partial class NativeMethods
 
     [LibraryImport("user32.dll")]
     internal static partial int GetWindowRgnBox(IntPtr hWnd, out RECT bounds);
+
+    // Only for the current dispatcher's own HWND. The suggested rect lives through this call.
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
+    internal static extern nint SendWindowDpiChange(nint hwnd, int message, nint dpi, ref RECT suggested);
 
     // DllImport instead of LibraryImport for SetWindowPos because for some reason it functions differently when using
     // LibraryImport, causing windows to not be topmost and it to be hidden unless you focus on the taskbar.

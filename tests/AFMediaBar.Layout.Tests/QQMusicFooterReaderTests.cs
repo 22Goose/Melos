@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Interop;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -8,6 +9,22 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class QQMusicFooterReaderTests
 {
+    [TestMethod]
+    public async Task Bug568_ColdFooterCanOutliveHoverButMustLeaveTimeForPlayerConfirmation()
+    {
+        var reader = new QQMusicFooterReader();
+        Assert.AreEqual(TimeSpan.FromMilliseconds(500), QQMusicProgress.OptionalFooterBudget);
+        Assert.IsTrue(QQMusicProgress.SeekLayoutBudget + TimeSpan.FromSeconds(2) < PanelSeekConfirmation.ConfirmationTimeout);
+        var cold = await reader.ReadAsync<int?>(current =>
+        {
+            // A cold QQ 22.93 provider took 842 ms to return the real time row.
+            Thread.Sleep(842);
+            return current() ? 299 : null;
+        }, () => true, QQMusicProgress.SeekLayoutBudget);
+        Assert.AreEqual(299, cold);
+        Assert.IsFalse(reader.IsBusy);
+    }
+
     [TestMethod]
     public async Task Bug560_QuickReleaseWaitsOnlyForTheLastCancelledHoverCall()
     {
@@ -43,6 +60,57 @@ public sealed class QQMusicFooterReaderTests
     [DataRow("03:08 / 04:02", 188.0, false)]
     public void Bug560_RequireMatchingFooterClock(string clock, double duration, bool expected) =>
         Assert.AreEqual(expected, QQMusicProgress.MatchesDuration(clock, duration));
+
+    [STATestMethod]
+    public void Bug580_OnlyANonactivatedRestoredWindowReceivesTheVisibilityNotification()
+    {
+        const int noActivate = 0x08000000;
+        var options = new HwndSourceParameters("QQ layout notification")
+        {
+            WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = noActivate | 0x80,
+            PositionX = -20000, PositionY = -20000, Width = 40, Height = 40
+        };
+        using var host = new HwndSource(options);
+        int shown = 0;
+        host.AddHook((nint hwnd, int message, nint word, nint param, ref bool handled) =>
+        {
+            if (message == 0x18 && word == 1 && param == 0) shown++;
+            return 0;
+        });
+        Assert.IsNull(BackgroundPlayerWindow.TryOpen(host.Handle, -1));
+        // WPF owns the layered style of HwndSource. Use a nonactivating test
+        // lease to exercise notification and cleanup without changing that style.
+        using (var lease = new BackgroundPlayerWindow(host.Handle, Environment.ProcessId, noActivate, 0))
+        {
+            Assert.IsFalse(lease.NotifyLayoutVisible());
+            NativeMethods.ShowWindow(host.Handle, 4);
+            int baseline = shown;
+            Assert.IsTrue(lease.NotifyLayoutVisible());
+            Assert.AreEqual(baseline + 1, shown);
+            using var visible = BackgroundPlayerWindow.TryOpen(host.Handle, Environment.ProcessId);
+            Assert.IsNotNull(visible);
+            Assert.IsFalse(visible.NeedsLayout);
+            Assert.IsFalse(visible.NotifyLayoutVisible());
+            Assert.AreEqual(baseline + 1, shown);
+        }
+        Assert.IsFalse(NativeMethods.IsWindowVisible(host.Handle));
+    }
+
+    [TestMethod]
+    public void Bug580_VisibilityNotificationBelongsToActiveSeekAndStillRequiresProof()
+    {
+        var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/QQMusicProgress.cs"));
+        int active = seek.IndexOf("private static async Task<bool?> SeekAsync", StringComparison.Ordinal);
+        int notified = seek.IndexOf("background.NotifyLayoutVisible()", StringComparison.Ordinal);
+        int click = seek.IndexOf("DispatchSliderClick(window", StringComparison.Ordinal);
+        Assert.IsTrue(active > 0 && notified > active && click > notified);
+        Assert.AreEqual(notified, seek.LastIndexOf("background.NotifyLayoutVisible()", StringComparison.Ordinal));
+        var snapshot = AFMediaBar.Classes.Models.MediaSnapshot.Disconnected;
+        Assert.AreEqual("Panel.Feedback.SeekQQMusic", PanelSeekConfirmation.UnconfirmedFeedback(
+            snapshot with { SourceId = QQMusicPlaybackMonitor.SourceId }));
+        Assert.AreEqual("Panel.Feedback.SeekUnconfirmed", PanelSeekConfirmation.UnconfirmedFeedback(snapshot));
+    }
 
     [TestMethod]
     public void Bug560_DirectSliderAndLegacyPaneAreTheOnlySupportedHosts()

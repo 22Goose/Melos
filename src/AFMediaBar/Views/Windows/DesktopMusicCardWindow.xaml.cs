@@ -1933,7 +1933,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void ShowSeekFeedback(bool failed = false)
     {
-        VolumeFeedbackText.Text = Translations.Get(failed ? "Panel.Feedback.SeekFailed" : "Panel.Feedback.SeekUnconfirmed");
+        VolumeFeedbackText.Text = Translations.Get(failed ? "Panel.Feedback.SeekFailed" : PanelSeekConfirmation.UnconfirmedFeedback(_snapshot));
         ShowFeedbackPill(seekError: true);
     }
 

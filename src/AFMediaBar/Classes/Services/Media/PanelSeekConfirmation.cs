@@ -23,6 +23,10 @@ public sealed class PanelSeekConfirmation
     private PendingSeek? _pending;
     private long _version;
 
+    internal static string UnconfirmedFeedback(MediaSnapshot snapshot) =>
+        MediaRepeatAvailability.IsQQMusic(snapshot.SourceId)
+            ? "Panel.Feedback.SeekQQMusic" : "Panel.Feedback.SeekUnconfirmed";
+
     public bool IsPending => _pending is not null;
 
     public long Begin(MediaSnapshot snapshot, double target, DateTimeOffset now) => Begin(snapshot, target, now, null);

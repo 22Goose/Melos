@@ -60,6 +60,16 @@ public sealed class LyricSettingsJourneyTests
                 Assert.AreEqual(expected, vm.Example.Capsule);
                 Assert.AreEqual("Right", vm.CapsulePreviewAlignment);
                 Assert.IsTrue(vm.Example.InlinePreview.EndsWith(vm.Example.Next, StringComparison.Ordinal));
+                if (mode == LyricsLanguageMode.Bilingual)
+                {
+                    vm.TwoLineLyricsEnabled = true;
+                    Assert.IsTrue(vm.Example.ShowSecondRow);
+                    Assert.AreEqual(vm.Example.Translation, vm.Example.SecondRow);
+                    Assert.AreEqual(string.Empty, vm.Example.InlinePreview);
+                    vm.TwoLineLyricsEnabled = false;
+                    Assert.IsFalse(vm.Example.ShowSecondRow);
+                    Assert.IsFalse(string.IsNullOrEmpty(vm.Example.InlinePreview));
+                }
                 var lyric = vm.Example.Primary;
                 vm.LyricsEnabled = false;
                 Assert.AreEqual(lyric, vm.Example.Primary);

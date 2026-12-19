@@ -58,6 +58,44 @@ public sealed class IslandLyricsDisplayTests
     }
 
     [STATestMethod]
+    public void HorizontalCapsuleKeepsTheTwoRowsInsideTheTaskbarAndRestoresSingleLine()
+    {
+        SettingsManager.Current.WindowMode = WindowMode.Taskbar;
+        SettingsManager.SetCapsuleNextLinePreviewEnabled(true);
+        var control = new TaskBarMediaControl();
+        foreach (var scale in new[] { 100, 125, 70, 100 })
+        {
+            control.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, scale);
+            control.ApplyPrimaryLength(400);
+            control.UpdateSongInfo(Song);
+            control.ApplyTaskbarExperienceSettings();
+            control.Measure(new Size(400, 60));
+            control.Arrange(new Rect(0, 0, 400, 60));
+            control.UpdateLayout();
+            CheckRows(control, "First", "第一句");
+            var main = (Border)control.FindName("SongLyricsContainer");
+            var secondary = (Border)control.FindName("SongLyricsSecondaryContainer");
+            Assert.AreEqual(1, Grid.GetRowSpan(main));
+            Assert.IsTrue(main.ActualHeight > 0 && secondary.ActualHeight > 0);
+            Assert.AreEqual(main.ActualHeight, secondary.ActualHeight, 1);
+            Assert.IsTrue(main.ActualHeight + secondary.ActualHeight <= control.CurrentLayout!.Canvas.Height - 3);
+            Assert.IsTrue(control.SongLyrics.ActualHeight <= main.ActualHeight + 1);
+            Assert.IsTrue(control.SongLyricsSecondary.ActualHeight <= secondary.ActualHeight + 1);
+        }
+        double dualSize = control.SongLyrics.FontSize;
+        SettingsManager.SetLyricsSecondaryLineSettings(new([LyricsSecondaryLineMode.Romanization]));
+        control.UpdateSongInfo(Song);
+        CheckRows(control, "First", "One");
+        SettingsManager.SetLyricsSecondaryLineSettings(new([LyricsSecondaryLineMode.NextLine]));
+        control.UpdateSongInfo(Song);
+        CheckRows(control, "First", "Second");
+        SettingsManager.SetTwoLineLyricsEnabled(false);
+        control.UpdateSongInfo(Song);
+        CheckRows(control, "First\u2002–\u2002Second", "");
+        Assert.IsTrue(control.SongLyrics.FontSize > dualSize);
+    }
+
+    [STATestMethod]
     public void Bug203_OriginalOnlySuppressesBothTranslatedRowsOnTheSamePausedLine()
     {
         var control = CreateIsland(Song);
@@ -79,18 +117,22 @@ public sealed class IslandLyricsDisplayTests
     [STATestMethod]
     public void Bug461_OnlyTheCapsulePrefersChineseEvenWhenSwitchingWhilePaused()
     {
+        SettingsManager.SetTwoLineLyricsEnabled(false);
         SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.TranslationFirst);
         var control = new TaskBarMediaControl();
         control.UpdateSongInfo(Song);
         CheckRows(control, "第一句\u2002–\u2002Second", "");
+        SettingsManager.SetTwoLineLyricsEnabled(true);
         control.ApplyLayout(WindowMode.DynamicIsland, LayoutOrientation.Horizontal);
         CheckRows(control, "First", "第一句");
+        SettingsManager.SetTwoLineLyricsEnabled(false);
         control.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
         CheckRows(control, "第一句\u2002–\u2002Second", "");
         SettingsManager.SetCapsuleNextLinePreviewEnabled(false);
         control.UpdateSongInfo(Song);
         CheckRows(control, "第一句", "");
 
+        SettingsManager.SetTwoLineLyricsEnabled(true);
         CheckRows(CreateIsland(Song with { Position = 6 }), "Second", "Two");
         CheckRows(CreateIsland(Song with { Position = 16 }), "Echo", "回声");
         CheckRows(CreateIsland(Song with { Position = 21 }), "Last", "末句");
@@ -126,7 +168,8 @@ public sealed class IslandLyricsDisplayTests
             SettingsManager.Current.LayoutThicknessScalePercent = scale;
             control.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
             control.UpdateSongInfo(Song);
-            Assert.AreEqual(Visibility.Collapsed, secondary.Visibility);
+            Assert.AreEqual(Visibility.Visible, secondary.Visibility);
+            Assert.AreEqual("第一句", text.Text);
             control.ApplyLayout(WindowMode.DynamicIsland, orientation);
             foreach (var dual in new[] { true, false, true })
             {

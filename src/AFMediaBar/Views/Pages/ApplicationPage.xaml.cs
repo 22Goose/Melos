@@ -96,6 +96,7 @@ namespace AFMediaBar.Views.Pages
                 return;
 
             _performanceSubscriptionsAttached = false;
+            ClearReport();
             ClearPointerCheck();
             Translations.LanguageChanged -= OnLanguageChanged;
             HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
@@ -347,7 +348,66 @@ namespace AFMediaBar.Views.Pages
             finally { _openingSettingsFolder = false; }
         }
 
-        /// <summary>打开日志目录：日志只有一个文件，出问题时用户把这一份发出来即可。/ Opens the log directory; the log is one file and that one file is what the user sends when something breaks.</summary>
+        private int _reportGeneration;
+
+        private void ClearReport()
+        {
+            _reportGeneration++;
+            ReportText.Clear();
+            ReportStatus.Text = string.Empty;
+            ReportPreview.Visibility = Visibility.Collapsed;
+            BuildReportButton.IsEnabled = true;
+        }
+
+        private void CloseReport_Click(object sender, RoutedEventArgs e) => ClearReport();
+
+        private async void BuildReport_Click(object sender, RoutedEventArgs e)
+        {
+            int generation = ++_reportGeneration;
+            BuildReportButton.IsEnabled = CopyReportButton.IsEnabled = false;
+            ReportText.Clear();
+            ReportStatus.Text = Translations.Get("Diagnostics.Building");
+            ReportPreview.Visibility = Visibility.Visible;
+            var mode = SettingsManager.Current.PerformanceMode.ToString();
+            var level = _pruneCoordinator.CurrentLevel.ToString();
+            try
+            {
+                var report = await Task.Run(() => SupportDiagnostics.Create(_log, mode, level));
+                if (generation != _reportGeneration) return;
+                ReportText.Text = report;
+                ReportText.ScrollToHome();
+                ReportStatus.Text = Translations.Get("Diagnostics.Review");
+                CopyReportButton.IsEnabled = true;
+                ReportPreview.BringIntoView();
+            }
+            catch (Exception)
+            {
+                if (generation == _reportGeneration)
+                    ReportStatus.Text = Translations.Get("Diagnostics.Failed");
+            }
+            finally
+            {
+                if (generation == _reportGeneration) BuildReportButton.IsEnabled = true;
+            }
+        }
+
+        private void CopyReport_Click(object sender, RoutedEventArgs e)
+        {
+            if (ReportText.Text.Length == 0) return;
+            try
+            {
+                Clipboard.SetText(ReportText.Text);
+                ReportStatus.Text = Translations.Get("Diagnostics.Copied");
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                ReportStatus.Text = Translations.Get("Diagnostics.CopyFailed");
+                ReportText.Focus();
+                ReportText.SelectAll();
+            }
+        }
+
+        /// <summary>打开原始日志目录。/ Opens the original log directory.</summary>
         private void OpenLogFolder_Click(object sender, RoutedEventArgs e) => _log.OpenFolder();
 
         /// <summary>

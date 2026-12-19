@@ -12,6 +12,18 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class LyricsTextParserTests
 {
+    [TestMethod]
+    public void Bug584_OpeningPartialCreditKeepsTheLyricsAndRespectsFilterSettings()
+    {
+        const string text = "[00:00.64]Ensemble - Alice/Bob/Carol/Dana\n[00:04.00]A line of music\n[00:08.00]A second line";
+        var request = Request("Ensemble", "Alice/Bob/Carol/Dana/Eric/Frank");
+        var result = LyricsTextParser.Parse(text, request: request);
+        Assert.AreEqual(2, result.Lines.Count);
+        Assert.AreEqual("A line of music", result.Lines[0].Text);
+        Assert.AreEqual(3, LyricsTextParser.Parse(text, request: request, filterInfoLines: false).Lines.Count);
+        Assert.AreEqual(1, LyricsTextParser.Parse(text.Split('\n')[0], request: request).Lines.Count);
+    }
+
     private static LyricsRequest Request(string title = "Song", string artist = "Artist", double? duration = 20) =>
         new(title, artist, "Album", duration, NetEaseSongId: null);
 

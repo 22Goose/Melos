@@ -8,6 +8,7 @@ namespace AFMediaBar.Classes.Services.Layout;
 internal sealed class TurntableGesture(Pixel origin, IReadOnlyList<MonitorUtil.MonitorInfo> screens)
 {
     internal IReadOnlyList<MonitorUtil.MonitorInfo> Screens => screens;
+    internal bool FromCapsule { get; init; }
     private readonly Queue<(Pixel Point, long Tick)> _tail = new();
     private (Pixel Point, long Tick) _extreme;
     private readonly int _source = Find(screens, origin);
@@ -73,6 +74,9 @@ internal sealed class TurntableGesture(Pixel origin, IReadOnlyList<MonitorUtil.M
         }
 
         var src = home.monitorArea;
+        // A taskbar pull starts near the bottom. Its long vertical leg should
+        // not disqualify a deliberate drop on the seam between two displays.
+        bool lateralPull = FromCapsule && Math.Abs(dx) >= 54;
         if (current != _source)
         {
             // Crossing the seam counts as a throw only close to the seam or
@@ -82,8 +86,13 @@ internal sealed class TurntableGesture(Pixel origin, IReadOnlyList<MonitorUtil.M
             int direction = right ? 1 : -1;
             if (flick != direction)
             {
-                if (flick != 0 || Math.Abs(dx) < 46 || Math.Abs(dx) < Math.Abs(dy) * .76) return;
+                if (flick != 0 || Math.Abs(dx) < 46) return;
                 if (Math.Abs(p.X - (right ? b.Left : b.Right)) > Math.Max(1, here.dpiX / 96d) * 26) return;
+                // On the far side the band uses that display's scale. A gap or
+                // a vertically offset corner is not a shared screen edge.
+                bool touching = (right ? b.Left == src.Right : b.Right == src.Left) &&
+                    p.Y >= src.Top && p.Y < src.Bottom;
+                if (Math.Abs(dx) < Math.Abs(dy) * .76 && !(lateralPull && touching)) return;
             }
             Target = here;
             Hint = right ? "Turntable.Right" : "Turntable.Left";
@@ -91,9 +100,9 @@ internal sealed class TurntableGesture(Pixel origin, IReadOnlyList<MonitorUtil.M
         }
 
         int sign = flick != 0 ? flick : Math.Sign(dx);
-        if (flick == 0 && (Math.Abs(dx) < 54 || Math.Abs(dx) < Math.Abs(dy) * .76)) return;
         double edge = sign > 0 ? src.Right - p.X : p.X - src.Left;
-        if (edge > 18 * dpi && flick == 0) return;
+        bool needsSeam = flick == 0 && (Math.Abs(dx) < 54 || Math.Abs(dx) < Math.Abs(dy) * .76 || edge > 18 * dpi);
+        if (needsSeam && (!lateralPull || edge > 26 * dpi)) return;
         double best = double.PositiveInfinity;
         foreach (var screen in screens)
         {
@@ -101,6 +110,7 @@ internal sealed class TurntableGesture(Pixel origin, IReadOnlyList<MonitorUtil.M
             if (other.Width <= 0 || other.Height <= 0) continue;
             double gap = sign > 0 ? other.Left - src.Right : src.Left - other.Right;
             if (gap < 0 || other.Bottom <= src.Top || other.Top >= src.Bottom) continue;
+            if (needsSeam && (gap > 0 || p.Y < other.Top || p.Y >= other.Bottom)) continue;
             double score = gap + Math.Abs(p.Y - Math.Clamp((double)p.Y, other.Top, other.Bottom)) * 2;
             if (score >= best) continue;
             best = score;

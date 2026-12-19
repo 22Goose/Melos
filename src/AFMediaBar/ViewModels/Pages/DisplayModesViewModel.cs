@@ -440,6 +440,18 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleProgressSeekEnabled = value });
     }
 
+    public bool TaskbarCornerEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = value });
+    }
+
+    public bool FullscreenCapsuleClickable
+    {
+        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FullscreenCapsuleClickable = value });
+    }
+
     public bool FullscreenCapsuleEnabled
     {
         get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled;
@@ -1642,6 +1654,8 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleSolidOpacityText));
         OnPropertyChanged(nameof(CapsuleRimLightEnabled));
         OnPropertyChanged(nameof(CapsuleRimLightInEfficiency));
+        OnPropertyChanged(nameof(TaskbarCornerEnabled));
+        OnPropertyChanged(nameof(FullscreenCapsuleClickable));
         OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
         OnPropertyChanged(nameof(CapsuleProgressSeekEnabled));
         OnPropertyChanged(nameof(CapsuleMotionMode));

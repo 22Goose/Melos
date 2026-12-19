@@ -54,6 +54,33 @@ public sealed class QuickPanelTests
     }
 
     [TestMethod]
+    public void Bug595_OnlyShiftAndPointerBypassTheCapsuleMenu()
+    {
+        const System.Windows.Input.ModifierKeys shift = System.Windows.Input.ModifierKeys.Shift;
+        Assert.IsTrue(TaskbarWindow.OpensSettingsDirectly(false, shift));
+        Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, System.Windows.Input.ModifierKeys.None));
+        Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(true, shift));
+        Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, shift | System.Windows.Input.ModifierKeys.Control));
+    }
+
+    [TestMethod]
+    public void Bug599_RecognitionHasItsOwnSlotAndOnlyOpensThePublicSite()
+    {
+        var menu = XElement.Load(Path.Combine(Windows, "TaskbarWindow.xaml"));
+        XElement Item(string name) => menu.Descendants().Single(e => (string?)e.Attribute(Xaml + "Name") == name);
+        var action = Item("IdentifySongMenuItem");
+        Assert.AreEqual("ContextMenu", action.Parent!.Name.LocalName);
+        Assert.AreEqual("2", (string?)action.Attribute("Grid.Column"));
+        Assert.AreEqual("2", (string?)Item("FullscreenLyricsMenuItem").Attribute("Grid.ColumnSpan"));
+        Assert.AreNotEqual((string?)action.Attribute("Grid.Row"), (string?)Item("QuickOpenMenuItem").Attribute("Grid.Row"));
+        var source = File.ReadAllText(Path.Combine(Windows, "TaskbarWindow.xaml.cs"));
+        var start = source.IndexOf("private async void IdentifySongMenuItem_Click(", StringComparison.Ordinal);
+        var handler = source[start..source.IndexOf("private void OpenFullPanelMenuItem_Click", start, StringComparison.Ordinal)];
+        StringAssert.Contains(handler, "ExternalLinkLauncher.TryOpen(\"https://www.shazam.com/zh\")");
+        Assert.IsFalse(handler.Contains("Capture", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
     public void CapsuleFullscreenIsAvailableOnBothClickTargetsAndTheQuickMenu()
     {
         var settings = XElement.Load(Path.Combine(Source, "Views", "Pages", "InteractionPage.xaml"));

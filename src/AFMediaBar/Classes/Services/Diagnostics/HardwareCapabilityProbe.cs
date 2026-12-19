@@ -50,8 +50,8 @@ public sealed record HardwareCapabilitySnapshot(
 
 /// <summary>
 /// 轻量级硬件能力探测器：仅使用 DXGI 1.1、<c>GlobalMemoryStatusEx</c> 与 WPF <see cref="RenderCapability"/>，
-/// 在启动时一次性读取显卡显存、内存与核心数（约 1–2 ms，零 WMI、零额外依赖）。
-/// Lightweight one-shot hardware capability probe using DXGI 1.1, <c>GlobalMemoryStatusEx</c>, and WPF <see cref="RenderCapability"/>
+/// 在启动时读取显卡显存、内存与核心数（约 1–2 ms，零 WMI、零额外依赖）。
+/// Lightweight hardware capability probe using DXGI 1.1, <c>GlobalMemoryStatusEx</c>, and WPF <see cref="RenderCapability"/>
 /// (~1–2 ms at startup, zero WMI, zero third-party packages).
 /// </summary>
 public static class HardwareCapabilityProbe
@@ -66,23 +66,44 @@ public static class HardwareCapabilityProbe
     /// </summary>
     public static HardwareCapabilitySnapshot Probe()
     {
-        var (adapterName, dedicatedVramMiB, sharedMemoryMiB, isSoftwareAdapter, vendorId, dxgiAvailable) = ProbePrimaryDxgiAdapter();
-        var totalRamGiB = ProbeTotalRamGiB();
-        var logicalCoreCount = Math.Max(1, Environment.ProcessorCount);
-        var (wpfRenderTier, supportsPs3, isSoftwareRendering) = ProbeWpfRenderCapabilities();
+        var host = HardwareCapabilitySnapshot.Unknown with
+        {
+            TotalRamGiB = ProbeTotalRamGiB(),
+            LogicalCoreCount = Math.Max(1, Environment.ProcessorCount)
+        };
+        return MergeGraphics(host, ProbePrimaryDxgiAdapter(), ProbeWpfRenderCapabilities(host));
+    }
 
-        return new HardwareCapabilitySnapshot(
-            AdapterName: adapterName,
-            DedicatedVramMiB: dedicatedVramMiB,
-            SharedSystemMemoryMiB: sharedMemoryMiB,
-            IsSoftwareAdapter: isSoftwareAdapter,
-            TotalRamGiB: totalRamGiB,
-            LogicalCoreCount: logicalCoreCount,
-            WpfRenderTier: wpfRenderTier,
-            SupportsPixelShader3: supportsPs3,
-            IsSoftwareRendering: isSoftwareRendering,
-            VendorId: vendorId,
-            DxgiAvailable: dxgiAvailable);
+    // Recreate the DXGI factory off the UI thread after a display transition.
+    // WPF capabilities belong to the dispatcher and must be read after the await.
+    internal static async Task<HardwareCapabilitySnapshot> RefreshGraphicsAsync(HardwareCapabilitySnapshot previous)
+    {
+        var adapter = await Task.Run(ProbePrimaryDxgiAdapter);
+        var wpf = ProbeWpfRenderCapabilities(previous);
+        return MergeGraphics(previous, adapter, wpf);
+    }
+
+    internal static HardwareCapabilitySnapshot MergeGraphics(HardwareCapabilitySnapshot previous,
+        (string Name, double DedicatedVramMiB, double SharedSystemMemoryMiB, bool IsSoftwareAdapter, uint VendorId, bool Available) adapter,
+        (int RenderTier, bool SupportsPixelShader3, bool IsSoftwareRendering) wpf)
+    {
+        // A dock can briefly expose no adapter. Keep the last valid description
+        // but always honor a real WPF software fallback.
+        var updated = previous with
+        {
+            WpfRenderTier = wpf.RenderTier,
+            SupportsPixelShader3 = wpf.SupportsPixelShader3,
+            IsSoftwareRendering = wpf.IsSoftwareRendering
+        };
+        return !adapter.Available ? updated : updated with
+        {
+            AdapterName = adapter.Name,
+            DedicatedVramMiB = adapter.DedicatedVramMiB,
+            SharedSystemMemoryMiB = adapter.SharedSystemMemoryMiB,
+            IsSoftwareAdapter = adapter.IsSoftwareAdapter,
+            VendorId = adapter.VendorId,
+            DxgiAvailable = true
+        };
     }
 
     private static (string Name, double DedicatedVramMiB, double SharedSystemMemoryMiB, bool IsSoftwareAdapter, uint VendorId, bool Available)
@@ -97,10 +118,8 @@ public static class HardwareCapabilityProbe
                 return (string.Empty, 0, 0, false, 0, false);
             }
 
-            // 混合显卡笔记本上 WPF 的 D3D9Ex 合成器运行在 Adapter 0（通常为核显或桌面主显）；
-            // 先检查 Adapter 0，仅在 Adapter 0 不可用或为 WARP 软件渲染器时才继续向后扫描。
-            // On hybrid-GPU laptops WPF's D3D9Ex compositor executes on Adapter 0; inspect Adapter 0 first
-            // and scan further only when Adapter 0 is unavailable or flagged as a WARP software adapter.
+            // DXGI lists the primary desktop output first. It is a budget hint,
+            // not proof of which GPU renders every window on a hybrid laptop.
             NativeMethods.DxgiAdapterDesc1? fallbackDesc = null;
 
             for (uint index = 0; index < MaxAdapterScanCount; index++)
@@ -182,7 +201,7 @@ public static class HardwareCapabilityProbe
         return 8.0;
     }
 
-    private static (int RenderTier, bool SupportsPixelShader3, bool IsSoftwareRendering) ProbeWpfRenderCapabilities()
+    private static (int RenderTier, bool SupportsPixelShader3, bool IsSoftwareRendering) ProbeWpfRenderCapabilities(HardwareCapabilitySnapshot previous)
     {
         try
         {
@@ -193,7 +212,7 @@ public static class HardwareCapabilityProbe
         }
         catch
         {
-            return (2, true, false);
+            return (previous.WpfRenderTier, previous.SupportsPixelShader3, previous.IsSoftwareRendering);
         }
     }
 

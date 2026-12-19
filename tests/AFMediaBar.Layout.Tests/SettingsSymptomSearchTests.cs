@@ -336,15 +336,14 @@ public sealed class SettingsSymptomSearchTests
     [DataRow("convert a two-line file", false)]
     [DataRow("怎么导出双行歌词", false)]
     [DataRow("two line subtitles", false)]
-    public void Bug373_OfferTheNextLineControlOnlyForAnExplicitLyricQuestion(string query, bool offer)
+    public void Bug373_TwoLineQueriesNowLeadDirectlyToTheSupportedControls(string query, bool offer)
     {
-        Assert.AreEqual(offer, SettingsSearchPolicy.AsksForTwoLineLyrics(query));
-        if (offer)
-            foreach (var entries in Locales)
-            {
-                Assert.AreEqual(0, SettingsSearchPolicy.Search(query, entries).Count);
-                Assert.IsTrue(entries.Any(entry => entry.TargetKey == "Lyrics.Row.CapsuleNextLine.Title"));
-            }
+        foreach (var entries in Locales)
+        {
+            var hits = SettingsSearchPolicy.Search(query, entries);
+            Assert.AreEqual(offer, hits.Any(h => h.TargetKey is "Lyrics.Row.TwoLine.Title" or "Lyrics.Row.SecondLine.Title"), query);
+            Assert.IsTrue(entries.Any(entry => entry.TargetKey == "Lyrics.Row.CapsuleNextLine.Title"));
+        }
     }
 
     private static readonly SettingsSearchEntry[][] Locales =

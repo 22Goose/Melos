@@ -101,12 +101,16 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         if (string.Equals(album, title + " - Single", StringComparison.OrdinalIgnoreCase))
             album = title;
         var started = Stopwatch.GetTimestamp();
-        var (exact, stopExact) = await TryExactAsync(request, title, artist, album, cancellationToken);
-        if (exact is not null || stopExact)
-            return exact;
-
         var primary = LyricsSearch.CleanArtist(artist, request.ArtistSeparators);
-        var searchTitle = LyricsMatchPolicy.WithoutTitleTranslation(LyricsSearch.CleanTitle(title), searchHint: true);
+        if (LyricsSearch.HasLongCredits(artist, request.ArtistSeparators))
+            artist = primary; // Select still compares all credits on the original request.
+        else
+        {
+            var (exact, stopExact) = await TryExactAsync(request, title, artist, album, cancellationToken);
+            if (exact is not null || stopExact)
+                return exact;
+        }
+        var searchTitle = LyricsMatchPolicy.SearchTitleHint(title);
         var queries = new List<(string Title, string Artist, string? Album)>();
         if (!string.IsNullOrEmpty(album))
             queries.Add((title, artist, album));

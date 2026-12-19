@@ -1,6 +1,15 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Utils;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PixelRect = System.Drawing.Rectangle;
 
@@ -9,6 +18,264 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class CapsuleCardGestureTests
 {
+    [TestMethod]
+    public void Bug578_PreparationUsesOnlyTimeAlreadySpentHolding()
+    {
+        Assert.AreEqual(350, CapsuleCardGesture.HoldMs);
+        Assert.AreEqual(CapsuleCardGesture.HoldMs, CapsuleCardGesture.RemainingHold(0));
+        Assert.AreEqual(192, CapsuleCardGesture.RemainingHold(CapsuleCardGesture.PressMs));
+        Assert.AreEqual(92, CapsuleCardGesture.RemainingHold(CapsuleCardGesture.PressMs + 100));
+        Assert.AreEqual(0, CapsuleCardGesture.RemainingHold(350));
+        Assert.AreEqual(0, CapsuleCardGesture.RemainingHold(860));
+        var code = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.CardPull.cs"));
+        StringAssert.Contains(code, "ScheduleCardPhase(CardPhase.Pressed, CapsuleCardGesture.PressMs)");
+        StringAssert.Contains(code, "if (_cardPhase == CardPhase.Held) RequestPullFrames()");
+        StringAssert.Contains(code, "press != _cardPressedAt");
+    }
+
+    [STATestMethod, DoNotParallelize]
+    public void Bug579_OnlyALandedInteractiveCapsuleRoutesTheRealRailAndKeepsTheLyric()
+    {
+        var before = SettingsManager.Current;
+        var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        GameCapsuleWindow? window = null;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    MediaControlsVisible = false, SpectrumVisible = false,
+                    RestProgressVisible = true, CapsuleProgressSeekEnabled = true
+                }
+            };
+            window = new GameCapsuleWindow(0, monitor,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+                { Left = -20000, Top = -20000, Opacity = 0, Width = 380, Height = 64, SizeToContent = SizeToContent.Manual };
+            var bar = window.Controls;
+            var track = MediaSnapshot.Disconnected with
+            {
+                Title = "Moonlight", Artist = "Melos", SourceId = "test", IsConnected = true,
+                CanSeek = true, Duration = 240, Position = 40, TimelineUpdatedAt = DateTimeOffset.UtcNow
+            };
+            bar.ApplyFloatingLayout(null);
+            bar.ApplyPrimaryLength(380);
+            bar.UpdateSongInfo(track);
+            window.Show();
+            window.UpdateLayout();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(GameCapsuleWindow);
+            void Set(string name, bool value) => type.GetField(name, flags)!.SetValue(window, value);
+            var rail = bar.TaskbarRestProgressHitRail;
+            var grip = rail.TranslatePoint(new Point(rail.ActualWidth / 2, rail.ActualHeight / 2), window);
+            var text = bar.SongInfoStackPanel;
+            var title = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight * .3), window);
+            bool Seek(Point point) => (window.InputHitTest(point) as FrameworkElement)?.Cursor == System.Windows.Input.Cursors.Hand;
+            Assert.IsTrue(rail.IsVisible && rail.ActualWidth > 0);
+            Assert.IsFalse(Seek(grip));
+            Set("_landed", true);
+            Set("_unlocked", true);
+            Assert.IsTrue(Seek(grip));
+            Assert.IsFalse(Seek(title));
+            foreach (var field in new[] { "_playbackOnly", "_inFlight", "_returning" })
+            {
+                Set(field, true);
+                Assert.IsFalse(Seek(grip), field);
+                Set(field, false);
+            }
+            type.GetMethod("Cue", flags)!.Invoke(window, ["Turntable.Left"]);
+            Assert.IsTrue(text.IsVisible);
+            Assert.AreEqual(1d, text.GetAnimationBaseValue(UIElement.OpacityProperty));
+            bar.UpdateSongInfo(track with { CanSeek = false });
+            window.UpdateLayout();
+            Assert.IsFalse(Seek(grip));
+        }
+        finally
+        {
+            window?.Close();
+            SettingsManager.Current = before;
+        }
+    }
+
+    [STATestMethod]
+    public void Bug576_OpeningOrParkingTheRecordPreservesTheChosenOpacity()
+    {
+        var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(0, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+            { Left = -20000, Top = -20000, Opacity = 0, Width = 380, Height = 64, SizeToContent = SizeToContent.Manual };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(GameCapsuleWindow);
+            var face = (Border)type.GetField("_back", flags)!.GetValue(window)!;
+            var layer = (Canvas?)type.GetField("_carryLayer", flags)!.GetValue(window);
+            foreach (double opacity in new[] { .68, .4, 1 })
+            {
+                face.Opacity = opacity;
+                type.GetMethod("BeginCarry", flags)!.Invoke(window, [.5, 320d]);
+                type.GetMethod("PaintCarry", flags)!.Invoke(window, [1d]);
+                if (layer != null)
+                {
+                    Assert.AreEqual(opacity, layer.Opacity, .001);
+                    Assert.AreEqual(0d, face.Opacity, .001);
+                }
+                type.GetMethod("EndCarry", flags)!.Invoke(window, null);
+                Assert.AreEqual(opacity, face.Opacity, .001);
+                Assert.AreEqual(0, layer?.Children.Count ?? 0);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [STATestMethod]
+    public void Bug575_MovingTheTransparentCapsuleReportsItsPositionWithoutRequestingALayout()
+    {
+        var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(0, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+            { Left = -20000, Top = -20000, Opacity = 0, Width = 380, Height = 64, SizeToContent = SizeToContent.Manual };
+        try
+        {
+            window.Show();
+            var hwnd = new WindowInteropHelper(window).Handle;
+            var source = HwndSource.FromHwnd(hwnd)!;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(GameCapsuleWindow).GetField("_handle", flags)!.SetValue(window, hwnd);
+            var move = typeof(GameCapsuleWindow).GetMethod("MoveTo", flags)!;
+            Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var start));
+            int changing = 0, changed = 0;
+            nint Observe(nint h, int msg, nint w, nint l, ref bool handled)
+            {
+                if (msg == NativeMethods.WM_WINDOWPOSCHANGING) changing++;
+                if (msg == 0x0047) changed++; // WM_WINDOWPOSCHANGED
+                return 0;
+            }
+            source.AddHook(Observe);
+            try
+            {
+                var target = new System.Drawing.Point(start.Left + 51, start.Top + 24);
+                move.Invoke(window, [target]);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var end));
+                Assert.AreEqual(target.X, end.Left);
+                Assert.AreEqual(target.Y, end.Top);
+                Assert.AreEqual(start.Right - start.Left, end.Right - end.Left);
+                Assert.AreEqual(start.Bottom - start.Top, end.Bottom - end.Top);
+                Assert.AreEqual(0, changing);
+                Assert.IsTrue(changed > 0);
+
+                // Reproduce a late native move while the cached position still matches the grip.
+                Assert.IsTrue(NativeMethods.SetWindowPos(hwnd, 0, start.Left, start.Top, 0, 0,
+                    NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER));
+                typeof(GameCapsuleWindow).GetField("_goal", flags)!.SetValue(window, target);
+                typeof(GameCapsuleWindow).GetField("_animating", flags)!.SetValue(window, true);
+                typeof(GameCapsuleWindow).GetMethod("MotionFrame", flags)!.Invoke(window, [null, EventArgs.Empty]);
+                window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var settled));
+                Assert.AreEqual(target.X, settled.Left);
+                Assert.AreEqual(target.Y, settled.Top);
+            }
+            finally { source.RemoveHook(Observe); }
+        }
+        finally { window.Close(); }
+    }
+
+    [STATestMethod]
+    public void Bug587_DeferBothSynchronousAndQueuedDpiChangesOnlyDuringManualCarry()
+    {
+        var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 168, dpiY = 168 };
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(GameCapsuleWindow);
+        foreach (nint foreground in new nint[] { 0, 1 })
+        {
+            var window = new GameCapsuleWindow(foreground, monitor,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)));
+            try
+            {
+                var proc = type.GetMethod("CapsuleWindowProc", flags)!.CreateDelegate<HwndSourceHook>(window);
+                var grip = type.GetField("_dragGrip", flags)!;
+                var moving = type.GetField("_positioning", flags)!;
+                var hwnd = new WindowInteropHelper(window).EnsureHandle();
+                type.GetField("_handle", flags)!.SetValue(window, hwnd);
+                bool Intercept(nint target, int message = NativeMethods.WM_DPICHANGED)
+                {
+                    bool handled = false;
+                    proc(target, message, (nint)0x00600060, 0, ref handled);
+                    return handled;
+                }
+                Assert.IsFalse(Intercept(hwnd));
+                grip.SetValue(window, (new System.Drawing.Point(-8, 1040), 200d, 30d));
+                moving.SetValue(window, true);
+                Assert.AreEqual(foreground == 0, Intercept(hwnd));
+                moving.SetValue(window, false); // GetMessage can deliver another resize between samples.
+                Assert.AreEqual(foreground == 0, Intercept(hwnd));
+                Assert.IsFalse(Intercept(0));
+                Assert.IsFalse(Intercept(hwnd, 0x0047));
+                grip.SetValue(window, null);
+                Assert.IsFalse(Intercept(hwnd));
+                foreach (var phase in new[] { "_animating", "_returning", "_inFlight" })
+                {
+                    type.GetField(phase, flags)!.SetValue(window, true);
+                    Assert.AreEqual(foreground == 0, Intercept(hwnd));
+                    type.GetField(phase, flags)!.SetValue(window, false);
+                }
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [STATestMethod]
+    public void Bug582_NativeMoveDoesNotReenterAndOnlyTheNewestGripIsApplied()
+    {
+        var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(0, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+            { Left = -20000, Top = -20000, Opacity = 0, Width = 380, Height = 64, SizeToContent = SizeToContent.Manual };
+        try
+        {
+            window.Show();
+            var hwnd = new WindowInteropHelper(window).Handle;
+            var source = HwndSource.FromHwnd(hwnd)!;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(GameCapsuleWindow);
+            type.GetField("_handle", flags)!.SetValue(window, hwnd);
+            var goal = type.GetField("_goal", flags)!;
+            var move = type.GetMethod("MoveTo", flags)!;
+            Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var start));
+            var latest = new System.Drawing.Point(start.Left + 80, start.Top + 30);
+            int depth = 0, maxDepth = 0, reports = 0;
+            nint Observe(nint h, int msg, nint w, nint l, ref bool handled)
+            {
+                if (msg != 0x0047) return 0; // WM_WINDOWPOSCHANGED
+                maxDepth = Math.Max(maxDepth, ++depth);
+                if (++reports == 1)
+                {
+                    move.Invoke(window, [new System.Drawing.Point(start.Left + 40, start.Top)]);
+                    goal.SetValue(window, latest);
+                    move.Invoke(window, [latest]);
+                }
+                depth--;
+                return 0;
+            }
+            source.AddHook(Observe);
+            try
+            {
+                move.Invoke(window, [new System.Drawing.Point(start.Left + 20, start.Top)]);
+                window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Assert.AreEqual(1, maxDepth);
+                Assert.AreEqual(2, reports);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var end));
+                Assert.AreEqual(latest.X, end.Left);
+                Assert.AreEqual(latest.Y, end.Top);
+            }
+            finally { source.RemoveHook(Observe); }
+        }
+        finally { window.Close(); }
+    }
+
     [TestMethod]
     public void Bug544_FoldStaysInsideThePressedCapsuleAndStartsAtTheArtwork()
     {

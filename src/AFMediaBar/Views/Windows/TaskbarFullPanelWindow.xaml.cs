@@ -47,6 +47,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private readonly LyricLinePresenter _lyricPresenter = new();
     private string _lastPanelLyric = string.Empty;
     private MediaSnapshot _snapshot = MediaSnapshot.Disconnected;
+    private int _snapshotRefreshQueued;
     private ApplicationVolumeSnapshot? _currentVolume;
     private bool _isLoadingDevices;
     private bool _isSeeking;
@@ -539,8 +540,22 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         clip.BeginAnimation(RectangleGeometry.RectProperty, reveal);
     }
 
+    // Keep the coupled surface stationary. Reverse from the visible opacity instead of replaying a full fade.
+    internal static TimeSpan TaskbarFadeIn(double opacity, double strength) =>
+        TimeSpan.FromMilliseconds((130 + 72 * Math.Clamp(strength, 0, 1)) *
+            Math.Sqrt(1 - Math.Clamp(opacity, 0, 1)));
+
     private void AnimatePanelOpen(MotionProfile motion)
     {
+        if (_anchorEdge.HasValue && motion.UseTransitions && ResolvePanelMotion().UseDecorativeEffects)
+        {
+            PanelStack.Clip = null;
+            var ease = new SineEase { EasingMode = EasingMode.EaseOut };
+            ease.Freeze();
+            GlassControlMotion.Animate(PanelRoot, OpacityProperty, 1,
+                TaskbarFadeIn(PanelRoot.Opacity, PanelMotionStrength), true, easing: ease);
+            return;
+        }
         var duration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(482) : motion.PanelDuration;
         RevealPanel(true, motion, duration);
         GlassControlMotion.Animate(PanelRoot, OpacityProperty, 1,
@@ -634,8 +649,21 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             PositionNear(anchor, monitor);
     });
 
-    private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
-        Dispatcher.BeginInvoke(() => ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? snapshot));
+    private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot)
+    {
+        // BUG-573: the service publishes CurrentSnapshot before raising the event.
+        // A busy dispatcher needs one refresh, without retaining each old artwork.
+        if (Interlocked.Exchange(ref _snapshotRefreshQueued, 1) != 0) return;
+        Dispatcher.BeginInvoke(ApplyLatestSnapshot);
+    }
+
+    private void ApplyLatestSnapshot()
+    {
+        // A notification arriving during ApplySnapshot must be able to queue the next frame.
+        Interlocked.Exchange(ref _snapshotRefreshQueued, 0);
+        if (_isClosing || _surfaceDisposed) return;
+        if (_mediaSessionService.CurrentSnapshot is { } latest) ApplySnapshot(latest);
+    }
 
     internal static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
         PlaybackIdentity.From(previous) == PlaybackIdentity.From(next) &&
@@ -1100,7 +1128,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         DisplayPositionText(_isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : position);
         if (presentation.Outcome == PanelSeekOutcome.TimedOut)
-            ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
+            ShowAudioFeedback(PanelSeekConfirmation.UnconfirmedFeedback(_snapshot), error: true);
     }
 
     private static string FormatTime(double seconds)

@@ -897,6 +897,35 @@ body:has(#window-chrome:not([hidden])) {
 
 .gallery-grid[hidden] { display: none; }
 
+.personal-scene {
+  grid-column: 1 / -1;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 1px 8px;
+}
+.personal-scene button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.personal-scene button:not([hidden]):is(:hover, :focus-visible, [aria-pressed="true"]) { background: var(--dock-divider); }
+.personal-scene svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.personal-scene img { border-radius: 5px; object-fit: cover; }
+#picture-remove { margin-inline-start: auto; color: var(--dock-muted); }
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1765,7 +1794,7 @@ body[data-polarity="light"] .mini-curl {
   #stage-gallery:is(:popover-open, .\:popover-open) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     padding: 9px 12px;
   }
   .gallery-banner { padding: 0; gap: 2px; }
@@ -1811,7 +1840,7 @@ body[data-polarity="light"] .mini-curl {
   #stage-gallery:is(:popover-open, .\:popover-open) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     column-gap: 6px;
     padding: 7px 12px 9px;
   }
@@ -1831,7 +1860,7 @@ body[data-polarity="light"] .mini-curl {
   .gallery-libraries label { padding-block: 4px; }
   .gallery-scroll { max-height: none; }
   .gallery-grid, #gallery-curated {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
     gap: 11px 4px;
   }
   .stage-tile { gap: 3px; padding: 3px; }

@@ -13,6 +13,7 @@ public partial class TaskbarWindow
 
     private void CloseFloatingCapsule()
     {
+        StopPullFrames();
         _pulling?.Close();
         _pulling = null;
         _floating?.Close();
@@ -83,13 +84,19 @@ public partial class TaskbarWindow
     {
         var window = new GameCapsuleWindow(foreground,screen,_mediaSessions);
         if (!window.Automatic)
+        {
+            window.Controls.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
+            window.Controls.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
             window.DockPoint = () => CanAnchorPanel && MediaControl.IsVisible ?
                 MediaControl.PointToScreen(new(MediaControl.ActualWidth/2,MediaControl.ActualHeight/2)) : null;
+        }
         window.Controls.RequestPlaybackAsync = _viewModel.SetPlaybackAsync;
         window.Controls.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
         window.Controls.SkipNextRequested += MediaControl_SkipNextRequested;
         window.Closed += (_, _) =>
         {
+            window.Controls.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
+            window.Controls.ProgressSeekPrewarmRequested -= MediaControl_ProgressSeekPrewarmRequested;
             window.Controls.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
             window.Controls.SkipNextRequested -= MediaControl_SkipNextRequested;
             if (ReferenceEquals(_pulling,window)) _pulling = null;
@@ -98,7 +105,7 @@ public partial class TaskbarWindow
         };
         try
         {
-            window.Present(_lastSnapshot,MediaControl.ActualWidth);
+            window.Present(_lastSnapshot, MediaControl.ActualWidth, MediaControl);
             return window;
         }
         catch

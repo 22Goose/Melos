@@ -21,9 +21,11 @@ public partial class TaskbarWindow
     private DispatcherTimer? _cardPulse;
     private Window? _peekWindow;
     private PixelPoint _cardDown;
+    private long _cardPressedAt;
     private TurntableGesture? _pullRoute;
     private ScaleTransform? _holdPressure;
     private PixelPoint? _lastPullPoint;
+    private bool _pullFramesActive;
     private bool _suppressCardRelease;
     internal Func<bool>? HasOpenPanel { get; set; }
 
@@ -63,8 +65,8 @@ public partial class TaskbarWindow
     {
         if (_cardPhase == CardPhase.Held)
         {
-            // Coalesce pointer movement in the pull timer. Never move a top-level
-            // window inside the Explorer child window's mouse callback.
+            // The next frame reads the latest position outside Explorer's input callback.
+            RequestPullFrames();
             e.Handled = true;
             return true;
         }
@@ -96,7 +98,8 @@ public partial class TaskbarWindow
             return;
         }
         _cardDown = new(cursor.X, cursor.Y);
-        ScheduleCardPhase(CardPhase.Pressed, CapsuleCardGesture.HoldMs);
+        _cardPressedAt = Environment.TickCount64;
+        ScheduleCardPhase(CardPhase.Pressed, CapsuleCardGesture.PressMs);
         HideCardPeek();
         BeginPressure();
     }
@@ -116,13 +119,78 @@ public partial class TaskbarWindow
             !Mouse.Capture(MediaControl,CaptureMode.Element)) return false;
         _isDragPending = false;
         _suppressCardRelease = true;
-        ScheduleCardPhase(CardPhase.Held,16);
+        // Keep the existing input timer for slow or suspended rendering, lost button-up,
+        // Escape and expiring throw hints. Both paths ignore positions already processed.
+        ScheduleCardPhase(CardPhase.Held, 16);
         HideCardPeek();
-        _pullRoute = new(_cardDown,MonitorUtil.GetMonitors());
+        _pullRoute = new(_cardDown,MonitorUtil.GetMonitors()) { FromCapsule = true };
         _pullRoute.Sample(_cardDown,Environment.TickCount64);
         var press = MediaControl.PointFromScreen(new Point(_cardDown.X,_cardDown.Y));
         _pullAnchor = Math.Clamp(press.X/Math.Max(1,MediaControl.ActualWidth),.04,.96);
+        if (_pulling != null) RequestPullFrames();
+        else Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(PrepareCardPull));
         return true;
+    }
+
+    // Prepare at the start of the fold, outside Explorer input and WPF's rendering callback.
+    // The window stays transparent and passive until the press actually becomes a pull.
+    private void PrepareCardPull()
+    {
+        if (_cardPhase is not (CardPhase.Pressed or CardPhase.Held) || !CanShowCardPeek || _pulling != null) return;
+        var press = _cardPressedAt;
+        var window = CreateCapsule(0, MonitorUtil.GetMonitorAt(new() { X = _cardDown.X, Y = _cardDown.Y }));
+        if (_cardPhase is not (CardPhase.Pressed or CardPhase.Held) || press != _cardPressedAt ||
+            _pulling != null || !CanShowCardPeek)
+        {
+            window.Close();
+            return;
+        }
+        _pulling = window;
+        if (_cardPhase == CardPhase.Held) RequestPullFrames();
+    }
+
+    private void RequestPullFrames()
+    {
+        if (_pullFramesActive || _pulling == null) return;
+        _pullFramesActive = true;
+        CompositionTarget.Rendering += PullFrame;
+    }
+
+    private void StopPullFrames()
+    {
+        if (!_pullFramesActive) return;
+        _pullFramesActive = false;
+        CompositionTarget.Rendering -= PullFrame;
+        _pullSample?.Abort();
+        _pullSample = null;
+    }
+
+    private DispatcherOperation? _pullSample;
+
+    private void PullFrame(object? sender, EventArgs e)
+    {
+        // A native move may change DPI and pump another rendering callback.
+        // Read the newest pointer after WPF has committed the current frame.
+        _pullSample ??= Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SamplePullFrame));
+    }
+
+    private void SamplePullFrame()
+    {
+        if (_cardPhase != CardPhase.Held || _pulling == null || !MediaControl.IsMouseCaptured)
+        {
+            StopPullFrames();
+            return;
+        }
+        var pending = _pullSample;
+        try
+        {
+            if (!GetCursorPos(out var cursor) || !SamplePullPosition(new PixelPoint(cursor.X, cursor.Y)))
+                StopPullFrames();
+        }
+        finally
+        {
+            if (ReferenceEquals(pending, _pullSample)) _pullSample = null;
+        }
     }
 
     private bool StillOnCardPress() =>
@@ -156,11 +224,22 @@ public partial class TaskbarWindow
                     ShowCardPeek();
                 }
                 else if (_peekWindow?.Content is TrayPreviewContent content)
-                    content.UpdateHint(CardPeekHint, CardPeekVolume);
+                    UpdatePeekContent(content, hintOnly: true);
                 break;
             case CardPhase.Pressed:
                 if (Mouse.LeftButton != MouseButtonState.Pressed || !StillOnCardPress() ||
-                    !MediaControl.IsMouseOver || !BeginCapsulePull()) CancelCardGesture();
+                    !MediaControl.IsMouseOver || Mouse.Captured != null)
+                {
+                    CancelCardGesture();
+                    return;
+                }
+                var remaining = CapsuleCardGesture.RemainingHold(Environment.TickCount64 - _cardPressedAt);
+                if (remaining > 0)
+                {
+                    ScheduleCardPhase(CardPhase.Pressed, remaining);
+                    PrepareCardPull();
+                }
+                else if (!BeginCapsulePull()) CancelCardGesture();
                 break;
             case CardPhase.Held:
                 if (!MediaControl.IsMouseCaptured || !GetCursorPos(out var cursor))
@@ -176,33 +255,42 @@ public partial class TaskbarWindow
                     FinishCardGesture(point);
                     return;
                 }
-                if (point == _lastPullPoint)
-                {
-                    // A flick is momentary. Drop its hint at the same time the
-                    // route expires, even when the mouse sends no more moves.
-                    if (_pullRoute is not { Target: not null } route || route.Hint == "Turntable.Here") break;
-                    string before = route.Hint;
-                    route.Sample(point, Environment.TickCount64);
-                    if (before == route.Hint) break;
-                }
-                _lastPullPoint = point;
-                FollowCardPull(point);
+                if (SamplePullPosition(point)) RequestPullFrames();
                 break;
         }
     }
 
-    private string? CardPeekHint => _cardPhase == CardPhase.Held
-        ? Translations.Get("DesktopCard.Pull.Ready")
-        : MediaControl.CardPeekWheelHint ?? Translations.Get("DesktopCard.Pull.Hint");
+    private bool SamplePullPosition(PixelPoint point)
+    {
+        if (point == _lastPullPoint)
+        {
+            // A flick can expire even if the mouse sends no more moves.
+            if (_pullRoute is not { Target: not null } route || route.Hint == "Turntable.Here") return false;
+            string before = route.Hint;
+            route.Sample(point, Environment.TickCount64);
+            if (before == route.Hint) return false;
+        }
+        _lastPullPoint = point;
+        FollowCardPull(point);
+        return true;
+    }
 
-    private PreviewVolume? CardPeekVolume => _cardPhase == CardPhase.Held ? null : MediaControl.CardPeekVolume;
+    private void UpdatePeekContent(TrayPreviewContent content, bool hintOnly)
+    {
+        bool held = _cardPhase == CardPhase.Held;
+        var wheel = held ? null : MediaControl.CardPeekWheelHint;
+        var volume = held ? null : MediaControl.CardPeekVolume;
+        var hint = wheel ?? Translations.Get(held ? "DesktopCard.Pull.Ready" : "DesktopCard.Pull.Hint");
+        if (hintOnly) content.UpdateHint(hint, volume, pullHint: wheel == null);
+        else content.Update(_lastSnapshot, hint, volume, pullHint: wheel == null);
+    }
 
     private void RefreshCardPeek()
     {
         if (!_lastSnapshot.IsConnected || string.IsNullOrWhiteSpace(_lastSnapshot.Title))
             CancelCardGesture();
         else if (_peekWindow?.Content is TrayPreviewContent content)
-            content.Update(_lastSnapshot, CardPeekHint, CardPeekVolume);
+            UpdatePeekContent(content, hintOnly: false);
     }
 
     private void ShowCardPeek()
@@ -326,7 +414,7 @@ public partial class TaskbarWindow
             route = _pullRoute;
             route?.Sample(point,Environment.TickCount64);
         }
-        bool outside = _pulling != null;
+        bool outside = _pulling is { Opacity: > 0 };
         if (bounds.Contains(point) || (outside && IsCardReturnTarget(point)) ||
             (route?.Target == null && !CapsuleCardGesture.CanDrop(inward,outside,false)))
         {
@@ -380,6 +468,7 @@ public partial class TaskbarWindow
         if (_cardPhase == CardPhase.Pressed) ReleasePressure();
         _cardPhase = CardPhase.Idle;
         _cardPulse?.Stop();
+        StopPullFrames();
         _lastPullPoint = null;
         var capsule = _pulling;
         var route = _pullRoute;

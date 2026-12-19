@@ -127,6 +127,18 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <summary>当前已应用的档位。/ The level currently in effect.</summary>
     public MemoryPruneLevel CurrentLevel => _level;
 
+    // A real capsule click can arrive before the two-second idle poll. Restore on
+    // the UI dispatcher without querying SMTC or treating input as media playback.
+    internal void ResumeOnPanelInput()
+    {
+        if (_disposed || _level != MemoryPruneLevel.Idle ||
+            _power.IsSuspended || _power.IsSessionLocked || _power.IsDisplayOff)
+            return;
+
+        _dispatcher?.VerifyAccess();
+        Apply(MemoryPruneLevel.None, default);
+    }
+
     /// <summary>参与者的名称列表，只用于诊断与人工验证。/ The participant names, used for diagnostics and manual verification only.</summary>
     public IReadOnlyList<string> ParticipantNames { get; private set; } = [];
 

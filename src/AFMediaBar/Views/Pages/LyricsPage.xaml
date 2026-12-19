@@ -178,12 +178,18 @@
                                 <TextBlock Grid.Row="1" Text="{DynamicResource Loc.Settings.Lyrics.BarSample}" VerticalAlignment="Center" Margin="0,0,16,0"
                                            FontSize="12" Foreground="{DynamicResource AfSettingsSubtleTextBrush}" />
                                 <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource LyricCapsuleSampleStyle}">
-                                    <TextBlock Style="{StaticResource LyricCapsuleTextStyle}"
-                                               TextAlignment="{Binding ViewModel.CapsulePreviewAlignment}">
-                                        <Run Text="{Binding ViewModel.Example.Capsule, Mode=OneWay}" /><Run
-                                            Text="{Binding ViewModel.Example.InlinePreview, Mode=OneWay}" FontSize="11.2"
-                                            Foreground="{DynamicResource AfSettingsCapsuleHintBrush}" />
-                                    </TextBlock>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource LyricCapsuleTextStyle}"
+                                                   TextAlignment="{Binding ViewModel.CapsulePreviewAlignment}">
+                                            <Run Text="{Binding ViewModel.Example.Capsule, Mode=OneWay}" /><Run
+                                                Text="{Binding ViewModel.Example.InlinePreview, Mode=OneWay}" FontSize="11.2"
+                                                Foreground="{DynamicResource AfSettingsCapsuleHintBrush}" />
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource LyricCapsuleTextStyle}" FontSize="12"
+                                                   TextAlignment="{Binding ViewModel.CapsulePreviewAlignment}"
+                                                   Text="{Binding ViewModel.Example.SecondRow}" Opacity="0.8"
+                                                   Visibility="{Binding ViewModel.Example.ShowSecondRow, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                    </StackPanel>
                                 </Border>
                             </Grid>
                         </Border>
@@ -244,6 +250,74 @@
                             Title="{DynamicResource Loc.Lyrics.Row.LyricDrum.Title}">
                             <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="LyricDrumToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.LyricDrum.Title}" IsChecked="{Binding ViewModel.LyricDrumEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.TwoLine.Description}"
+                            Icon="{ui:SymbolIcon TextAlignJustify24}"
+                            Style="{StaticResource TwoLineRowStyle}"
+                            Title="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}" Style="{StaticResource AfSettingsToggleStyle}"
+                                IsChecked="{Binding ViewModel.TwoLineLyricsEnabled, Mode=TwoWay}"
+                                IsEnabled="{Binding ViewModel.CanConfigureTwoLine}" />
+                        </components:SettingsRow>
+
+                        <ui:CardExpander
+                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}"
+                            AutomationProperties.HelpText="{Binding ViewModel.SecondaryLineOrderText}"
+                            Style="{StaticResource AfSettingsExpanderStyle}"
+                            Icon="{ui:SymbolIcon TextBulletListSquare24}"
+                            IsExpanded="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
+                            <ui:CardExpander.Header>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}" />
+                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Description}" />
+                                </StackPanel>
+                            </ui:CardExpander.Header>
+                            <StackPanel>
+                                <ItemsControl Focusable="False" Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SecondaryLineEntries}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <components:SettingsRow
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Row.SecondLine.OrderRow.Description}"
+                                                IsNested="True"
+                                                Title="{Binding DisplayName}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Button
+                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveUp}"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
+                                                        CommandParameter="{Binding}"
+                                                        Icon="{ui:SymbolIcon ArrowUp24}"
+                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveUp}" />
+                                                    <ui:Button
+                                                        Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveDown}"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
+                                                        CommandParameter="{Binding}"
+                                                        Icon="{ui:SymbolIcon ArrowDown24}"
+                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveDown}" />
+                                                </StackPanel>
+                                            </components:SettingsRow>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <components:SettingsRow
+                                    Description="{DynamicResource Loc.Lyrics.SecondLine.Reset.Description}"
+                                    Icon="{ui:SymbolIcon ArrowReset24}"
+                                    IsNested="True"
+                                    Title="{DynamicResource Loc.Lyrics.SecondLine.Reset.Title}">
+                                    <ui:Button
+                                        Command="{Binding ViewModel.ResetSecondaryLineOrderCommand}"
+                                        Content="{DynamicResource Loc.Lyrics.Sources.Reset.Action}"
+                                        Icon="{ui:SymbolIcon ArrowReset24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </components:SettingsRow>
+                            </StackPanel>
+                        </ui:CardExpander>
 
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Lyrics.Row.CapsuleNextLine.Description}"
@@ -647,92 +721,6 @@
                             <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.InfoLines.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.InfoLineFilterEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
 
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Lyrics.Row.TwoLine.Description}"
-                            Icon="{ui:SymbolIcon TextAlignJustify24}"
-                            Style="{StaticResource TwoLineRowStyle}"
-                            Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
-                            Title="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}">
-                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}" Style="{StaticResource AfSettingsToggleStyle}"
-                                IsChecked="{Binding ViewModel.TwoLineLyricsEnabled, Mode=TwoWay}"
-                                IsEnabled="{Binding ViewModel.CanConfigureTwoLine}" />
-                        </components:SettingsRow>
-
-                        <ui:CardExpander
-                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}"
-                            Style="{StaticResource AfSettingsExpanderStyle}"
-                            Icon="{ui:SymbolIcon TextBulletListSquare24}"
-                            Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
-                            IsExpanded="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
-                            <ui:CardExpander.Header>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}" />
-                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Description}" />
-                                </StackPanel>
-                            </ui:CardExpander.Header>
-                            <StackPanel>
-                                <components:SettingsDiagram Margin="0,0,0,12" Kind="LyricsTwoLine" />
-
-                                <components:SettingsRow
-                                    Description="{DynamicResource Loc.Lyrics.Row.SecondLine.Note}"
-                                    Icon="{ui:SymbolIcon TextBulletListSquare24}"
-                                    IsNested="True"
-                                    Title="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}">
-                                    <TextBlock
-                                        MaxWidth="260"
-                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                        Text="{Binding ViewModel.SecondaryLineOrderText}"
-                                        TextWrapping="Wrap" />
-                                </components:SettingsRow>
-
-                                <!--
-                                    顺序即优先级，与来源列表同一套写法：一行一种来源，自带上下移按钮。
-                                    The order is the priority, written exactly like the source list: one source per row with its own move buttons.
-                                -->
-                                <ItemsControl Focusable="False" Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SecondaryLineEntries}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <components:SettingsRow
-                                                AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Row.SecondLine.OrderRow.Description}"
-                                                IsNested="True"
-                                                Title="{Binding DisplayName}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:Button
-                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveUp}"
-                                                        AutomationProperties.HelpText="{Binding DisplayName}"
-                                                        CommandParameter="{Binding}"
-                                                        Icon="{ui:SymbolIcon ArrowUp24}"
-                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
-                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveUp}" />
-                                                    <ui:Button
-                                                        Margin="4,0,0,0"
-                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
-                                                        AutomationProperties.Name="{DynamicResource Loc.Lyrics.Sources.MoveDown}"
-                                                        AutomationProperties.HelpText="{Binding DisplayName}"
-                                                        CommandParameter="{Binding}"
-                                                        Icon="{ui:SymbolIcon ArrowDown24}"
-                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
-                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveDown}" />
-                                                </StackPanel>
-                                            </components:SettingsRow>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <components:SettingsRow
-                                    Description="{DynamicResource Loc.Lyrics.SecondLine.Reset.Description}"
-                                    Icon="{ui:SymbolIcon ArrowReset24}"
-                                    IsNested="True"
-                                    Title="{DynamicResource Loc.Lyrics.SecondLine.Reset.Title}">
-                                    <ui:Button
-                                        Command="{Binding ViewModel.ResetSecondaryLineOrderCommand}"
-                                        Content="{DynamicResource Loc.Lyrics.Sources.Reset.Action}"
-                                        Icon="{ui:SymbolIcon ArrowReset24}"
-                                        Style="{StaticResource AfSettingsButtonStyle}" />
-                                </components:SettingsRow>
-                            </StackPanel>
-                        </ui:CardExpander>
                     </StackPanel>
                 </components:SettingsGroup>
 

@@ -32,9 +32,10 @@ public partial class TaskBarMediaControl
         }
 
         var height = ResolveHorizontalTaskbarContentHeight();
-        bool rail = SettingsManager.Current.TaskbarExperience.RestProgressVisible && _snapshot.Duration > 0;
-        double size = FitMediaLine(_requestedTitleSize, height, family.LineSpacing, rail);
-        SongTitle.FontSize = SongLyrics.FontSize = size;
+        SongTitle.FontSize = FitMediaLine(_requestedTitleSize, height, family.LineSpacing, HasLyricRail);
+        SongLyrics.FontSize = HasTwoTaskbarRows
+            ? FitMediaLine(_requestedTitleSize, TaskbarLyricRowHeight(height) + 1, family.LineSpacing, false)
+            : SongTitle.FontSize;
     }
 
     internal static double FitMediaLine(double requested, double height, double lineSpacing, bool rail)

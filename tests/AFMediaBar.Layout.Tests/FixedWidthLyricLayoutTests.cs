@@ -1,4 +1,6 @@
 using System;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,7 +8,9 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -726,6 +730,100 @@ public sealed class FixedWidthLyricLayoutTests
         Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(-1920, 0, 1920, 1080, -1920, 1032, 0, 1080));
         Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 1032, 1920, 1080));
         Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 0, 0, 0));
+    }
+
+    [STATestMethod]
+    [DataRow("#F1F2F4")]
+    [DataRow("#16191D")]
+    public void Bug577_SolidCapsulePreviewUsesTheSameInkAsTheCurrentLine(string fill)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 480, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, false, true);
+        SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with
+        {
+            CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+            CapsuleSolidColor = fill,
+            CapsuleSolidOpacityPercent = 100
+        };
+        WithHostedControl(480, (bar, host) =>
+        {
+            bar.UpdateSongInfo(CreateSnapshot("Song", "Artist",
+                CreateLyrics(new LyricLine(0, 10, "Moonlit sky"), new LyricLine(10, 20, "The distant shore")),
+                1, 20, false, DateTimeOffset.UtcNow));
+            host.UpdateLayout();
+            if (SystemParameters.HighContrast)
+            {
+                Assert.IsInstanceOfType<SolidColorBrush>(bar.SongLyrics.Foreground);
+                return;
+            }
+            // A palette from the cover can still be present for the spectrum.
+            var field = PanelColorFieldPolicy.Resolve(null, Colors.Blue) with { LyricContext = Colors.Pink };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(TaskBarMediaControl).GetField("_capsuleField", flags)!.SetValue(bar, field);
+            typeof(TaskBarMediaControl).GetMethod("ApplyInlinePreviewForeground", flags)!.Invoke(bar, null);
+            var gradient = (LinearGradientBrush)bar.SongLyrics.Foreground;
+            var current = gradient.GradientStops[0].Color;
+            var preview = gradient.GradientStops[^1].Color;
+            Assert.AreEqual((current.R, current.G, current.B), (preview.R, preview.G, preview.B));
+            Assert.AreEqual((byte)Math.Round(current.A * .62), preview.A);
+        });
+    }
+
+    [STATestMethod]
+    [DataRow(100d, false, false)]
+    [DataRow(80d, false, true)]
+    [DataRow(125d, true, true)]
+    public void Bug574_DetachedWidthExpandsTheLyricViewportWithoutScalingTheFace(
+        double thickness, bool corner, bool twoLines)
+    {
+        ConfigureSettings(TaskbarLengthMode.FollowContent, 320, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, true, true);
+        SettingsManager.Current.TwoLineLyricsEnabled = twoLines;
+        SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { MediaFontSizePercent = 125 };
+        var song = CreateSnapshot("海边", "歌手", CreateLyrics(new LyricLine(0, 30, new string('风', 72))
+            { Translation = "A quiet afternoon by the sea" }), .1, 30, false, DateTimeOffset.UtcNow);
+
+        WithHostedControl(360, (dock, host) =>
+        {
+            dock.SetTaskbarCorner(corner);
+            dock.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, thickness);
+            dock.UpdateSongInfo(song);
+            dock.ApplyPrimaryLength(360);
+            host.UpdateLayout();
+
+            var monitor = new MonitorUtil.MonitorInfo { workArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+            var window = new GameCapsuleWindow(0, monitor,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+                { Left = -20000, Top = -20000, Opacity = 0 };
+            try
+            {
+                var bar = window.Controls;
+                bar.ApplyFloatingLayout(dock);
+                window.Update(song);
+                window.Show();
+                var resize = typeof(GameCapsuleWindow).GetMethod("ApplyWidth", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                double previous = 0;
+                int previousWidth = 0;
+                foreach (int width in new[] { 280, 320, 384, 472, 640, 384 })
+                {
+                    resize.Invoke(window, [width]);
+                    window.UpdateLayout();
+                    Assert.AreEqual(width, window.ActualWidth, 1);
+                    Assert.AreEqual(dock.SongLyrics.FontSize, bar.SongLyrics.FontSize, .01);
+                    Assert.AreEqual(twoLines, bar.SongLyricsSecondaryContainer.IsVisible);
+                    if (twoLines) Assert.AreEqual(dock.SongLyricsSecondary.FontSize, bar.SongLyricsSecondary.FontSize, .01);
+                    Assert.AreEqual(1d, bar.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 1, 1)).Height, .001);
+                    Assert.AreEqual(dock.SongImageBorder.ActualWidth, bar.SongImageBorder.ActualWidth, .01);
+                    Assert.AreEqual(dock.TaskbarRestPlayPauseButton.ActualWidth, bar.TaskbarRestPlayPauseButton.ActualWidth, .01);
+                    Assert.IsTrue(bar.TaskbarRestPreviousButton.IsVisible && bar.TaskbarRestNextButton.IsVisible);
+                    double text = bar.SongLyricsContainer.ActualWidth;
+                    Assert.AreEqual(Math.Sign(width - previousWidth), Math.Sign(text - previous));
+                    previous = text;
+                    previousWidth = width;
+                }
+            }
+            finally { window.Close(); }
+        }, autoApplyDesiredSize: false);
     }
 
     private static void ConfigureSettings(

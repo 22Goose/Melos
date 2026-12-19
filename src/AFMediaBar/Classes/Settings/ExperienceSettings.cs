@@ -567,12 +567,22 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>是否允许在任务栏胶囊底部进度条上直接悬停与拖拽跳转进度。 / Whether hovering and dragging directly on the taskbar capsule bottom progress rail seeks playback.</summary>
     public bool CapsuleProgressSeekEnabled { get; init; } = true;
 
-    /// <summary>在前台全屏应用上保留可穿透的歌词胶囊。 / Mirror the capsule over a fullscreen app without intercepting normal clicks.</summary>
+    /// <summary>底部任务栏左端有空位时，贴边铺满高度，隐藏外框。 / Use a frameless surface in a free bottom-left taskbar slot.</summary>
+    public bool TaskbarCornerEnabled { get; init; }
+
+    /// <summary>仅在用户开启后允许全屏播控。 / Opt into transport buttons while fullscreen.</summary>
+    public bool FullscreenCapsuleClickable { get; init; }
+
+    /// <summary>在前台全屏应用上保留歌词胶囊。 / Mirror the capsule over a fullscreen app.</summary>
     public bool FullscreenCapsuleEnabled { get; init; }
 
     /// <summary>拖到桌面后的独立宽度。 / Preferred width of the detached capsule in DIPs.</summary>
     public int FloatingCapsuleWidth { get; init; } = DefaultFloatingCapsuleWidth;
 
+    /// <summary>仅调整手动拖出的胶囊。 / Opacity of the manually detached capsule only.</summary>
+    public int FloatingCapsuleOpacityPercent { get; init; } = 100;
+
+    public const int MinimumFloatingCapsuleOpacityPercent = 40;
     public const int DefaultFloatingCapsuleWidth = 384;
     public const int MinimumFloatingCapsuleWidth = 280;
     public const int MaximumFloatingCapsuleWidth = 640;
@@ -741,6 +751,9 @@ public readonly record struct TaskbarExperienceSettings(
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it
             // falls back to the default instead of being clamped to the minimum.
+            FloatingCapsuleOpacityPercent = FloatingCapsuleOpacityPercent <= 0
+                ? 100
+                : Math.Clamp(FloatingCapsuleOpacityPercent, MinimumFloatingCapsuleOpacityPercent, 100),
             FloatingCapsuleWidth = FloatingCapsuleWidth <= 0
                 ? DefaultFloatingCapsuleWidth
                 : Math.Clamp(FloatingCapsuleWidth, MinimumFloatingCapsuleWidth, MaximumFloatingCapsuleWidth),
