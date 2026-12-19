@@ -10,7 +10,10 @@ function Get-Content([string]$LiteralPath, $Tail, $Encoding, $ErrorAction) {
         '2026-12-18 18:11:00.000 [INF] [Media] ===== 启动 / session start: Melos 2.0.7.0 (Release) ====='
         '2026-12-18 19:24:34.010 [INF] [App] ===== 启动 / session start: Melos 2.0.8.0 (Release) ===== secret'
         '2026-12-18 19:24:34.450 [INF] [Prune] secret WorkSet 123 MB / Private 210 MB / GC 77 MB / 句柄 handles 160 / 线程 threads 25'
-        '2026-12-18 19:24:35.000 [WRN] [Watchdog] UI thread unresponsive (7000 ms, secret)'
+        '2026-12-18 17:57:35.000 [INF] [Prune] WorkSet 999 MB / Private 999 MB / GC 77 MB / 句柄 handles 160 / 线程 threads 25'
+        '2026-12-18 19:24:34.500 [INF] [Prune] WorkSet 122 MB / Private 210 MB / GC 77 MB / 句柄 handles 160 / 线程 threads 25 → （WorkSet 11,4 MB / Private 101 MB / GC 12 MB / 句柄 handles 150 / 线程 threads 22）'
+        '2026-12-18 19:24:34.999 [WRN] [Watchdog] UI thread unresponsive (6999 ms, operation=Panel.Show\secret)'
+        '2026-12-18 19:24:35.000 [WRN] [Watchdog] UI thread unresponsive (7000 ms, operation=Panel.Layout, lastPanel=CheckClickHost, ageMs=321)'
         '2026-12-18 19:24:35.001 [INF] [App] ===== 启动 / session start: Melos 2.0.10.1 (Release) ====='
         '2026-12-18 19:24:35.002 [INF] [PanelOpen] slow waitMs=222 secret'
         '2026-12-18 22:05:00.000 [INF] [App] ===== 启动 / session start: Melos V2.0.11-test.17 (Release) ====='
@@ -31,9 +34,11 @@ foreach ($token in 'Melos 2.0.10.0', '19:25:53', 'EventLog/6008', 'nvlddmkm/153'
 }
 if ($first -match '2\.0\.(7|8|9|10\.1|11)|secret|222 ms|当前实例') { throw 'Unexpected event, log contents or future data' }
 $deny = $true
+if ($first -match '999 MiB|Panel.Show' -or $first -notmatch '122 MiB.*→.*11,4 MiB' -or
+    $first -notmatch 'CheckClickHost.*operation=Panel.Layout') { throw 'BUG-602 scope or memory mismatch' }
 $second = & $reader -At '2026-12-18 22:31' -Hours 3 | Out-String
 if (!$second.Contains('Melos V2.0.11-test.17') -or !$second.Contains('无法完整读取') -or
-    $second -match 'secret|test\.18|2\.0\.10|未查到匹配') { throw 'Event log failure hid app data or leaked error' }
+    $second -match 'secret|test\.18|2\.0\.10|未查到匹配|123 MiB') { throw 'Event log failure hid app data or leaked error' }
 $missing = & $reader -At '2026-12-18 17:00' -Hours 1 | Out-String
 if (!$missing.Contains('版本未知') -or $missing.Contains('最近一次启动记录')) { throw 'Missing logs treated as evidence' }
 "BUG-592 OK on PowerShell $($PSVersionTable.PSVersion)"

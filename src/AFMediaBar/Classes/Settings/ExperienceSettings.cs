@@ -29,7 +29,10 @@ public enum TrayClickAction
     OpenOutputDeviceMenu = 4,
 
     /// <summary>打开当前应用音量菜单。 / Opens the current application's volume menu.</summary>
-    OpenCurrentAppVolumeMenu = 5
+    OpenCurrentAppVolumeMenu = 5,
+
+    // Keep zero for old files that omitted the click binding.
+    Disabled = 6
 }
 
 /// <summary>任务栏静置内容的点击结果。 / Result of clicking taskbar rest-layer content.</summary>
@@ -868,6 +871,7 @@ public readonly record struct GlobalInteractionSettings(
                 or TrayClickAction.OpenContextMenu
                 or TrayClickAction.OpenOutputDeviceMenu
                 or TrayClickAction.OpenCurrentAppVolumeMenu
+                or TrayClickAction.Disabled
                 ? TrayClickAction
                 : defaults.TrayClickAction,
             TrayPrimaryWheelAction = NormalizeTrayWheelAction(TrayPrimaryWheelAction, defaults.TrayPrimaryWheelAction),
@@ -876,7 +880,7 @@ public readonly record struct GlobalInteractionSettings(
     }
 
     private static TrayWheelBehavior NormalizeTrayWheelAction(TrayWheelBehavior action, TrayWheelBehavior fallback) =>
-        action is TrayWheelBehavior.AdjustVolume or TrayWheelBehavior.SwitchOutputDevice ? action : fallback;
+        action is TrayWheelBehavior.AdjustVolume or TrayWheelBehavior.SwitchOutputDevice or TrayWheelBehavior.Disabled ? action : fallback;
 }
 
 /// <summary>一个显示模式的基础表面外观。 / Basic surface appearance for one display mode.</summary>

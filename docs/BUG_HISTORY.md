@@ -1422,3 +1422,39 @@
 - **根因**　GetGuiResources 统计整个进程。前后值不同可能为其他窗口释放了资源。原断言对增加和减少给出了同一个泄漏结论，无法仅凭这两次读数确认回收来源。
 - **修复**　保留 SafeProcessHandle、系统调用错误检查和每批 1,000 次操作。任一计数增长立即失败。只有计数下降时才用新基线再测，最多三批，始终要求有一整批两类计数分别相等。
 - **回归锚点**　OpticalResizeAndCursorTests.Bug601 与 OpticalResizeHotPath。覆盖实际下降样本、稳定样本以及两类计数一升一降的情况。
+
+### BUG-602｜重启排查会混用不同启动批次的回收数据，诊断摘要漏掉界面等待步骤
+
+- **版本 / 提交**　V2.0.11-test.21。
+- **来源**　复核 BUG-559、565、570、573。实测查询窗口内有两次启动，旧脚本把较早版本的首个样本与新版本的尾样本并列。
+- **涉及文件**　SupportDiagnostics、read-restart-evidence.ps1。
+- **根因**　启动时间与快照分别取值，只解析一行的第一个内存样本。界面等待记录未提取监测到的操作名。
+- **修复**　按截止时间找最近一次有效启动，再筛选并排序资源记录。保留同一条记录回收前后两组值，无启动记录时说明局限。等待记录保留首条和最近记录，仅允许已知操作名。操作名表示采样时所在步骤，不能用于单独确定阻塞来源或重启原因。
+- **回归锚点**　SupportDiagnosticsTests.Bug602、tests/read-restart-evidence.tests.ps1。覆盖乱序日志、不同版本、双样本、小数逗号和伪造操作名。
+
+### BUG-603｜Windows 11 任务栏随胶囊冻结时无法单独隔离输入
+
+- **版本 / 提交**　V2.0.11-test.21。
+- **来源**　BUG-558、559、569 相关的任务栏无法交互报告。
+- **涉及文件**　App、TaskbarDockService、TaskbarWindow、SettingsManager、ApplicationPage、ApplicationViewModel、SettingsSearchIndex、三份语言资源、SupportDiagnostics。
+- **根因**　Windows 11 过去总是将胶囊挂为任务栏子窗口，任一屏幕共享输入都有可能令两个窗口相互等待。尚无证据证明所有静置卡死都由此引起。
+- **修复**　Windows 11 可在「应用」开启独立停靠，默认关闭。只在启动读入偏好，所有屏幕、重连和显示器切换共用同一选择。Windows 10 继续强制独立。软件渲染和刷新率各自独立。
+- **回归锚点**　TaskbarDockRequestTests.Bug558_Bug603、SettingsPersistenceServiceTests.Bug603、SettingsJourneyTests.Bug240。Windows 11 隔离桌面用独立进程模拟任务栏，在 30、60、240 Hz 各完成六次真实卡片开合和自动隐藏恢复。仍需故障机复测。
+
+### BUG-604｜QQ 音乐调整窗口或屏幕缩放后可能继续使用旧坐标
+
+- **版本 / 提交**　V2.0.11-test.21。
+- **来源**　复核 BUG-560、568、580、581 期间发现的缓存有效性缺口。
+- **涉及文件**　QQMusicProgress、SupportDiagnostics。
+- **根因**　预热检查仅判断窗口、进程和时间。跳转时额外核对尺寸，但滑块边距还依赖窗口缩放。读取期间移动窗口也可能导致屏幕坐标原点过期。
+- **修复**　预热和跳转共用尺寸及缩放校验。在播放器坐标系读取和复核布局，读取期间移位的结果作废。派发及重试前再检查，变动时不点击。保持原有超时、隐藏窗口保护和回读确认。
+- **回归锚点**　QQMusicFooterReaderTests.Bug604、Bug560、Bug568、Bug580。用真实窗口验证改尺寸和不匹配的缩放值。没有据此认定冷启动超时已消失，22.92 隐藏场景仍待验证。
+
+### BUG-605｜悬停预览没有复用点击打开前的任务栏检查
+
+- **版本 / 提交**　V2.0.11-test.21。
+- **来源**　GitHub #27，Windows 10 22H2 启动网易云后移入胶囊即冻结，无需点击。
+- **涉及文件**　TaskbarWindow.CardPull、TaskbarWindow.CapsuleMotion、SupportDiagnostics、read-restart-evidence.ps1。
+- **根因**　确认悬停路径可以创建透明预览窗口且未先检查任务栏响应。反馈电脑最早阻塞的调用仍未知。
+- **修复**　每次停留只检查一次，异步返回后核对本次停留、按键、指针和大卡片状态。放弃已经过时的请求。为移入、预览准备、显示三个阶段补充可脱敏的等待记录。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug605、TaskbarDockRequestTests.Bug558。涵盖延迟和失效请求的保护路径，尚未取得反馈原机结果。

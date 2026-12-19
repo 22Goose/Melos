@@ -260,6 +260,7 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.TrayAction.OpenCurrentAppVolumeMenu}" Tag="{x:Static settings:TrayClickAction.OpenCurrentAppVolumeMenu}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.TrayAction.OpenSettings}" Tag="{x:Static settings:TrayClickAction.OpenSettings}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.TrayAction.OpenContextMenu}" Tag="{x:Static settings:TrayClickAction.OpenContextMenu}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:TrayClickAction.Disabled}" />
                             </ComboBox>
                         </components:SettingsRow>
 
@@ -273,6 +274,7 @@
                                 SelectedValuePath="Tag">
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.SwitchOutputDevice}" Tag="{x:Static settings:TrayWheelBehavior.SwitchOutputDevice}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.AdjustCurrentMediaVolume}" Tag="{x:Static settings:TrayWheelBehavior.AdjustVolume}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:TrayWheelBehavior.Disabled}" />
                             </ComboBox>
                         </components:SettingsRow>
 
@@ -288,6 +290,7 @@
                                 SelectedValuePath="Tag">
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.AdjustCurrentMediaVolume}" Tag="{x:Static settings:TrayWheelBehavior.AdjustVolume}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Common.SwitchOutputDevice}" Tag="{x:Static settings:TrayWheelBehavior.SwitchOutputDevice}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:TrayWheelBehavior.Disabled}" />
                             </ComboBox>
                         </components:SettingsRow>
                     </StackPanel>

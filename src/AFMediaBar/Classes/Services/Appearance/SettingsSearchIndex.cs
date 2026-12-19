@@ -358,7 +358,7 @@ public static class SettingsSearchIndex
         Group(2, "Common.TrayIcon", "Search.Interaction.TrayIcon.Description",
             "托盘", "tray", "通知区域", "溢出", "菜单", "输出设备菜单", "应用音量菜单", "当前应用音量",
             "图标不见了", "托盘不见了", "找不到托盘", "圖示不見了", "系統匣圖示", "找不到系統匣", "missing tray icon");
-        Row("Interaction.Row.TrayClick.Title");
+        Row("Interaction.Row.TrayClick.Title", "禁用托盘", "关闭托盘点击", "停用托盤", "disable tray click");
         Row("Interaction.Wheel.Primary.Title", "托盘 滚轮", "托盘滚轮", "托盤滾輪", "托盘普通滚轮", "托盘滚轮音量", "托盤滾輪音量",
             "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "mouse wheel", "scroll wheel", "tray wheel", "tray scroll");
         Row("Interaction.Wheel.Chord.Title", "托盘组合滚轮", "托盘切换设备");
@@ -433,6 +433,8 @@ public static class SettingsSearchIndex
             "120hz", "240hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps", "power saver");
         Row("About.SoftwareRendering.Title", "硬件加速", "硬體加速", "兼容模式", "相容模式", "显卡", "顯示卡",
             "GPU", "hardware acceleration", "compatibility mode", "software rendering");
+        if (Environment.OSVersion.Version.Build >= 22000)
+            Row("About.IndependentTaskbar.Title", "任务栏卡死", "工作列無回應", "冻结", "冻结任务栏", "taskbar freeze", "Explorer");
 
         Group(1, "Common.Group.SettingsFile", "Search.Application.SettingsFile.Description", "默认设置", "預設設定", "defaults");
         Row("About.Row.SaveDefaults.Title", "保存默认", "覆盖我的默认设置", "覆寫我的預設設定", "replace defaults");

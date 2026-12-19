@@ -536,7 +536,6 @@ public partial class TaskbarWindow : Window
     private IntPtr? _localParent;
     private TaskbarDockService.ParkingTarget? _independentDock;
     internal bool HasIndependentDock => _independentDock.HasValue;
-    internal static bool NeedsIndependentDock(int build) => build is >= 10240 and < 22000;
 
     private TaskbarDockService.ParkingTarget CurrentDock =>
         _independentDock ?? TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
@@ -1231,7 +1230,7 @@ public partial class TaskbarWindow : Window
 
         try
         {
-            bool independent = NeedsIndependentDock(Environment.OSVersion.Version.Build);
+            bool independent = TaskbarDockService.IndependentHost;
             var target = TaskbarDockService.ParkingTarget.Capture(child, tray, independent);
             bool attached = await _taskBarService.DockWindowAsync(child, tray, Current, independent);
             // A replacement might have arrived between the native change and this continuation.
@@ -1248,7 +1247,7 @@ public partial class TaskbarWindow : Window
             _independentDock = independent ? target : null;
             _localParent = null;
             if (independent)
-                AppLogService.Current?.Info("Taskbar", "Win10 independent input host ready.");
+                AppLogService.Current?.Info("Taskbar", "Independent input host ready.");
             ApplyCapsuleAlphaSurface();
             ObserveTaskbarMotion();
             if (!IsTaskbarPresentationSuspended && !_hostActions.IsEnvironmentRecovering)

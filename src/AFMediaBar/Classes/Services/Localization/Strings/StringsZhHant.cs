@@ -1781,6 +1781,11 @@ internal static class StringsZhHant
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "效能模式");
         table.Add("About.SoftwareRendering.Title", "軟體繪製");
+        table.Add("About.IndependentTaskbar.Title", "獨立停靠膠囊");
+        table.Add("About.IndependentTaskbar.Description", "點開卡片時工作列也卡住，可試用此選項。重新啟動 Melos 後生效。");
+        table.Add("About.IndependentTaskbar.EnablePending", "重新啟動 Melos 後，膠囊將獨立顯示在工作列上。");
+        table.Add("About.IndependentTaskbar.DisablePending", "膠囊仍在獨立顯示。重新啟動 Melos 後恢復預設停靠。");
+        table.Add("About.IndependentTaskbar.Active", "膠囊正獨立顯示在工作列上。關閉後需重新啟動 Melos。");
         table.Add("About.SoftwareRendering.Description", "膠囊或卡片顯示異常時可試用。重新啟動 Melos 後生效，可能增加 CPU 使用率。");
         table.Add("About.SoftwareRendering.EnablePending", "重新啟動 Melos 後，膠囊和卡片將改用軟體繪製，CPU 使用率可能增加。");
         table.Add("About.SoftwareRendering.DisablePending", "目前仍使用軟體繪製。重新啟動 Melos 後恢復預設繪製方式。");

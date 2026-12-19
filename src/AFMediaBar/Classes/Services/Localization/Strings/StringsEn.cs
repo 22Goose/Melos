@@ -1781,6 +1781,11 @@ internal static class StringsEn
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "Performance mode");
         table.Add("About.SoftwareRendering.Title", "Software rendering");
+        table.Add("About.IndependentTaskbar.Title", "Dock the capsule independently");
+        table.Add("About.IndependentTaskbar.Description", "Try this if opening a card also freezes the taskbar. Restart Melos to apply.");
+        table.Add("About.IndependentTaskbar.EnablePending", "Restart Melos to show the capsule in its own window over the taskbar.");
+        table.Add("About.IndependentTaskbar.DisablePending", "The capsule is still independent. Restart Melos to restore default docking.");
+        table.Add("About.IndependentTaskbar.Active", "The capsule is running independently. Restart Melos after turning this off.");
         table.Add("About.SoftwareRendering.Description", "Try this for capsule or card display issues. Restart Melos to apply. CPU usage may increase.");
         table.Add("About.SoftwareRendering.EnablePending", "Restart Melos to use software rendering for capsules and cards. CPU usage may increase.");
         table.Add("About.SoftwareRendering.DisablePending", "Software rendering is still active. Restart Melos to restore the default.");

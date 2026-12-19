@@ -108,6 +108,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private InterfaceLanguage _interfaceLanguage = InterfaceLanguage.System;
     private PerformanceTierPreference _performanceMode = PerformanceTierPreference.Auto;
     private bool _useSoftwareRendering;
+    private bool _useIndependentTaskbar;
 
     public AppearanceSettings Appearance { get => _appearance; set => Set(ref _appearance, value.Normalize()); }
     public TrayWheelBehavior TrayWheelBehavior { get => _trayWheelBehavior; set => Set(ref _trayWheelBehavior, value); }
@@ -323,6 +324,9 @@ public sealed class AppSettings : INotifyPropertyChanged
     /// <summary>下次启动时让 WPF 使用软件渲染。 / Request software rendering for WPF on next launch.</summary>
     public bool UseSoftwareRendering { get => _useSoftwareRendering; set => Set(ref _useSoftwareRendering, value); }
 
+    /// <summary>下次启动时独立停靠，避免共享输入。 / Use an independent taskbar host at next launch.</summary>
+    public bool UseIndependentTaskbar { get => _useIndependentTaskbar; set => Set(ref _useIndependentTaskbar, value); }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public AppSettings Normalize()
@@ -438,7 +442,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         LaunchAtStartup = LaunchAtStartup,
         InterfaceLanguage = InterfaceLanguage,
         PerformanceMode = PerformanceMode,
-        UseSoftwareRendering = UseSoftwareRendering
+        UseSoftwareRendering = UseSoftwareRendering,
+        UseIndependentTaskbar = UseIndependentTaskbar
     };
 
     private static int NormalizeTrackDelta(int tenths)

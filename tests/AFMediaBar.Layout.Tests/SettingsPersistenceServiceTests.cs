@@ -32,6 +32,51 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
+    public void TrayBindingsCanBeDisabledSeparatelyWithoutChangingLegacyDefaults()
+    {
+        var defaults = GlobalInteractionSettings.Default;
+        Assert.AreEqual(defaults.TrayClickAction, (defaults with { TrayClickAction = TrayClickAction.None }).Normalize().TrayClickAction);
+        var disabled = defaults with
+        {
+            TrayClickAction = TrayClickAction.Disabled,
+            TrayPrimaryWheelAction = TrayWheelBehavior.Disabled,
+            TrayChordWheelAction = TrayWheelBehavior.Disabled
+        };
+        Assert.AreEqual(disabled, disabled.Normalize());
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            SettingsManager.Current.Interaction = disabled;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.AreEqual(disabled, SettingsManager.Current.Interaction);
+        var restored = disabled with { TrayClickAction = TrayClickAction.OpenSettings };
+        Assert.AreEqual(restored, restored.Normalize());
+    }
+
+    [TestMethod]
+    public void Bug603_DockPreferenceSurvivesRestartWithoutChangingTheLiveHostOrRendering()
+    {
+        var current = TaskbarDockService.IndependentHost;
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            Assert.IsFalse(SettingsManager.Current.UseIndependentTaskbar);
+            SettingsManager.Current.UseIndependentTaskbar = true;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.IsTrue(SettingsManager.Current.UseIndependentTaskbar);
+        Assert.IsFalse(SettingsManager.Current.UseSoftwareRendering);
+        Assert.AreEqual(current, TaskbarDockService.IndependentHost);
+    }
+
+    [TestMethod]
     public void Bug592_SoftwareRenderingIsOptInAndIndependentOfFrameRate()
     {
         using (var writer = new SettingsPersistenceService(_directory))

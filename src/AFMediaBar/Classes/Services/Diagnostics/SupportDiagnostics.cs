@@ -17,6 +17,10 @@ internal static class SupportDiagnostics
         @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // Export only known scopes, never the raw operation supplied by a caller.
+    private static readonly Regex Operation = new(
+        @", (operation=(?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Cleanup|Close|ClosePreview|Closing|Create|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Memory = new(
         @"WorkSet ([0-9]+(?:[.,][0-9]+)?) MB / Private ([0-9]+(?:[.,][0-9]+)?) MB / GC ([0-9]+(?:[.,][0-9]+)?) MB / 句柄 handles ([0-9]+) / 线程 threads ([0-9]+)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -38,6 +42,7 @@ internal static class SupportDiagnostics
         var now = DateTime.Now;
         var text = new StringBuilder();
         text.AppendLine($"Melos {version} | Windows {Environment.OSVersion.Version} | {now:yyyy-MM-dd HH:mm:ss}");
+        text.AppendLine($"Taskbar independent={TaskbarDockService.IndependentHost}");
         var vendor = hw.VendorId switch { 0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", _ => "other" };
         text.AppendLine($"GPU {vendor} {hw.DedicatedVramMiB:F0} MiB | WPF {hw.WpfRenderTier} | software={hw.IsSoftwareRendering || hw.IsSoftwareAdapter} | WPF SoftwareOnly={hw.IsSoftwareRendering}");
         text.AppendLine($"RAM {hw.TotalRamGiB:F1} GiB | CPU x{hw.LogicalCoreCount} | battery={power.IsOnBattery} saver={power.IsBatterySaverActive} rdp={power.IsRemoteSession}");
@@ -106,6 +111,9 @@ internal static class SupportDiagnostics
                 "PanelOpen" when body.StartsWith("slow ", StringComparison.Ordinal) => "panel.slow",
                 "QQSeek" when body.StartsWith("Window ", StringComparison.Ordinal) => "qq.window",
                 "QQSeek" when body.StartsWith("Click ", StringComparison.Ordinal) => "qq.click",
+                "QQSeek" when body.StartsWith("Unconfirmed: layout changed", StringComparison.Ordinal) => "qq.layoutChanged",
+                "QQSeek" when body.StartsWith("Unconfirmed: footer unavailable (footer lookup expired)", StringComparison.Ordinal) ||
+                    body.StartsWith("Unconfirmed: footer unavailable (seek layout expired)", StringComparison.Ordinal) => "qq.layoutTimeout",
                 "QQSeek" when body.StartsWith("Unconfirmed: footer unavailable", StringComparison.Ordinal) => "qq.sliderUnavailable",
                 "QQSeek" when body.StartsWith("Unconfirmed: no matching readback", StringComparison.Ordinal) => "qq.noMovementProof",
                 "QQSeek" when body.StartsWith("Unconfirmed: window unresponsive", StringComparison.Ordinal) => "qq.windowBusy",
@@ -130,6 +138,8 @@ internal static class SupportDiagnostics
             };
             if (kind is null) continue;
             var fields = string.Join(" ", Detail.Matches(body).Take(10).Select(m => m.Value));
+            if (kind == "ui.stall" && Operation.Match(body) is { Success: true } operation)
+                fields += " " + operation.Groups[1].Value;
             if (tag is "Prune" or "Watchdog") fields = (fields + " " + MemoryFields(body)).Trim();
             records.Add((kind, $"{time:MM-dd HH:mm:ss}  {kind}  {fields}".TrimEnd()));
         }

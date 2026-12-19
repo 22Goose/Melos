@@ -153,12 +153,14 @@ public sealed class TaskbarDockRequestTests
     }
 
     [TestMethod]
-    public void Bug558_IndependentInputIsScopedToWindows10()
+    public void Bug558_Bug603_IndependentInputIsMandatoryOnWin10AndOptInOnWin11()
     {
-        Assert.IsTrue(TaskbarWindow.NeedsIndependentDock(17763));
-        Assert.IsTrue(TaskbarWindow.NeedsIndependentDock(19045));
-        Assert.IsFalse(TaskbarWindow.NeedsIndependentDock(22000));
-        Assert.IsFalse(TaskbarWindow.NeedsIndependentDock(26100));
+        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(17763));
+        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(19045));
+        Assert.IsFalse(TaskbarDockService.NeedsIndependentDock(22000));
+        Assert.IsFalse(TaskbarDockService.NeedsIndependentDock(26100));
+        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(22631, requested: true));
+        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(26100, requested: true));
     }
 
     [STATestMethod]

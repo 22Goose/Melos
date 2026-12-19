@@ -31,6 +31,7 @@ namespace AFMediaBar.ViewModels.Pages
                 OnPropertyChanged(nameof(StartupRetryLabel));
                 OnPropertyChanged(nameof(StartupStatusText));
                 OnPropertyChanged(nameof(SoftwareRenderingDescription));
+                OnPropertyChanged(nameof(IndependentTaskbarDescription));
             };
         }
 
@@ -59,6 +60,27 @@ namespace AFMediaBar.ViewModels.Pages
         // An unregistered copy must opt in before using the saved preference.
         // Windows startup approval is separate and stays under the user's control.
         public bool SettingsReady => !_settingsPersistence.IsStartupReadPending;
+
+        public bool ShowsIndependentTaskbar => Environment.OSVersion.Version.Build >= 22000;
+        public bool UseIndependentTaskbar
+        {
+            get => SettingsManager.Current.UseIndependentTaskbar;
+            set
+            {
+                if (SettingsReady && ShowsIndependentTaskbar && value != UseIndependentTaskbar)
+                    SettingsManager.Current.UseIndependentTaskbar = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IndependentTaskbarDescription));
+            }
+        }
+        public string IndependentTaskbarDescription => Translations.Get(
+            (TaskbarDockService.IndependentHost, UseIndependentTaskbar) switch
+            {
+                (false, true) => "About.IndependentTaskbar.EnablePending",
+                (true, false) => "About.IndependentTaskbar.DisablePending",
+                (true, true) => "About.IndependentTaskbar.Active",
+                _ => "About.IndependentTaskbar.Description"
+            });
 
         public bool UseSoftwareRendering
         {
@@ -134,6 +156,8 @@ namespace AFMediaBar.ViewModels.Pages
             if (Registered is { } confirmed) _settingsPersistence.ConfirmRecoveredStartup(confirmed);
             OnPropertyChanged(nameof(SettingsReady));
             OnPropertyChanged(nameof(UseSoftwareRendering));
+            OnPropertyChanged(nameof(UseIndependentTaskbar));
+            OnPropertyChanged(nameof(IndependentTaskbarDescription));
             OnPropertyChanged(nameof(SoftwareRenderingDescription));
             OnPropertyChanged(nameof(LaunchAtStartup));
             OnPropertyChanged(nameof(CanChangeStartup));

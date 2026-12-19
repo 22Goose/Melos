@@ -570,6 +570,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnTrayLeftClicked(bool fromKeyboard)
     {
+        if (SettingsManager.Current.Interaction.TrayClickAction == TrayClickAction.Disabled) return;
         var version = ++_trayActionVersion;
         var press = fromKeyboard ? 0 : _mouseInputMonitor.LastLeftButtonPressId;
         var request = TrayMenuRequest.Capture(fromKeyboard);
@@ -677,7 +678,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool TrayWheelHintsEnabled => !SettingsManager.Current.Interaction.DisableWheelHints;
+    private bool TrayWheelHintsEnabled => SettingsManager.Current.Interaction is { DisableWheelHints: false } settings &&
+        (settings.TrayPrimaryWheelAction != TrayWheelBehavior.Disabled || settings.TrayChordWheelAction != TrayWheelBehavior.Disabled);
 
     private void OnTrayTooltipOpening(object? sender, EventArgs e)
     {
@@ -734,7 +736,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             return;
 
         var settings = SettingsManager.Current.Interaction.Normalize();
-        if (settings.DisableWheelHints)
+        if (settings.DisableWheelHints || settings.TrayPrimaryWheelAction == TrayWheelBehavior.Disabled)
         {
             _trayIconService.UpdateTooltip(null);
             return;
@@ -774,6 +776,11 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             var behavior = slot == WheelGestureSlot.Chord
                 ? settings.TrayChordWheelAction
                 : settings.TrayPrimaryWheelAction;
+            if (behavior == TrayWheelBehavior.Disabled)
+            {
+                _trayIconService.UpdateTooltip(null);
+                return;
+            }
             ApplicationVolumeSnapshot? application = null;
             AudioDeviceOption? device = null;
             if (behavior == TrayWheelBehavior.AdjustVolume)

@@ -66,6 +66,7 @@ public partial class TaskbarWindow
 
     private void UpdateCapsuleInteraction()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Pointer");
         if (_isClosing || _isEnvironmentSuspended || _isDragging || IsTaskbarPresentationSuspended || !_capsuleResize.IsInitialized) return;
         bool inside = MediaControl.IsMouseOver;
         bool interacting = IsCapsuleInteractionActive;

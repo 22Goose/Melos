@@ -24,7 +24,7 @@ internal static class QQMusicProgress
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
-    private static (nint Window, int Pid, int ClientWidth, int ClientHeight, Bar Bar, DateTimeOffset CachedAt)? _cachedBar;
+    private static (nint Window, int Pid, Bar Bar, long CachedAt)? _cachedBar;
     private static long _lastPrewarmAttemptTicks;
     private static int _prewarmRunning;
     private static int _activeSeekCount;
@@ -152,7 +152,6 @@ internal static class QQMusicProgress
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         if (window == 0 || processId != owner.Pid ||
             !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
-            HasFreshCachedBarForWindow(window, owner.Pid) ||
             Volatile.Read(ref _prewarmRunning) != 0 ||
             Volatile.Read(ref _activeSeekCount) > 0)
             return;
@@ -172,8 +171,7 @@ internal static class QQMusicProgress
             {
                 if (Volatile.Read(ref _activeSeekCount) > 0 ||
                     !Owns(window, processId) ||
-                    !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
-                    HasFreshCachedBarForWindow(window, owner.Pid))
+                    !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window))
                     return;
                 using var process = Process.GetProcessById(owner.Pid);
                 if (!IsOwner(process, owner) || TryGetCachedBar(window, owner.Pid).HasValue)
@@ -197,17 +195,6 @@ internal static class QQMusicProgress
                 Interlocked.Exchange(ref _prewarmRunning, 0);
             }
         });
-    }
-
-    private static bool HasFreshCachedBarForWindow(nint window, int pid)
-    {
-        lock (BarCacheGate)
-        {
-            return _cachedBar is { } entry &&
-                entry.Window == window &&
-                entry.Pid == pid &&
-                DateTimeOffset.UtcNow - entry.CachedAt <= BarCacheLifetime;
-        }
     }
 
     internal static async Task<bool?> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds,
@@ -356,6 +343,7 @@ internal static class QQMusicProgress
         // from an old SMTC clock can first jump to that unrelated position.
         var point = bar.PositionAt(target / duration);
         if (!CanSend()) return Unconfirmed("selection changed before click");
+        if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
         AppLogService.Current?.Info("QQSeek",
             $"Click layoutMs={Stopwatch.GetElapsedTime(layoutStarted).TotalMilliseconds:F0} cached={usedCachedBar} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
@@ -455,6 +443,7 @@ internal static class QQMusicProgress
                             {
                                 dispatchedAt = DateTimeOffset.UtcNow;
                                 if (!Responsive()) return Unconfirmed("window unresponsive before retry");
+                                if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before retry");
                                 (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
                                 if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
                                 retried = true;
@@ -479,6 +468,7 @@ internal static class QQMusicProgress
                         {
                             dispatchedAt = DateTimeOffset.UtcNow;
                             if (!Responsive()) return Unconfirmed("window unresponsive before retry");
+                            if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before retry");
                             (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
                             if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
                             retried = true;
@@ -617,9 +607,17 @@ internal static class QQMusicProgress
         {
             var origin = new Point();
             if (!ClientToScreen(window, ref origin) || !GetClientRect(window, out var client)) return null;
+            var layout = new BarLayout(client.Right - client.Left, client.Bottom - client.Top, GetDpiForWindow(window));
+            if (!layout.IsValid) return null;
             var element = AutomationElement.FromHandle(window);
             if (!shouldContinue()) return null;
-            return TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
+            var result = TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
+            if (result is null || !shouldContinue()) return null;
+            // UIA reports screen coordinates. A move during the walk invalidates the
+            // original offset, even if the new client has exactly the same size.
+            var end = new Point();
+            return ClientToScreen(window, ref end) && end.X == origin.X && end.Y == origin.Y && layout.IsCurrent(window)
+                ? result.Value with { Layout = layout } : null;
         }
         finally
         {
@@ -725,32 +723,22 @@ internal static class QQMusicProgress
 
     private static Bar? TryGetCachedBar(nint window, int pid)
     {
-        if (!GetClientRect(window, out var client))
-            return null;
-        var width = client.Right - client.Left;
-        var height = client.Bottom - client.Top;
+        Bar cached;
         lock (BarCacheGate)
         {
-            if (_cachedBar is { } entry &&
-                entry.Window == window &&
-                entry.Pid == pid &&
-                entry.ClientWidth == width &&
-                entry.ClientHeight == height &&
-                DateTimeOffset.UtcNow - entry.CachedAt <= BarCacheLifetime)
-            {
-                return entry.Bar;
-            }
+            if (_cachedBar is not { } entry || entry.Window != window || entry.Pid != pid ||
+                Stopwatch.GetElapsedTime(entry.CachedAt) > BarCacheLifetime)
+                return null;
+            cached = entry.Bar;
         }
-        return null;
+        return cached.Layout.IsCurrent(window) ? cached : null;
     }
 
     private static void CacheBar(nint window, int pid, Bar bar)
     {
-        if (!GetClientRect(window, out var client))
-            return;
         lock (BarCacheGate)
         {
-            _cachedBar = (window, pid, client.Right - client.Left, client.Bottom - client.Top, bar, DateTimeOffset.UtcNow);
+            _cachedBar = (window, pid, bar, Stopwatch.GetTimestamp());
         }
     }
 
@@ -850,7 +838,23 @@ internal static class QQMusicProgress
         return true;
     }
 
-    private readonly record struct Bar(int X, int Y, int Width, int Elapsed)
+    internal readonly record struct BarLayout(int Width, int Height, uint Dpi)
+    {
+        internal bool IsValid => Width > 0 && Height > 0 && Dpi > 0;
+        internal bool IsCurrent(nint window)
+        {
+            if (!IsValid || Dpi != GetDpiForWindow(window)) return false;
+            var previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+            try
+            {
+                return GetClientRect(window, out var client) &&
+                    Width == client.Right - client.Left && Height == client.Bottom - client.Top;
+            }
+            finally { if (previous != 0) SetThreadDpiAwarenessContext(previous); }
+        }
+    }
+
+    private readonly record struct Bar(int X, int Y, int Width, int Elapsed, BarLayout Layout = default)
     {
         internal int PositionAt(double fraction) => X + (int)Math.Round((Width - 1) * Math.Clamp(fraction, 0, 1));
     }

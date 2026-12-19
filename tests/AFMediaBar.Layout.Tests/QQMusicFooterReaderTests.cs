@@ -9,6 +9,25 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class QQMusicFooterReaderTests
 {
+    [STATestMethod]
+    public void Bug604_OnlyReuseTheFooterInItsOriginalClientSizeAndDpi()
+    {
+        using var host = new HwndSource(new HwndSourceParameters("Footer layout")
+        {
+            WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x08000080,
+            PositionX = -20000, PositionY = -20000, Width = 640, Height = 360
+        });
+        var window = host.Handle;
+        var layout = new QQMusicProgress.BarLayout(640, 360, NativeMethods.GetDpiForWindow(window));
+        Assert.IsTrue(layout.IsCurrent(window));
+        Assert.IsFalse((layout with { Dpi = layout.Dpi + 24 }).IsCurrent(window));
+        Assert.IsFalse((layout with { Dpi = 0 }).IsCurrent(window));
+        Assert.IsTrue(NativeMethods.SetWindowPos(window, 0, 0, 0, 640, 400, 0x16));
+        Assert.IsFalse(layout.IsCurrent(window));
+        Assert.IsTrue((layout with { Height = 400 }).IsCurrent(window));
+        Assert.IsFalse(layout.IsCurrent(0));
+    }
+
     [TestMethod]
     public async Task Bug568_ColdFooterCanOutliveHoverButMustLeaveTimeForPlayerConfirmation()
     {

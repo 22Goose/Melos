@@ -20,6 +20,7 @@ public partial class TaskbarWindow
     private CardPhase _cardPhase;
     private DispatcherTimer? _cardPulse;
     private Window? _peekWindow;
+    private long _peekRequest;
     private PixelPoint _cardDown;
     private long _cardPressedAt;
     private TurntableGesture? _pullRoute;
@@ -200,7 +201,7 @@ public partial class TaskbarWindow
     // The taskbar child does not activate or receive keyboard focus.
     private static bool EscapeHeld => (GetAsyncKeyState(0x1B) & 0x8000) != 0;
 
-    private void CardPulse(object? sender, EventArgs e)
+    private async void CardPulse(object? sender, EventArgs e)
     {
         if (_cardPhase == CardPhase.Idle) return;
         if (!CanShowCardPeek || EscapeHeld || Mouse.RightButton == MouseButtonState.Pressed)
@@ -221,6 +222,18 @@ public partial class TaskbarWindow
                 if (_cardPhase == CardPhase.HoverDelay)
                 {
                     ScheduleCardPhase(CardPhase.Peeking, 120);
+                    // A hover can create a layered HWND before any click. Probe the actual
+                    // taskbar off-thread once per dwell, never at the hint refresh rate.
+                    long request = ++_peekRequest;
+                    bool ready = await CheckPanelHostAsync();
+                    if (request != _peekRequest || _cardPhase != CardPhase.Peeking) return;
+                    if (!ready || !CanShowCardPeek || !OverTrackText || EscapeHeld ||
+                        Mouse.LeftButton != MouseButtonState.Released || Mouse.RightButton != MouseButtonState.Released ||
+                        HasOpenPanel?.Invoke() == true)
+                    {
+                        CancelCardGesture();
+                        return;
+                    }
                     ShowCardPeek();
                 }
                 else if (_peekWindow?.Content is TrayPreviewContent content)
@@ -295,6 +308,7 @@ public partial class TaskbarWindow
 
     private void ShowCardPeek()
     {
+        using var operation = new UiFreezeWatchdog.Operation("Taskbar.Preview");
         DismissCapsuleGuide();
         if (_peekWindow != null) { RefreshCardPeek(); return; }
         var content = new TrayPreviewContent { Opacity = 0 };
@@ -302,7 +316,9 @@ public partial class TaskbarWindow
         RefreshCardPeek();
         MediaControl.SetCardPeekVisible(true);
         TrayTrackPreview.PreparePassiveWindow(window);
-        window.Show();
+        if (_peekWindow != window) return;
+        using (new UiFreezeWatchdog.Operation("Taskbar.PreviewShow"))
+            window.Show();
         if (_peekWindow != window) return;
         TaskbarPopupPlacement.PositionFlyout(window, content, GetMediaBarScreenPhysicalBounds(),
             content.Width, content.Height, false, CurrentTaskbarEdge);

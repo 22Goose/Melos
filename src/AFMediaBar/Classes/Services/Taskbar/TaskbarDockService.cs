@@ -26,8 +26,8 @@ namespace AFMediaBar.Classes.Services;
 /// 算法 Algorithm:
 /// 1. GetSelectedTaskbarHandle: 根据显示器设备标识查找对应的任务栏 HWND
 ///    Find taskbar HWND for the specified monitor device identifier
-/// 2. DockWindowAsync: Win10 使用独立窗口，Win11 使用任务栏子窗口
-///    Keep an independent popup on Win10 and dock as a child on Win11
+/// 2. DockWindowAsync: Win10 使用独立窗口，Win11 可选独立窗口
+///    Keep an independent popup on Win10 and optionally on Win11
 /// 3. SetWindowPosition: 计算物理像素位置并调用 SetWindowPos
 ///    Calculate physical pixel position and call SetWindowPos
 /// 4. ApplyInputRegion: 创建 GDI 区域并通过 SetWindowRgn 限制输入区域
@@ -39,6 +39,14 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public class TaskbarDockService : ITaskbarDockService
 {
+    // All displays must agree for the process lifetime. Even one attached child
+    // can couple the WPF dispatcher's input to Explorer after a display change.
+    internal static bool NeedsIndependentDock(int build, bool requested = false) =>
+        build is >= 10240 and < 22000 || (build >= 22000 && requested);
+    internal static bool IndependentHost { get; private set; } = NeedsIndependentDock(Environment.OSVersion.Version.Build);
+    internal static void InitializeHosting(bool requested) =>
+        IndependentHost = NeedsIndependentDock(Environment.OSVersion.Version.Build, requested);
+
     private const uint WM_NULL = 0x0000;
     private const uint SMTO_BLOCK = 0x0001;
     private const uint SMTO_ABORTIFHUNG = 0x0002;

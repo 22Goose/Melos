@@ -70,6 +70,19 @@ public sealed class SupportDiagnosticsTests
     }
 
     [TestMethod]
+    public void Bug602_StallScopesAreExactAndLimitedToTheWatchdog()
+    {
+        var rows = new[] { "Panel.Layout, lastPanel=FirstFrame, ageMs=17", "Taskbar.Region", @"Panel.Show\secret", "Other.Secret" }
+            .Select(scope => $"2026-12-19 11:00:01.100 [WRN] [Watchdog] UI thread unresponsive (4000 ms, stage 1, operation={scope}):")
+            .Append("2026-12-19 11:00:01.200 [INF] [Watchdog] UI thread recovered after 4200 ms, operation=Panel.Show)");
+        var result = SupportDiagnostics.RecentEvents(rows, new DateTime(2026,12,19,12,0,0));
+        Assert.AreEqual(5, result.Length);
+        StringAssert.Contains(result[0], "operation=Panel.Layout");
+        StringAssert.Contains(result[1], "operation=Taskbar.Region");
+        Assert.IsFalse(result.Skip(2).Any(s => s.Contains("operation=")));
+    }
+
+    [TestMethod]
     public void PublicAliasesRequireExplicitConsentAndCannotAddThemselves()
     {
         var before = SupporterRoll.Names.ToArray();

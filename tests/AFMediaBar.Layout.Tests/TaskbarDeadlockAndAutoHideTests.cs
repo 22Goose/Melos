@@ -22,6 +22,21 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
     [TestMethod]
+    public void Bug605_HoverRequiresAFreshHostAndTheOriginalDwell()
+    {
+        var source = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(),
+            "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.CardPull.cs"));
+        int begin = source.IndexOf("ScheduleCardPhase(CardPhase.Peeking,", StringComparison.Ordinal);
+        int ready = source.IndexOf("await CheckPanelHostAsync()", begin, StringComparison.Ordinal);
+        int show = source.IndexOf("ShowCardPeek();", ready, StringComparison.Ordinal);
+        StringAssert.Contains(source[begin..ready], "++_peekRequest");
+        StringAssert.Contains(source[ready..show], "request != _peekRequest || _cardPhase != CardPhase.Peeking");
+        StringAssert.Contains(source[ready..show], "!ready || !CanShowCardPeek || !OverTrackText");
+        StringAssert.Contains(source[ready..show], "HasOpenPanel?.Invoke() == true");
+        StringAssert.Contains(source[show..], "Taskbar.PreviewShow");
+    }
+
+    [TestMethod]
     public void CornerNeedsTheLeftEdgeAndEnoughSpaceForTheCapsule()
     {
         foreach (double dpi in new[] { 1d, 1.25, 1.75, 2.0 })

@@ -101,27 +101,38 @@ function Read-MelosLogEvidence([string] $logPath, [string] $label) {
                         $phase = if ($body -match 'lastPanel=(ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned), ageMs=(\d{1,6})\b') {
                             '  {0} 距记录 {1} ms' -f $Matches[1], $Matches[2]
                         } else { '' }
-                        $delays.Add(('{0}  {1}  {2} ms{3}' -f $stamp, $state, $delay, $phase))
+                        $scope = if ($body -cmatch ', operation=((?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Cleanup|Close|ClosePreview|Closing|Create|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))') {
+                            '  operation=' + $Matches[1]
+                        } else { '' }
+                        $delays.Add(('{0}  {1}  {2} ms{3}{4}' -f $stamp, $state, $delay, $phase, $scope))
                     } elseif ($tag -eq 'PanelOpen' -and $body -match '^(blocked|slow) waitMs=(\d{1,9})\b') {
                         $delays.Add(('{0}  面板 {1}  等待 {2} ms' -f $stamp, $Matches[1], $Matches[2]))
-                    } elseif ($tag -eq 'Prune' -and $level -eq 'INF' -and
-                        $body -match 'WorkSet (\d+[.,]?\d*) MB / Private (\d+[.,]?\d*) MB / GC \d+[.,]?\d* MB / 句柄 handles (\d+) / 线程 threads (\d+)') {
-                        '{0}  工作集 {1} MiB  专用内存 {2} MiB  句柄 {3}  线程 {4}' -f $stamp, $Matches[1], $Matches[2], $Matches[3], $Matches[4]
+                    } elseif ($tag -eq 'Prune' -and $level -eq 'INF') {
+                        $samples = @([regex]::Matches($body, 'WorkSet (\d{1,9}(?:[.,]\d{1,3})?) MB / Private (\d{1,9}(?:[.,]\d{1,3})?) MB / GC \d{1,9}(?:[.,]\d{1,3})? MB / 句柄 handles (\d{1,9}) / 线程 threads (\d{1,9})') |
+                            Select-Object -First 2 | ForEach-Object {
+                                '工作集 {0} MiB  专用内存 {1} MiB  句柄 {2}  线程 {3}' -f $_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[3].Value, $_.Groups[4].Value
+                            })
+                        if ($samples.Count) { [pscustomobject]@{ Time = $time; Summary = "$stamp  " + ($samples -join ' → ') } }
                     }
                 }
             }
-        } | Select-Object -Unique)
+        })
     } catch { "无法读取$($label)的记录。"; return }
     if ($lastVersion) { "$label 最近一次启动记录  $($lastStart.ToString($format))  Melos $lastVersion" }
     else { "该时段内未找到$($label)启动记录，版本未知。" }
+    # Log writes can be out of order. Filter after locating the newest valid startup.
+    $rows = @($rows | Where-Object { $_.Time -ge $lastStart } | Sort-Object Time)
     if ($rows.Count) {
-        "$label 回收前的资源快照（最近 5000 行内首尾两次，可能跨进程，不能据此判定泄漏）"
-        $rows[0]
-        if ($rows.Count -gt 1) { $rows[-1] }
+        $range = if ($lastVersion) { '最近一次启动以来' } else { '启动时间未知，可能跨进程' }
+        "$label 资源快照（$range，首尾两条，箭头表示回收前后，不能据此判定泄漏）"
+        $rows[0].Summary
+        if ($rows.Count -gt 1) { $rows[-1].Summary }
     } else { "时间范围内未读到$label 资源快照。" }
     if ($delays.Count) {
-        "$label 最近的界面等待记录（最多 8 条）"
-        $delays | Select-Object -Last 8
+        "$label 查询时段内的界面等待记录（可能跨进程，操作名仅代表采样时所在步骤）"
+        $ordered = @($delays | Sort-Object)
+        if ($ordered.Count -gt 8) { $ordered[0]; '…'; $ordered | Select-Object -Last 7 }
+        else { $ordered }
     }
 }
 Read-MelosLogEvidence (Join-Path $PSScriptRoot 'TestData\logs\app.log') '测试包'

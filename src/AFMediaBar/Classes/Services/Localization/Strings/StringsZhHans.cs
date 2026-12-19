@@ -1781,6 +1781,11 @@ internal static class StringsZhHans
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "性能模式");
         table.Add("About.SoftwareRendering.Title", "软件渲染");
+        table.Add("About.IndependentTaskbar.Title", "独立停靠胶囊");
+        table.Add("About.IndependentTaskbar.Description", "点开卡片时任务栏也卡住，可试用此选项。重启 Melos 后生效。");
+        table.Add("About.IndependentTaskbar.EnablePending", "重启 Melos 后，胶囊将独立显示在任务栏上。");
+        table.Add("About.IndependentTaskbar.DisablePending", "胶囊仍在独立显示。重启 Melos 后恢复默认停靠。");
+        table.Add("About.IndependentTaskbar.Active", "胶囊正独立显示在任务栏上。关闭后需重启 Melos。");
         table.Add("About.SoftwareRendering.Description", "胶囊或卡片显示异常时可试用。重启 Melos 后生效，可能增加 CPU 占用。");
         table.Add("About.SoftwareRendering.EnablePending", "重启 Melos 后，胶囊和卡片将改用软件渲染，CPU 占用可能增加。");
         table.Add("About.SoftwareRendering.DisablePending", "当前仍在使用软件渲染。重启 Melos 后恢复默认渲染方式。");
