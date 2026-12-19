@@ -130,10 +130,10 @@ internal static partial class NetEaseProgress
         WithMinimizedRendererAsync(host, browser, pid, stillSelected, NetEaseSeekResult.Skipped, async (attached, widget, Ready) =>
         {
             var rail = await LocateMinimizedBarAsync(attached, widget, pid, target, duration, Ready).ConfigureAwait(false);
-            if (rail is { PromotionBlocked: true } && Ready())
+            if (rail is { PromotionBlocked: true })
             {
                 if (!dismissPromotion) return NetEaseSeekResult.Skipped with { PromotionBlocked = true };
-                if (!DismissPromotion(attached, Ready)) return NetEaseSeekResult.Skipped;
+                if (!Ready() || !DismissPromotion(attached, Ready)) return NetEaseSeekResult.Skipped;
                 // Closing the overlay is asynchronous. Never click through it or repeat its action.
                 for (var i = 0; i < 5 && Ready() && rail is { PromotionBlocked: true }; i++)
                 {

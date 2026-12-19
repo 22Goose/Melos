@@ -8,6 +8,7 @@ namespace AFMediaBar.Classes.Services;
 internal static partial class NetEaseProgress
 {
     private const int DialogRole = 18;
+    private const int PromotionScanNodes = 96;
 
     // A non-modal pet tip can be visible at the same time. Only recognize the centered
     // two-button promotion. Never search for a generic close button across the player.
@@ -68,7 +69,7 @@ internal static partial class NetEaseProgress
                 doc is null) return false;
             acquired.Add(doc);
             doc.accLocation(out int x, out int y, out int w, out int h, 0);
-            foreach (var node in Descendants(doc, 18, CancellationToken.None, acquired).Take(96))
+            foreach (var node in Descendants(doc, 18, CancellationToken.None, acquired).Take(PromotionScanNodes))
             {
                 if (Role(node) != DialogRole) continue;
                 var close = PromotionClose(node, x, y, w, h, acquired);

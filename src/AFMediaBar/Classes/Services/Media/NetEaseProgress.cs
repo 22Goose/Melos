@@ -548,7 +548,7 @@ internal static partial class NetEaseProgress
         Func<bool> stillSelected,
         bool primed = false)
     {
-        if (!stillSelected() || !Owns(targetBar.Renderer, processId))
+        if (targetBar.PromotionBlocked || !stillSelected() || !Owns(targetBar.Renderer, processId))
             return null;
 
         var clickX = ClickX(targetBar, targetSeconds, durationSeconds);
@@ -694,61 +694,8 @@ internal static partial class NetEaseProgress
                 return false;
             }
 
-            // Read Chromium's document viewport bounds in the same MSAA coordinate space as child controls:
-            // on mixed-DPI multi-monitor setups, CEF accLocation can be vertically shifted relative to Win32 ClientToScreen.
-            bool hasDocBounds = false;
-            int docLeft = 0, docTop = 0, docWidth = 0, docHeight = 0;
-            try
-            {
-                document.accLocation(out docLeft, out docTop, out docWidth, out docHeight, 0);
-                hasDocBounds = docWidth > 0 && docHeight > 0;
-            }
-            catch (COMException)
-            {
-                hasDocBounds = false;
-            }
-
-            if (inputWidget != 0 && !hasDocBounds)
-                return false;
-
-            var found = false;
-            bool promotionBlocked = false;
-            // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
-            // candidates and pick the widest valid in-bounds bar instead of stopping on a collapsed duplicate.
-            foreach (var node in Descendants(document, 18, CancellationToken.None, acquired).Take(MaxAccessibleNodes))
-            {
-                var role = Role(node);
-                if (inputWidget != 0 && role == DialogRole &&
-                    PromotionClose(node, docLeft, docTop, docWidth, docHeight, acquired) is not null)
-                    promotionBlocked = true;
-                if (role is not (GroupingRole or ClientRole or SliderRole) ||
-                    !IsProgressBarAccessibleName(Name(node)))
-                {
-                    continue;
-                }
-
-                node.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-                if (!TryMapAccessibleBarToClient(
-                        barLeft, barTop, width, height,
-                        origin.X, origin.Y, client.Right, client.Bottom,
-                        hasDocBounds, docLeft, docTop, docWidth, docHeight,
-                        out var x, out var y, out var mappedWidth))
-                {
-                    continue;
-                }
-
-                if (!found || mappedWidth > bestBar.Width)
-                {
-                    bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right, promotionBlocked, height);
-                    found = true;
-                    // A named, full-width rail is already the widest possible match.
-                    // Avoid enumerating the rest of the library across process boundaries.
-                    if (x == 0 && mappedWidth == client.Right)
-                        return true;
-                }
-            }
-
-            return found;
+            return TryFindBarInDocument(document, renderer, inputWidget != 0,
+                (origin.X, origin.Y), client, acquired, out bestBar);
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or InvalidOperationException or
                                    NotSupportedException or ArgumentException or UnauthorizedAccessException)
@@ -763,6 +710,82 @@ internal static partial class NetEaseProgress
             ReleaseAccessibles(acquired);
             if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
         }
+    }
+
+    internal static bool TryFindBarInDocument(IAccessible document, nint renderer, bool minimized,
+        (int X, int Y) origin, NativeMethods.RECT client, List<IAccessible> acquired, out BarTarget bestBar)
+    {
+        bestBar = default;
+        // Read Chromium's document viewport bounds in the same MSAA coordinate space as child controls:
+        // on mixed-DPI multi-monitor setups, CEF accLocation can be vertically shifted relative to Win32 ClientToScreen.
+        bool hasDocBounds = false;
+        int docLeft = 0, docTop = 0, docWidth = 0, docHeight = 0;
+        try
+        {
+            document.accLocation(out docLeft, out docTop, out docWidth, out docHeight, 0);
+            hasDocBounds = docWidth > 0 && docHeight > 0;
+        }
+        catch (COMException)
+        {
+            hasDocBounds = false;
+        }
+
+        if (minimized && !hasDocBounds)
+            return false;
+
+        var found = false;
+        int visited = 0;
+        bool fullWidth = false;
+        // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
+        // candidates and pick the widest valid in-bounds bar instead of stopping on a collapsed duplicate.
+        foreach (var node in Descendants(document, 18, CancellationToken.None, acquired).Take(MaxAccessibleNodes))
+        {
+            visited++;
+            var role = Role(node);
+            if (minimized && role == DialogRole &&
+                PromotionClose(node, docLeft, docTop, docWidth, docHeight, acquired) is not null)
+            {
+                // The modal alone is conclusive, even if CEF hasn't exposed the rail yet.
+                // Never downgrade this to a locate miss that can fall through to --webcmd.
+                bestBar = default(BarTarget) with { PromotionBlocked = true };
+                return true;
+            }
+            if (fullWidth)
+            {
+                if (visited >= PromotionScanNodes) break;
+                continue;
+            }
+            if (role is not (GroupingRole or ClientRole or SliderRole) ||
+                !IsProgressBarAccessibleName(Name(node)))
+            {
+                continue;
+            }
+
+            node.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
+            if (!TryMapAccessibleBarToClient(
+                    barLeft, barTop, width, height,
+                    origin.X, origin.Y, client.Right, client.Bottom,
+                    hasDocBounds, docLeft, docTop, docWidth, docHeight,
+                    out var x, out var y, out var mappedWidth))
+            {
+                continue;
+            }
+
+            if (!found || mappedWidth > bestBar.Width)
+            {
+                bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right, RailHeight: height);
+                found = true;
+                // A named, full-width rail is already the widest possible match.
+                // Avoid enumerating the rest of the library across process boundaries.
+                // A modal can follow the slider in accessibility order. In the minimized
+                // view, finish the same bounded prefix the explicit dismiss action examines.
+                fullWidth = x == 0 && mappedWidth == client.Right;
+                if (fullWidth && (!minimized || visited >= PromotionScanNodes))
+                    return true;
+            }
+        }
+
+        return found;
     }
 
     private static bool SendPointerWithWindowDpi(nint renderer, uint message, nint buttons, int x, int y)
@@ -828,7 +851,7 @@ internal static partial class NetEaseProgress
                mappedY < clientHeight;
     }
 
-    private readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight, bool PromotionBlocked = false, int RailHeight = 0);
+    internal readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight, bool PromotionBlocked = false, int RailHeight = 0);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; }
