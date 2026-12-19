@@ -211,22 +211,29 @@ public sealed class OpticalResizeAndCursorTests
                 uint gdiBefore = GetGuiResources(procHandle, 0);
                 uint userBefore = GetGuiResources(procHandle, 1);
 
-                for (int i = 0; i < 1000; i++)
+                // GetGuiResources counts the whole test process. Other WPF tests can
+                // release handles during this batch. Never retry an increase. If counts
+                // fall, require a fresh, strictly equal batch against the lower baseline.
+                for (int batch = 0; batch < 3; batch++)
                 {
-                    var kind = kinds[i & 3];
-                    _ = LuxuryResizeCursorFactory.GetCursor(kind, (i % 3) switch { 0 => 1.0, 1 => 1.5, _ => 2.0 });
-                    var uv = OpticalResizeVisualPolicy.NormalizePointerToPerimeter(new Point(i % 636, i % 224), 636, 224, "TopRight");
-                    outer.Center = uv;
-                    outer.GradientOrigin = uv;
-                    inner.Center = uv;
-                    inner.GradientOrigin = uv;
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        var kind = kinds[i & 3];
+                        _ = LuxuryResizeCursorFactory.GetCursor(kind, (i % 3) switch { 0 => 1.0, 1 => 1.5, _ => 2.0 });
+                        var uv = OpticalResizeVisualPolicy.NormalizePointerToPerimeter(new Point(i % 636, i % 224), 636, 224, "TopRight");
+                        outer.Center = uv;
+                        outer.GradientOrigin = uv;
+                        inner.Center = uv;
+                        inner.GradientOrigin = uv;
+                    }
+
+                    uint gdiAfter = GetGuiResources(procHandle, 0);
+                    uint userAfter = GetGuiResources(procHandle, 1);
+                    if (HasStableCounts(gdiBefore, gdiAfter, userBefore, userAfter)) return;
+                    gdiBefore = gdiAfter;
+                    userBefore = userAfter;
                 }
-
-                uint gdiAfter = GetGuiResources(procHandle, 0);
-                uint userAfter = GetGuiResources(procHandle, 1);
-
-                Assert.AreEqual(gdiBefore, gdiAfter, $"GDI handles leaked during 1000 resize hot-path iterations ({gdiBefore} -> {gdiAfter}).");
-                Assert.AreEqual(userBefore, userAfter, $"USER handles leaked during 1000 resize hot-path iterations ({userBefore} -> {userAfter}).");
+                Assert.Fail("Process-wide counts kept falling. No stable 1000-iteration window was measured.");
             }
             catch (Exception ex)
             {
@@ -240,6 +247,22 @@ public sealed class OpticalResizeAndCursorTests
 
         if (failure is not null)
             throw new AssertFailedException($"STA handle leak stress test failed: {failure}", failure);
+    }
+
+    private static bool HasStableCounts(uint gdiBefore, uint gdiAfter, uint userBefore, uint userAfter)
+    {
+        Assert.IsTrue(gdiAfter <= gdiBefore, $"GDI handles grew during 1000 resize iterations ({gdiBefore} -> {gdiAfter}).");
+        Assert.IsTrue(userAfter <= userBefore, $"USER handles grew during 1000 resize iterations ({userBefore} -> {userAfter}).");
+        return gdiBefore == gdiAfter && userBefore == userAfter;
+    }
+
+    [TestMethod]
+    public void Bug601_OnlyAStableBatchPassesAndNeitherCountCanMaskGrowthOfTheOther()
+    {
+        Assert.IsFalse(HasStableCounts(185, 173, 42, 42));
+        Assert.IsTrue(HasStableCounts(173, 173, 42, 42));
+        Assert.ThrowsException<AssertFailedException>(() => HasStableCounts(173, 174, 42, 41));
+        Assert.ThrowsException<AssertFailedException>(() => HasStableCounts(185, 173, 42, 43));
     }
 
     [DllImport("user32.dll", EntryPoint = "GetGuiResources", SetLastError = true)]
