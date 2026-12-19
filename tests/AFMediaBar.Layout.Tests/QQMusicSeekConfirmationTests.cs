@@ -9,6 +9,41 @@ public sealed class QQMusicSeekConfirmationTests
     private static readonly DateTimeOffset Dispatch = DateTimeOffset.UnixEpoch.AddMinutes(1);
 
     [TestMethod]
+    [DataRow(100.350, 112.350, 112.692, 200, true)]
+    [DataRow(112.692, 100.350, 100.941, 220, true)]
+    [DataRow(100.350, 112.350, 100.550, 200, false)] // User resumed, no seek.
+    [DataRow(100.350, 100.550, 100.550, 200, false)] // Natural playback reached nearby target.
+    [DataRow(100.350, 100.350, 100.550, 200, false)]
+    [DataRow(100.350, 112.350, 112.692, 1300, false)] // Late play is not ours to undo.
+    public void Bug609_OnlyRestorePauseForAnImmediateProvenJump(
+        double origin, double target, double readback, int elapsedMs, bool restore)
+    {
+        var now = Dispatch.AddMilliseconds(elapsedMs);
+        Assert.AreEqual(restore, QQMusicSeekConfirmation.ShouldRestorePause(origin, target, 238.251,
+            Dispatch, Dispatch.AddSeconds(-1), readback, now, now, 424));
+        Assert.IsFalse(QQMusicSeekConfirmation.ShouldRestorePause(origin, target, 238.251,
+            Dispatch, Dispatch.AddSeconds(-1), readback, Dispatch.AddSeconds(-1), now, 424));
+    }
+
+    [TestMethod]
+    public void Bug609_DispatchAndNativeClockProofMustCheckFreshPlaybackState()
+    {
+        var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/QQMusicProgress.cs"));
+        var ready = seek.IndexOf("if (resolved is not { } bar)", StringComparison.Ordinal);
+        var fresh = seek.IndexOf("TryGetFreshQQSessionAsync(snapshot, verifyTrack: true)", StringComparison.Ordinal);
+        var replace = seek.IndexOf("session = beforeClick", StringComparison.Ordinal);
+        var status = seek.IndexOf("var playback = session.GetPlaybackInfo()", StringComparison.Ordinal);
+        var click = seek.IndexOf("DispatchSliderClick(window", StringComparison.Ordinal);
+        Assert.IsTrue(ready >= 0 && ready < fresh && fresh < replace && replace < status && status < click);
+        var restore = seek.IndexOf("activeSession.TryPauseAsync()", StringComparison.Ordinal);
+        StringAssert.Contains(seek[click..restore], "if (paused && currentStatus ==");
+        StringAssert.Contains(seek[click..restore], "!pauseRestored && QQMusicSeekConfirmation.ShouldRestorePause");
+        Assert.AreEqual(4, seek.Split("await StateMatchesAsync()").Length - 1,
+            "Both native clock checks, the final native fallback and the optional retry need fresh state.");
+    }
+
+    [TestMethod]
     public void NativeClockProvidesTheOriginWhenTheSmtcWrapperStillReportsAnOlderPosition()
     {
         var previousUpdate = Dispatch.AddMilliseconds(-500);

@@ -11,6 +11,14 @@ internal static class QQMusicSeekConfirmation
     internal static double ResolveOrigin(double projected, int displayed) =>
         projected >= displayed - 1 && projected <= displayed + 2 ? projected : displayed + 0.5;
 
+    // Only called when a fresh Paused baseline became Playing on the same track.
+    // Require a jump beyond what pressing Play alone could have produced.
+    internal static bool ShouldRestorePause(double origin, double target, double duration,
+        DateTimeOffset dispatchedAt, DateTimeOffset previousUpdate, double actual, DateTimeOffset updatedAt,
+        DateTimeOffset now, int sliderSteps) =>
+        origin != target && now >= dispatchedAt && now - dispatchedAt <= TimeSpan.FromMilliseconds(850) &&
+        IsConfirmed(origin, target, duration, true, dispatchedAt, previousUpdate, actual, updatedAt, sliderSteps);
+
     internal static bool IsConfirmed(double origin, double target, double duration, bool playing,
         DateTimeOffset dispatchedAt, DateTimeOffset previousUpdate, double actual, DateTimeOffset updatedAt,
         int sliderSteps = 0)

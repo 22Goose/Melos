@@ -321,21 +321,27 @@ internal static class QQMusicProgress
         }
         if (!CanSend() || !Responsive()) return Unconfirmed("window or selection changed after layout");
         if (resolved is not { } bar) return Skip("seek row unavailable after layout check");
+        // BUG-609: the selected wrapper can still report Playing after QQ has paused
+        // (and vice versa). Only sample the current recording once a real click is ready.
+        var beforeClick = await TryGetFreshQQSessionAsync(snapshot, verifyTrack: true)
+            .WaitAsync(RemainingLayoutBudget()).ConfigureAwait(false);
+        if (beforeClick is null || !CanSend()) return Unconfirmed("missing current recording before click");
+        session = beforeClick;
         var timeline = session.GetTimelineProperties();
         var position = (timeline.Position - timeline.StartTime).TotalSeconds;
         var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
         var playback = session.GetPlaybackInfo()?.PlaybackStatus;
         if (duration <= 0 || Math.Abs(duration - snapshot.Duration) > 1 ||
             playback is not (GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused or
-                GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)) return Skip("player timeline unavailable");
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)) return Unconfirmed("player timeline unavailable");
         var target = Math.Clamp(positionSeconds, 0, duration);
         var paused = playback == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused;
         var dispatchedAt = DateTimeOffset.UtcNow;
-        var snapshotNewerThanSmtc = snapshot.TimelineUpdatedAt > timeline.LastUpdatedTime;
+        var snapshotNewerThanSmtc = !paused && snapshot.TimelineUpdatedAt > timeline.LastUpdatedTime;
         var projectedPosition = snapshotNewerThanSmtc
             ? QQMusicSeekConfirmation.Project(snapshot.Position, snapshot.TimelineUpdatedAt, dispatchedAt, !paused, duration)
             : QQMusicSeekConfirmation.Project(position, timeline.LastUpdatedTime, dispatchedAt, !paused, duration);
-        var nativePosition = usedCachedBar ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
+        var nativePosition = usedCachedBar || paused ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
         if (!snapshotNewerThanSmtc && timeline.LastUpdatedTime != default && nativePosition == projectedPosition &&
             projectedPosition == target && HasTrack())
         {
@@ -382,6 +388,14 @@ internal static class QQMusicProgress
             double lastActual = double.NaN;
             DateTimeOffset lastUpdated = default;
             GlobalSystemMediaTransportControlsSession activeSession = session;
+            // A native clock can establish displacement, but not the playback state.
+            // Recheck after a potentially slow footer walk, including before a retry.
+            async Task<bool> StateMatchesAsync()
+            {
+                var fresh = await TryGetFreshQQSessionAsync(snapshot, verifyTrack: true).ConfigureAwait(false);
+                return fresh?.GetPlaybackInfo()?.PlaybackStatus == playback && CanSend();
+            }
+
             for (var attempt = 0; attempt < 56; attempt++)
             {
                 await Task.Delay(attempt < 14 ? 20 : 30).ConfigureAwait(false);
@@ -394,30 +408,43 @@ internal static class QQMusicProgress
                 // across fast/medium/buffered checkpoints so normal seeks confirm via lightweight WinRT without touching UIA.
                 if (attempt is 2 or 5 or 9 or 13 or 18 or 26 or 36 or 48)
                 {
-                    if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } fresh)
+                    if (await TryGetFreshQQSessionAsync(snapshot, verifyTrack: paused).ConfigureAwait(false) is { } fresh)
                         activeSession = fresh;
+                    else if (paused)
+                        continue;
                 }
+                else if (paused)
+                    continue; // Never infer pause preservation or issue a pause from an old wrapper.
 
-                // QQ starts playback after a drag while paused. Restore pause on the
-                // same recording before the command reports completion.
-                var currentStatus = activeSession.GetPlaybackInfo()?.PlaybackStatus;
-                if (paused && currentStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && !pauseRestored)
-                {
-                    pauseRestored = true;
-                    await QQMusicTransport.TryLaunchAsync("/playcontrol", "pause",
-                        client => IsOwner(client, owner) && HasTrack()).ConfigureAwait(false);
-                    await Task.Delay(80).ConfigureAwait(false);
-                    if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } postPauseSession)
-                        activeSession = postPauseSession;
-                    continue;
-                }
-
+                var info = activeSession.GetPlaybackInfo();
+                var currentStatus = info?.PlaybackStatus;
                 var readback = activeSession.GetTimelineProperties();
                 var actual = (readback.Position - readback.StartTime).TotalSeconds;
                 var actualDuration = (readback.EndTime - readback.StartTime).TotalSeconds;
                 lastActual = actual;
                 lastUpdated = readback.LastUpdatedTime;
-                if (currentStatus == playback && Math.Abs(actualDuration - duration) <= 1 && HasTrack() &&
+                if (Math.Abs(actualDuration - duration) > 1 || !CanSend())
+                    return Unconfirmed("recording changed during readback");
+                if (paused && currentStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                {
+                    // QQ 22.93 can resume on slider release. A later user play or an
+                    // unrelated clock change is not a reason to send a pause.
+                    if (!pauseRestored && QQMusicSeekConfirmation.ShouldRestorePause(nativePosition, target, duration,
+                        dispatchedAt, effectivePreviousUpdate, actual, readback.LastUpdatedTime,
+                        DateTimeOffset.UtcNow, bar.Width - 1))
+                    {
+                        pauseRestored = true; // One request only. A subsequent fresh read must confirm it.
+                        var useSession = info?.Controls?.IsPauseEnabled == true;
+                        var accepted = useSession
+                            ? await activeSession.TryPauseAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(350)).ConfigureAwait(false)
+                            : await QQMusicTransport.TryLaunchAsync("/playcontrol", "pause",
+                                client => IsOwner(client, owner) && CanSend()).ConfigureAwait(false);
+                        AppLogService.Current?.Info("QQSeek", $"Restore pause smtc={useSession} accepted={accepted}");
+                        await Task.Delay(80).ConfigureAwait(false);
+                    }
+                    continue;
+                }
+                if (currentStatus == playback &&
                     QQMusicSeekConfirmation.IsConfirmed(nativePosition, target, duration, !paused, dispatchedAt,
                         effectivePreviousUpdate, actual, readback.LastUpdatedTime, bar.Width - 1))
                 {
@@ -451,7 +478,7 @@ internal static class QQMusicProgress
                         {
                             nativeClockConfirmed = verifyBar.Elapsed;
                             nativeClockObservedAt = nowUtc;
-                            if (currentStatus == playback && HasTrack())
+                            if (currentStatus == playback && await StateMatchesAsync().ConfigureAwait(false))
                             {
                                 var projectedNative = ProjectNativeClock(verifyBar.Elapsed, nowUtc, nowUtc, paused, duration);
                                 onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
@@ -461,7 +488,7 @@ internal static class QQMusicProgress
                         else if (!retried && !pauseRestored && currentStatus == playback &&
                             QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
                                 dispatchedAt, verifyBar.Elapsed, nowUtc) &&
-                            CanSend())
+                            await StateMatchesAsync().ConfigureAwait(false))
                         {
                             dispatchedAt = DateTimeOffset.UtcNow;
                             if (!Responsive()) return Unconfirmed("window unresponsive before retry");
@@ -492,7 +519,7 @@ internal static class QQMusicProgress
                         }
                     }
 
-                    if (nativeClockConfirmed is { } confirmedSeconds)
+                    if (nativeClockConfirmed is { } confirmedSeconds && await StateMatchesAsync().ConfigureAwait(false))
                     {
                         var nowUtc = DateTimeOffset.UtcNow;
                         var projectedNative = ProjectNativeClock(confirmedSeconds, nativeClockObservedAt, nowUtc, paused, duration);
@@ -502,8 +529,9 @@ internal static class QQMusicProgress
                 }
             }
 
-            if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } finalSession)
-                activeSession = finalSession;
+            if (await TryGetFreshQQSessionAsync(snapshot, verifyTrack: true).ConfigureAwait(false) is not { } finalSession)
+                return Unconfirmed("no fresh recording before final check");
+            activeSession = finalSession;
             if (!stillSelected() || !HasTrack() || !IsOwner(process, owner))
                 return Unconfirmed("selection or recording changed before final check");
 
@@ -535,7 +563,7 @@ internal static class QQMusicProgress
                     }
                 }
 
-                if (nativeClockConfirmed is { } finalNativeSeconds && HasTrack())
+                if (nativeClockConfirmed is { } finalNativeSeconds && await StateMatchesAsync().ConfigureAwait(false))
                 {
                     var nowUtc = DateTimeOffset.UtcNow;
                     var projectedNative = ProjectNativeClock(finalNativeSeconds, nativeClockObservedAt, nowUtc, paused, duration);
@@ -775,22 +803,24 @@ internal static class QQMusicProgress
     /// Requests a fresh Windows SMTC manager strictly on-demand during an active user seek, bypassing the 5-10s timeline lag
     /// of long-lived SMTC session wrappers without ever running on a background polling timer.
     /// </summary>
-    private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync(MediaSnapshot? expected = null)
+    private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync(
+        MediaSnapshot expected, bool verifyTrack)
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(timeout.Token).ConfigureAwait(false);
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             if (matches is not { Length: > 0 })
                 return null;
-            if (matches.Length == 1)
+            if (matches.Length == 1 && !verifyTrack)
                 return matches[0];
-            if (expected is null || string.IsNullOrWhiteSpace(expected.Title))
+            if (string.IsNullOrWhiteSpace(expected.Title))
                 return null;
 
-            var expectedTitle = expected.Title.Trim();
+            var track = QQMusicTrackPreview.Track.From(expected.Title, expected.Artist);
             GlobalSystemMediaTransportControlsSession? matched = null;
             foreach (var candidate in matches)
             {
@@ -799,16 +829,14 @@ internal static class QQMusicProgress
                 GlobalSystemMediaTransportControlsSessionMediaProperties? props;
                 try
                 {
-                    props = await candidate.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
+                    props = await candidate.TryGetMediaPropertiesAsync().AsTask(timeout.Token).ConfigureAwait(false);
                 }
                 catch
                 {
-                    continue;
+                    return null;
                 }
 
-                var candidateTitle = props?.Title?.Trim();
-                if (string.IsNullOrEmpty(candidateTitle) ||
-                    !string.Equals(candidateTitle, expectedTitle, StringComparison.OrdinalIgnoreCase))
+                if (props is null || QQMusicTrackPreview.Track.From(props.Title, props.Artist) != track)
                 {
                     continue;
                 }
