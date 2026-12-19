@@ -11,7 +11,8 @@ $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 # Release candidates can contain source and assets that have not been committed yet.
 $testInputs = @(
     '.github/workflows/build.yml', '.github/workflows/release.yml',
-    'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs'
+    'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs',
+    'docs/supporters.json', 'tools/supporters.mjs', 'tools/read-restart-evidence.ps1'
 )
 $inputs = @(
     'src', 'tests', 'installer', 'global.json', 'COPYING', 'LICENSE',

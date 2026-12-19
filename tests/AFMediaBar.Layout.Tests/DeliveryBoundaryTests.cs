@@ -23,6 +23,22 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug611_SourceArchiveRequiresEmbeddedSupportersAndOfflineTestTools()
+    {
+        var builder = Read("installer/build-source.ps1");
+        var required = builder[builder.IndexOf("$testInputs = @(", StringComparison.Ordinal)..
+            builder.IndexOf("$inputs = @(", StringComparison.Ordinal)];
+        StringAssert.Contains(Read("src/AFMediaBar/AFMediaBar.csproj"), @"..\..\docs\supporters.json");
+        foreach (var input in new[] { "docs/supporters.json", "tools/supporters.mjs", "tools/read-restart-evidence.ps1" })
+        {
+            StringAssert.Contains(required, $"'{input}'");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(Read(input)), input);
+        }
+        StringAssert.Contains(builder, ") + $testInputs");
+        Before(builder, "foreach ($inputPath in $testInputs)", "[IO.Compression.ZipFile]::Open");
+    }
+
+    [TestMethod]
     public void Bug377_SourceArchiveCarriesTestInputsWithoutPrivateDirectories()
     {
         var builder = Read("installer/build-source.ps1");

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "mandatory": false,
-  "title": "Melos V2.0.12",
+  "title": "Melos V2.0.13",
   "changelog": [
     "减少悬停、打开和再次展开播放卡片时的卡顿。Windows 10 上胶囊默认独立停靠。Windows 11 如遇任务栏一起卡住，可在「设置 → 应用 → 常用」开启「独立停靠胶囊」，重启 Melos 生效。",
     "改善网易云音乐最小化时的进度跳转。遇到推广遮挡时，可选择关闭推广再试。改善 QQ 音乐隐藏窗口时的跳转，拖动前已暂停的歌曲会尽量保持暂停。",

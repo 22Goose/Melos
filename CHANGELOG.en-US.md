@@ -2,7 +2,7 @@
 
 [简体中文](CHANGELOG.md) · English
 
-## V2.0.12
+## V2.0.13
 
 - Reduced stalls when hovering over the capsule or reopening the player. On Windows 10, the capsule now docks in a separate window. On Windows 11, you can enable “Dock the capsule independently” in Settings → Application → General if the taskbar stops responding, then restart Melos.
 - Improved seeking when NetEase Cloud Music is minimized. If a promotion covers the timeline, you can choose to dismiss it and retry. QQ Music seeking now works more reliably with a hidden window and tries to keep paused tracks paused.
