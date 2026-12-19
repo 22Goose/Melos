@@ -551,6 +551,31 @@ public sealed class NetEaseRouteTests
     }
 
     [STATestMethod]
+    public void Bug608_NewerPollCanCorroborateButNeverReplaceASeekConfirmation()
+    {
+        using var provider = new NetEaseMediaProvider(new LyricsService(), Dispatcher.CurrentDispatcher);
+        var state = (ProviderSnapshotState)typeof(NetEaseMediaProvider).GetField("_snapshots", Members)!.GetValue(provider)!;
+        var info = Info("A");
+        var displayed = Sample(info);
+        var confirmed = displayed with { Position = 75 };
+        var result = NetEaseSeekResult.FromConfirmed(75, 200, false, Start);
+        var newer = confirmed with { Position = 75.1, TimelineUpdatedAt = Start.AddMilliseconds(100) };
+        state.TryCommit(newer);
+        Assert.AreSame(newer, NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, result, false));
+        Assert.AreSame(newer, provider.CurrentReadback(confirmed));
+        Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, NetEaseSeekResult.Unconfirmed, false));
+        foreach (var changed in new[] { newer with { Position = 74.99 }, newer with { Position = 90 },
+            newer with { IsPlaying = false }, newer with { Duration = 200.5 }, newer with { NetEaseRecordingId = "B" },
+            newer with { TimelineUpdatedAt = Start.AddSeconds(1), Position = 76 } })
+        {
+            state.TryCommit(changed);
+            Assert.IsNull(NetEaseMediaProvider.CommitSeekReadback(state, displayed, info, result, false));
+            Assert.IsNull(provider.CurrentReadback(confirmed));
+            Assert.AreSame(changed, state.Current);
+        }
+    }
+
+    [STATestMethod]
     public void Bug368_EnrichmentBetweenReadbackAndUiPublicationSurvives()
     {
         using var provider = new NetEaseMediaProvider(new LyricsService(), Dispatcher.CurrentDispatcher);

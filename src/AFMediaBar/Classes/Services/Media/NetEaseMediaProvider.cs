@@ -561,7 +561,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         ProviderSnapshotState samples, MediaSnapshot displayed, PlayerInfo? info, NetEaseSeekResult result, bool disposed)
     {
         var latest = samples.Current;
-        if (!result.Confirmed || latest is null || latest.TimelineUpdatedAt > result.ObservedAt ||
+        if (!result.Confirmed || latest is null ||
             !CanDispatchSeek(displayed, result.PositionSeconds, info, latest, disposed) ||
             !SeekDurationsAgree(result.DurationSeconds, latest.Duration))
             return null;
@@ -573,16 +573,35 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             IsPlaying = !result.IsPaused,
             TimelineUpdatedAt = result.ObservedAt
         };
+        // The poller can run while CEF is returning to its minimized layout. Keep its
+        // newer sample only when it corroborates an already confirmed live readback.
+        if (latest.TimelineUpdatedAt > result.ObservedAt)
+            return FollowsConfirmedClock(latest, updated) ? latest : null;
+
         return samples.TryCommit(updated, latest) ? updated : null;
     }
 
     internal MediaSnapshot? CurrentReadback(MediaSnapshot confirmed)
     {
-        // A lyrics or artwork update retains the exact clock. A newer poll owns its own notification.
         var latest = _snapshots.Current;
-        return !_isDisposed && latest is not null && latest.NetEaseRecordingId == confirmed.NetEaseRecordingId &&
-            latest.TimelineUpdatedAt == confirmed.TimelineUpdatedAt && latest.Position == confirmed.Position
+        return !_isDisposed && latest is not null && !string.IsNullOrWhiteSpace(confirmed.NetEaseRecordingId) &&
+            latest.NetEaseRecordingId == confirmed.NetEaseRecordingId && latest.SourceId == confirmed.SourceId &&
+            latest.Title == confirmed.Title && latest.Artist == confirmed.Artist && FollowsConfirmedClock(latest, confirmed)
             ? latest : null;
+    }
+
+    private static bool FollowsConfirmedClock(MediaSnapshot latest, MediaSnapshot confirmed)
+    {
+        var elapsed = latest.TimelineUpdatedAt - confirmed.TimelineUpdatedAt;
+        if (elapsed < TimeSpan.Zero || elapsed > PollInterval || !latest.IsConnected || !latest.CanSeek ||
+            latest.IsPlaying != confirmed.IsPlaying || latest.Duration != confirmed.Duration)
+            return false;
+        if (elapsed == TimeSpan.Zero || !latest.IsPlaying)
+            return latest.Position == confirmed.Position;
+
+        // Bound clock quantization, never accept a reversal or a second jump.
+        var advance = latest.Position - confirmed.Position;
+        return advance >= 0 && Math.Abs(advance - elapsed.TotalSeconds) <= 0.08;
     }
 
     /// <summary>
