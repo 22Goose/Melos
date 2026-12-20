@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUpRight, Check, Copy, Heart, Shield } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, Check, Copy, Heart, LifeBuoy, Shield } from 'lucide-react';
 import type { Locale } from '../data/content';
+import { PackageActions, usePackageDownload } from './PackageActions';
 import {
   MELOS_COMMUNITY,
   MELOS_DOWNLOAD_PAGE_URL,
   MELOS_ISSUES_URL,
   MELOS_MIRRORS,
   RELEASE,
+  type Download,
 } from '../data/release';
 
 const WEBVIEW_URL = 'https://developer.microsoft.com/microsoft-edge/webview2/#download';
+const LOG_DIRECTORY = '%LOCALAPPDATA%\\AFMediaBar\\logs';
 
 interface FaqItem {
   q: string;
@@ -72,26 +75,26 @@ const DOWNLOAD_COPY: Record<
   zh: {
     heading: '下载 Melos',
     specLine: 'Windows 10 1809+ / 11 · x64 · GPL-3.0-or-later · 开源免费无广告',
-    source: 'Melos 由 Yourkaikai 维护，内置自包含 .NET 10 运行时，安装后即可运行。',
+    source: 'Melos 由 Yourkaikai 维护，两个版本都内置 .NET 10。',
     installer: '安装版',
     installerTag: '推荐 · 免管理员权限',
-    installerDetail: `从 GitHub 下载 ${RELEASE.installerFilename} 后双击安装（默认装到当前用户目录，支持后续在「设置 → 关于与更新」一键自动升级）。`,
-    installerAction: '下载安装版（GitHub 直链）',
-    installerMirrorAction: `夸克网盘 · 选 ${RELEASE.version} 的 EXE`,
-    installerGithubAction: 'GitHub 官方直链',
+    installerDetail: `双击 ${RELEASE.installerFilename} 安装到当前用户目录，后续可在「关于与更新」升级。`,
+    installerAction: '下载安装版',
+    installerMirrorAction: '夸克网盘 · EXE',
+    installerGithubAction: 'GitHub 直链',
     portable: '便携版',
     portableTag: 'ZIP · 解压即用',
     portableDetail: `下载 ${RELEASE.portableFilename} 解压后运行 AFMediaBar.exe，并保留同目录下的 Assets 文件夹。`,
-    portableAction: '下载便携版（GitHub 直链）',
-    portableMirrorAction: `夸克网盘 · 选 ${RELEASE.version} 的 ZIP`,
+    portableAction: '下载便携版',
+    portableMirrorAction: '夸克网盘 · ZIP',
     portableGithubAction: 'GitHub 直链',
     preview: '开发预览。发布构建提供安装包、便携包和源码下载。',
     sourcePackage: '对应源码',
     sourceAction: '下载对应源码',
-    verification: '发行说明、SHA-256 校验与代码签名声明',
-    signingPolicyTitle: 'Code signing policy（代码签名与隐私声明）',
-    signingPolicyRoles: 'Authors / Reviewers / Approvers: Yourkaikai (https://github.com/Yourkaikai)',
-    signingPolicyPrivacy: 'This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.',
+    verification: '版本说明、SHA-256 与签名',
+    signingPolicyTitle: '代码签名与隐私',
+    signingPolicyRoles: '开发、审核与发布审批均由 Yourkaikai 负责。',
+    signingPolicyPrivacy: 'Melos 默认联网检查更新、查找歌词，必要时也会查询封面。查找歌词或封面时，相关服务会收到歌曲信息。自动检查更新和在线歌词来源可在设置中关闭，封面查询独立运行。',
     checksumFile: '下载 SHA256SUMS.txt',
     verificationHint: '在下载目录运行以下 PowerShell 命令，核对文件 SHA-256（不同渠道文件哈希完全一致）。',
     copy: '复制',
@@ -107,7 +110,7 @@ const DOWNLOAD_COPY: Record<
     mobileBridgeHint: '也可以点右上角收藏本页，回到 Windows 10 / 11 电脑再下载。',
     reassureTitle: '首次打开 Melos',
     reassureBody: `确认下载来源后，双击运行 ${RELEASE.installerFilename}。打开支持的音乐软件，播放一首歌。任务栏胶囊没显示歌名时，在「设置 → 媒体与通知」点「重新检测」。`,
-    reassureSizeNote: '安装版与便携版均内置自包含 .NET 10 运行时，无需另装运行库（主程序沿用上游名称 AFMediaBar.exe，具体大小与 SHA-256 见上方与下方核验区）。',
+    reassureSizeNote: '下载慢时可复制直链到迅雷。本版安装包未签名，如遇安全警告请先核对来源和文件校验值。',
     reassureFeedbackPrefix: '遇到问题或想提建议？',
     reassureFeedbackAction: '前往 GitHub Issues 反馈',
     supportEyebrow: '独立开源 · 免费无广告',
@@ -134,7 +137,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'Windows 提示「已保护你的电脑 / 未知发布者」怎么办？',
-        a: 'Melos 为个人开源项目（GPL-3.0-or-later），暂未购买商业签名证书，因此新版本刚发布时可能触发 Edge 或 Windows SmartScreen 提醒：① 若 Edge 下载栏提示「很少有人下载」，将鼠标移到该文件行，点右侧「...」→「保留」→「显示详细信息」→「仍然保留」；② 双击安装若弹 Windows 蓝色提醒，点「更多信息 → 仍要运行」即可。也可使用同版本的 SHA256SUMS.txt 核对哈希值，若校验不一致请删除并重新下载。',
+        a: '此版本未签名，新文件可能收到信誉提醒。请先核对发布来源、版本和下方 SHA-256。校验只说明文件与发布包一致。若文件不一致、来源不明或安全软件报告威胁，请停止运行并反馈提示内容，保持系统防护开启。',
       },
       {
         q: '运行 Melos 或副屏「专注模式」需要哪些系统组件？',
@@ -177,10 +180,10 @@ const DOWNLOAD_COPY: Record<
     preview: 'Development preview. The release build includes the installer, portable package, and source downloads.',
     sourcePackage: 'Corresponding source',
     sourceAction: 'Download corresponding source',
-    verification: 'Release notes, SHA-256 & Code signing policy',
+    verification: 'Release notes, SHA-256 & signing',
     signingPolicyTitle: 'Code signing policy',
-    signingPolicyRoles: 'Authors / Reviewers / Approvers: Yourkaikai (https://github.com/Yourkaikai)',
-    signingPolicyPrivacy: 'This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.',
+    signingPolicyRoles: 'Yourkaikai writes, reviews and approves releases.',
+    signingPolicyPrivacy: 'Melos checks for updates and looks up lyrics online by default. Lyrics and artwork providers receive song details when queried. You can disable automatic update checks and online lyrics in Settings. Cover lookup runs independently.',
     checksumFile: 'Download SHA256SUMS.txt',
     verificationHint: 'Run this PowerShell command in your download folder and compare the SHA-256 hash.',
     copy: 'Copy',
@@ -196,7 +199,7 @@ const DOWNLOAD_COPY: Record<
     mobileBridgeHint: 'You can also bookmark this page and return on your Windows desktop.',
     reassureTitle: 'First steps with Melos',
     reassureBody: `Check the download source, then run ${RELEASE.installerFilename}. Play a song in a supported music app. If the title is missing from the taskbar, go to Settings → Media & alerts and click Re-scan.`,
-    reassureSizeNote: 'Both packages bundle the self-contained .NET 10 runtime (exact sizes & SHA-256 checksums are listed above and below; executable name remains AFMediaBar.exe).',
+    reassureSizeNote: 'Slow connection? Copy the direct link. This installer is unsigned. Check the source and hash if you see a warning.',
     reassureFeedbackPrefix: 'Found a bug or have a suggestion?',
     reassureFeedbackAction: 'Open a GitHub Issue',
     supportEyebrow: 'Independent · Free & Ad-Free',
@@ -223,7 +226,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'What if Windows shows an unknown publisher warning?',
-        a: 'Melos is an open-source project (GPL-3.0-or-later) without a paid EV signing certificate yet, so newly released installers may trigger Edge or Windows SmartScreen prompts: in Edge Downloads, hover the file -> click "..." -> "Keep" -> "Show more" -> "Keep anyway"; in Windows SmartScreen, click "More info -> Run anyway" after verifying the SHA-256 hash against SHA256SUMS.txt.',
+        a: 'This release is unsigned and may trigger a reputation warning. Check the source, release version and SHA-256 below. A match only confirms that the file is identical to the release. If the source is unclear, the hash differs or security software flags a threat, stop and report the warning. Keep system protection enabled.',
       },
       {
         q: 'What do I need to run Melos and Focus mode?',
@@ -255,22 +258,23 @@ function DownloadArrow({ external = false }: { external?: boolean }) {
   return external ? <ArrowUpRight size={14} aria-hidden="true" /> : <ArrowDown size={14} aria-hidden="true" />;
 }
 
-function useShowMobileBridge() {
-  const [show, setShow] = useState(false);
+function useDownloadMode() {
+  const [mode, setMode] = useState<'direct' | 'bridge' | 'quick'>('direct');
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
-    const isMobileOrNonWindows =
-      /Android|iPhone|iPad|iPod|Mobile|MicroMessenger|BytedanceWebview|Aweme|xhs/i.test(ua) ||
-      !/Windows NT/i.test(ua);
-    const mq = window.matchMedia('(max-width: 760px)');
-    const sync = () => setShow(isMobileOrNonWindows || mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    // A narrow window on a Windows desktop can still install Melos.
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || !/Windows NT/i.test(ua)) {
+      setMode('bridge');
+      return;
+    }
+    const info = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+    if (window.isSecureContext && window.crypto?.subtle && 'ReadableStream' in window &&
+        'throwIfAborted' in AbortSignal.prototype && !info.connection?.saveData && (info.deviceMemory ?? 8) > 2)
+      setMode('quick');
   }, []);
 
-  return show;
+  return mode;
 }
 
 async function writeToClipboard(text: string): Promise<boolean> {
@@ -286,9 +290,11 @@ async function writeToClipboard(text: string): Promise<boolean> {
       input.style.opacity = '0';
       document.body.appendChild(input);
       input.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(input);
-      return ok;
+      try {
+        return document.execCommand('copy');
+      } finally {
+        input.remove();
+      }
     } catch {
       return false;
     }
@@ -300,20 +306,56 @@ interface DownloadSectionProps {
   onOpenSponsor: () => void;
 }
 
-/**
- * ACT 5B — Calm, De-Noised Swiss Download Ledger, Mobile-to-PC Bridge, SmartScreen Reassurance & Support Band.
- */
+function StartupHelp({ zh }: { zh: boolean }) {
+  const [copied, setCopied] = useState<boolean>();
+  return (
+    <details className="hairline-details dl-startup">
+      <summary>
+        <span className="dl-verify__title">
+          <LifeBuoy size={14} aria-hidden="true" />
+          {zh ? '安装后双击没反应？' : 'Nothing happens when you open Melos?'}
+        </span>
+      </summary>
+      <div className="hairline-details__body">
+        <p>{zh
+          ? '等几秒，再双击一次 Melos 快捷方式或 AFMediaBar.exe。如果它已在后台运行，这次会打开设置。播放一首歌，在「媒体与通知」里点「重新检测」。'
+          : 'Wait a few seconds, then double-click the Melos shortcut or AFMediaBar.exe again. If Melos is running in the background, this opens Settings. Play a song and select Re-scan in Media & alerts.'}</p>
+        <p>{zh
+          ? '也可以从任务栏右侧的隐藏图标打开设置。找不到 Melos 时，请确认便携版已完整解压，或联网重新运行官方安装包，补齐缺少的组件。如果 Windows 阻止运行，请保留防护，记下提示内容。'
+          : 'You can also open Settings from the hidden icons in the system tray. If Melos is missing, extract the entire ZIP or rerun the official installer while online to add missing components. If Windows blocks it, keep protection on and note the warning.'}</p>
+        <p>{zh
+          ? '仍打不开时，按 Win + R，粘贴下方路径并回车。'
+          : 'Still stuck? Press Win + R, paste this folder path and press Enter.'}</p>
+        <div className="dl-startup__path">
+          <code className="dl-select">{LOG_DIRECTORY}</code>
+          <button type="button" className="dl-copy" onClick={async () => setCopied(await writeToClipboard(LOG_DIRECTORY))}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            <span role="status">{copied === false ? (zh ? '请手动复制路径' : 'Copy the path manually') :
+              copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制路径' : 'Copy path')}</span>
+          </button>
+        </div>
+        <p>{zh
+          ? '如果有 app.log 或 crash.log，只摘录出错时间附近的报错，先隐去用户名、路径和账号信息。找不到文件夹也可以反馈，附上系统版本、Melos 版本和启动时间即可。'
+          : 'If app.log or crash.log exists, share only the error around the time of launch. Remove names, paths and account details first. If the folder is missing, report that with your Windows and Melos versions and launch time.'}</p>
+      </div>
+    </details>
+  );
+}
+
 export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps) {
   const zh = locale === 'zh';
   const copy = DOWNLOAD_COPY[locale];
-  const showMobileBridge = useShowMobileBridge();
+  const mode = useDownloadMode();
+  const controller = usePackageDownload();
   const [copyResult, setCopyResult] = useState<{ hash: string; success: boolean }>();
+  const [copiedLink, setCopiedLink] = useState<{ href: string; ok: boolean }>();
   const [bridgeCopyState, setBridgeCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [groupCopyState, setGroupCopyState] = useState<'idle' | 'copied'>('idle');
   const { downloads } = RELEASE;
   const changelog = zh ? RELEASE.changelog : RELEASE.englishChangelog;
   const quarkMirrorUrl = RELEASE.version === MELOS_MIRRORS.quarkVersion ? MELOS_MIRRORS.quarkShareUrl.trim() : '';
   const showChinaMirror = Boolean(zh && quarkMirrorUrl);
+  const directLink = (file: Download) => zh && file.domestic ? file.domestic : file.href;
 
   const packages = [
     {
@@ -385,7 +427,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
             </div>
           </div>
 
-          {showMobileBridge && (
+          {mode === 'bridge' && (
             <aside className="dl-mobile-bridge" aria-label={copy.mobileBridgeEyebrow}>
               <div className="dl-mobile-bridge__copy">
                 <p className="dl-mobile-bridge__eyebrow">{copy.mobileBridgeEyebrow}</p>
@@ -466,44 +508,29 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
 
                 <div className="dl-col__foot">
                   {file.download && (
-                    <div className="dl-col__actions">
-                      {showChinaMirror ? (
-                        <>
-                          <a
-                            className={file.primary ? 'btn-porcelain dl-btn' : 'btn-hairline dl-btn'}
-                            href={quarkMirrorUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <DownloadArrow external />
-                            <span>{file.mirrorLabel}</span>
-                          </a>
-                          <a className="btn-hairline dl-btn dl-mirror" href={file.download.href} download>
-                            <DownloadArrow />
-                            <span>{file.githubLabel}</span>
-                          </a>
-                        </>
-                      ) : (
-                        <a
-                          className={file.primary ? 'btn-porcelain dl-btn' : 'btn-hairline dl-btn'}
-                          href={file.download.href}
-                          download
-                        >
-                          <DownloadArrow />
-                          <span>{file.label}</span>
-                        </a>
-                      )}
-                    </div>
+                    <PackageActions controller={controller} zh={zh} quick={mode === 'quick'}
+                      mirror={showChinaMirror ? quarkMirrorUrl : ''} file={{ ...file, download: file.download }} />
                   )}
 
-                  <p className="dl-col__file">
-                    <code>{file.filename}</code>
-                    <span>
-                      {file.download
-                        ? `${PACKAGE_SIZE.format(file.download.size / 1048576)} MiB · ${PACKAGE_SIZE.format(file.download.size / 1000000)} MB`
-                        : 'win-x64'}
+                  <div className="dl-col__file">
+                    <span><code>{file.filename}</code>
+                      {file.download ? ` · ${PACKAGE_SIZE.format(file.download.size / 1000000)} MB` : ' · win-x64'}
                     </span>
-                  </p>
+                    {file.download && mode !== 'bridge' && (
+                      <button type="button" className="dl-copy" aria-label={file.name + (zh ? ' · 复制下载直链' : ' · Copy download link')}
+                        onClick={async () => {
+                          const href = directLink(file.download!);
+                          setCopiedLink({ href, ok: await writeToClipboard(href) });
+                        }}>
+                        <Copy size={13} aria-hidden="true" />
+                        <span role="status">{copiedLink?.href === directLink(file.download) && copiedLink?.ok
+                          ? copy.copied : zh ? '复制直链' : 'Copy link'}</span>
+                      </button>
+                    )}
+                    {file.download && copiedLink?.href === directLink(file.download) && !copiedLink.ok && (
+                      <code role="status" className="dl-select">{copiedLink.href}</code>
+                    )}
+                  </div>
                 </div>
               </article>
             ))}
@@ -531,6 +558,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
           </div>
 
           <div className="dl-utility">
+            <StartupHelp zh={zh} />
             <details className="hairline-details dl-verify">
               <summary>
                 <span className="dl-verify__title">
@@ -577,6 +605,22 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                   </>
                 )}
               </div>
+              <div className="dl-reassure" style={{ marginTop: '14px' }}>
+                <p className="dl-reassure__title">{copy.signingPolicyTitle}</p>
+                <p className="dl-reassure__body">
+                  {zh ? '本版安装包未签名。SHA-256 仅用于检查文件是否与发布包一致。签名服务与证书计划见 ' :
+                    'This installer is unsigned. SHA-256 only checks that the file matches the release. For signing and certificate programs, see '}
+                  <a className="text-link" href="https://signpath.io/" target="_blank" rel="noreferrer">
+                    SignPath.io
+                  </a>
+                  {zh ? ' 和 ' : ' and '}
+                  <a className="text-link" href="https://signpath.org/" target="_blank" rel="noreferrer">
+                    SignPath Foundation
+                  </a>
+                  {zh ? '。' : '. '}{copy.signingPolicyRoles}
+                </p>
+                <p className="dl-reassure__body">{copy.signingPolicyPrivacy}</p>
+              </div>
             </details>
             {downloads && (
               <div className="dl-verify__links">
@@ -590,20 +634,6 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                 </a>
               </div>
             )}
-            <div className="dl-reassure" style={{ marginTop: '14px' }}>
-              <p className="dl-reassure__title">{copy.signingPolicyTitle}</p>
-              <p className="dl-reassure__body">
-                Free code signing provided by{' '}
-                <a className="text-link" href="https://signpath.io/" target="_blank" rel="noreferrer">
-                  SignPath.io
-                </a>
-                , certificate by{' '}
-                <a className="text-link" href="https://signpath.org/" target="_blank" rel="noreferrer">
-                  SignPath Foundation
-                </a>
-                . {copy.signingPolicyRoles}. {copy.signingPolicyPrivacy}
-              </p>
-            </div>
           </div>
           {/* Separate, Unhurried, Restrained Support Melos Band (hairline accent CTA — never fights Download!) */}
           <div className="support-act" role="region" aria-labelledby="support-heading">

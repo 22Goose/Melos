@@ -25,7 +25,7 @@
     <b>简体中文</b> · <a href="README.en-US.md">English</a>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
-    <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克，免提取码）</b></a> ·
+    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe"><b>国内直连安装版</b></a> ·
     <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe"><b>直下 V2.0.13 安装版</b></a> ·
     <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
@@ -41,6 +41,7 @@
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
+| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
 | **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 选择 `Melos-Setup-V2.0.13.exe`。若暂未同步，请用下方官方直连 |
 | **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.13.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe)（121.7 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
 | **免安装版** | [下载 `Melos-V2.0.13-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip)（144.9 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
@@ -157,6 +158,8 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ## 隐私与安全
 
+- 选择「国内直连」时，浏览器直接向 CNB 及其分发网络请求文件。对方会收到 IP 地址和文件路径。网站无法读取浏览器保存的文件，可按「下载后怎样核对安装包？」中的步骤自行核对。
+- 选择「多线下载」或「快速下载」时，浏览器会联系第三方加速站点（`v4.gh-proxy.org`、`cdn.gh-proxy.org`、`gh-proxy.com`）。站点会收到 IP 地址、公开的 GitHub 链接和请求的文件区间。请求不携带登录凭据或来源页。保存前会核对完整文件的 SHA-256。暂停或中断后可在同一页面继续，刷新、关闭或取消会丢弃未完成的分片。
 - Melos 在本机读取播放状态和调节音量，无广告、无遥测。
 - 点击「下载更新」后，如果本机没有可复用的安装包，Melos 会同时试读最多四条下载线路，可能包括第三方加速站点。站点会收到 IP 地址和公开安装包地址。每条线路最多试读 512 KiB，选中后继续下载。更新清单只从官方来源获取，安装前会核对完整文件的 SHA-256。
 - 自动检查更新和在线歌词来源默认开启，均可在设置中关闭。在线取词可能向服务商发送曲名、歌手、专辑、时长或歌曲标识。只隐藏胶囊歌词仍可能在线取词，若要停用自动取词，请关闭全部在线歌词来源。

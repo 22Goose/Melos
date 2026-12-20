@@ -1,7 +1,8 @@
 import releaseSnapshot from './release.json';
 
-interface Download {
+export interface Download {
   href: string;
+  domestic?: string;
   size: number;
   sha256: string;
 }

@@ -5,6 +5,7 @@ param(
     [string]$LocalInstaller,
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstallerSha256,
     [long]$ExpectedInstallerSize,
+    [ValidatePattern('\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)+[A-Za-z0-9_][A-Za-z0-9_.-]*\z')][string]$CnbRepository,
     [string]$OutputFile,
     [switch]$Publish
 )
@@ -68,6 +69,9 @@ function Publish-Manifest([string]$File, [version]$Version, $Package) {
                 if ($previousVersion -gt $Version) {
                     Write-Host "Skipping $Tag because origin/$branch already advertises $($previous.version)."
                     return $false
+                }
+                if ($CnbRepository -and $previousVersion -ne $Version) {
+                    throw "Publish the GitHub-only manifest for $Tag before enabling a mirror."
                 }
                 if ($previousVersion -eq $Version) {
                     $previousPackage = @($previous.packages | Where-Object { $_.url -ceq $Package.url })
@@ -209,6 +213,30 @@ try {
     $package = [ordered]@{ url = $assetUrl; size = [long]$asset.size; sha256 = $assetSha256 }
     $stage['releasePageUrl'] = $releaseUrl
     $stage['packages'] = @($package)
+    if ($CnbRepository) {
+        # Only add a mirror after an independent, unauthenticated read of all
+        # four files. Never use the mirror to choose the version, size or hash.
+        $proof = & node (Join-Path $PSScriptRoot 'cnb-release.mjs') verify $Tag $CnbRepository
+        if ($LASTEXITCODE -ne 0 -or !$proof) { throw 'CNB public read-back failed. Keeping the GitHub manifest.' }
+        $mirror = ConvertFrom-Json -InputObject $proof -AsHashtable
+        $prefix = "https://cnb.cool/$CnbRepository/-/releases/download/$Tag"
+        $installerCopy = [ordered]@{ url = "$prefix/$assetName"; size = $package.size; sha256 = $package.sha256 }
+        $portableName = "Melos-$Tag-win-x64.zip"
+        $portable = @($release.assets | Where-Object { $_.name -ceq $portableName })
+        if ($portable.Count -ne 1 -or $portable[0].state -cne 'uploaded' -or
+            $portable[0].browser_download_url -cne "$releaseBase/download/$Tag/$portableName" -or
+            [long]$portable[0].size -le 0 -or $portable[0].digest -cnotmatch '\Asha256:([0-9a-f]{64})\z') {
+            throw 'The portable GitHub asset is missing or invalid.'
+        }
+        $portableCopy = [ordered]@{ url = "$prefix/$portableName"; size = [long]$portable[0].size; sha256 = $Matches[1] }
+        if (!(Test-InstallerRecord $mirror.installer $installerCopy) -or !(Test-InstallerRecord $mirror.portable $portableCopy)) {
+            throw 'Verified CNB links do not match the GitHub release.'
+        }
+        # Old clients sample the first four sources and expand GitHub in place.
+        # Listing the copy first prevents the three proxies from crowding it out.
+        $stage['packages'] = @($installerCopy, $package)
+        $stage['downloads'] = [ordered]@{ portableMirror = $portableCopy }
+    }
     $json = ((ConvertTo-Json -InputObject $stage -Depth 10 -WarningAction Stop) + "`n").Replace("`r", '')
     [IO.File]::WriteAllText($manifestFile, $json)
     if ($OutputFile) {

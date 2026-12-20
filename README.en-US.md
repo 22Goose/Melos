@@ -42,6 +42,7 @@
 | --- | --- | --- |
 | **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.13.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe) (121.7 MiB) | Per-user install by default, one-click updates in the app |
 | **Portable ZIP** | [Download `Melos-V2.0.13-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip) (144.9 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
 | **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Choose `Melos-Setup-V2.0.13.exe`. Use GitHub if the mirror has not synced yet. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
@@ -154,6 +155,8 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ## Privacy and Security
 
+- **China mirror** downloads the file through CNB and its distribution network. They receive your IP address and the file path. The website cannot read a file saved by your browser. You can check its SHA-256 against the release.
+- **Fast download** contacts third-party mirrors only when clicked (`v4.gh-proxy.org`, `cdn.gh-proxy.org`, `gh-proxy.com`). They receive your IP address, the public GitHub URL and the requested byte ranges. Requests omit credentials and the referring page. The browser checks the full SHA-256 before saving. You can resume in the same tab after a pause or interruption. Refreshing, closing or cancelling discards unfinished data.
 - Melos reads playback state and controls volume locally. It has no ads, telemetry or analytics.
 - After you choose **Download update**, Melos reuses a valid local installer when possible. Otherwise it may sample up to four sources in parallel, including third-party accelerators. They receive your IP address and the public installer URL. Melos reads up to 512 KiB per source and continues on the selected connection. It fetches the manifest only from official sources and verifies the full installer against its SHA-256 before installation.
 - Automatic update checks and online lyric sources are on by default. You can disable both in Settings. Lyric lookups may send track titles, artists, albums, durations or track IDs to providers. To stop automatic online lyric lookups, turn off every online lyric source. Hiding lyrics in the capsule alone still allows lookups.

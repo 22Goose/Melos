@@ -90,7 +90,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Architecture check failed.' }
           .\tests\verify-focus-assets.tests.ps1
           .\tests\relaunch-app.tests.ps1
-          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs
+          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs tests/cnb-release.test.mjs
 
       - name: Test layout, policies and settings
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
@@ -131,9 +131,7 @@ jobs:
           "INSTALLER_HASH=$installerHash" >> $env:GITHUB_ENV
           "INSTALLER_SIZE=$($installerFile.Length)" >> $env:GITHUB_ENV
 
-      # docs/latest.json 的 packages[] 只能人工填写（含镜像顺序），因此把需要抄写的值直接放进摘要。
-      # packages[] in docs/latest.json is filled in by hand (mirror order included), so the values to copy
-      # are printed straight into the job summary.
+      # The manifest publisher verifies the public copy against these values.
       - name: Summarize manifest values
         shell: pwsh
         run: |
@@ -141,7 +139,7 @@ jobs:
           @(
             "### Melos $env:DISPLAY_VERSION"
             ""
-            'Update `docs/latest.json` when the Melos release assets are available:'
+            'GitHub asset expected by the automatic manifest verification:'
             ""
             '```json'
             '"product": "melos",'
@@ -206,3 +204,39 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           .\installer\publish-update-manifest.ps1 -Tag $env:GITHUB_REF_NAME -Publish
+
+  mirror-cnb:
+    name: Verify optional domestic distribution
+    needs: [release, retry-manifest]
+    if: >-
+      ${{ !cancelled() && github.repository == 'Yourkaikai/Melos' &&
+          vars.MELOS_CNB_REPOSITORY != '' &&
+          (needs.release.result == 'success' || needs.retry-manifest.result == 'success') }}
+    # The primary release, manifest and Pages check have already succeeded.
+    # An unavailable mirror must not prevent the original release from reaching users.
+    continue-on-error: true
+    permissions:
+      contents: write
+      pages: write
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MELOS_CNB_REPOSITORY: ${{ vars.MELOS_CNB_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
+      - name: Copy missing public GitHub release assets to CNB
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MELOS_CNB_TOKEN: ${{ secrets.MELOS_CNB_TOKEN }}
+        run: node installer/cnb-release.mjs sync $env:GITHUB_REF_NAME $env:MELOS_CNB_REPOSITORY
+      - name: Independently verify the public copies and enable links
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          .\installer\publish-update-manifest.ps1 -Tag $env:GITHUB_REF_NAME -CnbRepository $env:MELOS_CNB_REPOSITORY -Publish

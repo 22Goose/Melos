@@ -87,6 +87,26 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug645_CnbDistributionRunsAfterPrimaryReleaseAndNeverSuppliesAnUpdateManifest()
+    {
+        var workflow = Read(".github/workflows/release.yml");
+        var job = workflow.IndexOf("  mirror-cnb:", StringComparison.Ordinal);
+        Assert.IsTrue(job > 0);
+        Assert.IsFalse(workflow[..job].Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var mirror = workflow[job..];
+        StringAssert.Contains(mirror, "needs: [release, retry-manifest]");
+        StringAssert.Contains(mirror, "vars.MELOS_CNB_REPOSITORY != ''");
+        Before(mirror, "cnb-release.mjs sync", "-CnbRepository");
+        Assert.IsFalse(mirror[mirror.IndexOf("cnb-release.mjs sync", StringComparison.Ordinal)..]
+            .Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var script = Read("installer/publish-update-manifest.ps1");
+        Before(script, "'cnb-release.mjs') verify", "$stage['packages'] = @($installerCopy, $package)");
+        Before(script, "Test-InstallerRecord $mirror.portable $portableCopy", "Publish-Manifest $manifestFile");
+        Assert.IsFalse(Read("src/AFMediaBar/Classes/Services/Updates/UpdateManifestClient.cs")
+            .Contains("cnb.cool", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
     public void Bug450_ManifestJobsCanRequestPagesBuilds()
     {
         var workflow = Read(".github/workflows/release.yml").ReplaceLineEndings("\n");
