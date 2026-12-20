@@ -15,6 +15,9 @@ internal sealed record SpotifyTrackState(string Uri, string DeviceId, long Conne
 {
     internal DateTimeOffset ObservedAt { get; init; } = DateTimeOffset.UtcNow;
     internal MediaRepeatMode NextMode { get; init; }
+    internal bool ContinuesLocalSeek(SpotifyTrackState? previous, TimeSpan elapsed) =>
+        elapsed < TimeSpan.FromMilliseconds(750) && SameItem(previous);
+
     internal bool SameItem(SpotifyTrackState? other) => other is not null && Uri == other.Uri &&
         DeviceId == other.DeviceId && ConnectionGeneration == other.ConnectionGeneration;
 }
@@ -173,6 +176,14 @@ internal sealed partial class SpotifyTransport
         finally { _gate.Release(); }
     }
 
+    // BUG-614: during playback the desktop SMTC clock can exclude exactly
+    // three seconds included in Spotify's duration_ms. Pausing restores the full length.
+    private static bool DurationMatches(double desktop, int apiMilliseconds)
+    {
+        double difference = apiMilliseconds / 1000d - desktop;
+        return Math.Abs(difference) <= 2 || Math.Abs(difference - 3) <= 0.05;
+    }
+
     private SpotifyTrackState? MatchTrack(MediaSnapshot snapshot, Playback state)
     {
         if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || state.Device?.Id is not { Length: > 0 } id ||
@@ -180,7 +191,7 @@ internal sealed partial class SpotifyTransport
             item.IsLocal == true || !uri.StartsWith("spotify:track:", StringComparison.Ordinal) ||
             uri.Length != "spotify:track:".Length + 22 || !uri["spotify:track:".Length..].All(char.IsAsciiLetterOrDigit) ||
             !SameText(item.Name, snapshot.Title) || !MatchArtists(item.Artists, snapshot.Artist) ||
-            item.DurationMs is > 0 && snapshot.Duration > 0 && Math.Abs(snapshot.Duration - item.DurationMs.Value / 1000d) > 2)
+            item.DurationMs is > 0 && snapshot.Duration > 0 && !DurationMatches(snapshot.Duration, item.DurationMs.Value))
             return null;
 
         var repeat = state.RepeatState switch

@@ -2003,15 +2003,7 @@ namespace AFMediaBar.Components
             double discRadius = discSize / 2.0;
             SongImageBorder.Width = discSize;
             SongImageBorder.Height = discSize;
-            var circleRadius = new CornerRadius(discRadius);
-            SongImageBorder.CornerRadius = circleRadius;
-            SongImageHoverOverlay.CornerRadius = circleRadius;
-            if (SongImageBorderClip is not null)
-            {
-                SongImageBorderClip.Center = new Point(discRadius, discRadius);
-                SongImageBorderClip.RadiusX = discRadius;
-                SongImageBorderClip.RadiusY = discRadius;
-            }
+            ApplyCoverShape(discSize);
             if (SongImage.Stretch != Stretch.UniformToFill)
                 SongImage.Stretch = Stretch.UniformToFill;
 
@@ -2603,6 +2595,32 @@ namespace AFMediaBar.Components
             return double.IsFinite(barHeight) && barHeight > 2 ? barHeight - 2 : 0;
         }
 
+        private bool UseRoundedCover => _currentMode == WindowMode.Taskbar &&
+            SettingsManager.Current.TaskbarExperience.RoundedCapsuleArtwork && SongImage.ImageSource is not null;
+
+        private void ApplyCoverShape(double size)
+        {
+            bool square = UseRoundedCover;
+            double radius = size * (square ? 0.18 : 0.5);
+            var corners = new CornerRadius(radius);
+            SongImageBorder.CornerRadius = SongImageHoverOverlay.CornerRadius = corners;
+            if (square)
+            {
+                if (SongImageDiscArtwork.Clip is not RectangleGeometry clip || clip.Rect.Width != size)
+                    SongImageDiscArtwork.Clip = new RectangleGeometry(new Rect(0, 0, size, size), radius, radius);
+                if (_artworkSpinActive) StopArtworkSpinForUnload();
+                SongImageSpin.Angle = 0;
+                RestDiscReflection(false);
+            }
+            else
+            {
+                SongImageBorderClip.Center = new Point(radius, radius);
+                SongImageBorderClip.RadiusX = SongImageBorderClip.RadiusY = radius;
+                if (!ReferenceEquals(SongImageDiscArtwork.Clip, SongImageBorderClip))
+                    SongImageDiscArtwork.Clip = SongImageBorderClip;
+            }
+        }
+
         /// <summary>
         /// 按封面自身的宽高比调整封面框：高度取布局引擎给的尺寸，宽度按比例算，因此视频类宽封面不再被裁掉左右两边、
         /// 竖版封面也不再被裁掉上下两边。比例超出允许范围时改用 <see cref="Stretch.Uniform"/>（留白也不裁切）。
@@ -2619,26 +2637,12 @@ namespace AFMediaBar.Components
             var discSize = _isVertical || _currentMode != WindowMode.Taskbar
                 ? SongImageBorder.Width : ResolveTaskbarDiscSize(ResolveHorizontalTaskbarHeight());
             if (!double.IsFinite(discSize) || discSize <= 0) return;
-            var radius = discSize / 2.0;
-
             if (Math.Abs(SongImageBorder.Width - discSize) > 0.01)
                 SongImageBorder.Width = discSize;
             if (Math.Abs(SongImageBorder.Height - discSize) > 0.01)
                 SongImageBorder.Height = discSize;
 
-            var circleRadius = new CornerRadius(radius);
-            if (SongImageBorder.CornerRadius != circleRadius)
-                SongImageBorder.CornerRadius = circleRadius;
-            if (SongImageHoverOverlay.CornerRadius != circleRadius)
-                SongImageHoverOverlay.CornerRadius = circleRadius;
-
-            if (SongImageBorderClip is not null)
-            {
-                SongImageBorderClip.Center = new Point(radius, radius);
-                SongImageBorderClip.RadiusX = radius;
-                SongImageBorderClip.RadiusY = radius;
-            }
-
+            ApplyCoverShape(discSize);
             if (SongImage.Stretch != Stretch.UniformToFill)
                 SongImage.Stretch = Stretch.UniformToFill;
         }

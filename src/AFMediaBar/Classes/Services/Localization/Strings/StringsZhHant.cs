@@ -45,6 +45,14 @@ internal static class StringsZhHant
         table.Add("Media.Spotify.InvalidId", "請填入開發者後台顯示的 32 位 Client ID。");
         table.Add("Media.Spotify.Waiting", "請在瀏覽器完成 Spotify 授權，再返回此頁。");
         table.Add("Media.Spotify.Checking", "正在尋找這部電腦的 Spotify 播放裝置…");
+        table.Add("Media.Spotify.DeviceName", "Spotify 列出的電腦名稱與 {0} 不符。請確認授權帳號和播放裝置。");
+        table.Add("Media.Spotify.DeviceDuplicate", "有多部電腦名為 {0}。請先區分裝置名稱再綁定。");
+        table.Add("Media.Spotify.DeviceInactive", "已找到 {0}。請在這部電腦上播放一首歌，然後再試。");
+        table.Add("Media.Spotify.DeviceRestricted", "Spotify 未確認允許控制 {0}。請檢查播放裝置。");
+        table.Add("Media.Spotify.DeviceNoId", "Spotify 未傳回 {0} 的裝置編號。請重新開啟桌面版播放後再試。");
+        table.Add("Media.Spotify.BindingDenied", "Spotify 拒絕存取裝置清單。請檢查應用程式允許的帳號和播放權限。");
+        table.Add("Media.Spotify.BindingLimited", "Spotify 請求過於頻繁，請稍後再綁定。");
+        table.Add("Media.Spotify.BindingExpired", "Spotify 授權已失效。請中斷連線後重新授權。");
         table.Add("Media.Spotify.DeviceMissing", "未能綁定。請讓授權帳號在 {0} 的 Spotify 桌面版播放，確認 Connect 中只有一部電腦使用此名稱，然後再試。");
         table.Add("Media.Spotify.Cancelled", "本次操作已取消或逾時，可以再試。");
         table.Add("Media.Spotify.PortBusy", "無法開啟本機授權回呼連接埠 43821。請關閉占用該連接埠的程式，再試一次。");
@@ -1099,6 +1107,12 @@ internal static class StringsZhHant
         table.Add("Media.SourceList.Description", "播放一首歌，再點「重新偵測」。");
         table.Add("Media.SourceList.Title", "來源清單");
         table.Add("Media.Spectrum.BandCount.Description", "頻譜柱的數量（9–24）；柱寬固定，柱數越多頻譜越寬");
+        table.Add("Media.Spectrum.CustomSize.Title", "工作列使用自訂尺寸");
+        table.Add("Media.Spectrum.CustomSize.Description", "開啟後使用下方的柱數和高度。關閉時一般膠囊顯示 4 根，律動舞台顯示 5 根。");
+        table.Add("Media.Spectrum.BarGap.Title", "柱間距");
+        table.Add("Media.Spectrum.BarGap.Description", "調整頻譜柱之間的空隙，間距越小，頻譜越窄。");
+        table.Add("DisplayModes.Rest.Row.RoundedArtwork.Title", "圓角方形封面");
+        table.Add("DisplayModes.Rest.Row.RoundedArtwork.Description", "以靜止的圓角方形顯示專輯封面。關閉後恢復旋轉唱片。");
         table.Add("Media.Spectrum.BandCount.Title", "柱數");
         table.Add("Media.Spectrum.BandCount.Value", "{0} 根");
         table.Add("Media.Spectrum.ContentHeight.Description", "調整每根柱子的高度，不影響頻譜寬度。");

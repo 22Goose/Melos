@@ -1930,7 +1930,7 @@ public partial class TaskBarMediaControl
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(UpdateArtworkSpin); return; }
         if (SongImageSpin is null) return;
 
-        if (!IsLoaded || !IsVisible || !_isConnected || !ArtworkSpinPolicy.ShouldSpin(
+        if (!IsLoaded || !IsVisible || !_isConnected || UseRoundedCover || !ArtworkSpinPolicy.ShouldSpin(
                 true, SongImage?.ImageSource is not null, CurrentMotion.UseContinuousMotion, IsAdvancePruned))
         {
             StopArtworkSpinForUnload();

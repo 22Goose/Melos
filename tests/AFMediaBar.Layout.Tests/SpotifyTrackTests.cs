@@ -32,6 +32,38 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    public async Task Bug618_LocalModeFollowsWindowsAndRejectsAReplacedTrack()
+    {
+        Seed();
+        var player = new PlayerState();
+        using var http = PlayerHttp(player.Read, _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        var track = await service.ReadTrackAsync(Song);
+        Assert.IsNotNull(track);
+        Assert.AreEqual(MediaRepeatMode.ShuffleOne, service.LocalModeTarget(Song, track, MediaRepeatMode.One));
+        Assert.IsNull(service.LocalModeTarget(Song with { Title = "Different" }, track, MediaRepeatMode.One));
+    }
+
+    [TestMethod]
+    [DataRow(177.0, true)]
+    [DataRow(176.0, false)]
+    [DataRow(183.0, false)]
+    public async Task Bug614_DesktopClockCanOmitThreeSecondsFromTheSameTrack(double duration, bool accepted)
+    {
+        Seed();
+        int writes = 0;
+        using var http = PlayerHttp(new PlayerState().Read, request =>
+        {
+            Assert.AreEqual("/v1/me/player/next", request.RequestUri!.AbsolutePath);
+            writes++;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        var snapshot = Song with { Duration = duration, Artist = "One" };
+        Assert.AreEqual(accepted, await Create(http).SendAsync("next", () => true, snapshot));
+        Assert.AreEqual(accepted ? 1 : 0, writes);
+    }
+
+    [TestMethod]
     [DataRow("next", false, true)]
     [DataRow("pause", false, true)]
     [DataRow("next", true, false)]
@@ -172,6 +204,67 @@ public sealed partial class SpotifyTransportTests
             Assert.AreEqual(false, await service.SeekAsync(Song, 20, () => true, seen));
             Assert.AreEqual(false, await service.SendAsync("next", () => true, Song, seen));
         }
+    }
+
+    [TestMethod]
+    public async Task Bug615_LocalSkipRequiresVerifiedDeviceAndHonorsRestrictionsAcrossTrackChanges()
+    {
+        Seed();
+        var player = new PlayerState { Actions = new { disallows = new { skipping_prev = true } } };
+        using var http = PlayerHttp(player.Read, _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        Assert.IsFalse(service.CanControlLocally("next", null, Song));
+        var track = await service.ReadTrackAsync(Song);
+        Assert.IsNotNull(track);
+        Assert.IsTrue(service.CanControlLocally("next", track, Song));
+        Assert.IsFalse(service.CanControlLocally("previous", null, Song));
+        Assert.IsFalse(service.CanControlLocally("pause", track, Song with { IsPlaying = false }));
+        player.Device = Device("remote", name: "Other");
+        Assert.IsNull(await service.ReadTrackAsync(Song with { Title = "Other" }));
+        Assert.IsFalse(service.CanControlLocally("next", track, Song));
+    }
+
+    [TestMethod]
+    public async Task Bug616_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
+    {
+        Seed();
+        var player = new PlayerState { Actions = new { disallows = new { resuming = true } } };
+        using var http = PlayerHttp(player.Read, _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        var track = await service.ReadTrackAsync(Song);
+        Assert.IsNotNull(track);
+        var paused = Song with { IsPlaying = false, Duration = 180 };
+        Assert.IsTrue(service.CanControlLocally("pause", track, Song with { IsPlaying = true, Duration = 177 }));
+        Assert.IsTrue(service.CanControlLocally("play", track, paused));
+        Assert.IsFalse(service.CanControlLocally("play", track, paused with { Title = "Other" }));
+        player.Device = Device("other", name: "Remote");
+        await service.ReadTrackAsync(paused with { Title = "Other" });
+        Assert.IsFalse(service.CanControlLocally("play", track, paused));
+    }
+
+    [TestMethod]
+    public async Task Bug617_LocalSeekRequiresTheSameSeekableRecordingEvenWhenPaused()
+    {
+        Seed();
+        var player = new PlayerState();
+        using var http = PlayerHttp(player.Read, _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        var paused = Song with { IsPlaying = false };
+        Assert.IsFalse(service.CanControlLocally("seek", null, paused));
+        var track = await service.ReadTrackAsync(paused);
+        Assert.IsNotNull(track);
+        Assert.IsTrue(service.CanControlLocally("seek", track, paused));
+        var gap = TimeSpan.FromMilliseconds(200);
+        Assert.IsTrue(track.ContinuesLocalSeek(track, gap));
+        Assert.IsFalse(track.ContinuesLocalSeek(track, TimeSpan.FromSeconds(1)));
+        Assert.IsFalse(track.ContinuesLocalSeek(track with { Uri = "different" }, gap));
+        Assert.IsFalse(track.ContinuesLocalSeek(track with { DeviceId = "remote" }, gap));
+        Assert.IsFalse(track.ContinuesLocalSeek(track with { ConnectionGeneration = track.ConnectionGeneration + 1 }, gap));
+        Assert.IsTrue(service.CanControlLocally("seek", track, paused with { IsPlaying = true, Duration = 177 }));
+        Assert.IsFalse(service.CanControlLocally("seek", track, paused with { Artist = "Other" }));
+        player.Actions = new { disallows = new { seeking = true } };
+        await service.ReadTrackAsync(paused with { Artist = "One" });
+        Assert.IsFalse(service.CanControlLocally("seek", track, paused));
     }
 
     [TestMethod]

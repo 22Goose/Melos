@@ -957,6 +957,14 @@
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.HideCapsuleArtwork, Mode=TwoWay}" />
                             </components:SettingsRow>
+                            <components:SettingsRow
+                                Title="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Description}">
+                                <ui:ToggleSwitch
+                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.RoundedCapsuleArtwork, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow x:Name="MediaAlignmentRow"
                                 Icon="{ui:SymbolIcon TextAlignLeft24}"
                                 Title="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}">

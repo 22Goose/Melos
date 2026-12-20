@@ -45,6 +45,14 @@ internal static class StringsEn
         table.Add("Media.Spotify.InvalidId", "Enter the 32-character client ID from the developer dashboard.");
         table.Add("Media.Spotify.Waiting", "Authorize Spotify in your browser, then return here.");
         table.Add("Media.Spotify.Checking", "Looking for this PC in Spotify Connect…");
+        table.Add("Media.Spotify.DeviceName", "No Spotify computer matches {0}. Check the authorized account and playback device.");
+        table.Add("Media.Spotify.DeviceDuplicate", "Multiple computers are named {0}. Give them distinct names before binding.");
+        table.Add("Media.Spotify.DeviceInactive", "Found {0}. Play a track on this PC, then try again.");
+        table.Add("Media.Spotify.DeviceRestricted", "Spotify did not confirm that {0} can be controlled. Check the playback device.");
+        table.Add("Media.Spotify.DeviceNoId", "Spotify returned no device ID for {0}. Restart the desktop app, play a track and retry.");
+        table.Add("Media.Spotify.BindingDenied", "Spotify denied access to the device list. Check allowed accounts and playback permissions.");
+        table.Add("Media.Spotify.BindingLimited", "Too many requests to Spotify. Try binding again later.");
+        table.Add("Media.Spotify.BindingExpired", "Spotify authorization expired. Disconnect and authorize again.");
         table.Add("Media.Spotify.DeviceMissing", "Could not bind. Play Spotify on {0} with the authorized account. Check that only one computer in Connect has this name, then try again.");
         table.Add("Media.Spotify.Cancelled", "The operation was canceled or timed out. You can try again.");
         table.Add("Media.Spotify.PortBusy", "Could not open local callback port 43821. Close the app using that port, then try again.");
@@ -1099,6 +1107,12 @@ internal static class StringsEn
         table.Add("Media.SourceList.Description", "Play a song, then choose Re-scan.");
         table.Add("Media.SourceList.Title", "Source list");
         table.Add("Media.Spectrum.BandCount.Description", "Number of spectrum bars (9–24); the bar width is fixed, so more bars make the spectrum wider");
+        table.Add("Media.Spectrum.CustomSize.Title", "Custom taskbar size");
+        table.Add("Media.Spectrum.CustomSize.Description", "Use the bar count and height below. Turn off for 4 bars in the capsule or 5 on the Kinetic Stage.");
+        table.Add("Media.Spectrum.BarGap.Title", "Bar spacing");
+        table.Add("Media.Spectrum.BarGap.Description", "Reduce the gap between bars to make the spectrum narrower.");
+        table.Add("DisplayModes.Rest.Row.RoundedArtwork.Title", "Rounded square cover");
+        table.Add("DisplayModes.Rest.Row.RoundedArtwork.Description", "Show a still album cover with rounded corners. Turn off to restore the spinning record.");
         table.Add("Media.Spectrum.BandCount.Title", "Bar count");
         table.Add("Media.Spectrum.BandCount.Value", "{0} bars");
         table.Add("Media.Spectrum.ContentHeight.Description", "Adjust bar height without changing spectrum width.");

@@ -179,6 +179,7 @@ public static class SettingsSearchIndex
         Group(2, "Settings.Capsule.Content", "", "胶囊内容", "静置", "常驻", "rest layer", "静置层", "组件", "widget");
         Row("DisplayModes.Rest.Row.HideArtwork.Title", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "仅歌词", "僅歌詞",
             "胶囊隐藏封面", "隐藏胶囊封面", "膠囊隱藏封面", "隱藏膠囊封面", "hide cover", "hide artwork", "lyrics only");
+        Row("DisplayModes.Rest.Row.RoundedArtwork.Title", "圆角方形封面", "圓角方形封面", "rounded square cover", "静止封面");
         Row("DisplayModes.Rest.Row.Alignment.Title", "标题与歌手对齐", "歌手", "artist");
         Row("DisplayModes.Rest.Row.Controls.Title", "播放按钮", "媒体控制", "媒體控制", "media controls", "常驻播放控制", "播放鍵", "playback buttons", "transport");
         Row("DisplayModes.Rest.Row.Favorite.Title", "胶囊红心", "膠囊愛心", "任务栏收藏", "喜欢", "heart", "favorite", "like");
@@ -324,6 +325,8 @@ public static class SettingsSearchIndex
         Row("Media.Spectrum.Visible.Title", "频谱", "頻譜", "显示频谱", "关闭频谱", "關閉頻譜", "隐藏频谱", "spectrum", "turn off spectrum");
         Row("Media.Spectrum.Style.Title", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称");
         Row("Media.Spectrum.BandCount.Title", "柱子数量");
+        Row("Media.Spectrum.CustomSize.Title", "任务栏使用自定义尺寸", "工作列使用自訂尺寸", "custom taskbar size");
+        Row("Media.Spectrum.BarGap.Title", "柱间距", "柱間距", "bar spacing");
         Row("Media.Spectrum.ContentHeight.Title");
         Row("Media.Spectrum.RefreshRate.Title", "刷新速度");
         Row("Media.Spectrum.Sensitivity.Title", "跳动幅度");

@@ -609,6 +609,12 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { HideCapsuleArtwork = value });
     }
 
+    public bool RoundedCapsuleArtwork
+    {
+        get => SettingsManager.Current.TaskbarExperience.RoundedCapsuleArtwork;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { RoundedCapsuleArtwork = value });
+    }
+
     /// <summary>静置层是否显示性能组件。 / Whether the rest layer shows the performance component.</summary>
     public bool PerformanceVisible
     {
@@ -1683,6 +1689,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(MediaControlsVisible));
         OnPropertyChanged(nameof(FavoriteVisible));
         OnPropertyChanged(nameof(HideCapsuleArtwork));
+        OnPropertyChanged(nameof(RoundedCapsuleArtwork));
         OnPropertyChanged(nameof(PerformanceVisible));
         OnPropertyChanged(nameof(HoverPlayPauseVisible)); OnPropertyChanged(nameof(HoverPreviousNextVisible));
         OnPropertyChanged(nameof(HoverOutputDeviceVisible)); OnPropertyChanged(nameof(HoverAudioControlVisible));

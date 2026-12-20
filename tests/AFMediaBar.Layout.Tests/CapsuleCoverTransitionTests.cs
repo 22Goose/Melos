@@ -28,6 +28,46 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
+    public void Bug619_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    LengthMode = TaskbarLengthMode.Fixed, FixedLengthDip = 320, RoundedCapsuleArtwork = true
+                },
+                SpectrumComponent = SpectrumComponentSettings.Default with
+                {
+                    CustomTaskbarSize = true, BandCount = 10, BarGapDip = 1, ContentHeightDip = 18
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            double width = 0;
+            bar.DesiredSizeChanged += (_, e) => width = e.Request.Width;
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            var spin = (RotateTransform)bar.FindName("SongImageSpin");
+            spin.Angle = 30;
+            var cover = (Border)bar.FindName("SongImageDiscArtwork");
+            foreach (var title in new[] { "A", new string('W', 80) })
+            {
+                bar.UpdateSongInfo(Track(0xFF407080) with { Title = title });
+                bar.RefreshDesiredSize();
+                Assert.AreEqual(320d, width);
+                Assert.AreEqual(0d, spin.Angle);
+                Assert.IsInstanceOfType<RectangleGeometry>(cover.Clip);
+                Assert.AreEqual(29d, bar.TaskbarSpectrum.Width);
+            }
+            SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { RoundedCapsuleArtwork = false };
+            bar.ApplyTaskbarExperienceSettings();
+            Assert.IsInstanceOfType<EllipseGeometry>(cover.Clip);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void OnlyClearingTheCoverResetsTheRecordAngle(bool disconnect)

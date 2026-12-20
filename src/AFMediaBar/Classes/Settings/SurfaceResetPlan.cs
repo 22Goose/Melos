@@ -82,7 +82,7 @@ internal sealed class SurfaceResetPlan
         });
         Capsule("Settings.Capsule.Content", (a, b) => a with
         {
-            HideCapsuleArtwork = b.HideCapsuleArtwork, MediaTextAlignment = b.MediaTextAlignment,
+            HideCapsuleArtwork = b.HideCapsuleArtwork, RoundedCapsuleArtwork = b.RoundedCapsuleArtwork, MediaTextAlignment = b.MediaTextAlignment,
             MediaControlsVisible = b.MediaControlsVisible, OutputDeviceVisible = b.OutputDeviceVisible,
             VolumeVisible = b.VolumeVisible, FavoriteVisible = b.FavoriteVisible
         });

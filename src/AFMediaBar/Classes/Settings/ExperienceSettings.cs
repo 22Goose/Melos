@@ -303,12 +303,20 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
         ContentHeightDip = 18
     };
 
+    /// <summary>相邻频谱柱的间距。 / Gap between spectrum bars in DIP.</summary>
+    public int BarGapDip { get; init; } = 2;
+
+    /// <summary>任务栏使用配置的频谱尺寸。 / Use the configured spectrum size in the taskbar.</summary>
+    public bool CustomTaskbarSize { get; init; }
+
     public SpectrumComponentSettings Normalize() => new(
         Math.Clamp(BandCount, MinimumBandCount, MaximumBandCount),
         Math.Clamp(RefreshRateHz, MinimumRefreshRateHz, MaximumRefreshRateHz),
         SnapSensitivityPercent(SensitivityPercent))
     {
         Style = Enum.IsDefined(Style) ? Style : SpectrumStyle.Bars,
+        CustomTaskbarSize = CustomTaskbarSize,
+        BarGapDip = Math.Clamp(BarGapDip, 1, 4),
         ContentHeightDip = SnapContentHeightDip(ContentHeightDip)
     };
 
@@ -532,6 +540,9 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件（竖向任务栏自动保留封面避免空白）。 / Whether to hide album artwork on the horizontal taskbar capsule while connected, keeping lyrics/title and remaining components (vertical taskbars keep the disc to avoid a blank pill).</summary>
     public bool HideCapsuleArtwork { get; init; }
+
+    /// <summary>用静止圆角方形展示任务栏封面。 / Use a stationary rounded square for taskbar artwork.</summary>
+    public bool RoundedCapsuleArtwork { get; init; }
 
     /// <summary>兼容旧版配置的性能组件开关；V1.1 已下线任务栏性能监测，规范化时固定关闭。 / Legacy performance-monitor flag retained for older settings files; retired in V1.1 and always normalized to false.</summary>
     public bool PerformanceVisible { get; init; } = false;

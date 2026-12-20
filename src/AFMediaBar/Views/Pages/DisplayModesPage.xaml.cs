@@ -680,6 +680,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         // Solid and album surfaces can reverse the simulated taskbar's foreground.
         if (idle)
             ApplyPreviewCover(PreviewVinylRim, PreviewVinyl, null, lightText, highContrast);
+        PreviewCover.CornerRadius = new CornerRadius(ViewModel.RoundedCapsuleArtwork && Preview.PreviewArtwork is not null ? 10 : 27);
         ApplyPreviewCover(PreviewCover, TrackVinyl, Preview.PreviewArtwork, lightText, highContrast);
         if (bgMode != CapsuleBackgroundMode.AlbumColor && text is SolidColorBrush ink)
             bars = highContrast ? text : PreviewBrush(PlayerForegroundPolicy.ToSpectrumForeground(ink.Color));
