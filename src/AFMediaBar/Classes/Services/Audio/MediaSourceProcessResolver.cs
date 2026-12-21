@@ -9,6 +9,25 @@ namespace AFMediaBar.Classes.Services.Audio;
 public sealed class MediaSourceProcessResolver
 {
     private const int MaximumRememberedSources = 64;
+    private static readonly IReadOnlyList<string> CloudMusic = ["cloudmusic"];
+    private static readonly IReadOnlyList<string> QQMusic = ["QQMusic"];
+    private static readonly IReadOnlyList<string> AppleMusic = ["AppleMusic", "AMPLibraryAgent"];
+    private static readonly IReadOnlyList<string> Spotify = ["Spotify"];
+    private static readonly IReadOnlyList<string> Chrome = ["chrome_proxy", "chrome"];
+    private static readonly IReadOnlyList<string> Edge = ["msedge_proxy", "msedge"];
+    private static readonly Dictionary<string, IReadOnlyList<string>> DesktopExecutables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["QQMusic"] = QQMusic,
+        ["AppleMusic.exe"] = AppleMusic,
+        ["YouTube Music.exe"] = ["YouTube Music"],
+        ["youtube-music.exe"] = ["youtube-music", "YouTube Music"],
+        ["ytmdesktop.exe"] = ["ytmdesktop"],
+        ["pear-desktop.exe"] = ["pear-desktop"],
+        ["TIDAL.exe"] = ["TIDAL"],
+        ["Qobuz.exe"] = ["Qobuz"],
+        ["Deezer.exe"] = ["Deezer"]
+    };
+
     private static readonly (string[] Tokens, string[] ProcessNames)[] KnownSources =
     [
         (["cinhimbnkkaeohfgghhklpknlkffjgod", "youtube-music", "youtubemusic", "music.youtube", "ytmdesktop", "pear-desktop"], ["YouTube Music", "ytmdesktop", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
@@ -65,21 +84,33 @@ public sealed class MediaSourceProcessResolver
     private readonly Queue<string> _rememberedOrder = new();
 
     /// <summary>
-    /// 返回来源标识对应的候选进程名，并优先包含运行期记忆的成功映射。
-    /// Returns candidate process names for a source identifier, preferring mappings learned successfully at runtime.
+    /// 返回来源对应的候选进程名。已知的桌面客户端与浏览器宿主优先于品牌别名。
+    /// Resolves an explicit desktop or browser host before considering shared brand aliases.
     /// </summary>
-    public IReadOnlyList<string> ResolveProcessNames(string? sourceId)
+    public IReadOnlyList<string> ResolveProcessNames(string? sourceId) =>
+        ResolveOwner(sourceId) ?? ResolveAliases(sourceId);
+
+    // BUG-630: volume, playback detection and window activation must agree about the owner.
+    private static IReadOnlyList<string>? ResolveOwner(string? sourceId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId)) return null;
+        if (sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal))
+            return YouTubeMusicFavorite.BrowserProcesses(sourceId);
+        if (sourceId.StartsWith("Chrome._", StringComparison.OrdinalIgnoreCase)) return Chrome;
+        if (sourceId.StartsWith("MSEdge._", StringComparison.OrdinalIgnoreCase)) return Edge;
+        if (NetEaseTransport.IsSource(sourceId)) return CloudMusic;
+        if (MediaRepeatAvailability.IsQQMusic(sourceId)) return QQMusic;
+        if (NativeMediaTransport.IsAppleMusic(sourceId)) return AppleMusic;
+        if (SpotifyTransport.IsDesktopSource(sourceId)) return Spotify;
+        return DesktopExecutables.GetValueOrDefault(Path.IsPathFullyQualified(sourceId) ? Path.GetFileName(sourceId) : sourceId);
+    }
+
+    private static IReadOnlyList<string> ResolveAliases(string? sourceId)
     {
         if (string.IsNullOrWhiteSpace(sourceId))
         {
             return [];
         }
-
-        // A native NetEase session must never fall through to a browser that is also playing.
-        if (NetEaseTransport.IsSource(sourceId)) return ["cloudmusic"];
-
-        if (sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal))
-            return YouTubeMusicFavorite.BrowserProcesses(sourceId);
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var mapping in KnownSources)
@@ -123,12 +154,10 @@ public sealed class MediaSourceProcessResolver
     /// </summary>
     public bool Matches(string? sourceId, string? sourceName, string processName, string displayName)
     {
-        if (NetEaseTransport.IsSource(sourceId))
-            return string.Equals(processName, "cloudmusic", StringComparison.OrdinalIgnoreCase);
-        if (sourceId?.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal) == true)
-            return ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase);
+        if (ResolveOwner(sourceId) is { } owner)
+            return owner.Contains(processName, StringComparer.OrdinalIgnoreCase);
         return IsRemembered(sourceId, sourceName, processName) ||
-            ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase) ||
+            ResolveAliases(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase) ||
             (!string.IsNullOrWhiteSpace(sourceId) && sourceId.Contains(processName, StringComparison.OrdinalIgnoreCase)) ||
             (!string.IsNullOrWhiteSpace(sourceName) &&
              (string.Equals(sourceName, displayName, StringComparison.OrdinalIgnoreCase) ||

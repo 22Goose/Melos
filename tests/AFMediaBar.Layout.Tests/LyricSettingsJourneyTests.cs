@@ -159,6 +159,7 @@ public sealed class LyricSettingsJourneyTests
         Inject(media, "_publishGate", new object());
         Inject(media, "_sharedLyrics", playback);
         var page = (LyricsPage)RuntimeHelpers.GetUninitializedObject(typeof(LyricsPage));
+        SongLyricsChoiceTests.AttachChoiceControls(page);
         Inject(page, "_mediaSessionService", media);
         Inject(page, "_lyricsService", new LyricsService()); // No providers and no network.
         using var scope = new ShareLookupCancellationScope();

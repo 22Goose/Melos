@@ -67,6 +67,20 @@ internal sealed partial class GameCapsuleWindow
             IsHitTestVisible = false,
             RenderTransform = new TranslateTransform()
         };
+        // A layered HWND hits the last composed pixels. A folded frame can arrive
+        // after the bar has reopened and punch holes through its buttons (BUG-636).
+        // Keep at least one alpha step inside the capsule, even at 40% opacity.
+        // The HWND itself remains click-through until Land. Leave the margins clear.
+        var hitFill = new SolidColorBrush(Color.FromArgb(3, 0, 0, 0));
+        hitFill.Freeze();
+        var footprint = new Border
+        {
+            Width = _back.ActualWidth, Height = _back.ActualHeight,
+            CornerRadius = new CornerRadius(_back.ActualHeight / 2),
+            Background = hitFill, IsHitTestVisible = false
+        };
+        Canvas.SetTop(footprint, _back.Margin.Top);
+        _carryLayer.Children.Add(footprint);
         _carryLayer.Children.Add(_tile);
         _bar.SongImageBorder.Opacity = 0;
         PaintCarry(0);
@@ -133,7 +147,7 @@ internal sealed partial class GameCapsuleWindow
     private void EndCarry()
     {
         if (_tile == null) return;
-        _carryLayer!.Children.Remove(_tile);
+        _carryLayer!.Children.Clear();
         _tile = _surface = null;
         _record = null;
         _bar.SongImageBorder.ClearValue(OpacityProperty);

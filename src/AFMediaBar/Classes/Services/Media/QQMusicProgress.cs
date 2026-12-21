@@ -229,7 +229,7 @@ internal static class QQMusicProgress
             }
             catch (TimeoutException ex)
             {
-                return Unconfirmed($"footer unavailable ({ex.Message})");
+                return Unconfirmed($"seek timed out ({ex.Message})");
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or
                                        Win32Exception or ArgumentException or UnauthorizedAccessException)
@@ -833,10 +833,11 @@ internal static class QQMusicProgress
     private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync(
         MediaSnapshot expected, bool verifyTrack)
     {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(timeout.Token).ConfigureAwait(false);
+            var manager = await MediaSessionGuard.WaitForReadAsync(
+                GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
@@ -853,15 +854,9 @@ internal static class QQMusicProgress
             {
                 if (candidate is null)
                     continue;
-                GlobalSystemMediaTransportControlsSessionMediaProperties? props;
-                try
-                {
-                    props = await candidate.TryGetMediaPropertiesAsync().AsTask(timeout.Token).ConfigureAwait(false);
-                }
-                catch
-                {
-                    return null;
-                }
+                timeout.Token.ThrowIfCancellationRequested();
+                var props = await MediaSessionGuard.WaitForReadAsync(
+                    candidate.TryGetMediaPropertiesAsync(), timeout.Token).ConfigureAwait(false);
 
                 if (props is null || QQMusicTrackPreview.Track.From(props.Title, props.Artist) != track)
                 {
@@ -874,6 +869,11 @@ internal static class QQMusicProgress
             }
 
             return matched;
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            // No fresh evidence. End the seek without another click or a stale-session fallback.
+            throw new TimeoutException("QQ session read expired", ex);
         }
         catch
         {

@@ -105,6 +105,11 @@ public partial class TaskbarFullPanelWindow
             fromArtwork: PanelPreferences.SolidFollowArtwork && _snapshot.Artwork is not null,
             highContrast: SystemParameters.HighContrast);
         bool neutral = field.UsesNeutralSolidInk;
+        if (_activeColorField.UsesCloudPink)
+        {
+            animate = false;
+            TitleText.Effect = KineticLyricStage.Effect = null;
+        }
         _activeColorField = field;
 
         // 关闭 GPU 流体着色器、环境光云与高光薄纱，确保零着色器开销与纯净单色表面。
@@ -146,8 +151,6 @@ public partial class TaskbarFullPanelWindow
         TintSolid("HiFiDockHoverBrush", field.DockHover, animate, duration);
         TintSolid("HiFiDockDividerBrush", field.DockBorder, animate, duration);
         TintSolid("HiFiContextLyricBrush", field.LyricContext, animate, duration);
-        TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Alpha(field.DockInkStrong, 0x16) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), animate, duration);
-        TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Alpha(field.DockInkStrong, 0x22) : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF), animate, duration);
 
         TintSolid("HiFiAccent", field.LyricPeak, animate, duration);
         TintSolid("HiFiToggleChecked", Alpha(field.DockInkStrong, 0x22), animate, duration);

@@ -847,7 +847,7 @@
   text-underline-offset: 3px;
 }
 
-/* Sponsor Dialog (Melos Creator + Upstream Credits Dual Tabs) */
+/* Support Melos */
 dialog.optical-dialog.sponsor-dialog {
   width: min(512px, calc(100vw - 28px));
   max-height: calc(100dvh - 32px);
@@ -855,21 +855,6 @@ dialog.optical-dialog.sponsor-dialog {
   overscroll-behavior: contain;
   background: #12151c;
   color: #f3f5f8;
-}
-
-.sponsor-dialog .sponsor-tabs {
-  width: 100%;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-
-.sponsor-dialog .sponsor-tabs .seg-control__btn {
-  color: #9ca6b8;
-  font-size: 0.78rem;
-}
-
-.sponsor-dialog .sponsor-tabs .seg-control__btn[aria-pressed="true"] {
-  color: #ffffff;
 }
 
 .sponsor-dialog__note {
@@ -1101,14 +1086,9 @@ dialog.optical-dialog.sponsor-dialog {
   .btn-support-quiet { width: 100%; }
 
   .sponsor-dialog .optical-dialog__surface { padding: 16px; gap: 12px; }
-  .sponsor-dialog .sponsor-tabs .seg-control__btn { font-size: 0.72rem; padding: 6px 6px; }
   .sponsor-dialog__codes { gap: 8px; }
   .sponsor-dialog__codes figure { padding: 7px; gap: 6px; }
   .sponsor-dialog__codes img { max-height: 196px; }
-}
-
-@media (max-width: 440px) {
-  .sponsor-dialog .sponsor-tabs .seg-control__btn { font-size: 0.68rem; padding: 6px 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

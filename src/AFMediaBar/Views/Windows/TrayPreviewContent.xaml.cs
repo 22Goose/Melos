@@ -2,6 +2,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
@@ -15,9 +16,106 @@ internal partial class TrayPreviewContent : UserControl
     internal TrayPreviewContent()
     {
         InitializeComponent();
-        Disc.RimIntensity = .54;
+        Disc.RimIntensity = .21;
+        if (!SystemParameters.HighContrast)
+        {
+            Status.Opacity = .86;
+            Artist.Opacity = .89;
+            VolumeRow.Opacity = .88;
+        }
+        Unloaded += (_, _) => StopFeedback();
         if (!SystemParameters.HighContrast && MotionPolicy.ResolveCurrent().UseDecorativeEffects)
             Plate.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Direction = 270, Opacity = .26 };
+    }
+
+    private static bool Animate => !SystemParameters.HighContrast && SystemParameters.ClientAreaAnimation &&
+        MotionPolicy.ResolveCurrent().UseDecorativeEffects;
+
+    private static DoubleAnimation Fade(double from, double to, int milliseconds)
+    {
+        var fade = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(milliseconds))
+        {
+            FillBehavior = FillBehavior.HoldEnd,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(fade);
+        return fade;
+    }
+
+    // WPF uses the base value until the first animation tick. Keep it transparent
+    // even if the compositor paints between Show and the start of this timeline.
+    private static void FadeIn(UIElement target, int milliseconds)
+    {
+        target.Opacity = 0;
+        target.BeginAnimation(OpacityProperty, Fade(0, 1, milliseconds));
+    }
+
+    internal void Reveal()
+    {
+        if (!Animate) { Opacity = 1; return; }
+        FadeIn(this, 85);
+        FadeIn(Caption, 105);
+    }
+
+    internal void Retire(Window owner)
+    {
+        StopFeedback();
+        if (!owner.IsVisible || !Animate || Opacity <= .01)
+        {
+            owner.Close();
+            return;
+        }
+
+        // A short hover can end during the entrance. Never flash to full opacity.
+        var captionOpacity = Caption.Opacity;
+        Caption.BeginAnimation(OpacityProperty, null);
+        Caption.Opacity = captionOpacity;
+        var fade = Fade(Opacity, 0, 80);
+        fade.Completed += (_, _) =>
+        {
+            if (owner.IsVisible) owner.Close();
+        };
+        BeginAnimation(OpacityProperty, fade);
+    }
+
+    private DispatcherTimer? _restore;
+    private PreviewFeedback _feedback;
+
+    internal void ShowFeedback(PreviewFeedback feedback)
+    {
+        long left = feedback.Until - Environment.TickCount64;
+        if (left <= 0)
+        {
+            StopFeedback();
+            UpdateHint(null);
+            return;
+        }
+        if (_feedback == feedback) return;
+        _feedback = feedback;
+        UpdateHint(feedback.Text, feedback.Volume);
+        if (_restore == null)
+        {
+            _restore = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
+            _restore.Tick += RestoreArtist;
+        }
+        _restore.Stop();
+        _restore.Interval = TimeSpan.FromMilliseconds(left);
+        _restore.Start();
+    }
+
+    private void RestoreArtist(object? sender, EventArgs args)
+    {
+        StopFeedback();
+        UpdateHint(null);
+    }
+
+    private void StopFeedback()
+    {
+        if (_restore == null) return;
+        _restore.Stop();
+        _restore.Tick -= RestoreArtist;
+        _restore = null;
+        _feedback = default;
     }
 
     // Fractional scaling rounds the margin-constrained plate and a fixed square
@@ -104,7 +202,7 @@ internal partial class TrayPreviewContent : UserControl
                 return;
             }
         }
-        if (!MotionPolicy.ResolveCurrent().UseDecorativeEffects || SystemParameters.HighContrast) return;
+        if (!Animate) return;
         block.TextTrimming = TextTrimming.None;
         block.HorizontalAlignment = HorizontalAlignment.Left;
         block.Width = natural + 2;
@@ -143,6 +241,11 @@ internal partial class TrayPreviewContent : UserControl
         Lift.Visibility = pullHint ? Hint.Visibility : Visibility.Collapsed;
         VolumeRow.Visibility = volume.HasValue ? Visibility.Visible : Visibility.Collapsed;
         Footer.Visibility = volume.HasValue ? Visibility.Visible : Hint.Visibility;
+        bool showArtist = Footer.Visibility != Visibility.Visible;
+        var slot = showArtist ? ArtistSlot : Footer;
+        bool changed = (ArtistSlot.Visibility == Visibility.Visible) != showArtist;
+        ArtistSlot.Visibility = showArtist ? Visibility.Visible : Visibility.Hidden;
+        if (changed && IsLoaded && Animate) FadeIn(slot, 90);
         if (volume is not { } audio) return;
 
         Gesture.Text = Translations.Get(audio.Modifier switch
@@ -173,12 +276,17 @@ internal partial class TrayPreviewContent : UserControl
 
     internal void Update(MediaSnapshot song, string? hint, PreviewVolume? volume = null, bool pullHint = false)
     {
+        UpdateSong(song);
+        UpdateHint(hint, volume, pullHint);
+    }
+
+    internal void UpdateSong(MediaSnapshot song)
+    {
         if (_title != song.Title) Label(Track, _title = song.Title);
         if (_artist != song.Artist) Label(Artist, _artist = song.Artist);
         Playing.Visibility = song.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
         Paused.Visibility = song.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         Disc.IsPlaying = song.IsPlaying;
-        UpdateHint(hint, volume, pullHint);
         var contrast = SystemParameters.HighContrast;
         if (_painted && ReferenceEquals(Cover.ImageSource, song.Artwork) && _contrast == contrast) return;
         _painted = true;

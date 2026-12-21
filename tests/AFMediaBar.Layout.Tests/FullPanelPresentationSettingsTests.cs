@@ -12,6 +12,20 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class FullPanelPresentationSettingsTests
 {
+    [TestMethod]
+    public void TranslationShortcutFollowsWholeDocumentEvenWhenCurrentLineHasNoSecondRow()
+    {
+        static bool Available(string? translation, string? romanization = null) =>
+            TaskbarFullPanelWindow.HasSecondaryLyrics(new AFMediaBar.Classes.Models.LyricDocument(
+                [new(0, 1, "Intro"), new(1, 2, "月") { Translation = translation, Romanization = romanization }],
+                AFMediaBar.Classes.Models.LyricsSyncType.LineSynced, "lrc"));
+        Assert.IsFalse(TaskbarFullPanelWindow.HasSecondaryLyrics(null));
+        Assert.IsFalse(Available(" "));
+        Assert.IsFalse(Available("月"));
+        Assert.IsTrue(Available("Moon"));
+        Assert.IsTrue(Available(null, "tsuki"));
+    }
+
     [STATestMethod]
     public void Bug504_OpeningClipIncludesLyricsAndControlsFromTheFirstFrame()
     {
@@ -32,6 +46,7 @@ public sealed class FullPanelPresentationSettingsTests
             panel.LyricTheaterRoot = new();
             panel.PanelMoreButton = new();
             panel.PanelFocusButton = new();
+            panel.PanelTranslationButton = new();
 
             var motion = MotionPolicy.Resolve(clientAreaAnimation: true, highContrast: false, lowPerformance: false);
             var reveal = type.GetMethod("RevealPanel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;

@@ -78,6 +78,12 @@ public sealed class CreditsCacheStoreTests
 
             Assert.IsNull(store.TryRead(), "旧结构的缓存必须被当作不存在。");
 
+            File.WriteAllText(store.FilePath, """
+                { "cacheSchemaVersion": 2, "fetchedUtc": "2026-12-20T08:30:00+00:00",
+                  "contributors": [{ "login": "old-owner", "contributions": 3 }], "sponsors": [] }
+                """);
+            Assert.IsNull(store.TryRead(), "BUG-659: v2 did not identify the repository it cached.");
+
             // 用当前版本重写之后就正常读回：内容是空的也算一份有效缓存（"确实没有赞助者"是合法状态）。
             // Once rewritten in the current structure it reads back normally: empty content is still a valid cache, because "there are no sponsors" is a legitimate state.
             Assert.IsTrue(store.TryWrite([], [], DateTimeOffset.UtcNow));
@@ -105,7 +111,7 @@ public sealed class CreditsCacheStoreTests
             File.WriteAllText(store.FilePath, "{ not json");
             Assert.IsNull(store.TryRead());
 
-            File.WriteAllText(store.FilePath, """{ "cacheSchemaVersion": 2, "contributors": [], "sponsors": [] }""");
+            File.WriteAllText(store.FilePath, $$"""{ "cacheSchemaVersion": {{CreditsCacheStore.CurrentSchemaVersion}}, "contributors": [], "sponsors": [] }""");
             Assert.IsNull(store.TryRead());
         }
         finally

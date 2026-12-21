@@ -206,7 +206,7 @@ public partial class DesktopMusicCardWindow
             }
             else if (part==Part.Record) _preview=_initialTime;
             else if (part==Part.Rail) _preview=SleeveCue.Ratio(_down)*Track.Duration;
-            else if (part is Part.Cover or Part.Body && !_near)
+            else if (part is Part.Cover or Part.Body && !_near && !_card.IsDesktopPositionLocked)
             {
                 if (!NativeMethods.GetWindowRect(new WindowInteropHelper(_card).Handle,out var r)) { Cancel();return; }
                 _origin=new Pixel(r.Left,r.Top);
@@ -309,8 +309,13 @@ public partial class DesktopMusicCardWindow
             _showHeader = !_near && p.Y < HeaderY + 22 && p.X > HeaderX - 45;
             var target=Hit(p);
             Hover(IsMouseCaptured ? Part.None : target);
-            Cursor=target==Part.Body?(_near?Cursors.Arrow:Cursors.SizeAll):target==Part.Volume?Cursors.SizeNS:Cursors.Hand;
+            Cursor=target==Part.Body?(_near || _card.IsDesktopPositionLocked ? Cursors.Arrow : Cursors.SizeAll):target==Part.Volume?Cursors.SizeNS:Cursors.Hand;
             InvalidateVisual();
+        }
+
+        internal void CancelMove()
+        {
+            if (_flight is not null) Cancel();
         }
 
         internal bool Cancel()

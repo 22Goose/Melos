@@ -1260,6 +1260,7 @@ public partial class DesktopMusicCardWindow
 
     private void ResizeGrip_MouseEnter(object sender, MouseEventArgs e)
     {
+        if (IsDesktopPositionLocked) return;
         EnsureDesktopResizeCursors();
         if (sender is not FrameworkElement { Tag: string edge })
             return;
@@ -1310,6 +1311,7 @@ public partial class DesktopMusicCardWindow
 
     private void ResizeGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (IsDesktopPositionLocked) return;
         if (sender is not FrameworkElement grip || grip.Tag is not string edge)
             return;
 

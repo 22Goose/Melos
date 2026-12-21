@@ -433,7 +433,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: status.PlaybackRate > 0 ? status.PlaybackRate : 1,
-            TimelineUpdatedAt: sampledAt);
+            TimelineUpdatedAt: sampledAt) { LyricsAlbum = status.AlbumName };
 
         PublishSnapshot(snapshot);
 

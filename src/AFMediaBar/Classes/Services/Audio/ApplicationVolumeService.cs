@@ -62,6 +62,34 @@ public sealed class ApplicationVolumeService
     /// </summary>
     public IReadOnlyCollection<string> GetActiveAudioProcessNames() => GetActiveAudioProcessNames(null);
 
+    // The spectrum fallback must not guess between unrelated processes or capture a browser.
+    // Use the existing output-session walk without icons, and never queue behind a volume operation.
+    internal uint FindPlayingProcess(string sourceId)
+    {
+        if (!Monitor.TryEnter(_gate)) return 0;
+        try
+        {
+            var names = _processResolver.ResolveProcessNames(sourceId);
+            uint? match = null;
+            ForEachSession((pid, name, _, _, _, state, volume, muted, _) =>
+            {
+                if (state == AudioSessionState.Active && !muted && volume > 0)
+                    match = MergePlayerProcess(match, pid, name, names);
+            });
+            return match ?? 0;
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
+    // null = not seen, 0 = ambiguous. Once ambiguous, another matching session cannot break the tie.
+    internal static uint? MergePlayerProcess(uint? match, uint pid, string name, IReadOnlyList<string> names)
+    {
+        if (pid == 0 || !names.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+            name.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) ||
+            MediaSourceKindPolicy.IsBrowser(name + ".exe")) return match;
+        return match is null || match == pid ? pid : 0;
+    }
+
     internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById)
     {
         lock (_gate)
@@ -307,7 +335,7 @@ public sealed class ApplicationVolumeService
         }
     }
 
-    private sealed class Aggregate(string processName, bool isSystemSounds)
+    internal sealed class Aggregate(string processName, bool isSystemSounds)
     {
         private double _total;
         private int _count;
@@ -336,11 +364,23 @@ public sealed class ApplicationVolumeService
                 _executablePath = executablePath;
             }
 
-            HasActiveSession |= state == AudioSessionState.Active;
+            _iconData ??= iconData;
+
+            // 旧端点可能仍保留空闲会话。只有整个进程都空闲时才用它们的音量和静音状态。
+            // Old endpoints can retain idle sessions. Use their levels and mute state only if no session is active.
+            var active = state == AudioSessionState.Active;
+            if (HasActiveSession && !active) return;
+            if (!HasActiveSession && active)
+            {
+                HasActiveSession = true;
+                _total = 0;
+                _count = 0;
+                _allMuted = true;
+            }
+
             _total += volume;
             _count++;
             _allMuted &= muted;
-            _iconData ??= iconData;
         }
 
         private static string ResolveFallbackDisplayName(string processName, string? executablePath)
@@ -366,7 +406,7 @@ public sealed class ApplicationVolumeService
 
     private enum EDataFlow { Render, Capture, All }
     private enum ERole { Console, Multimedia, Communications }
-    private enum AudioSessionState { Inactive, Active, Expired }
+    internal enum AudioSessionState { Inactive, Active, Expired }
     [Flags] private enum ClsCtx { InprocServer = 1, InprocHandler = 2, LocalServer = 4, All = 7 }
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

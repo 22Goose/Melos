@@ -124,6 +124,55 @@ public sealed class InstallerPrerequisiteTests
     }
 
     [TestMethod]
+    public void Bug642_ReleaseSiteUsesTheVerifiedInstallerForCrawlersAndBothDirectFallbacks()
+    {
+        var template = Read("website/index.html");
+        var build = Read("website/scripts/build.mjs");
+        StringAssert.Contains(template, "https://yourkaikai.github.io/Melos/#download");
+        Assert.IsFalse(template.Contains("/releases/download/", StringComparison.Ordinal));
+        StringAssert.Contains(build, "verifyPublishedInstaller(release.version, installer, published)");
+        StringAssert.Contains(build, "published.version, installer.href");
+        var web = Read("website/src/data/verifiedDownload.ts");
+        foreach (var host in AFMediaBar.Classes.Services.Updates.GitHubAcceleratorPolicy.DefaultAccelerators)
+            StringAssert.Contains(web, "'" + host + "'");
+        var actions = Read("website/src/components/PackageActions.tsx");
+        StringAssert.Contains(actions, "href={download.href}");
+        StringAssert.Contains(actions, "URL.revokeObjectURL");
+        StringAssert.Contains(web, "crypto.subtle.digest('SHA-256', bytes)");
+        Assert.IsTrue(web.IndexOf("throw new DigestMismatch()", StringComparison.Ordinal)
+            < web.IndexOf("return new Blob([bytes]", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug643_FailedOrCanceledPrerequisitesCannotAuthorizeFilesLeftInTemp()
+    {
+        var script = Read("installer/AFMediaBar.iss");
+        var download = Between(script, "function NextButtonClick", "procedure InstallPrerequisitesAfterExtract");
+        var install = Between(script, "procedure InstallPrerequisitesAfterExtract", "procedure CurPageChanged");
+        var error = Between(download, "except", "finally");
+        StringAssert.Contains(download, "if not IncludeComponents.Checked");
+        StringAssert.Contains(download, "for ComponentIndex := 1 to 2");
+        StringAssert.Contains(Between(download, "DownloadPage.Download;", "except"), "DownloadedVCRedist := True");
+        StringAssert.Contains(Between(download, "DownloadPage.Download;", "except"), "DownloadedWebView2 := True");
+        StringAssert.Contains(error, "IncludeComponents.Checked := False");
+        StringAssert.Contains(error, "DeleteFile(");
+        Assert.IsFalse(error.Contains("FileExists(", StringComparison.Ordinal));
+        Assert.IsFalse(error.Contains("Downloaded", StringComparison.Ordinal));
+        foreach (var path in new[] { "VCPath", "WV2Path" })
+        {
+            var guard = Between(install, "Verified := OpenVerifiedComponent(" + path + ");", "Verified.Free;");
+            StringAssert.Contains(guard, "if Verified <> nil then try");
+            StringAssert.Contains(guard, path + ", '/");
+            StringAssert.Contains(guard, "finally");
+        }
+        var verify = Read("installer/VerifyMicrosoftComponent.iss");
+        StringAssert.Contains(verify, "WinVerifyTrust($FFFFFFFF, Policy, Data) = 0");
+        StringAssert.Contains(verify, "Result := Name = 'Microsoft Corporation'");
+        StringAssert.Contains(verify, "WTD_STATEACTION_CLOSE");
+        StringAssert.Contains(verify, "fmShareDenyWrite");
+    }
+
+    [TestMethod]
     public void Bug301_OnlyUnverifiedComponentsHaveANonblockingNoticeOnTheInteractiveFinishPage()
     {
         var script = Read("installer/AFMediaBar.iss");

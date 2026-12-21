@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static AFMediaBar.Classes.Interop.NativeMethods;
@@ -21,6 +22,29 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
+    [TestMethod]
+    public void Bug635_GameCapsuleSecondaryCardAndNotificationsShareShellExclusion()
+    {
+        string app = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar");
+        string windows = Path.Combine(app, "Views", "Windows");
+        string taskbar = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        string main = File.ReadAllText(Path.Combine(windows, "MainWindow.xaml.cs"));
+        string display = File.ReadAllText(Path.Combine(app, "Classes", "Services", "Display", "DisplayMonitorService.cs"));
+        var probe = taskbar[taskbar.IndexOf("private void ProbeFullscreenForeground()", StringComparison.Ordinal)..
+            taskbar.IndexOf("SyncGameCapsule(suspended", StringComparison.Ordinal)];
+        StringAssert.Contains(probe, "!DisplayMonitorService.IsShellSurface(className, processId)");
+        foreach (var name in new[] { "IsForegroundFullscreenAppActive", "IsPrimaryMonitorFullscreenActive" })
+        {
+            int start = main.IndexOf("bool " + name + "()", StringComparison.Ordinal);
+            string path = main[start..main.IndexOf("catch", start, StringComparison.Ordinal)];
+            StringAssert.Contains(path, "!DisplayMonitorService.IsShellSurface(className, processId)");
+        }
+        StringAssert.Contains(display, "!IsShellSurface(");
+        Assert.IsFalse(DisplayMonitorService.IsShellSurface("Windows.UI.Core.CoreWindow", Environment.ProcessId));
+        Assert.IsFalse(DisplayMonitorService.IsShellSurface("UnrealWindow", 0));
+        Assert.IsTrue(DisplayMonitorService.IsShellSurface("Progman", 0));
+    }
+
     [TestMethod]
     public void Bug605_HoverRequiresAFreshHostAndTheOriginalDwell()
     {
@@ -78,7 +102,15 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         StringAssert.Contains(shell, "onFlightCompleted:EndFlight");
         StringAssert.Contains(shell, "if (_inFlight && !FocusFlightTransitionWindow.IsFlightActive) EndFlight();");
         StringAssert.Contains(shell, "DropOnDesktop();");
-        StringAssert.Contains(owner, "if (ReferenceEquals(_floating,window)) _floating = null;");
+        var retire = owner[owner.IndexOf("if (ReferenceEquals(_floating, window))", StringComparison.Ordinal)..
+            owner.IndexOf("if (ReferenceEquals(_gameCapsule,window))", StringComparison.Ordinal)];
+        int clear = retire.IndexOf("_floating = null;", StringComparison.Ordinal);
+        int restore = retire.IndexOf("Dispatcher.BeginInvoke(UpdatePosition", StringComparison.Ordinal);
+        Assert.IsTrue(clear > 0 && restore > clear);
+        StringAssert.Contains(retire[..clear], "bool restore = HiddenByFloatingCapsule;");
+        StringAssert.Contains(retire[clear..restore], "if (restore && !HostUnavailable)");
+        StringAssert.Contains(owner, "if (HiddenByFloatingCapsule) ApplyMediaBarVisibility();");
+        StringAssert.Contains(owner, "_floating != null && SettingsManager.Current.Interaction.HideTaskbarWhenFloating");
         var reuse = shell[shell.IndexOf("if (FocusLyricsWindow.TryActivateExisting", StringComparison.Ordinal)..
             shell.IndexOf("var palette = PanelArtworkPalettePolicy", StringComparison.Ordinal)];
         StringAssert.Contains(reuse, "Close();");
@@ -458,7 +490,102 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
-    public void Bug553_TaskbarTransitionOnlyFadesWithoutChangingOtherWindowsOrRefreshBudget()
+    public void AvoidanceKeepsTheDesktopPlayerHiddenOnlyInsideItsPhysicalBounds()
+    {
+        var bounds = new RECT { Left = -1080, Top = -50, Right = -640, Bottom = 6 };
+        bool Inside(int x, int y) => DesktopPointerAvoidance.ContainsPointer(bounds, new POINT { X = x, Y = y });
+        Assert.IsTrue(Inside(-1080, -50));
+        Assert.IsTrue(Inside(-641, 5));
+        Assert.IsFalse(Inside(-1081, -50));
+        Assert.IsFalse(Inside(-1080, -51));
+        Assert.IsFalse(Inside(-640, 5));
+        Assert.IsFalse(Inside(-641, 6));
+    }
+
+    [TestMethod]
+    public void Bug650_TrayActivationRepairsIndependentOrderWithoutTreatingFocusAsLayout()
+    {
+        foreach (var type in new[] { EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_FOCUS, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW })
+        {
+            Assert.IsTrue(TaskbarHostMessagePolicy.IsDockOrderEvent(type, true, false));
+            Assert.IsFalse(TaskbarHostMessagePolicy.IsDockOrderEvent(type, false, false));
+            Assert.AreEqual(type == EVENT_OBJECT_FOCUS, TaskbarHostMessagePolicy.IsDockOrderEvent(type, false, true));
+        }
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsLayoutEvent(EVENT_OBJECT_FOCUS, OBJID_WINDOW));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDockOrderEvent(EVENT_OBJECT_HIDE, true, false));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDockOrderEvent(EVENT_OBJECT_LOCATIONCHANGE, true, false));
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(host, "UnhookWinEvent(_taskbarForegroundHook)");
+        int start = host.IndexOf("private void QueueDockOrderRepair(", StringComparison.Ordinal);
+        int end = host.IndexOf("private static bool IsTaskbarLayoutChild(", start, StringComparison.Ordinal);
+        string repair = host[start..end];
+        StringAssert.Contains(repair, "Interlocked.Exchange(ref _dockOrderQueued, 1)");
+        StringAssert.Contains(repair, "_independentDock != dock");
+        StringAssert.Contains(repair, "TaskbarDockService.AlignIndependent(dock, default, move: false)");
+        StringAssert.Contains(repair, "DispatcherPriority.Input");
+    }
+
+    [TestMethod]
+    public void Bug651_IsolatedDockDoesNotFreezeAudioAfterTheClickFrame()
+    {
+        var content = MotionPolicy.Resolve(true, false, false);
+        var shell = TaskbarFullPanelWindow.TransitionFor(content, true);
+        Assert.IsFalse(shell.UseContinuousMotion);
+        Assert.IsTrue(TaskbarFullPanelWindow.AllowMelodyLoop(content, true, false, 1, false));
+        Assert.IsFalse(TaskbarFullPanelWindow.AllowMelodyLoop(content, false, false, 1, false));
+        Assert.IsFalse(TaskbarFullPanelWindow.AllowMelodyLoop(content, true, true, 1, false));
+        Assert.IsFalse(TaskbarFullPanelWindow.AllowMelodyLoop(content, true, false, 0, false));
+        Assert.IsFalse(TaskbarFullPanelWindow.AllowMelodyLoop(content, true, false, 1, true));
+        Assert.IsFalse(TaskbarFullPanelWindow.AllowMelodyLoop(MotionPolicy.Resolve(true, false, true), true, false, 1, false));
+        var melody = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.Melody.cs"));
+        Assert.AreEqual(2, melody.Split("var motion = ResolveContentMotion();").Length - 1);
+        StringAssert.Contains(melody, "AllowMelodyLoop(motion, stageVisible, _clickForeground.HasValue");
+    }
+
+    [TestMethod]
+    public void Bug654_BackgroundSurvivesPreferenceChangesDisplaySleepAndIndependentDock()
+    {
+        var content = MotionPolicy.Resolve(true, false, false);
+        foreach (int percent in new[] { 100, 80, 100 })
+        {
+            var profile = FullPanelPresentationPolicy.ResolveMotion(content,
+                new FullPanelPresentationSettings { MotionIntensityPercent = percent });
+            Assert.IsTrue(profile.UseContinuousMotion);
+            Assert.IsFalse(TaskbarFullPanelWindow.TransitionFor(profile, true).UseContinuousMotion);
+        }
+        Assert.IsFalse(FullPanelPresentationPolicy.ResolveMotion(content,
+            new FullPanelPresentationSettings { MotionIntensityPercent = 0 }).UseContinuousMotion);
+        var prefix = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.");
+        var visuals = File.ReadAllText(prefix + "Visuals.cs");
+        StringAssert.Contains(visuals, "materialActive = content.UseContinuousMotion");
+        StringAssert.Contains(visuals, "PanelGradFlow.SetPlayback(playing && materialActive");
+        StringAssert.Contains(visuals, "PanelGradFlow?.SetPlayback(false, PanelMotionStrength)");
+        Assert.IsFalse(visuals.Contains("StopPanelGlowFlowForClose("));
+        var host = File.ReadAllText(prefix + "xaml.cs");
+        StringAssert.Contains(host, "StopPanelGlowFlowForClose();");
+        StringAssert.Contains(host.Split("private void OnPanelPerformanceTierChanged")[1].Split("private void")[0],
+            "UpdatePlaybackMotion();");
+    }
+
+    [TestMethod]
+    public void Bug652_GrowAboutTheAnchorOnlyWithFullMotionWithoutMovingTheNativeWindow()
+    {
+        var full = MotionPolicy.Resolve(true, false, false);
+        Assert.AreEqual(.915, TaskbarFullPanelWindow.EntranceScale(full, 1), .0001);
+        Assert.AreEqual(.9575, TaskbarFullPanelWindow.EntranceScale(full, .5), .0001);
+        Assert.AreEqual(1, TaskbarFullPanelWindow.EntranceScale(full, 0));
+        Assert.AreEqual(1, TaskbarFullPanelWindow.EntranceScale(MotionPolicy.Resolve(false, false, false), 1));
+        Assert.AreEqual(1, TaskbarFullPanelWindow.EntranceScale(MotionPolicy.Resolve(true, false, true), 1));
+        var panel = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.xaml.cs"));
+        int resume = panel.IndexOf("Panel.ResumeMotion", StringComparison.Ordinal);
+        int scale = panel.IndexOf("ResumeTaskbarScale();", resume, StringComparison.Ordinal);
+        Assert.IsTrue(resume > 0 && scale > resume && scale < panel.IndexOf("UpdatePlaybackMotion();", resume, StringComparison.Ordinal));
+        StringAssert.Contains(panel, "PanelRoot.RenderTransformOrigin = _panelPivot;");
+        StringAssert.Contains(panel, "PanelScale.ScaleX = EntranceScale(ResolveContentMotion(), PanelMotionStrength);");
+    }
+
+    [TestMethod]
+    public void Bug553_TaskbarSurfaceKeepsReducedProfileWithoutChangingOtherWindowsOrRefreshBudget()
     {
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
         var full = MotionPolicy.Resolve(true,false,false);

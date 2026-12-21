@@ -24,6 +24,20 @@ public static class UpdateSourcePlanPolicy
     internal static IReadOnlyList<UpdateDownloadSource> Prioritize(
         IReadOnlyList<UpdateDownloadSource> plan, bool mainland, string? lastVerifiedHost)
     {
+        // A verified publication puts the domestic copy first so earlier clients
+        // also sample it. Reserve two of four probe slots for the direct hosts.
+        if (plan.Count >= 2 && IsDomesticPair(plan[0], plan[1]))
+        {
+            bool domesticFirst = string.Equals(lastVerifiedHost, plan[0].HostName, StringComparison.OrdinalIgnoreCase) ||
+                mainland && !string.Equals(lastVerifiedHost, plan[1].HostName, StringComparison.OrdinalIgnoreCase);
+            int end = 2;
+            while (end < plan.Count && plan[end].IsAccelerated) end++;
+            return [plan[domesticFirst ? 0 : 1], plan[domesticFirst ? 1 : 0],
+                .. plan.Skip(2).Take(end - 2).OrderByDescending(s =>
+                    string.Equals(s.HostName, lastVerifiedHost, StringComparison.OrdinalIgnoreCase)),
+                .. plan.Skip(end)];
+        }
+
         // Keep the publisher's package order. A remembered host can only move an
         // existing entry inside its own GitHub group, never supply a URL.
         if (plan.Count < 2 || (!mainland && string.IsNullOrEmpty(lastVerifiedHost))) return plan;
@@ -42,6 +56,17 @@ public static class UpdateSourcePlanPolicy
                 .ThenByDescending(s => mainland && s.IsAccelerated));
         }
         return ordered;
+    }
+
+    // Only reorder the two entries supplied by the manifest. Never manufacture a
+    // mirror from the region, a preference, a network response or a guessed owner.
+    internal static bool IsDomesticPair(UpdateDownloadSource mirror, UpdateDownloadSource origin)
+    {
+        const string prefix = "https://github.com/Yourkaikai/Melos/releases/download/";
+        return !mirror.IsAccelerated && !origin.IsAccelerated &&
+            origin.Url.StartsWith(prefix, StringComparison.Ordinal) &&
+            mirror.Url.StartsWith("https://cnb.cool/", StringComparison.Ordinal) &&
+            mirror.Url.EndsWith("/-/releases/download/" + origin.Url[prefix.Length..], StringComparison.Ordinal);
     }
 
     /// <summary>

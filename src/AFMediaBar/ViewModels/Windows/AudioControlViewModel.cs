@@ -129,6 +129,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.TooltipClosing += EndTrayHover;
         _audioInteraction.OutputMonitor.DefaultOutputChanged += OnDefaultOutputChanged;
         _mouseInputMonitor.Start();
+        _trayIconService.SetTrackHidden(SettingsManager.Current.Interaction.HideTrayTrackPreview);
         _trayIconService.UpdateTrack(_mediaSessionService.CurrentSnapshot);
         ApplyLightweightTrayHint();
     }
@@ -683,7 +684,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnTrayTooltipOpening(object? sender, EventArgs e)
     {
-        if (_disposed || !TrayWheelHintsEnabled)
+        // The track preview consumes actual wheel results. Only a native tooltip
+        // needs to query devices and volume while the pointer is stationary.
+        if (_disposed || !TrayWheelHintsEnabled || _trayIconService.HasTrackPreview)
             return;
 
         // 每次气泡打开都从提示态开始，并启动按键轮询；指针离开图标后轮询自停。
@@ -719,6 +722,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _tooltipRefreshVersion++;
         _appliedTrayWheelSlot = null;
         _trayWheelResultShown = false;
+        _trayIconService.SetTrackHidden(SettingsManager.Current.Interaction.HideTrayTrackPreview);
+        _trayIconService.ClearWheelFeedback();
         if (!TrayWheelHintsEnabled)
         {
             _trayTooltipTimer.Stop();
@@ -887,7 +892,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.UpdateTooltip(text, volumePercent is int level
             ? new PreviewVolume(level, Modifier: _appliedTrayWheelSlot == WheelGestureSlot.Chord
                 ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
-            : null);
+            : null, wheelFeedback: wheelFeedback);
     }
 
     /// <summary>

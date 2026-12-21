@@ -160,7 +160,8 @@ public static class SettingsSearchIndex
         Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
         Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
         Row("DisplayModes.CapsuleBackground.Title", "材质", "材質", "背景样式", "不透明度", "material", "background", "opacity");
-        Row("DisplayModes.CapsuleBackground.Transparent", "透明", "transparent");
+        Row("DisplayModes.CapsuleBackground.Transparent", "透明", "透明任务栏", "跟随任务栏材质", "透明工作列",
+            "TranslucentTB", "transparent", "clear taskbar");
         Row("DisplayModes.CapsuleBackground.FrostedGlass", "哑光", "啞光", "磨砂", "磨砂玻璃", "frosted", "glass");
         Row("DisplayModes.CapsuleBackground.AlbumColor", "album color", "album colour");
         Row("DisplayModes.CapsuleBackground.SolidColor", "solid color", "solid colour");
@@ -351,13 +352,25 @@ public static class SettingsSearchIndex
             "点击", "click", "程序内", "绑定", "媒体源", "完整层", "打开完整层", "面板");
         Row("Interaction.Row.ArtworkClick.Title", "点击封面", "artwork", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
         Row("Interaction.Row.TextClick.Title", "点击标题", "点击歌词", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
+        Row("Interaction.Row.CapsuleTrackPreview.Title", "胶囊悬停", "胶囊预览", "歌词悬停", "膠囊懸停", "capsule hover");
+        Row("Interaction.Row.KeepTaskbarCapsule.Title", "拖出胶囊", "隐藏原胶囊", "悬浮胶囊", "保留任务栏", "拖出後", "keep taskbar", "floating capsule");
+        Row("Interaction.Row.DesktopPointerAvoidance.Title", "自动避让", "鼠标躲避", "自動避讓", "hide on hover", "pointer avoidance");
+        Row("Interaction.Row.ShiftRightClickSettings.Title", "Shift右键", "Shift+右键", "右键设置", "Shift右鍵", "shift right click");
         Row("Interaction.Wheel.Primary.Title", "胶囊滚轮", "膠囊滾輪", "滚轮切歌", "滾輪切歌", "滚轮音量", "普通滚轮", "上下首",
             "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "wheel", "mouse wheel", "scroll wheel", "scroll to skip");
         Row("Interaction.Wheel.Chord.Title", "切换设备", "切換裝置", "组合滚轮", "switch output");
 
-        Group(2, "Common.TrayIcon", "Search.Interaction.TrayIcon.Description",
+        Group(2, "Interaction.Group.DesktopFocus", "Search.Interaction.DesktopFocus.Description",
+            "桌面卡片", "全屏专注", "桌面卡片鎖定", "desktop card", "focus mode");
+        Row("Interaction.Row.DesktopCardPositionLocked.Title", "桌面卡片", "锁定位置", "防误拖", "位置鎖定", "lock position", "prevent dragging");
+        Row("Interaction.Row.DesktopCardClickThrough.Title", "桌面穿透", "鼠标穿透", "防误触", "滑鼠穿透", "click through", "click-through");
+        Row("Interaction.Row.FocusKeepScreenOn.Title", "专注常亮", "防息屏", "保持常亮", "防待机", "專注常亮", "keep awake", "screen on", "prevent sleep");
+
+        Group(3, "Common.TrayIcon", "Search.Interaction.TrayIcon.Description",
             "托盘", "tray", "通知区域", "溢出", "菜单", "输出设备菜单", "应用音量菜单", "当前应用音量",
             "图标不见了", "托盘不见了", "找不到托盘", "圖示不見了", "系統匣圖示", "找不到系統匣", "missing tray icon");
+        Row("Interaction.Row.TrayTrackPreview.Title", "托盘悬停", "托盘音乐卡片", "隐藏歌名", "隐藏歌曲", "托盘预览", "悬停logo",
+            "托盤懸停", "隱藏歌名", "tray preview", "tray hover", "hide song", "hide tray music");
         Row("Interaction.Row.TrayClick.Title", "禁用托盘", "关闭托盘点击", "停用托盤", "disable tray click");
         Row("Interaction.Wheel.Primary.Title", "托盘 滚轮", "托盘滚轮", "托盤滾輪", "托盘普通滚轮", "托盘滚轮音量", "托盤滾輪音量",
             "鼠标滚轮", "滑鼠滾輪", "滚轮控制", "滾輪控制", "mouse wheel", "scroll wheel", "tray wheel", "tray scroll");
@@ -366,6 +379,8 @@ public static class SettingsSearchIndex
         Page(SettingsPageKey.Lyrics);
         Group(0, "Common.Group.LyricsDisplay", "Search.Lyrics.Display.Description", "歌词", "lyrics", "实时", "实时歌词");
         Row("Lyrics.Row.ShowLyrics.Title", "显示歌词", "隐藏歌词", "胶囊歌词", "顯示歌詞", "隱藏歌詞", "膠囊歌詞", "show lyrics", "hide lyrics");
+        Row("Lyrics.Choose.Title", "更换歌词", "换歌词", "恢复自动", "选歌词", "更換歌詞", "換歌詞", "恢復自動", "選歌詞",
+            "choose lyrics", "switch lyrics", "change lyrics", "automatic matching");
         Row("Lyrics.Row.SyllableHighlight.Title", "逐字", "擦亮", "逐字擦亮", "亮起", "karaoke", "syllable reveal",
             "word highlighting", "syllable highlighting");
         Row("Lyrics.Row.LanguageMode.Title", "双语", "雙語", "翻译", "翻譯", "音译", "中文", "translation", "romanization", "bilingual");

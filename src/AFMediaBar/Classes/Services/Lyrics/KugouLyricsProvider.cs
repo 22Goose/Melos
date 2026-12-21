@@ -4,6 +4,8 @@ using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Providers.Web.Kugou;
 using Lyricify.Lyrics.Searchers;
 using Lyricify.Lyrics.Searchers.Helpers;
+using KrcHelper = Lyricify.Lyrics.Decrypter.Krc.Helper;
+using System.Net.Http;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
@@ -22,12 +24,14 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 /// </summary>
 public sealed class KugouLyricsProvider : ILyricsProvider
 {
-    private readonly Api _api = new();
+    // A cold proxied search can take 3–4 seconds before the two lyric requests.
+    // The caller's token still bounds the whole attempt, including both downloads.
+    private static readonly TimeSpan CatalogBudget = TimeSpan.FromSeconds(6);
     private readonly KugouSearcher _searcher = new();
 
     public KugouLyricsProvider()
     {
-        LyricifyHttpTimeoutConfig.EnsureConfigured(_api);
+        LyricifyHttpTimeoutConfig.TryCapTimeout(KrcHelper.Client);
         LyricifyHttpTimeoutConfig.EnsureConfigured(_searcher);
     }
 
@@ -47,7 +51,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         // The SDK inserts the keyword directly into Kugou's query string. Preserve
         // an ampersand or plus sign in a title or a pair of credited artists.
         var match = await LyricsSearch.FindAsync(track, query => _searcher.SearchForResults(Uri.EscapeDataString(query)),
-            minimumMatch, cancellationToken, request.ArtistSeparators);
+            minimumMatch, cancellationToken, request.ArtistSeparators, searchBudget: CatalogBudget);
         if (match is not KugouSearchResult kugou || string.IsNullOrWhiteSpace(kugou.Hash))
         {
             return null;
@@ -81,9 +85,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             if (string.IsNullOrWhiteSpace(hash))
                 return null;
 
-            var response = await LyricifyHttpTimeoutConfig
-                .AwaitObservingFaultAsync(_api.GetSearchLyrics(hash: hash), deadline.Token)
-                .ConfigureAwait(false);
+            var response = await SearchByHashAsync(KrcHelper.Client, hash, deadline.Token).ConfigureAwait(false);
             var candidate = SelectSharedCandidate(request, response?.Candidates ?? []);
             return candidate is null ? null :
                 await BuildResultAsync(request, hash, candidate, 100, deadline.Token, fromShare: true).ConfigureAwait(false);
@@ -117,7 +119,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         {
             krc = await LyricifyHttpTimeoutConfig
                 .AwaitObservingFaultAsync(
-                    Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(candidate.Id, candidate.AccessKey),
+                    KrcHelper.GetLyricsAsync(candidate.Id, candidate.AccessKey),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -148,16 +150,31 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             : null;
     }
 
-    private async Task<SearchLyricsResponse.Candidate?> FindCandidateAsync(
+    // BUG-648. Search and download use the same HTTPS host but the SDK's Api and
+    // Krc.Helper have separate pools. Use the KRC pool for both without replacing
+    // any process-wide client. The full PC query preserves all timing candidates.
+    internal static async Task<SearchLyricsResponse?> SearchByHashAsync(
+        HttpClient client, string hash, CancellationToken cancellationToken)
+    {
+        var url = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=" + Uri.EscapeDataString(hash);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(LyricifyHttpTimeoutConfig.DefaultHttpTimeout);
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(512 * 1024, deadline.Token).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
+        return Newtonsoft.Json.JsonConvert.DeserializeObject<SearchLyricsResponse>(json);
+    }
+
+    private static async Task<SearchLyricsResponse.Candidate?> FindCandidateAsync(
         KugouSearchResult recording,
         CancellationToken cancellationToken)
     {
         SearchLyricsResponse? response;
         try
         {
-            response = await LyricifyHttpTimeoutConfig
-                .AwaitObservingFaultAsync(_api.GetSearchLyrics(hash: recording.Hash), cancellationToken)
-                .ConfigureAwait(false);
+            response = await SearchByHashAsync(KrcHelper.Client, recording.Hash, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -177,7 +194,10 @@ public sealed class KugouLyricsProvider : ILyricsProvider
     {
         // Both the catalog result and the lyric candidates report milliseconds. A hash can
         // have several user-contributed timings, each with its own song and singer fields.
-        var track = new TrackMetadata { Title = recording.Title, Artist = string.Join("、", recording.Artists),
+        // BUG-648. KRC titles on the same hash often omit the space after a comma.
+        // Keep the punctuation and all edition labels, including Live and Instrumental.
+        static string KrcTitle(string? title) => (title ?? "").Replace('，', ',').Replace(", ", ",");
+        var track = new TrackMetadata { Title = KrcTitle(recording.Title), Artist = string.Join("、", recording.Artists),
             Album = recording.Album, DurationMs = recording.DurationMs };
         return candidates
             .Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.AccessKey) &&
@@ -187,7 +207,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             // allow an omitted generic "(Live)" suffix only when artists and timing (<= 1.5s) strictly agree.
             .Where(c =>
             {
-                var candidate = new KugouSearchResult(c.Song, [c.Singer], recording.Album, null, c.Duration, recording.Hash);
+                var candidate = new KugouSearchResult(KrcTitle(c.Song), [c.Singer], recording.Album, null, c.Duration, recording.Hash);
                 return LyricsMatchPolicy.Evaluate(track, candidate) >= CompareHelper.MatchType.High ||
                        LyricsMatchPolicy.MatchesSameHashOmittedGenericLiveSuffix(track, candidate);
             })

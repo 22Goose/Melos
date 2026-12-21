@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Utils;
@@ -23,8 +26,7 @@ public sealed class ArtworkLoaderTests
         Assert.IsNull(image);
     }
 
-    [TestMethod]
-    public void DecodeThumbnailBytesDecodesAndCachesValidPng()
+    private static byte[] CreatePng()
     {
         var wb = new WriteableBitmap(2, 2, 96, 96, PixelFormats.Bgra32, null);
         var pixels = new byte[2 * 2 * 4];
@@ -40,7 +42,47 @@ public sealed class ArtworkLoaderTests
         encoder.Frames.Add(BitmapFrame.Create(wb));
         using var ms = new MemoryStream();
         encoder.Save(ms);
-        var pngBytes = ms.ToArray();
+        return ms.ToArray();
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Bug615_RemoteCoverDecodesWithoutPublishingAndRejectsExcessiveSizeBeforeBody(bool oversized)
+    {
+        var png = CreatePng();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var currentHash = ArtworkLoader.CurrentThumbnailHash;
+        var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/cover.png";
+        var request = ArtworkLoader.GetImageFromUrlAsync(url, stop.Token);
+        using var socket = await listener.AcceptTcpClientAsync(stop.Token);
+        using var stream = socket.GetStream();
+        using var reader = new StreamReader(stream);
+        while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
+        var length = oversized ? 16 * 1024 * 1024 + 1 : png.Length;
+        var headers = $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), stop.Token);
+        // Keep the socket open without sending a large body. The client must reject on the headers alone.
+        if (!oversized) await stream.WriteAsync(png, stop.Token);
+        var image = await request;
+        Assert.AreEqual(currentHash, ArtworkLoader.CurrentThumbnailHash);
+        if (oversized)
+        {
+            Assert.IsNull(image);
+            return;
+        }
+        Assert.IsNotNull(image);
+        Assert.IsTrue(image.IsFrozen);
+        Assert.AreEqual(2, image.PixelWidth);
+        Assert.IsTrue(ArtworkLoader.TryGetThumbnailHash(image, out _));
+    }
+
+    [TestMethod]
+    public void DecodeThumbnailBytesDecodesAndCachesValidPng()
+    {
+        var pngBytes = CreatePng();
 
         ArtworkLoader.ClearCache();
         var first = ArtworkLoader.DecodeThumbnailBytes(pngBytes);

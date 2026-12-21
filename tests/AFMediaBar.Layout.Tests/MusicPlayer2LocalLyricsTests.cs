@@ -4,6 +4,8 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -245,6 +247,47 @@ public sealed class MusicPlayer2LocalLyricsTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public async Task Bug618_LocalTimingSurvivesReopenAndDoesNotCrossFilesOrLyricSources()
+    {
+        MakeRecording("[00:01.00]One\n[00:04.00]Two");
+        var embedded = await Service.GetLyricsAsync(Track, default);
+        var again = await Service.GetLyricsAsync(Track with { DurationSeconds = null }, default);
+        var copy = Path.Combine(_folder.FullName, "other.mp3");
+        File.Copy(Audio, copy);
+        WriteCurrent(copy);
+        var other = await Service.GetLyricsAsync(Track, default);
+        MakeRecording();
+        File.WriteAllText(Sidecar, "[00:01.00]One\n[00:04.00]Two");
+        var sidecar = await Service.GetLyricsAsync(Track, default);
+        var snapshot = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "MusicPlayer2.exe", Title = Track.Title, Artist = Track.Artist,
+            Lyrics = embedded
+        };
+        var target = PanelLyricTimingTarget.FromSnapshot(snapshot);
+        Assert.IsNotNull(target);
+        var (key, _, player, _) = target.Value;
+        Assert.IsNotNull(player);
+        Assert.IsFalse(key.Contains("本地录音", StringComparison.Ordinal) || key.Contains('\\'));
+        Assert.AreEqual(key, again?.TimingKey);
+        Assert.IsNotNull(other?.TimingKey);
+        Assert.IsNotNull(sidecar?.TimingKey);
+        Assert.AreNotEqual(key, other.TimingKey);
+        Assert.AreNotEqual(key, sidecar.TimingKey);
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            LyricTimingPolicy.SaveAsPlayerDefault(key, player, 3);
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(key, player, -4);
+            Assert.AreEqual(-4, LyricTimingPolicy.ResolveEffectiveOffsetTenths(again!.TimingKey, snapshot.SourceId));
+            Assert.AreEqual(3, LyricTimingPolicy.ResolveEffectiveOffsetTenths(other.TimingKey, snapshot.SourceId));
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [TestMethod]
     public async Task Bug461_SynchronisedId3MillisecondsTakePriorityOverUntimedLyrics()
     {
         MakeRecording("Plain words");
@@ -261,6 +304,7 @@ public sealed class MusicPlayer2LocalLyricsTests
         var result = await Service.GetLyricsAsync(Track, default);
         Assert.AreEqual("LocalEmbedded", result?.Source);
         Assert.AreEqual(1.15d, result!.Document.Lines[0].Start);
+        Assert.IsNotNull(result.TimingKey);
         Assert.AreEqual("Second phrase", result.Document.Lines[1].Text);
         Assert.AreEqual(0, _online.Calls);
     }
@@ -287,6 +331,7 @@ public sealed class MusicPlayer2LocalLyricsTests
         var result = await new LyricsService { LocalLyrics = new(_ => Recent) }.GetLyricsAsync(Track, default);
         Assert.AreEqual("LocalText", result?.Source);
         Assert.AreEqual(LyricsSyncType.Unsynced, result!.Document.SyncType);
+        Assert.IsNull(result.TimingKey);
         Assert.AreEqual(60d, result.Document.Lines[1].Start);
         Assert.IsFalse(result.Document.Lines[1].HasExplicitEnd);
         Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, result.Document, null, 90, 120));

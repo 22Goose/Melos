@@ -51,10 +51,25 @@ public sealed class CreditsSourcePolicyTests
 
     /// <summary>raw 地址能转出 jsDelivr 镜像，其它来源转不出来（避免拼出无效地址）。/ A raw address converts to its jsDelivr mirror while other sources do not, which avoids building an invalid address.</summary>
     [TestMethod]
+    public void Bug659_SupportersUseOnlyBundledNamesByDefault()
+    {
+        const string variable = CreditsSourcePolicy.SponsorsUrlOverrideVariable;
+        var saved = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+            Assert.AreEqual(0, CreditsSourcePolicy.BuildSponsorsPlan(null).Count);
+            Assert.AreEqual("https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/contributors.json",
+                CreditsSourcePolicy.ContributorsSnapshotUrl);
+        }
+        finally { Environment.SetEnvironmentVariable(variable, saved); }
+    }
+
+    [TestMethod]
     public void RawAddressesConvertToTheirJsDelivrMirror()
     {
         Assert.AreEqual(
-            "https://cdn.jsdelivr.net/gh/Fervent-Tempo/AF-Media-Bar@main/docs/sponsors.json",
+            "https://cdn.jsdelivr.net/gh/Yourkaikai/Melos@main/docs/supporters.json",
             CreditsSourcePolicy.ToJsDelivrMirror(CreditsSourcePolicy.SponsorsUrl));
 
         Assert.AreEqual(string.Empty, CreditsSourcePolicy.ToJsDelivrMirror("https://example.com/a/b"));

@@ -1,5 +1,4 @@
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
@@ -63,7 +62,7 @@ internal sealed class TrayTrackPreview : IDisposable
     {
         _anchor = anchor;
         _content = new TrayPreviewContent { Opacity = 0 };
-        _content.Update(song, _tray.AudioHint, _tray.AudioLevel);
+        _content.UpdateSong(song);
         var window = _window = CreateWindow(_content);
         PreparePassiveWindow(window);
         if (request != _request) return;
@@ -71,13 +70,9 @@ internal sealed class TrayTrackPreview : IDisposable
         if (request != _request) return;
         TaskbarPopupPlacement.PositionFlyout(window, _content, _anchor, window.Width, window.Height, alignRight: false);
         if (request != _request) return;
-        _content.Opacity = 1;
-        if (MotionPolicy.ResolveCurrent().UseDecorativeEffects)
-            _content.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(145))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
-            });
-        _tray.AudioHintChanged += UpdateHint;
+        _tray.WheelFeedbackChanged += UpdateHint;
+        UpdateHint();
+        _content.Reveal();
         _media.SnapshotChanged += OnSongChanged;
         _guard.Start();
     }
@@ -109,12 +104,12 @@ internal sealed class TrayTrackPreview : IDisposable
             style | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT);
     }
 
-    private void UpdateHint() => _content?.UpdateHint(_tray.AudioHint, _tray.AudioLevel);
+    private void UpdateHint() => _content?.ShowFeedback(_tray.WheelFeedback);
 
     private void OnSongChanged(object? sender, MediaSnapshot song)
     {
         if (!song.IsConnected || string.IsNullOrWhiteSpace(song.Title)) Dismiss();
-        else _content?.Update(song, _tray.AudioHint, _tray.AudioLevel);
+        else _content?.UpdateSong(song);
     }
 
     private void CheckPointer(object? sender, EventArgs e)
@@ -129,11 +124,13 @@ internal sealed class TrayTrackPreview : IDisposable
         _request++;
         if (_window is not { } window) return;
         _guard.Stop();
-        _tray.AudioHintChanged -= UpdateHint;
+        _tray.WheelFeedbackChanged -= UpdateHint;
+        _tray.ClearWheelFeedback();
         _media.SnapshotChanged -= OnSongChanged;
         _window = null;
         _content = null;
-        window.Close();
+        if (!_disposed && window.Content is TrayPreviewContent content) content.Retire(window);
+        else window.Close();
     }
 
     public void Dispose()

@@ -366,6 +366,7 @@ public sealed class ConnectionFeedbackTests
         Set(media, "_publishGate", new object());
         Set(media, "_sharedLyrics", shared);
         var page = Shell<LyricsPage>();
+        SongLyricsChoiceTests.AttachChoiceControls(page);
         Set(page, "_mediaSessionService", media);
         using var scope = new ShareLookupCancellationScope();
         Set(page, "_shareLookupScope", scope);

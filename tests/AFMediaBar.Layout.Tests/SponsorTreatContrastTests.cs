@@ -18,6 +18,26 @@ public sealed class SponsorTreatContrastTests
         e.Name.LocalName == "Style" && e.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == key));
 
     [TestMethod]
+    public void Bug641_SponsorCopyUsesBundledWeightsAndWholeSizesOnGlass()
+    {
+        var page = View().Root!;
+        Assert.AreEqual("True", (string?)page.Attribute("UseLayoutRounding"));
+        Assert.AreEqual("Ideal", (string?)page.Attribute("TextOptions.TextFormattingMode"));
+        Assert.AreEqual("Grayscale", (string?)page.Attribute("TextOptions.TextRenderingMode"));
+        Assert.AreEqual("Animated", (string?)page.Attribute("TextOptions.TextHintingMode"));
+        var copy = page.Descendants().Where(e => e.Name.LocalName == "TextBlock" &&
+            ((string?)e.Attribute("Text") is { } text &&
+             (text.Contains("Loc.Sponsor.", StringComparison.Ordinal) || text == "{Binding ViewModel.ActiveWhisper}")));
+        Assert.IsTrue(copy.Any());
+        foreach (var block in copy)
+        {
+            if (block.Attribute("FontSize") is { } size)
+                Assert.IsTrue(int.TryParse(size.Value, out int value) && value >= 12, block.ToString());
+            Assert.IsTrue((string?)block.Attribute("FontWeight") is null or "Normal" or "Medium" or "Bold", block.ToString());
+        }
+    }
+
+    [TestMethod]
     public void Bug289_AllFourTreatButtonsKeepTheirDetailStylesAndNoLocalForeground()
     {
         var view = View();

@@ -657,6 +657,28 @@ public sealed class FixedWidthLyricLayoutTests
     }
 
     [STATestMethod]
+    [DataRow(LayoutOrientation.Horizontal)]
+    [DataRow(LayoutOrientation.Vertical)]
+    public void TaskbarBilingualLyricsKeepTheTranslationInBothOrientations(LayoutOrientation direction)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 400, LyricsTextAlignment.Left, TaskbarMediaTextAlignment.Left, false, true);
+        SettingsManager.Current.TwoLineLyricsEnabled = true;
+        WithHostedControl(400, (bar, host) =>
+        {
+            bar.ApplyLayout(WindowMode.Taskbar, direction, 100, 100);
+            var lyrics = CreateLyrics(new LyricLine(0, 10, "Moonlight") { Translation = "月光" },
+                new LyricLine(10, 20, "Starlight"));
+            bar.UpdateSongInfo(CreateSnapshot("歌曲", "歌手", lyrics, .1, 20, false, DateTimeOffset.UtcNow));
+            bar.ApplyPrimaryLength(400);
+            host.UpdateLayout();
+            Assert.AreEqual("Moonlight", bar.SongLyrics.Text);
+            Assert.AreEqual("月光", bar.SongLyricsSecondary.Text);
+            Assert.AreEqual(Visibility.Visible, bar.SongLyricsSecondaryContainer.Visibility);
+            Assert.IsTrue(bar.SongLyricsSecondary.ActualHeight > 0 && bar.SongLyricsSecondary.ActualWidth > 0);
+        });
+    }
+
+    [STATestMethod]
     public void Bug529_Island_PausedSeekMovesBothRowsOnlyWhenTheyBelongToTheSameLine()
     {
         ConfigureSettings(TaskbarLengthMode.Fixed, 400, LyricsTextAlignment.Left, TaskbarMediaTextAlignment.Left, false, true);

@@ -129,6 +129,8 @@ public partial class TaskbarWindow : Window
     private bool _setupComplete;
     private TaskbarMotionState _taskbarMotionState;
     private IntPtr _taskbarLocationHook;
+    private IntPtr _taskbarForegroundHook;
+    private int _dockOrderQueued;
     private IntPtr _hookedTaskbarHandle;
     private WinEventProc? _taskbarLocationCallback;
     private bool _environmentLayoutQueued;
@@ -569,7 +571,8 @@ public partial class TaskbarWindow : Window
     private bool HostUnavailable => _isClosing || _isEnvironmentSuspended || _isDetachedFromTaskbar;
 
     // Painting, hit testing and visibility must all agree, even for a late frame during shell recovery.
-    private bool CanPresentCapsule => TaskbarHostVisibilityPolicy.ResolveForPlacement(
+    private bool CanPresentCapsule => !HiddenByFloatingCapsule && CanPresentDock;
+    private bool CanPresentDock => TaskbarHostVisibilityPolicy.ResolveForPlacement(
         _taskbarMotionState, MediaControl.ShouldHideTaskbarWindow, _hasSafePlacement,
         TryGetConfirmedTaskbarViewport(out _), HostUnavailable, SettingsManager.Current.TaskbarBarEnabled) == TaskbarHostVisibility.Visible;
 
@@ -581,9 +584,12 @@ public partial class TaskbarWindow : Window
         UnregisterTaskbarLocationHook();
         _taskbarLocationCallback ??= (_, eventType, hwnd, objectId, _, _, _) =>
         {
-            if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled ||
-                !TaskbarHostMessagePolicy.IsLayoutEvent(eventType, objectId))
-                return;
+            if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled) return;
+            if (_independentDock is { } dock && hwnd != IntPtr.Zero &&
+                TaskbarHostMessagePolicy.IsDockOrderEvent(eventType, hwnd == dock.Tray,
+                    eventType == EVENT_OBJECT_FOCUS && hwnd != dock.Tray && GetAncestor(hwnd, GA_ROOT) == dock.Tray))
+                QueueDockOrderRepair(dock);
+            if (!TaskbarHostMessagePolicy.IsLayoutEvent(eventType, objectId)) return;
 
             if (hwnd == _lastTaskbarHandle && eventType == EVENT_OBJECT_LOCATIONCHANGE)
             {
@@ -634,8 +640,26 @@ public partial class TaskbarWindow : Window
             unchecked((uint)processId),
             threadId,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        if (_taskbarLocationHook != IntPtr.Zero)
-            _hookedTaskbarHandle = taskbarHandle;
+        if (_taskbarLocationHook == IntPtr.Zero) return;
+        _hookedTaskbarHandle = taskbarHandle;
+        if (TaskbarDockService.IndependentHost)
+            _taskbarForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                IntPtr.Zero, _taskbarLocationCallback, unchecked((uint)processId), threadId,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
+
+    // Activating Explorer can raise the taskbar without changing its rectangle.
+    // Recheck once after the shell event, never inside the hook or on a faster timer.
+    private void QueueDockOrderRepair(TaskbarDockService.ParkingTarget dock)
+    {
+        if (Interlocked.Exchange(ref _dockOrderQueued, 1) != 0) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            Interlocked.Exchange(ref _dockOrderQueued, 0);
+            if (_independentDock != dock || dock.Tray != _lastTaskbarHandle ||
+                HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible) return;
+            TaskbarDockService.AlignIndependent(dock, default, move: false);
+        }, DispatcherPriority.Input);
     }
 
     private static bool IsTaskbarLayoutChild(IntPtr hwnd, IntPtr taskbarHandle)
@@ -665,6 +689,11 @@ public partial class TaskbarWindow : Window
     private void UnregisterTaskbarLocationHook()
     {
         _taskbarButtonsSettleTimer.Stop();
+        if (_taskbarForegroundHook != IntPtr.Zero)
+        {
+            UnhookWinEvent(_taskbarForegroundHook);
+            _taskbarForegroundHook = IntPtr.Zero;
+        }
         if (_taskbarLocationHook == IntPtr.Zero)
             return;
 
@@ -1462,6 +1491,9 @@ public partial class TaskbarWindow : Window
         var orientation = _appliedOrientation ?? LayoutOrientation.Horizontal;
         double barHeight = canvas?.Height ?? (orientation == LayoutOrientation.Horizontal ? TaskbarHorizontalLayout.HeightDip : 44);
         var preferredRange = GetPreferredSafeRange(viewport, orientation, out var safePlacementResolved, animationFrame);
+        // A complete cover must fit on both axes. A narrow auto-hide sliver is not a usable sidebar.
+        if (orientation == LayoutOrientation.Vertical && taskbarWidth / dpiScale < TaskbarVerticalLayout.MinimumCoverHeightDip)
+            preferredRange = default;
         if (!animationFrame && orientation == LayoutOrientation.Vertical)
         {
             _lengthConstraints.ClearLength(this);
@@ -1490,6 +1522,8 @@ public partial class TaskbarWindow : Window
         }
         if (corner) preferredRange = new TaskbarPrimaryRange(0, preferredRange.End);
         var maximumPrimary = preferredRange.Length / dpiScale;
+        if (orientation == LayoutOrientation.Vertical)
+            maximumPrimary = MediaControl.FitVerticalSlot(barWidth, maximumPrimary);
         if (orientation == LayoutOrientation.Horizontal)
             _lengthConstraints.Update(this, MediaControl.MinimumPrimaryLength, maximumPrimary);
         double currentPrimary = orientation == LayoutOrientation.Horizontal ? barWidth : barHeight;
@@ -2132,6 +2166,8 @@ public partial class TaskbarWindow : Window
     public void ApplyExperienceSettings()
     {
         _floating?.RefreshFloatingAppearance();
+        if (!CapsulePreviewEnabled && _cardPhase is CardPhase.HoverDelay or CardPhase.Peeking)
+            CancelCardGesture();
         if (PlayerMenu.IsOpen) RefreshCapsuleChoices();
         // 静置层设置里包含媒体文字字号，必须重新应用布局才能把新字号写进文本块；
         // 布局状态未变化时 ApplyLayoutSettings 不会做任何工作。
@@ -3746,7 +3782,11 @@ public partial class TaskbarWindow : Window
         var range = GetPreferredSafeRange(viewport, orientation, out var resolved);
         if (orientation == LayoutOrientation.Vertical && (resolved || range.Length == 0))
             ReportTaskbarLayout(range.Length / viewport.DpiScale);
-        return resolved ? range.Length / viewport.DpiScale : 0;
+        if (!resolved) return 0;
+        double maximum = range.Length / viewport.DpiScale;
+        return orientation == LayoutOrientation.Vertical && MediaControl.CurrentLayout?.Canvas is { } canvas
+            ? MediaControl.FitVerticalSlot(canvas.Width, maximum)
+            : maximum;
     }
 
     private TaskbarPrimaryRange GetPreferredSafeRange(
@@ -4016,7 +4056,8 @@ public partial class TaskbarWindow : Window
         // Take over this invocation only, preserving the right-wheel suppression above.
         e.Handled = true;
         if (HostUnavailable || !MediaControl.IsVisible) return;
-        if (OpensSettingsDirectly(e.CursorLeft == -1, Keyboard.Modifiers))
+        if (OpensSettingsDirectly(e.CursorLeft == -1, Keyboard.Modifiers,
+            SettingsManager.Current.Interaction.UseMenuOnShiftRightClick))
         {
             Dispatcher.BeginInvoke(() =>
             {
@@ -4047,8 +4088,8 @@ public partial class TaskbarWindow : Window
             () => !HostUnavailable && MediaControl.IsVisible && CanPresentCapsule);
     }
 
-    internal static bool OpensSettingsDirectly(bool keyboardMenu, ModifierKeys modifiers) =>
-        !keyboardMenu && modifiers == ModifierKeys.Shift;
+    internal static bool OpensSettingsDirectly(bool keyboardMenu, ModifierKeys modifiers, bool useMenu = false) =>
+        !useMenu && !keyboardMenu && modifiers == ModifierKeys.Shift;
 
     private void PlayerMenu_Opened(object sender, RoutedEventArgs e)
     {
@@ -4219,7 +4260,8 @@ public partial class TaskbarWindow : Window
                         hasCaption,
                         className,
                         coverage,
-                        IsExclusiveFullscreenReported());
+                        IsExclusiveFullscreenReported()) &&
+                        !DisplayMonitorService.IsShellSurface(className, processId);
                     if (suspended && _lastTaskbarHandle != IntPtr.Zero &&
                         NativeMethods.GetWindowRect(_lastTaskbarHandle, out var tray))
                         gameOnOtherMonitor = FullscreenSuspensionPolicy.IsUncoveredTaskbar(

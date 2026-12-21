@@ -7,6 +7,7 @@ using AFMediaBar.Classes.Settings;
 using AFMediaBar.ViewModels.Windows;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SessionState = AFMediaBar.Classes.Services.Audio.ApplicationVolumeService.AudioSessionState;
 
 namespace AFMediaBar.Layout.Tests;
 
@@ -16,6 +17,46 @@ public sealed class VolumeOutputChangeTests
 {
     private static ApplicationVolumeSnapshot Volume(int percent) =>
         new("synthetic", "Synthetic", percent, false, true, null);
+
+    [TestMethod]
+    [DataRow(true, 80, false)]
+    [DataRow(false, 80, false)]
+    [DataRow(true, 20, true)]
+    [DataRow(false, 20, true)]
+    public void Bug631_OldOutputCannotChangeTheCurrentVolumeOrMute(bool oldFirst, int percent, bool muted)
+    {
+        var aggregate = new ApplicationVolumeService.Aggregate("synthetic", false);
+        byte[] icon = [1];
+        void AddOld() => aggregate.Add("Synthetic", null, SessionState.Inactive, 1 - percent / 100f, !muted, icon);
+        if (oldFirst) AddOld();
+        aggregate.Add(null, null, SessionState.Active, percent / 100f, muted, null);
+        if (!oldFirst) AddOld();
+
+        var snapshot = aggregate.Create(true);
+        Assert.AreEqual((percent, muted), (snapshot.VolumePercent, snapshot.IsMuted));
+        Assert.AreEqual("Synthetic", snapshot.DisplayName);
+        Assert.AreSame(icon, snapshot.IconData);
+        Assert.IsTrue(aggregate.HasActiveSession);
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public void Bug631_AveragesAllActiveSessionsOrAllIdleSessionsWhenPaused(bool active, bool secondMuted)
+    {
+        var aggregate = new ApplicationVolumeService.Aggregate("synthetic", false);
+        var state = active ? SessionState.Active : SessionState.Inactive;
+        aggregate.Add("Synthetic", null, state, 0.30f, true, null);
+        if (active) aggregate.Add("Synthetic", null, SessionState.Inactive, 0.05f, false, null);
+        aggregate.Add("Synthetic", null, state, 0.70f, secondMuted, null);
+
+        var snapshot = aggregate.Create(false);
+        Assert.AreEqual((50, secondMuted), (snapshot.VolumePercent, snapshot.IsMuted));
+        Assert.AreEqual(active, aggregate.HasActiveSession);
+        Assert.IsFalse(snapshot.IsCurrentMedia);
+    }
 
     [TestMethod]
     [DataRow(true)]

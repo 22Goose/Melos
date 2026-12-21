@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -10,6 +11,21 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class FocusActivationTests
 {
+    [TestMethod]
+    public void KeepScreenOn_RequiresOptInAndVisibleActiveFullScreenPlayback()
+    {
+        for (int mask = 0; mask < 64; ++mask)
+        {
+            var song = MediaSnapshot.Disconnected with
+            {
+                IsPlaying = (mask & 16) != 0, IsConnected = (mask & 32) != 0
+            };
+            Assert.AreEqual(mask == 63, FocusLyricsWindow.ShouldKeepScreenOn(
+                (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0, song), $"mask={mask}");
+        }
+        Assert.IsFalse(FocusLyricsWindow.ShouldKeepScreenOn(true, true, true, true, null));
+    }
+
     [TestMethod]
     public void Bug310_KeyboardHandoffFollowsHostFocusAndLeavesReadyEscapeToThePage()
     {

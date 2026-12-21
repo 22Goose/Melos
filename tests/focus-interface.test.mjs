@@ -5,6 +5,56 @@ import { runInNewContext } from 'node:vm';
 
 const read = name => readFileSync(new URL('../src/AFMediaBar/Assets/Focus/' + name, import.meta.url), 'utf8');
 
+test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults', () => {
+  const viewer = read('viewer.js');
+  function block(from, until) {
+    const start = viewer.indexOf(from);
+    const end = viewer.indexOf(until, start);
+    assert.ok(start >= 0 && end > start);
+    return viewer.slice(start, end);
+  }
+  const model = [
+    block('const STUDIO_PRESETS', '// Runtime state'),
+    block('let inkOverride', 'let savedScene'),
+    block('function applyStudioPreset', 'function setCustomLyric'),
+    block('function chooseInk', 'function seekLine'),
+    'function scene(next) {', block('semanticMode = semanticChoice || next.semanticMode', ';'), '; }',
+    '({ applyStudioPreset, chooseInk, chooseMode, chooseBlur, scene, read: () => [semanticMode,mode,blurMode,inkOverride].join("/") })'
+  ].join('\n');
+  let stored;
+  const noop = () => {};
+  const open = (localStorage = {
+    getItem: key => stored?.[key],
+    setItem: (key, value) => { stored = { [key]: value }; }
+  }) => runInNewContext(model, {
+    localStorage, catalog: { INK_ENGINES: [{ id: 'test-ink' }] }, syncChrome: noop,
+    jumpLine: noop, closePopovers: noop, wake: noop, dockEl: {}, animationFrame: 1, bgNeedsRepaint: false
+  });
+  assert.equal(open().read(), 'cute/letters/smart/auto');
+  open().chooseBlur('crisp');
+  const automatic = open();
+  automatic.scene({ semanticMode: 'poetic' });
+  assert.equal(automatic.read(), 'poetic/letters/crisp/auto');
+  for (const [preset, state] of [['minimal','off/line/soft/auto'], ['poetic','poetic/letters/smart/auto'], ['vivid','cute/letters/smart/auto']]) {
+    open().applyStudioPreset(preset);
+    const reopened = open();
+    reopened.scene({ semanticMode: 'poetic' });
+    assert.equal(reopened.read(), state);
+  }
+  const customized = open();
+  customized.applyStudioPreset('minimal');
+  customized.chooseInk('test-ink');
+  customized.chooseMode('letters');
+  customized.chooseBlur('crisp');
+  assert.equal(open().read(), 'off/letters/crisp/test-ink');
+  for (const bad of ['{', 'null', '{"fx":"bad","ink":"removed","mode":"bad","blur":"bad"}'])
+    assert.equal(open({ getItem: () => bad }).read(), 'cute/letters/smart/auto');
+  const fail = () => { throw Error('Storage disabled'); };
+  const privateView = open({ getItem: fail, setItem: fail });
+  privateView.applyStudioPreset('minimal');
+  assert.equal(privateView.read(), 'off/line/soft/auto');
+});
+
 test('BUG-596 local pictures stay outside the scrolling list and only bounded pixels are kept', async () => {
   const html = read('focus.html');
   const viewer = read('viewer.js');

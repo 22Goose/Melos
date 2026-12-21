@@ -36,8 +36,8 @@ internal readonly record struct TrayMenuRequest(bool FromKeyboard, Point? Pointe
 }
 
 /// <summary>
-/// 管理 AF Media Bar 的 Shell 通知区域图标及 Explorer 重启恢复。
-/// Manages the AF Media Bar Shell notification icon and Explorer restart recovery.
+/// 管理 Melos 的 Shell 通知区域图标及 Explorer 重启恢复。
+/// Manages the Melos Shell notification icon and Explorer restart recovery.
 /// </summary>
 public sealed class ShellTrayIconService : IDisposable
 {
@@ -91,11 +91,31 @@ public sealed class ShellTrayIconService : IDisposable
     public event Action<bool>? ContextMenuRequested;
     public event EventHandler? TooltipOpening;
     internal event Action? TooltipClosing;
-    internal event Action? AudioHintChanged;
+    internal event Action? WheelFeedbackChanged;
+    internal PreviewFeedback WheelFeedback { get; private set; }
+
+    internal void ClearWheelFeedback()
+    {
+        if (WheelFeedback == default) return;
+        WheelFeedback = default;
+        WheelFeedbackChanged?.Invoke();
+    }
     internal string? AudioHint { get; private set; }
     internal PreviewVolume? AudioLevel { get; private set; }
     private bool _previewEnabled;
-    internal bool HasTrackPreview => _previewEnabled && !string.IsNullOrWhiteSpace(_trackTitle);
+    private bool _trackHidden;
+    internal bool HasTrackPreview => _previewEnabled && !_trackHidden && !string.IsNullOrWhiteSpace(_trackTitle);
+
+    // Keep the latest track for instant re-enable, but never give it to the
+    // native fallback tooltip while the user has hidden the music card.
+    internal void SetTrackHidden(bool hidden)
+    {
+        if (_trackHidden == hidden) return;
+        _trackHidden = hidden;
+        TooltipClosing?.Invoke();
+        RefreshTooltip(force: true);
+    }
+
     internal void EnableTrackPreview(bool enabled)
     {
         var before = HasTrackPreview;
@@ -201,14 +221,19 @@ public sealed class ShellTrayIconService : IDisposable
     /// </summary>
     public void UpdateTooltip(string? text) => UpdateTooltip(text, null);
 
-    internal void UpdateTooltip(string? text, PreviewVolume? level, string? previewText = null)
+    internal void UpdateTooltip(string? text, PreviewVolume? level, string? previewText = null, bool wheelFeedback = false)
     {
+        // At a volume limit the text can stay identical across several real wheel events.
+        if (wheelFeedback)
+        {
+            WheelFeedback = PreviewFeedback.FromWheel(previewText ?? text, level);
+            WheelFeedbackChanged?.Invoke();
+        }
         if (_audioHint == text && AudioLevel == level && AudioHint == (previewText ?? text)) return;
         AudioHint = previewText ?? text;
         AudioLevel = level;
         _audioHint = text;
         RefreshTooltip();
-        AudioHintChanged?.Invoke();
     }
 
     internal void UpdateTrack(MediaSnapshot? snapshot)
@@ -219,7 +244,7 @@ public sealed class ShellTrayIconService : IDisposable
         var before = HasTrackPreview;
         _trackTitle = title;
         _trackArtist = artist;
-        RefreshTooltip(force: before != HasTrackPreview);
+        if (!_trackHidden) RefreshTooltip(force: before != HasTrackPreview);
     }
 
     internal static string FormatTooltip(string? title, string? artist, string? hint)
@@ -254,7 +279,9 @@ public sealed class ShellTrayIconService : IDisposable
 
     private void RefreshTooltip(bool force = false)
     {
-        var text = FormatTooltip(_trackTitle, _trackArtist, _audioHint);
+        var text = _trackHidden
+            ? FormatTooltip(null, null, _audioHint)
+            : FormatTooltip(_trackTitle, _trackArtist, _audioHint);
         if (!force && text == _tooltipText) return;
         _tooltipText = text;
         if (!_isAdded || (!force && HasTrackPreview))

@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Audio;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -9,6 +11,40 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class SpectrumCancellationTests
 {
+    [TestMethod]
+    public void Bug656_ProcessCaptureRequiresSustainedSilenceAndAnActiveSupportedPlayer()
+    {
+        var track = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, SourceId = "cloudmusic.exe" };
+        static bool Probe(MediaSnapshot? current, long quiet = 2000, bool supported = true, long now = 30000) =>
+            AudioMonitorService.ShouldProbeProcess(current, quiet, supported, now, 30000);
+        Assert.IsTrue(Probe(track));
+        Assert.IsTrue(Probe(track with { SourceId = "QQMusic.exe" }));
+        Assert.IsFalse(Probe(track, 1999));
+        Assert.IsFalse(Probe(track, supported: false));
+        Assert.IsFalse(Probe(track, now: 29999));
+        Assert.IsFalse(Probe(track with { IsPlaying = false }));
+        Assert.IsFalse(Probe(track with { IsConnected = false }));
+        Assert.IsFalse(Probe(track with { SourceId = "chrome.exe" }));
+        Assert.IsFalse(Probe(track with { SourceId = "unknown.exe" }));
+        Assert.IsFalse(Probe(null));
+    }
+
+    [TestMethod]
+    public void Bug656_DoesNotGuessBetweenPlayerInstancesOrIncludeBrowsers()
+    {
+        string[] names = ["cloudmusic", "chrome", "msedge_proxy"];
+        uint? Add(uint? found, uint pid, string name) => ApplicationVolumeService.MergePlayerProcess(found, pid, name, names);
+        Assert.IsNull(Add(null, 0, "cloudmusic"));
+        Assert.IsNull(Add(null, 1, "chrome"));
+        Assert.IsNull(Add(null, 1, "msedge_proxy"));
+        Assert.IsNull(Add(null, 1, "other"));
+        var found = Add(null, 10, "CloudMusic");
+        Assert.AreEqual(10u, found);
+        Assert.AreEqual(found, Add(found, 10, "cloudmusic"));
+        Assert.AreEqual(0u, Add(found, 11, "cloudmusic"));
+        Assert.AreEqual(0u, Add(0, 11, "cloudmusic"));
+    }
+
     [DataTestMethod]
     [DataRow(2, false)]
     [DataRow(2, true)]

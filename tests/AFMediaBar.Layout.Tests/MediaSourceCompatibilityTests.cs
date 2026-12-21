@@ -214,6 +214,62 @@ public sealed class MediaSourceCompatibilityTests
     }
 
     [TestMethod]
+    [DataRow("Tencent.QQMusic", "QQMusic")]
+    [DataRow("QQMusic", "QQMusic")]
+    [DataRow("ytmdesktop.exe", "ytmdesktop")]
+    [DataRow("YouTube Music.exe", "YouTube Music")]
+    [DataRow(@"D:\Players\youtube-music.exe", "youtube-music")]
+    [DataRow("pear-desktop.exe", "pear-desktop")]
+    [DataRow(@"C:\Music\QQMusic.exe", "QQMusic")]
+    [DataRow("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "AppleMusic")]
+    [DataRow("AppleMusic.exe", "AMPLibraryAgent")]
+    [DataRow("Spotify.exe", "Spotify")]
+    [DataRow("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!App", "Spotify")]
+    [DataRow("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify")]
+    [DataRow(@"C:\Apps\TIDAL.exe", "TIDAL")]
+    [DataRow("Qobuz.exe", "Qobuz")]
+    [DataRow(@"D:\Music\deezer.exe", "Deezer")]
+    public void Bug630_NativeMusicSourceNeverTargetsAnAudibleBrowser(string source, string expected)
+    {
+        var resolver = new MediaSourceProcessResolver();
+        var names = resolver.ResolveProcessNames(source);
+        Assert.IsTrue(names.Contains(expected, StringComparer.OrdinalIgnoreCase));
+        foreach (var browser in new[] { "chrome", "msedge", "chrome_proxy", "msedge_proxy", "firefox" })
+        {
+            resolver.Remember(source, "Playlist", browser);
+            Assert.IsFalse(resolver.Matches(source, "Playlist", browser, "Playlist"), browser);
+            Assert.IsFalse(names.Contains(browser, StringComparer.OrdinalIgnoreCase), browser);
+            Assert.IsTrue(resolver.Matches(source, "Playlist", expected, "Music"));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Chrome._/music.163.com", "chrome", "cloudmusic")]
+    [DataRow("Chrome._/y.qq.com", "chrome", "QQMusic")]
+    [DataRow("MSEdge._/music.apple.com", "msedge", "AppleMusic")]
+    [DataRow("MSEdge._/open.spotify.com", "msedge", "Spotify")]
+    [DataRow("MSEdge._crx_mlagnjgnlogjknoojlbndlaohlggdfip", "msedge", "Spotify")]
+    [DataRow("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", "chrome", "YouTube Music")]
+    public void Bug630_ExplicitWebHostKeepsItsOwnBrowserAndProxy(string source, string host, string native)
+    {
+        var resolver = new MediaSourceProcessResolver();
+        resolver.Remember(source, "Music", native);
+        Assert.IsTrue(resolver.Matches(source, "Music", host, "Browser"));
+        Assert.IsTrue(resolver.Matches(source, "Music", host + "_proxy", "Browser"));
+        Assert.IsFalse(resolver.Matches(source, "Music", native, "Music"));
+        Assert.IsFalse(resolver.Matches(source, "Music", host == "chrome" ? "msedge" : "chrome", "Music"));
+        CollectionAssert.AreEquivalent(new[] { host, host + "_proxy" }, resolver.ResolveProcessNames(source).ToArray());
+    }
+
+    [TestMethod]
+    public void Bug630_UnknownSourceKeepsLearnedProcessFallback()
+    {
+        var resolver = new MediaSourceProcessResolver();
+        resolver.Remember("example.player.custom", "Player", "ExampleAudio");
+        Assert.IsTrue(resolver.Matches("example.player.custom", "Player", "ExampleAudio", "Audio"));
+    }
+
+    [TestMethod]
     public void ProcessResolverMatchesAppleMusicLibraryAgentEvenAfterRememberingMainProcess()
     {
         var resolver = new MediaSourceProcessResolver();

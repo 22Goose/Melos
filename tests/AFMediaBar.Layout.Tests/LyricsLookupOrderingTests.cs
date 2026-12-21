@@ -12,6 +12,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Pages;
 using AFMediaBar.ViewModels.Pages;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -138,6 +139,7 @@ public sealed class LyricsLookupOrderingTests
 
             Scope = new ShareLookupCancellationScope();
             Page = Shell<OfflinePage>();
+            SongLyricsChoiceTests.AttachChoiceControls(Page);
             SetField(Page, "_mediaSessionService", Media);
             SetField(Page, "_lyricsService", new LyricsService());
             SetField(Page, "_shareLookupScope", Scope);
@@ -262,6 +264,129 @@ public sealed class LyricsLookupOrderingTests
         scope.CancelAll();
         Assert.IsTrue(tokenB.IsCancellationRequested);
         Assert.IsFalse(scope.IsCurrent(seqB));
+    }
+
+    private static void CompleteComparison(Task operation)
+    {
+        Assert.IsTrue(SpinWait.SpinUntil(() =>
+        {
+            DrainDispatcher();
+            return operation.IsCompleted;
+        }, TimeSpan.FromSeconds(5)), "Comparison did not settle");
+        operation.GetAwaiter().GetResult();
+    }
+
+    [STATestMethod]
+    public void ChoosingAnotherSourceSurvivesClockRefinementAndRestoresTheOriginalWithoutLeavingAPreference()
+    {
+        const string name = LyricsSourceCatalog.QQMusic;
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings { LyricsSource = new([name]) });
+            using var host = new OfflineLyricsPageHarness();
+            var alternative = MakeLyrics(name) with { TimingKey = name + ":mid:fixture" };
+            var provider = new SongLyricsChoiceTests.Provider(name, _ => Task.FromResult<LyricsResult?>(alternative));
+            SetField(host.Page, "_lyricsService", new LyricsService(provider));
+            var song = TrackA with { SourceId = "Spotify.exe", Lyrics = MakeLyrics("original") };
+            SetField(host.Media, "_lastResolvedSnapshot", song);
+            host.Publish(song);
+            host.LoadPage();
+            Assert.AreEqual(0, provider.Calls);
+            CompleteComparison((Task)InvokeMethod(host.Page, "CompareLyricsAsync")!);
+            Assert.AreEqual(1, host.Page.ChoiceList.Items.Count);
+            var pick = new Button { DataContext = host.Page.ChoiceList.Items[0] };
+            song = song with { LyricsAlbum = "Late album" };
+            SetField(host.Media, "_lastResolvedSnapshot", song);
+            host.Publish(song);
+            InvokeMethod(host.Page, "SelectLyrics_Click", pick, new RoutedEventArgs());
+            Assert.AreSame(alternative, host.Media.CurrentSnapshot!.Lyrics);
+            Assert.IsNotNull(SongLyricsChoice.Find(SettingsManager.Current, SongLyricsChoice.Request(song)));
+            Assert.AreEqual(Visibility.Visible, host.Page.RestoreLyricsButton.Visibility);
+            host.Publish(song with { Duration = song.Duration + 0.8 });
+            InvokeMethod(host.Page, "RestoreLyrics_Click", host.Page.RestoreLyricsButton, new RoutedEventArgs());
+            Assert.AreSame(song.Lyrics, host.Media.CurrentSnapshot!.Lyrics);
+            Assert.AreEqual(0, SettingsManager.Current.SongLyricsChoices.Count);
+            Assert.AreEqual(Visibility.Collapsed, host.Page.RestoreLyricsButton.Visibility);
+            Assert.AreEqual(0, host.UnhandledExceptions.Count);
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
+    [DataRow("track")]
+    [DataRow("close")]
+    [DataRow("unload")]
+    [DataRow("disable")]
+    [DataRow("newer")]
+    public void LateComparisonCannotReplaceAnotherTrackOrClosedPanel(string interruption)
+    {
+        const string name = LyricsSourceCatalog.QQMusic;
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings { LyricsSource = new([name]) });
+            using var host = new OfflineLyricsPageHarness();
+            var pending = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var provider = new SongLyricsChoiceTests.Provider(name, _ => pending.Task);
+            SetField(host.Page, "_lyricsService", new LyricsService(provider));
+            host.Publish(TrackA);
+            host.LoadPage();
+            var lookup = (Task)InvokeMethod(host.Page, "CompareLyricsAsync")!;
+            Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref provider.Calls) > 0, 3000));
+            switch (interruption)
+            {
+                case "track": host.Publish(TrackB); break;
+                case "close": CompleteComparison((Task)InvokeMethod(host.Page, "CompareLyricsAsync")!); break;
+                case "unload": host.UnloadPage(); break;
+                case "disable": SettingsManager.Current.LyricsSource = new([]); break;
+                case "newer": host.Shared.Capture(); break;
+            }
+            pending.SetResult(MakeLyrics(name));
+            CompleteComparison(lookup);
+            Assert.AreEqual(0, host.Page.ChoiceList.Items.Count);
+            Assert.AreEqual(Visibility.Collapsed, host.Page.ChoicePanel.Visibility);
+            Assert.IsNull(host.Shared.ActiveChoice);
+            Assert.AreEqual(0, host.UnhandledExceptions.Count);
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
+    public void Bug618_LocalHeaderAndPlayerDefaultStayIndependentAcrossSeekAndRefresh()
+    {
+        const string source = "MusicPlayer2.exe";
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            using var host = new OfflineLyricsPageHarness();
+            var player = LyricTimingPolicy.CreatePlayerKey(source);
+            var document = LyricsTextParser.Parse("[offset:-1200]\n[00:15.00]First\n[00:22.00]Second", filterInfoLines: false);
+            var raw = new LyricsResult("LocalEmbedded", document) { TimingKey = "LocalEmbedded:file:fixture" };
+            var song = TrackA with { SourceId = source, SourceName = "MusicPlayer2", Lyrics = raw };
+            SettingsManager.SetPlayerLyricTimingOffset(player, 3);
+            host.Publish(song);
+            var displayed = host.Media.CurrentSnapshot!.Lyrics!;
+            Assert.AreEqual(15.9, displayed.Document.Lines[0].Start, 0.000001);
+            foreach (double position in new[] { 1, 22, 115, 0, 16, 45 })
+            {
+                host.Publish(song with { Position = position });
+                Assert.AreSame(displayed, host.Media.CurrentSnapshot!.Lyrics);
+                Assert.AreSame(raw, host.Shared.CurrentLyrics);
+            }
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(raw.TimingKey, player, -2);
+            host.Publish(song);
+            Assert.AreEqual(16.4, host.Media.CurrentSnapshot!.Lyrics!.Document.Lines[0].Start, 0.000001);
+            LyricTimingPolicy.ApplyTrackEffectiveOffset(raw.TimingKey, player, 0);
+            host.Publish(song);
+            Assert.AreSame(raw, host.Media.CurrentSnapshot!.Lyrics);
+            Assert.AreEqual(16.2, document.Lines[0].Start, 0.000001);
+        }
+        finally
+        {
+            SettingsManager.Replace(previous);
+        }
     }
 
     // --- Layer 2: Real LyricsPage STA UI async ordering tests with TaskCompletionSource ---

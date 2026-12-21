@@ -1,4 +1,4 @@
-﻿; AF Media Bar 安装脚本 / AF Media Bar installer script
+﻿; Melos 安装脚本 / Melos installer script
 ;
 ; 构建入口：installer\build-installer.ps1（本地与 CI 共用）。
 ; 版本号必须由外部传入，避免出现"安装包版本与程序集版本不一致"的静默错误。
@@ -38,7 +38,7 @@
 
 #define MyAppName "Melos"
 #define MyAppExeName "AFMediaBar.exe"
-#define MyAppPublisher "AmorFate"
+#define MyAppPublisher "Yourkaikai"
 ; AppId 必须跨版本保持固定：它决定"升级同一份安装"还是"并存安装两份"，改动它会让自动更新变成重复安装。
 ; AppId must stay fixed across versions: it decides whether a new package upgrades the existing installation
 ; or installs a second copy beside it, so changing it would turn automatic updates into duplicate installs.
@@ -57,6 +57,9 @@ VersionInfoDescription={#MyAppName} Setup
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoCopyright=Copyright (c) 2026 {#MyAppPublisher}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://yourkaikai.github.io/Melos/
+AppSupportURL=https://github.com/Yourkaikai/Melos/issues
+AppUpdatesURL=https://github.com/Yourkaikai/Melos/releases/latest
 DefaultDirName={autopf}\AFMediaBar
 DefaultGroupName={#MyAppName}
 UsePreviousGroup=no
@@ -68,6 +71,10 @@ AllowNoIcons=yes
 ; Microsoft's Visual C++ installer may request elevation separately.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+#if VER >= 0x07000000
+; VerifyMicrosoftComponent.iss uses the 32-bit WinTrust layouts. The installed app remains x64.
+SetupArchitecture=x86
+#endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; GSMTC 自 Windows 10 1809 起可用，此处与应用的目标框架对齐。
@@ -78,7 +85,7 @@ OutputBaseFilename=Melos-Setup-{#MyAppDisplayVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\src\AFMediaBar\Assets\icon_dark.ico
+SetupIconFile=..\src\AFMediaBar\Assets\Melos.ico
 LicenseFile=..\COPYING
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -130,10 +137,12 @@ chinesesimplified.PrereqMemoHeader=其他组件：
 english.PrereqMemoHeader=Additional components:
 chinesesimplified.PrereqAllReady=无需另外下载组件。
 english.PrereqAllReady=No additional downloads are planned.
-chinesesimplified.PrereqNeedVCRedist=将尝试下载并安装 Microsoft Visual C++ 组件。微软安装程序可能单独请求管理员权限。
-english.PrereqNeedVCRedist=Setup will try to download and install Microsoft Visual C++. Its installer may ask separately for administrator permission.
-chinesesimplified.PrereqNeedWebView2=将尝试下载并安装浏览器组件，仅专注模式需要它。
-english.PrereqNeedWebView2=Setup will try to download and install a browser component used only by Focus Mode.
+chinesesimplified.PrereqNeedVCRedist=缺少 Microsoft Visual C++ 组件。微软安装程序可能单独请求管理员权限。
+english.PrereqNeedVCRedist=Microsoft Visual C++ is missing. Its installer may ask separately for administrator permission.
+chinesesimplified.PrereqNeedWebView2=缺少浏览器组件，仅专注模式需要它。
+english.PrereqNeedWebView2=The browser component for Focus Mode is missing.
+chinesesimplified.PrereqInclude=同时下载并安装缺少的微软组件（离线时可取消勾选）
+english.PrereqInclude=Get missing Microsoft components (uncheck for offline setup)
 chinesesimplified.PrereqDownloadTitle=正在准备其他组件
 english.PrereqDownloadTitle=Preparing additional components
 chinesesimplified.PrereqDownloadDesc=正在从微软下载组件，请稍候…
@@ -154,6 +163,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\Assets\Focus\*"; DestDir: "{app}\Assets\Focus"; Flags: ignoreversion recursesubdirs
+Source: "{#PublishDir}\Assets\Melos-Shortcut.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
 Source: "{#PublishDir}\COPYING"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\THIRD-PARTY-NOTICES-GradFlow.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -166,7 +176,7 @@ Type: files; Name: "{autodesktop}\AF Media Bar.lnk"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Assets\Melos-Shortcut.ico"; Tasks: desktopicon
 
 [Run]
 ; 交互式安装完成页的"启动"勾选项；静默安装不显示完成页，因此显式跳过。
@@ -188,10 +198,13 @@ const
 
 var
   DownloadPage: TDownloadWizardPage;
+  IncludeComponents: TNewCheckBox;
   NeedVCRedist: Boolean;
   NeedWebView2: Boolean;
   DownloadedVCRedist: Boolean;
   DownloadedWebView2: Boolean;
+
+#include "VerifyMicrosoftComponent.iss"
 
 function OpenProcess(Access: DWORD; Inherit: Boolean; ProcessId: DWORD): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
@@ -286,6 +299,18 @@ begin
   WizardForm.ReadyMemo.ScrollBars := ssVertical;
   WizardForm.ReadyMemo.WordWrap := True;
   RefreshPrerequisiteState;
+  IncludeComponents := TNewCheckBox.Create(WizardForm);
+  IncludeComponents.Parent := WizardForm.ReadyPage;
+  IncludeComponents.Caption := CustomMessage('PrereqInclude');
+  IncludeComponents.Checked := True;
+  IncludeComponents.Visible := (NeedVCRedist or NeedWebView2) and not WizardSilent;
+  if IncludeComponents.Visible then begin
+    IncludeComponents.Left := WizardForm.ReadyMemo.Left;
+    IncludeComponents.Width := WizardForm.ReadyMemo.Width;
+    IncludeComponents.Height := ScaleY(23);
+    IncludeComponents.Top := WizardForm.ReadyMemo.Top + WizardForm.ReadyMemo.Height - IncludeComponents.Height;
+    WizardForm.ReadyMemo.Height := WizardForm.ReadyMemo.Height - IncludeComponents.Height - ScaleY(5);
+  end;
   DownloadPage := CreateDownloadPage(
     CustomMessage('PrereqDownloadTitle'),
     CustomMessage('PrereqDownloadDesc'),
@@ -319,6 +344,9 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  ComponentIndex: Integer;
+  Target: String;
 begin
   Result := True;
   if (CurPageID <> wpReady) or WizardSilent then Exit;
@@ -326,29 +354,38 @@ begin
   RefreshPrerequisiteState;
   DownloadedVCRedist := False;
   DownloadedWebView2 := False;
+  if not IncludeComponents.Checked or not IncludeComponents.Visible then Exit;
   if (not NeedVCRedist) and (not NeedWebView2) then Exit;
-
-  DownloadPage.Clear;
-  if NeedVCRedist then
-    DownloadPage.Add(VCRedistUrl, VCRedistFileName, '');
-  if NeedWebView2 then
-    DownloadPage.Add(WebView2Url, WebView2FileName, '');
 
   DownloadPage.Show;
   try
-    try
-      DownloadPage.Download;
-      DownloadedVCRedist := NeedVCRedist and FileExists(ExpandConstant('{tmp}\' + VCRedistFileName));
-      DownloadedWebView2 := NeedWebView2 and FileExists(ExpandConstant('{tmp}\' + WebView2FileName));
-    except
-      if DownloadPage.AbortedByUser then begin
-        Log('Prerequisite download aborted by user.');
-        Result := False;
+    { A failed VC++ transfer must neither authorize a partial file nor block Focus. }
+    for ComponentIndex := 1 to 2 do begin
+      DownloadPage.Clear;
+      if ComponentIndex = 1 then begin
+        if not NeedVCRedist then Continue;
+        Target := VCRedistFileName;
+        DownloadPage.Add(VCRedistUrl, Target, '');
       end else begin
-        Log('Prerequisite download failed: ' + GetExceptionMessage);
-        DownloadedVCRedist := NeedVCRedist and FileExists(ExpandConstant('{tmp}\' + VCRedistFileName));
-        DownloadedWebView2 := NeedWebView2 and FileExists(ExpandConstant('{tmp}\' + WebView2FileName));
-        Result := True;
+        if not NeedWebView2 then Continue;
+        Target := WebView2FileName;
+        DownloadPage.Add(WebView2Url, Target, '');
+      end;
+      try
+        DownloadPage.Download;
+        if ComponentIndex = 1 then DownloadedVCRedist := True
+        else DownloadedWebView2 := True;
+      except
+        DeleteFile(ExpandConstant('{tmp}\') + Target);
+        if DownloadPage.AbortedByUser then begin
+          Log('Prerequisite download aborted by user.');
+          IncludeComponents.Checked := False;
+          Result := False;
+          Exit;
+        end else begin
+          Log('Prerequisite download failed: ' + GetExceptionMessage);
+          Result := True;
+        end;
       end;
     end;
   finally
@@ -360,12 +397,14 @@ procedure InstallPrerequisitesAfterExtract;
 var
   VCPath, WV2Path: String;
   ErrorCode: Integer;
+  Verified: TFileStream;
 begin
   if WizardSilent then Exit;
 
   if DownloadedVCRedist then begin
     VCPath := ExpandConstant('{tmp}\' + VCRedistFileName);
-    if FileExists(VCPath) then begin
+    Verified := OpenVerifiedComponent(VCPath);
+    if Verified <> nil then try
       WizardForm.StatusLabel.Caption := CustomMessage('PrereqInstallingVC');
       Log('Launching VC++ Redistributable installer: ' + VCPath);
       if not ShellExec('', VCPath, '/install /passive /norestart', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ErrorCode) then begin
@@ -376,12 +415,15 @@ begin
         NeedVCRedist := False;
         Log('VC++ 2015-2022 (x64) Runtime installed and verified.');
       end;
+    finally
+      Verified.Free;
     end;
   end;
 
   if DownloadedWebView2 then begin
     WV2Path := ExpandConstant('{tmp}\' + WebView2FileName);
-    if FileExists(WV2Path) then begin
+    Verified := OpenVerifiedComponent(WV2Path);
+    if Verified <> nil then try
       WizardForm.StatusLabel.Caption := CustomMessage('PrereqInstallingWV2');
       Log('Launching WebView2 Evergreen Bootstrapper: ' + WV2Path);
       if Exec(WV2Path, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) then begin
@@ -389,6 +431,8 @@ begin
         Log(Format('WebView2 bootstrapper finished (ExitCode=%d, Verified=%d).', [ErrorCode, Ord(not NeedWebView2)]));
       end else
         Log(Format('WebView2 bootstrapper failed to start (ErrorCode=%d).', [ErrorCode]));
+    finally
+      Verified.Free;
     end;
   end;
 end;

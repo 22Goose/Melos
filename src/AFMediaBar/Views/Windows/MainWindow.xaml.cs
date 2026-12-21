@@ -1336,6 +1336,8 @@ namespace AFMediaBar.Views.Windows
                     ? Visibility.Visible : Visibility.Collapsed;
             if (TrayDesktopCardMenuItem is not null)
                 TrayDesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
+            TrayRestoreDesktopCardInput.Visibility = SettingsManager.Current.Interaction.DesktopCardClickThrough
+                ? Visibility.Visible : Visibility.Collapsed;
             TaskbarSpaceHintMenuItem.Visibility =
                 !TaskbarEnvironmentRecovering && _taskbarWindows.Count > 0 && _taskbarWindows.All(window => window.HasNoTaskbarSpace)
                     ? Visibility.Visible : Visibility.Collapsed;
@@ -1577,17 +1579,17 @@ namespace AFMediaBar.Views.Windows
             {
                 bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
-                if (exclusive)
-                    return true;
-
                 var hwnd = GetForegroundWindow();
                 if (hwnd == IntPtr.Zero)
-                    return false;
+                    return exclusive;
 
                 GetWindowThreadProcessId(hwnd, out var processId);
                 bool isOwnProcess = processId == Environment.ProcessId;
                 var classNameBuilder = new System.Text.StringBuilder(256);
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                var className = classNameBuilder.ToString();
+                if (exclusive)
+                    return !DisplayMonitorService.IsShellSurface(className, processId);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
                 bool hasCaption = HasWindowCaptionStyle(style);
@@ -1606,7 +1608,8 @@ namespace AFMediaBar.Views.Windows
                     monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                    !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch
             {
@@ -1700,6 +1703,9 @@ namespace AFMediaBar.Views.Windows
             }));
         }
 
+        private void TrayRestoreDesktopCardInput_Click(object sender, RoutedEventArgs e) =>
+            SettingsManager.SetInteractionSettings(SettingsManager.Current.Interaction with { DesktopCardClickThrough = false });
+
         private void TrayDesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var current = SettingsManager.Current.DesktopCard;
@@ -1751,7 +1757,7 @@ namespace AFMediaBar.Views.Windows
                 // Applying a preference to a visible card must not take keyboard focus from Settings.
                 if (!existing.IsVisible)
                     existing.Show();
-                else if (promote)
+                else if (promote && !SettingsManager.Current.Interaction.DesktopCardClickThrough)
                     existing.Activate();
                 return;
             }
@@ -1901,10 +1907,17 @@ namespace AFMediaBar.Views.Windows
 
                 bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
+                if (hwnd == IntPtr.Zero)
+                    return exclusive;
+
+                GetWindowThreadProcessId(hwnd, out var processId);
+                var classNameBuilder = new System.Text.StringBuilder(256);
+                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                var className = classNameBuilder.ToString();
                 if (exclusive)
                 {
-                    if (hwnd == IntPtr.Zero)
-                        return true;
+                    if (DisplayMonitorService.IsShellSurface(className, processId))
+                        return false;
 
                     var exclusiveMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
                     var exclusiveInfo = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
@@ -1913,13 +1926,10 @@ namespace AFMediaBar.Views.Windows
                         (exclusiveInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
                 }
 
-                if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+                if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
                     return false;
 
-                GetWindowThreadProcessId(hwnd, out var processId);
                 bool isOwnProcess = processId == Environment.ProcessId;
-                var classNameBuilder = new System.Text.StringBuilder(256);
-                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
                 bool hasCaption = HasWindowCaptionStyle(style);
@@ -1941,7 +1951,8 @@ namespace AFMediaBar.Views.Windows
                     monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                    !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch
             {

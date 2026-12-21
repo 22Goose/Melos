@@ -26,7 +26,12 @@ public sealed class TaskbarStallTests
         theme(ApplicationTheme.Light, Colors.Green);
         Assert.AreEqual(0, changes);
         theme(ApplicationTheme.Dark, Colors.Green);
-        Assert.AreEqual(1, changes);
+        Assert.AreEqual(0, changes, "Switching between surfaces that share the same record must not touch Explorer.");
+        theme(ApplicationTheme.HighContrast, Colors.Green);
+        theme(ApplicationTheme.HighContrast, Colors.Red);
+        Assert.AreEqual(1, changes, "Changing to a contrasting silhouette must publish exactly once.");
+        theme(ApplicationTheme.Light, Colors.Red);
+        Assert.AreEqual(2, changes);
     }
 
     [TestMethod]
@@ -66,14 +71,17 @@ public sealed class TaskbarStallTests
     }
 
     [TestMethod]
+    [TestCategory("BUG-661")]
     public void Bug459_IndependentBandCountsSurviveResetAndIdleRelease()
     {
-        using var released = new AutoResetEvent(false);
+        // Dispose returns before the worker's final release. Count notifications without
+        // closing a wait handle under that worker or coalescing reset and idle signals.
+        int releases = 0;
         using var pump = new AudioCapturePump((slot, frame) =>
         {
             frame.Available = true;
             Array.Fill(frame.Bands, (float)slot);
-        }, () => released.Set(), 120);
+        }, () => Interlocked.Increment(ref releases), 120);
         float[] small = new float[4], large = new float[24];
         bool ReadBoth()
         {
@@ -86,10 +94,14 @@ public sealed class TaskbarStallTests
         pump.Reset();
         Assert.IsFalse(ReadBoth());
         Assert.IsTrue(SpinWait.SpinUntil(ReadBoth, 2000));
-        Assert.IsTrue(released.WaitOne(2000));
-        Assert.IsTrue(released.WaitOne(2000));
+        Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref releases) >= 2, 4000),
+            "Both reset and idle must release the active capture.");
         Assert.IsFalse(ReadBoth());
         Assert.IsTrue(SpinWait.SpinUntil(ReadBoth, 2000));
+        pump.Dispose();
+        Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref releases) >= 3, 2000),
+            "The reactivated capture must also release on shutdown.");
+        Assert.IsFalse(ReadBoth());
     }
 
     [TestMethod]

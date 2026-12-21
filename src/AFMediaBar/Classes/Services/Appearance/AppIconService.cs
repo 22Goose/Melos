@@ -85,13 +85,8 @@ public sealed class AppIconService : IDisposable
     }
 
     /// <summary>
-    /// 当前托盘图标的图形。
-    ///
-    /// 托盘坐在**任务栏**上，因此它跟的是 Windows 的「系统模式」（`SystemUsesLightTheme`），而不是本程序的主题：Windows
-    /// 允许两者分开设置（任务栏浅色 + 应用深色是合法组合），跟错一方就会出现"深色图形贴在深色任务栏上"。
-    /// The artwork for the tray icon. The tray sits on the **taskbar**, so it follows the Windows "system mode"
-    /// (`SystemUsesLightTheme`) rather than this application's theme: Windows lets the two be set separately (a light taskbar with
-    /// dark applications is a legal combination), and following the wrong one leaves dark artwork on a dark taskbar.
+    /// 按任务栏像素尺寸加载蓝白唱片。高对比度模式下使用单色图形。
+    /// Load the color record at taskbar size, with monochrome artwork for high contrast.
     /// </summary>
     /// <returns>图标句柄的所有权包；资源不可用时为 null。/ An ownership wrapper for the icon handle, or null when unavailable.</returns>
     public TrayIcon? ResolveTrayIcon()
@@ -156,7 +151,7 @@ public sealed class AppIconService : IDisposable
             return;
         }
 
-        // Album accents do not change the monochrome artwork. The tray handles DPI separately.
+        // Album accents do not change the application artwork. The tray handles DPI separately.
         var artwork = AppIconPolicy.ResolveArtworkUri(theme, SystemColors.WindowColor);
         if (artwork == _windowArtwork) return;
         _windowArtwork = artwork;

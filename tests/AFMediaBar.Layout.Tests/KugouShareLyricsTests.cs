@@ -10,6 +10,29 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class KugouShareLyricsTests
 {
+    [TestMethod]
+    public async Task Bug648_PcHashLookupPreservesCandidatesAndBoundsTheResponse()
+    {
+        const string payload = """
+            {"candidates":[{"id":"1","accesskey":"sample1","song":"Song","singer":"First","duration":273000},
+                           {"id":"2","accesskey":"sample2","song":"Song","singer":"Second","duration":275000}]}
+            """;
+        var transport = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(payload, Encoding.UTF8, "application/json") });
+        using var client = new HttpClient(transport);
+        var response = await KugouLyricsProvider.SearchByHashAsync(client, "abc&other=1", default);
+        Assert.AreEqual("https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=abc%26other%3D1",
+            transport.Visited.Single().AbsoluteUri);
+        Assert.AreEqual(2, response!.Candidates!.Count());
+        Assert.AreEqual("sample2", response.Candidates.Last().AccessKey);
+        Assert.AreEqual(275000, response.Candidates.Last().Duration);
+
+        using var oversized = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new ByteArrayContent(new byte[512 * 1024 + 1]) }));
+        await Assert.ThrowsExceptionAsync<HttpRequestException>(async () =>
+            await KugouLyricsProvider.SearchByHashAsync(oversized, "abc", default));
+    }
+
     private const string Hash = "02D3436CAF1E96BEE00EF53DC6D14269";
 
     [DataTestMethod]

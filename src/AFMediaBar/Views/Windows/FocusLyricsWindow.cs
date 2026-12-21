@@ -166,6 +166,13 @@ public sealed class FocusLyricsWindow : Window
     private int _suspendVersion;
     private int _seekVersion;
     private volatile bool _closed;
+    private uint _previousExecutionState;
+    private bool _wakeRequestFailed;
+    private bool _wakeReleaseFailureLogged;
+    private const uint ExecutionContinuous = 0x80000000;
+    private const uint ExecutionSystemRequired = 0x1;
+    private const uint ExecutionDisplayRequired = 0x2;
+
 
     private bool IsPageReady => _delivery.IsPageReady;
     private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned || _occluded;
@@ -224,6 +231,7 @@ public sealed class FocusLyricsWindow : Window
             _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
         }
         Loaded += InitializePage;
+        IsVisibleChanged += (_, _) => SyncScreenWake();
         Activated += OnWindowActivated;
         Deactivated += OnWindowDeactivated;
         DpiChanged += (_, _) =>
@@ -248,7 +256,8 @@ public sealed class FocusLyricsWindow : Window
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (_closed) return;
-        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation) and not nameof(AppSettings.Appearance))
+        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation) and
+            not nameof(AppSettings.Appearance) and not nameof(AppSettings.Interaction))
             return;
         if (Dispatcher.CheckAccess())
         {
@@ -649,6 +658,7 @@ public sealed class FocusLyricsWindow : Window
         // A reload replaces the JS listener even when its URL has not changed.
         _stateAckRetryTimer.Stop();
         _delivery.BeginNavigation(e.NavigationId);
+        SyncScreenWake();
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -718,6 +728,7 @@ public sealed class FocusLyricsWindow : Window
         _occlusionTimer.Stop();
         _stateAckRetryTimer.Stop();
         _delivery.Reset();
+        SyncScreenWake();
         if (_core is not null)
         {
             _core.NavigationStarting -= OnNavigationStarting;
@@ -1145,8 +1156,38 @@ public sealed class FocusLyricsWindow : Window
         return NativeMethods.GetWindowRect(hwnd, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top;
     }
 
+    internal static bool ShouldKeepScreenOn(bool enabled, bool fullScreen, bool visible, bool pageActive,
+        MediaSnapshot? snapshot) =>
+        enabled && fullScreen && visible && pageActive && snapshot is { IsConnected: true, IsPlaying: true };
+
+    // The request belongs to the calling thread. Acquire and restore on the window dispatcher only.
+    private void SyncScreenWake()
+    {
+        bool enabled = SettingsManager.Current.Interaction.FocusKeepScreenOn;
+        if (!enabled && _previousExecutionState == 0 && !_wakeRequestFailed) return;
+        bool requested = ShouldKeepScreenOn(enabled, _fullScreen, IsVisible,
+            !_closed && !_browserDisposed && IsPageReady && !ShouldSuspendBrowser &&
+            !_suspendInFlight && _core is { IsSuspended: false }, _media.CurrentSnapshot);
+        if (!requested) _wakeRequestFailed = false;
+        if (requested == (_previousExecutionState != 0) || _wakeRequestFailed) return;
+        uint previous = NativeMethods.SetThreadExecutionState(requested
+            ? ExecutionContinuous | ExecutionDisplayRequired | ExecutionSystemRequired
+            : ExecutionContinuous | _previousExecutionState);
+        if (previous == 0)
+        {
+            _wakeRequestFailed = requested;
+            if (_wakeReleaseFailureLogged) return;
+            _wakeReleaseFailureLogged = !requested;
+            AppLogService.Current?.Warn("FocusLyrics", $"SetThreadExecutionState failed (keep awake: {requested})");
+            return;
+        }
+        _wakeReleaseFailureLogged = false;
+        _previousExecutionState = requested ? previous : 0;
+    }
+
     private void SyncBrowserSuspension()
     {
+        SyncScreenWake();
         if (_browser is null || _browserDisposed || _closed) return;
         var version = ++_suspendVersion;
         if (ShouldSuspendBrowser)
@@ -1278,6 +1319,7 @@ public sealed class FocusLyricsWindow : Window
 
     private void PublishState(bool forceFullState, bool syncClock = false)
     {
+        SyncScreenWake();
         if (!IsPageReady || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
         var now = Stopwatch.GetTimestamp();
@@ -1371,6 +1413,7 @@ public sealed class FocusLyricsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        SyncScreenWake();
         _suspendVersion++;
         _current = null;
         PresentationChanged?.Invoke();

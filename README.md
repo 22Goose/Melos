@@ -2,10 +2,7 @@
 
 <div align="center">
 
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
-    <img src="docs/assets/icon_dark.png" alt="Melos 唱片与唱片套标识" width="132" height="132">
-  </picture>
+  <img src="docs/assets/melos.png" alt="Melos" width="132" height="132">
 
   <h3>把桌面的空白，留给一直陪着你的歌。</h3>
 
@@ -16,7 +13,7 @@
   <p>
     <a href="https://github.com/Yourkaikai/Melos/releases/latest"><img src="https://img.shields.io/github/v/release/Yourkaikai/Melos?style=flat-square&label=Release&color=111111" alt="Latest Release"></a>
     <img src="https://img.shields.io/badge/Windows-10%201809%2B%20%2F%2011%20x64-27272A?style=flat-square" alt="Windows 10 1809+ / 11 x64">
-    <a href="COPYING"><img src="https://img.shields.io/github/license/Yourkaikai/Melos?style=flat-square&color=3F3F46" alt="License"></a>
+    <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3F3F46?style=flat-square" alt="GPL-3.0-or-later"></a>
     <a href="https://github.com/Yourkaikai/Melos/stargazers"><img src="https://img.shields.io/github/stars/Yourkaikai/Melos?style=flat-square&color=18181B" alt="Stars"></a>
     <a href="https://github.com/Yourkaikai/Melos/releases"><img src="https://img.shields.io/github/downloads/Yourkaikai/Melos/total?style=flat-square&label=Downloads&color=27272A" alt="Downloads"></a>
   </p>
@@ -158,6 +155,13 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ## 隐私与安全
 
+**开发中，尚未随 V2.0.13 发布**
+
+- 手动安装时，缺少微软组件的电脑可取消勾选联网补装。向导只会启动下载完成、签名可信且发布者为 Microsoft Corporation 的组件。跳过后部分功能可能暂不可用，联网后可重新运行安装包。
+- 「设置 → 歌词 → 更换歌词」只查询已开启的来源，使用和日常匹配相同的歌曲信息。选择后，本机最多保存 64 条曲目标识摘要、来源和条目编号，不保存歌词正文。没有固定编号的选择只对本次播放生效。点击「恢复自动」可清除当前曲目的选择。
+
+**当前版本**
+
 - 选择「国内直连」时，浏览器直接向 CNB 及其分发网络请求文件。对方会收到 IP 地址和文件路径。网站无法读取浏览器保存的文件，可按「下载后怎样核对安装包？」中的步骤自行核对。
 - 选择「多线下载」或「快速下载」时，浏览器会联系第三方加速站点（`v4.gh-proxy.org`、`cdn.gh-proxy.org`、`gh-proxy.com`）。站点会收到 IP 地址、公开的 GitHub 链接和请求的文件区间。请求不携带登录凭据或来源页。保存前会核对完整文件的 SHA-256。暂停或中断后可在同一页面继续，刷新、关闭或取消会丢弃未完成的分片。
 - Melos 在本机读取播放状态和调节音量，无广告、无遥测。
@@ -211,12 +215,12 @@ dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-c
 
 ## 许可与致谢
 
-Melos 由 Yourkaikai 维护，按 [GPL-3.0-or-later](COPYING) 分发。感谢以下开源项目及其贡献者，随附的第三方组件保留其原有署名和许可：
+Melos 由 Yourkaikai 维护，按 [GPL-3.0-or-later](COPYING) 分发。第三方代码保留原有署名和许可。
 
-- AF Media Bar 由 AmorFate 发起，使用 [MIT License](LICENSE)。[上游仓库](https://github.com/Fervent-Tempo/AF-Media-Bar) · [上游贡献者](docs/contributors.json)
+- [随附代码的 MIT 许可与版权声明](LICENSE)
 - 窗口、任务栏和封面等功能沿用了 FluentFlyout 的 GPL-3.0-or-later 代码。[FluentFlyout](https://github.com/unchihugo/FluentFlyout)
 - 水纹及极光等材质使用了 Meer Bahadin 的 GradFlow，采用 MIT 许可。[GradFlow](https://github.com/meerbahadin/gradflow) · [GradFlow 许可声明](src/AFMediaBar/Resources/Shaders/GradFlow-LICENSE.txt)
 
 ## 赞助
 
-Melos 的赞赏入口位于官网的「支持 Melos」或软件设置页左侧「请喝奶茶」。上游作者 AmorFate 的赞赏渠道见 [爱发电](https://ifdian.net/a/amorfate)。
+Melos 的赞赏入口位于官网的「支持 Melos」或软件设置页左侧「请喝奶茶」。

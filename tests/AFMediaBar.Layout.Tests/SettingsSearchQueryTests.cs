@@ -15,6 +15,10 @@ namespace AFMediaBar.Layout.Tests;
 public class SettingsSearchQueryTests
 {
     [DataTestMethod]
+    [DataRow("防误拖", "Interaction.Row.DesktopCardPositionLocked.Title")]
+    [DataRow("滑鼠穿透", "Interaction.Row.DesktopCardClickThrough.Title")]
+    [DataRow("keep awake", "Interaction.Row.FocusKeepScreenOn.Title")]
+    [DataRow("防息屏", "Interaction.Row.FocusKeepScreenOn.Title")]
     [DataRow("隐藏桌面卡片", "DesktopCard.Settings.Open.Title")]
     [DataRow("隱藏桌面卡片", "DesktopCard.Settings.Open.Title")]
     [DataRow("hide desktop card", "DesktopCard.Settings.Open.Title")]

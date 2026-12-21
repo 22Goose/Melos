@@ -73,6 +73,17 @@ public static class FullscreenSuspensionPolicy
         return coverageRatio >= CoverageThreshold && !hasCaption;
     }
 
+    // BUG-635. Start, Search and regular UWP games can all use CoreWindow.
+    // Explorer also owns ordinary File Explorer windows, including F11 fullscreen.
+    internal static bool IsShellSurface(string className, string? processName)
+    {
+        if (IsShellClassName(className)) return true;
+        if (!TaskbarOverlayOwnerPolicy.IsShellOwned(processName)) return false;
+        return !string.Equals(System.IO.Path.GetFileNameWithoutExtension(processName), "explorer",
+                   StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(className, "XamlExplorerHostIslandWindow", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>类名是否属于桌面壳/任务栏。/ Whether the class name belongs to the desktop shell or the taskbar.</summary>
     public static bool IsShellClassName(string className)
     {

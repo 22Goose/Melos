@@ -226,6 +226,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             }
             // Let the first input turn finish before starting continuous render callbacks.
             using var operation = new UiFreezeWatchdog.Operation("Panel.ResumeMotion");
+            ResumeTaskbarScale();
             UpdatePlaybackMotion();
             RefreshPanelLyricRendering();
             UiFreezeWatchdog.MarkPanel("MotionResumed");
@@ -455,7 +456,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         PanelRoot.Opacity = motion.UseTransitions ? 0 : 1;
         PanelRoot.IsHitTestVisible = true;
-        PanelScale.ScaleX = motion.UseDecorativeEffects ? 1 - .085 * Math.Clamp(PanelMotionStrength, 0, 1) : 1;
+        PanelScale.ScaleX = EntranceScale(ResolveContentMotion(), PanelMotionStrength);
         PanelScale.ScaleY = PanelScale.ScaleX;
         PanelTranslate.X = 0;
         PanelTranslate.Y = 0;
@@ -524,6 +525,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             FadeContent(TimelineAvailable, 0);
             FadeContent(LyricTheaterRoot, 0);
         }
+        FadeContent(PanelTranslationButton, 202);
         FadeContent(PanelFocusButton, 202);
         FadeContent(PanelMoreButton, 202);
         var clip = new RectangleGeometry(from, 18, 18);
@@ -545,15 +547,32 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         TimeSpan.FromMilliseconds((130 + 72 * Math.Clamp(strength, 0, 1)) *
             Math.Sqrt(1 - Math.Clamp(opacity, 0, 1)));
 
+    internal static double EntranceScale(MotionProfile content, double strength) =>
+        content.UseDecorativeEffects ? 1 - .085 * Math.Clamp(strength, 0, 1) : 1;
+
+    // The popup stays at its final HWND bounds. Animate just its local transform
+    // about the anchor edge after the click's first frame, without a moving clip.
+    private void ResumeTaskbarScale()
+    {
+        if (!_anchorEdge.HasValue || _clickForeground.HasValue || PanelScale.ScaleX >= 1) return;
+        bool animate = ResolveContentMotion().UseDecorativeEffects && PanelMotionStrength > 0;
+        var duration = TimeSpan.FromMilliseconds(280);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, 1, duration, animate, easing: ease);
+        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleYProperty, 1, duration, animate, easing: ease);
+    }
+
     private void AnimatePanelOpen(MotionProfile motion)
     {
-        if (_anchorEdge.HasValue && motion.UseTransitions && ResolvePanelMotion().UseDecorativeEffects)
+        if (_anchorEdge.HasValue && motion.UseTransitions && ResolveContentMotion().UseDecorativeEffects)
         {
             PanelStack.Clip = null;
             var ease = new SineEase { EasingMode = EasingMode.EaseOut };
             ease.Freeze();
             GlassControlMotion.Animate(PanelRoot, OpacityProperty, 1,
                 TaskbarFadeIn(PanelRoot.Opacity, PanelMotionStrength), true, easing: ease);
+            ResumeTaskbarScale();
             return;
         }
         var duration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(482) : motion.PanelDuration;
@@ -681,6 +700,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         previous.RepeatMode == next.RepeatMode &&
         previous.LyricTimingOffsetTenths == next.LyricTimingOffsetTenths &&
         ReferenceEquals(previous.Artwork, next.Artwork) &&
+        !PanelColorFieldPolicy.CardAlbum.From(previous).ChangesPalette(PanelColorFieldPolicy.CardAlbum.From(next)) &&
         ReferenceEquals(previous.Lyrics, next.Lyrics) &&
         string.Equals(previous.LyricTimingKey, next.LyricTimingKey, StringComparison.Ordinal);
 
@@ -1616,6 +1636,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         StopPanelGlowFlowForClose();
         _paletteArtwork = null;
         _snapshot = MediaSnapshot.Disconnected;
+        _translationDocument = null;
         _paletteDestinations.Clear();
         _cardTopSheenHost = null;
         _colorOrbSilkScale = null;
@@ -1660,7 +1681,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             if (_isClosing || _surfaceDisposed) return;
             SyncColorFieldDitherVeil(_activeColorField, animate: false, TimeSpan.Zero);
-            UpdateMusicLightSubscription();
+            UpdatePlaybackMotion();
         });
     }
 
@@ -2680,7 +2701,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         // PrevLyricHost 不透明度严格归歌词与旋律舞台所有，绝不在此越权复位，彻底根治间奏波纹压字；
         // 同时统一通知旋律样式按钮按覆盖层状态显隐，根治与顶部浮层重合。
-        UpdateMelodyHoverHintVisibility(animate: false);
+        SyncMelodyShortcut();
     }
 
     private void ApplyOnboardingBannerState()

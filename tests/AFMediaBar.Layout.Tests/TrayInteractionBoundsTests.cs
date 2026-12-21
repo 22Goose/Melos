@@ -89,6 +89,48 @@ public sealed class TrayInteractionBoundsTests
     }
 
     [STATestMethod]
+    public void PreviewNeverScalesOrStartsAtFullBrightnessBeforeItsFirstFrame()
+    {
+        var card = new TrayPreviewContent { Opacity = 0 };
+        card.Reveal();
+        bool animated = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast &&
+            MotionPolicy.ResolveCurrent().UseDecorativeEffects;
+        Assert.AreEqual(animated ? 0d : 1d, card.Opacity);
+        Assert.AreEqual(animated ? 0d : 1d, card.Caption.Opacity);
+        Assert.IsTrue(card.RenderTransform.Value.IsIdentity);
+    }
+
+    [STATestMethod]
+    public void WheelFeedbackIsTransientAndIndependentOfTooltipReadsAndPlaybackTicks()
+    {
+        var shell = Detached<ShellTrayIconService>();
+        var card = new TrayPreviewContent();
+        var song = MediaSnapshot.Disconnected with { Title = "海上月光", Artist = "Melos" };
+        card.UpdateSong(song);
+        int notifications = 0;
+        shell.WheelFeedbackChanged += () => { notifications++; card.ShowFeedback(shell.WheelFeedback); };
+        var level = new PreviewVolume(100);
+        shell.UpdateTooltip("100%", level);
+        Assert.AreEqual(0, notifications);
+        Assert.AreEqual(Visibility.Visible, card.ArtistSlot.Visibility);
+        shell.UpdateTooltip("100%", level, wheelFeedback: true);
+        shell.UpdateTooltip("100%", level, wheelFeedback: true);
+        Assert.AreEqual(2, notifications);
+        Assert.AreEqual("100%", card.Level.Text);
+        Assert.AreEqual(Visibility.Hidden, card.ArtistSlot.Visibility);
+        card.UpdateSong(song with { Artist = "告五人" });
+        Assert.AreEqual(Visibility.Visible, card.VolumeRow.Visibility);
+        card.ShowFeedback(shell.WheelFeedback with { Until = Environment.TickCount64 - 1 });
+        Assert.AreEqual(Visibility.Collapsed, card.Footer.Visibility);
+        Assert.AreEqual(Visibility.Visible, card.ArtistSlot.Visibility);
+        Assert.AreEqual("告五人", card.Artist.Text);
+        shell.UpdateTooltip("耳机", null, wheelFeedback: true);
+        Assert.AreEqual("耳机", card.Hint.Text);
+        shell.ClearWheelFeedback();
+        Assert.AreEqual(Visibility.Collapsed, card.Footer.Visibility);
+    }
+
+    [STATestMethod]
     public void Bug590_VolumeChangesKeepTheSameRailAndUseRealRoundedWidths()
     {
         var preview = new TrayPreviewContent();
@@ -186,7 +228,8 @@ public sealed class TrayInteractionBoundsTests
         Assert.AreEqual(TextWrapping.Wrap, card.Track.TextWrapping);
         Assert.IsTrue(card.Track.ActualHeight > card.Track.LineHeight * 1.5);
         Assert.IsTrue(Bounds(card.Track).Bottom <= Bounds(card.Artist).Top + 1);
-        Assert.IsTrue(Bounds(card.Artist).Bottom < Bounds(card.Footer).Top);
+        Assert.AreEqual(Visibility.Hidden, card.ArtistSlot.Visibility);
+        Assert.IsTrue(Bounds(card.Track).Bottom < Bounds(card.Footer).Top);
         Assert.IsTrue(Bounds(card.Footer).Bottom < Bounds(card.Plate).Bottom);
 
         var title = string.Concat(Enumerable.Repeat("Merry Christmas Mr. Lawrence (劳伦斯先生，圣诞快乐) ", 3));
@@ -218,7 +261,7 @@ public sealed class TrayInteractionBoundsTests
     }
 
     [STATestMethod]
-    public void Bug591_PreviewFooterAndCaptionEdgeStayPutWhenTheSongChanges()
+    public void Bug591_PreviewFeedbackUsesArtistSlotWithoutShiftingTitleOrCaptionEdge()
     {
         var art = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new[] { -1 }, 4);
         var song = MediaSnapshot.Disconnected with { IsConnected = true, Artwork = art, Title = "海上月光", Artist = "Melos" };
@@ -229,27 +272,41 @@ public sealed class TrayInteractionBoundsTests
             Rect Bounds(FrameworkElement e) => new(e.TranslatePoint(new Point(), card), e.RenderSize);
             Rect Draw(MediaSnapshot current, PreviewVolume? level = null)
             {
-                card.Update(current, "长按拖出", level, pullHint: !level.HasValue);
+                card.Update(current, null);
+                var viewport = new Size(card.Width, card.Height);
+                card.Measure(viewport);
+                card.Arrange(new Rect(viewport));
+                card.UpdateLayout();
+                Assert.AreEqual(Visibility.Visible, card.ArtistSlot.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, card.Footer.Visibility);
+                var title = Bounds(card.Track);
+                var artist = Bounds(card.ArtistSlot);
+                card.UpdateHint("长按拖出", level, pullHint: !level.HasValue);
                 var size = new Size(card.Width, card.Height);
                 card.Measure(size);
                 card.Arrange(new Rect(size));
                 card.UpdateLayout();
                 Assert.IsTrue(Bounds(card.Track).Top > Bounds(card.Plate).Top);
-                Assert.IsTrue(Bounds(card.Artist).Bottom < Bounds(card.Footer).Top);
+                Assert.AreEqual(Visibility.Hidden, card.ArtistSlot.Visibility);
+                Assert.AreEqual(title, Bounds(card.Track));
+                Assert.AreEqual(artist, Bounds(card.Footer));
+                Assert.IsTrue(title.Bottom < artist.Top && artist.Bottom < Bounds(card.Plate).Bottom);
                 Assert.AreEqual(Bounds(card.Track).Left, Bounds(card.Footer).Left, .01);
                 return Bounds(card.Footer);
             }
 
             var original = Draw(song);
-            Assert.AreEqual(10, Bounds(card.Plate).Bottom - original.Bottom, .9);
+            Assert.AreEqual(25, Bounds(card.Plate).Bottom - original.Bottom, 1.6);
             var longer = song with { Title = "Sweeter Than Fiction (From One Chance)" };
-            Assert.AreEqual(original, Draw(longer));
+            var wrapped = Draw(longer);
+            Assert.AreEqual(original.Left, wrapped.Left, .01);
+            Assert.AreEqual(10, wrapped.Top - original.Top, 1);
             Assert.AreEqual(TextWrapping.Wrap, card.Track.TextWrapping);
             Assert.AreEqual(original, Draw(song with { Artwork = null }, new PreviewVolume(48)));
             var bare = Bounds(card.Fallback);
             Assert.AreEqual(16, original.Left - bare.Right, 1);
             Assert.AreEqual(bare.Left + bare.Width / 2, Bounds(card.Status).Left + card.Status.ActualWidth / 2, .6);
-            Assert.AreEqual(original, Draw(longer, new PreviewVolume(1)));
+            Assert.AreEqual(wrapped, Draw(longer, new PreviewVolume(1)));
             Assert.AreEqual(14, original.Left - Bounds(card.Record).Right, 1);
             Assert.AreEqual(original, Draw(song, new PreviewVolume(100)));
         }
@@ -319,6 +376,45 @@ public sealed class TrayInteractionBoundsTests
             Assert.IsFalse(window.ShowActivated || window.Focusable || window.IsHitTestVisible || window.ShowInTaskbar);
         }
         finally { window.Close(); }
+    }
+
+    [STATestMethod]
+    public void HidingTrayMusicCancelsPreviewAndRedactsNativeTooltipAcrossTrackChanges()
+    {
+        var shell = Detached<ShellTrayIconService>();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, Title = "冬の花", Artist = "宮本浩次" };
+        string Tip() => (string)typeof(ShellTrayIconService).GetField("_tooltipText", Private)!.GetValue(shell)!;
+        using var host = new TrayTrackPreview(shell, Detached<MediaSessionService>());
+        shell.UpdateTrack(song);
+        Assert.IsTrue(shell.HasTrackPreview);
+        var cancellations = 0;
+        shell.TooltipClosing += () => cancellations++;
+        shell.SetTrackHidden(true);
+        Assert.AreEqual(1, cancellations);
+        Assert.IsFalse(shell.HasTrackPreview);
+        Assert.AreEqual("Melos", Tip());
+        shell.UpdateTooltip("音量 58%");
+        shell.UpdateTrack(song with { Title = "法兰西多士", Artist = "告五人" });
+        shell.SetTrackHidden(true);
+        Assert.AreEqual(1, cancellations);
+        Assert.IsFalse(shell.HasTrackPreview);
+        Assert.AreEqual("音量 58%", Tip());
+        shell.UpdateTooltip(null);
+        Assert.AreEqual("Melos", Tip());
+        shell.SetTrackHidden(false);
+        Assert.IsTrue(shell.HasTrackPreview);
+        Assert.AreEqual("法兰西多士 - 告五人", Tip());
+
+        // A failed custom window falls back to the Windows tooltip. Respect
+        // the preference there, and never revive the failed window on toggling.
+        shell.EnableTrackPreview(false);
+        shell.SetTrackHidden(true);
+        Assert.AreEqual("Melos", Tip());
+        shell.SetTrackHidden(false);
+        Assert.IsFalse(shell.HasTrackPreview);
+        Assert.AreEqual("法兰西多士 - 告五人", Tip());
+        shell.UpdateTrack(null);
+        Assert.AreEqual("Melos", Tip());
     }
 
     [STATestMethod]

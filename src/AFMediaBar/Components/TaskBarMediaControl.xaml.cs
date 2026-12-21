@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -106,6 +107,7 @@ namespace AFMediaBar.Components
             AttachProgressInput(TaskbarRestProgressHitRail);
 
             WireTransportPressFeedback();
+            WireTransportClickFallback();
 
 
 
@@ -169,6 +171,11 @@ namespace AFMediaBar.Components
             SongInfoStackPanel.ToolTipOpening += GuardTooltipOwnerOpening;
             SongInfoStackPanel.ToolTipOpening += (_, e) => { if (CardPeekVisible) e.Handled = true; };
             SongImageBorder.ToolTipOpening += GuardTooltipOwnerOpening;
+            // Keep the full accessible label. Pointer hover already owns one non-activating side preview.
+            SongImageBorder.ToolTipOpening += (_, e) =>
+            {
+                if (CardPeekVisible || (IsCompactVerticalPureCover && SongImageBorder.IsMouseOver)) e.Handled = true;
+            };
             // 无媒体时的高频动作是"在音符上滚轮挑播放器"，因此音符另持一个自己的提示实例：只有实例固定，
             // 内容才能在不关闭气泡的情况下改写（见 SetQuickLaunchPreview）。
             // With no media the frequent action is "pick a player by wheeling over the note", so the note carries a tooltip instance of its own:
@@ -342,6 +349,7 @@ namespace AFMediaBar.Components
         private FrameworkElement _volumeSurface;
         private WheelGestureSlot? _appliedWheelSlot;
         private bool _wheelResultShown;
+        private long _peekFeedbackUntil;
 
         /// <summary>最近一次写入提示的滚轮结果；曲名随媒体变化的结果靠它重新读一次。/ The last wheel result written into the tooltip, used to re-read a title that follows the media.</summary>
         private WheelTooltipResult? _wheelResult;
@@ -545,6 +553,9 @@ namespace AFMediaBar.Components
         internal double VerticalPrimaryTextHeightDip { get; private set; }
         private bool IsCompactVerticalPureCover => _currentMode == WindowMode.Taskbar && _isVertical && _compactVerticalCover;
 
+        internal string? CompactVerticalLyric =>
+            IsCompactVerticalPureCover && _isConnected && SettingsManager.Current.LyricsEnabled ? _activeLyric : null;
+
         private string BuildCompactVerticalTrackTooltip()
         {
             var title = _actualTitle?.Trim() ?? string.Empty;
@@ -565,11 +576,12 @@ namespace AFMediaBar.Components
             if (!_isConnected || !IsCompactVerticalPureCover)
                 return;
 
-            var text = BuildCompactVerticalTrackTooltip();
+            var text = SettingsManager.Current.Interaction.HideCapsuleTrackPreview
+                ? string.Empty : BuildCompactVerticalTrackTooltip();
             bool enabled = !SuppressWheelHintForVolume && !string.IsNullOrWhiteSpace(text);
             // In the narrow vertical layout this owner describes the track, not the wheel.
             SetTooltipOwnerEnabled(SongImageBorder, _artworkWheelTooltip, enabled);
-            if (enabled && _artworkWheelTooltip.Content as string != text)
+            if (_artworkWheelTooltip.Content as string != text)
                 _artworkWheelTooltip.Content = text;
         }
 
@@ -731,6 +743,7 @@ namespace AFMediaBar.Components
 
             _appliedWheelSlot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
             _wheelResultShown = true;
+            _peekFeedbackUntil = Environment.TickCount64 + PreviewFeedback.DurationMs;
             _wheelResult = result;
             SetWheelTooltipText(WheelTooltipPolicy.BuildResult(result.ActionName, result.Detail));
         }
@@ -890,21 +903,26 @@ namespace AFMediaBar.Components
             while (source is not null && source != this)
             {
                 if (source == SongInfoStackPanel || source == HoverRevealHost ||
-                    (includeCover && source == SongImageBorder)) return true;
+                    ((includeCover || IsCompactVerticalPureCover) && source == SongImageBorder)) return true;
                 source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
             }
             return false;
         }
 
         internal bool CardPeekVisible { get; private set; }
-        internal string? CardPeekWheelHint => CanShowWheelHint && (_wheelResultShown || ChordWheelHeld)
-            ? _wheelTooltip.Content as string : null;
-
-        internal PreviewVolume? CardPeekVolume =>
-            CanShowWheelHint && _wheelResultShown && _wheelResult is { VolumePercent: int level }
-                ? new PreviewVolume(level, Modifier: _appliedWheelSlot == WheelGestureSlot.Chord
-                    ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
-                : null;
+        internal PreviewFeedback CardPeekFeedback
+        {
+            get
+            {
+                if (!CanShowWheelHint || !_wheelResultShown || Environment.TickCount64 >= _peekFeedbackUntil)
+                    return default;
+                PreviewVolume? volume = _wheelResult is { VolumePercent: int level }
+                    ? new PreviewVolume(level, Modifier: _appliedWheelSlot == WheelGestureSlot.Chord
+                        ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
+                    : null;
+                return new PreviewFeedback(_wheelTooltip.Content as string, volume, _peekFeedbackUntil);
+            }
+        }
 
         internal void SetCardPeekVisible(bool visible)
         {
@@ -1306,7 +1324,7 @@ namespace AFMediaBar.Components
             SongLyricsContainer.MinHeight = mode == WindowMode.DynamicIsland ? 0 : TaskbarLyricDualRowClipHeightDip;
             SyncTaskbarBorderThickness();
             SongInfoSurface.ClipToBounds = verticalTaskbar;
-            SongTitle.TextWrapping = SongLyrics.TextWrapping = SongLyricsSecondary.TextWrapping = verticalTaskbar ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            SongTitle.TextWrapping = SongArtist.TextWrapping = SongLyrics.TextWrapping = SongLyricsSecondary.TextWrapping = verticalTaskbar ? TextWrapping.Wrap : TextWrapping.NoWrap;
             SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
             if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
             ApplyTaskbarExperienceSettings();
@@ -1468,7 +1486,7 @@ namespace AFMediaBar.Components
                 _ => TextAlignment.Center
             };
             SongMetadataPanel.Orientation = Orientation.Vertical;
-            SongArtistContainer.Margin = new Thickness(0, -1.5, 0, 0);
+            SongArtistContainer.Margin = new Thickness(0, _currentMode == WindowMode.Taskbar && _isVertical ? 1 : -1.5, 0, 0);
             var metadataAlignment = _currentMode == WindowMode.Taskbar && _isVertical ? TextAlignment.Center : experience.MediaTextAlignment switch
             {
                 TaskbarMediaTextAlignment.Center => TextAlignment.Center,
@@ -2058,7 +2076,7 @@ namespace AFMediaBar.Components
             }
 
             UpdateVerticalPauseBadge();
-            double textSideInset = innerWidth >= 50 ? 4 : 3;
+            const double textSideInset = TaskbarVerticalLayout.TextSideInset;
             double textWidth = Math.Max(20, innerWidth - 2 * textSideInset);
             double textTop = textGeometry.TextTop;
             double textHeight = Math.Max(0, innerHeight - textTop - textGeometry.BottomReserve);
@@ -2104,6 +2122,11 @@ namespace AFMediaBar.Components
             UpdateTaskbarProgress(advanceLyrics: false);
         }
 
+        internal double FitVerticalSlot(double width, double availableHeight) =>
+            TaskbarVerticalLayout.FitSlot(width, availableHeight,
+                _snapshot.Duration > 0 && SettingsManager.Current.TaskbarExperience.RestProgressVisible,
+                VerticalPrimaryTextHeightDip, VerticalFullTextHeightDip);
+
         private void ConfigureVerticalTextColumn(double textWidth)
         {
             SongTitleContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -2111,7 +2134,9 @@ namespace AFMediaBar.Components
             SongLyricsContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
             SongLyricsSecondaryContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
             SongTitleContainer.Width = SongArtistContainer.Width = SongLyricsContainer.Width = SongLyricsSecondaryContainer.Width = textWidth;
-            SongTitle.Width = SongArtist.Width = SongLyrics.Width = SongLyricsSecondary.Width = textWidth;
+            SongTitle.Width = BalancedSideCaption(SongTitle.Text, textWidth, SongTitle.FontSize);
+            SongArtist.Width = BalancedSideCaption(SongArtist.Text, textWidth, SongArtist.FontSize);
+            SongLyrics.Width = SongLyricsSecondary.Width = textWidth;
             SongLyricsHighlight.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
             if (SongLyricsActiveGlow is not null)
                 SongLyricsActiveGlow.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
@@ -3314,6 +3339,7 @@ namespace AFMediaBar.Components
             bool sameTrack = snapshot.IsConnected && PlaybackIdentity.From(_snapshot) == PlaybackIdentity.From(snapshot);
             if (!sameTrack)
             {
+                _uncapturedTransport = null;
                 _playbackRequest++;
                 _capsuleSeek.Cancel();
                 CancelProgressScrub(immediate: true);
@@ -4063,11 +4089,11 @@ namespace AFMediaBar.Components
                 // Measure the full request even in a short slot so text can return without a track change.
                 double targetHeight = verticalBarWidth;
                 double primaryHeight = 0, fullHeight = 0;
-                if (_isConnected && !TaskbarVerticalLayout.UsesCompactPureCover(verticalBarWidth))
+                if (_isConnected && TaskbarVerticalLayout.CanMeasureText(verticalBarWidth))
                 {
-                    double columnWidth = verticalBarWidth - 2 * TaskbarVerticalLayout.ConnectedBorderDip - 8;
+                    double columnWidth = verticalBarWidth -
+                        2 * (TaskbarVerticalLayout.ConnectedBorderDip + TaskbarVerticalLayout.TextSideInset);
                     // A previous cover-only layout can still carry another display's text width.
-                    ConfigureVerticalTextColumn(columnWidth);
                     bool showProgress = _snapshot.Duration > 0 && SettingsManager.Current.TaskbarExperience.Normalize().RestProgressVisible;
                     var geometry = TaskbarVerticalLayout.ResolveTextGeometry(verticalBarWidth, showProgress);
                     // 只按竖栏的高度上限折叠超长标题，不能用动画中间高度压缩下一次布局请求。
@@ -4077,6 +4103,7 @@ namespace AFMediaBar.Components
                     SongLyrics.MaxHeight = SongLyricsSecondary.MaxHeight =
                         Math.Floor(geometry.MaximumTextHeight / rowCount) - 1;
                     FitTaskbarFonts(columnWidth);
+                    ConfigureVerticalTextColumn(columnWidth);
                     var visiblePanel = lyricsVisible ? (FrameworkElement)SongLyricsPanel : SongMetadataPanel;
                     // WPF 尚未把 TextBlock 的变化传递到外层；立即测量时不能复用上一首或上一句的高度。
                     // WPF has not yet propagated a text change up the tree during a synchronous track or lyric switch.
@@ -4345,6 +4372,47 @@ namespace AFMediaBar.Components
                 SkipNextRequested?.Invoke(this, EventArgs.Empty);
                 e.Handled = true;
             }
+        }
+
+        private ButtonBase? _uncapturedTransport;
+
+        // On a non-activating surface, WPF can deliver both events but fail to capture on down.
+        // A successful capture commits the entire press to ButtonBase, even if it is later cancelled.
+        private void WireTransportClickFallback()
+        {
+            foreach (var button in new[] { TaskbarRestPreviousButton, TaskbarRestPlayPauseButton,
+                         TaskbarRestNextButton, TaskbarPreviousButton, TaskbarPlayPauseButton, TaskbarNextButton })
+            {
+                void Cancel()
+                {
+                    if (_uncapturedTransport == button)
+                        _uncapturedTransport = null;
+                }
+
+                button.PreviewMouseLeftButtonDown += (_, _) =>
+                    _uncapturedTransport = _currentMode == WindowMode.Taskbar && _snapshot.IsConnected &&
+                        button.IsEnabled && button.ClickMode == ClickMode.Release && Mouse.Captured is null ? button : null;
+                button.GotMouseCapture += (_, _) => Cancel();
+                button.MouseLeave += (_, _) => Cancel();
+                button.IsEnabledChanged += (_, _) => Cancel();
+                button.IsVisibleChanged += (_, _) => Cancel();
+                button.Click += (_, _) => Cancel();
+                button.PreviewMouseLeftButtonUp += (_, e) =>
+                {
+                    if (!TryConsumeUncapturedTransport(button, button.IsMouseOver))
+                        return;
+                    e.Handled = true;
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                };
+            }
+        }
+
+        internal bool TryConsumeUncapturedTransport(ButtonBase button, bool over)
+        {
+            var pressed = _uncapturedTransport;
+            _uncapturedTransport = null;
+            return pressed == button && over && button.IsEnabled && !button.IsPressed && Mouse.Captured is null &&
+                _currentMode == WindowMode.Taskbar && _snapshot.IsConnected && !ShouldSuppressSurfaceClick();
         }
 
         private void TaskbarPreviousButton_Click(object sender, RoutedEventArgs e) =>

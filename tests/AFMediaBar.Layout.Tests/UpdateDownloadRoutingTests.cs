@@ -116,6 +116,82 @@ public sealed class UpdateDownloadRoutingTests
     }
 
     [TestMethod]
+    [DataRow("denied", true)]
+    [DataRow("login", true)]
+    [DataRow("truncated", true)]
+    [DataRow("wrong-content", true)]
+    [DataRow("wrong-content", false)]
+    public async Task Bug645_DomesticFailuresFallBackWithoutInstallingUncheckedData(string failure, bool healthyOrigin)
+    {
+        const string suffix = "V2.0.13/Melos-Setup-V2.0.13.exe";
+        const string mirror = "https://cnb.cool/example/Melos/-/releases/download/" + suffix;
+        const string github = "https://github.com/Yourkaikai/Melos/releases/download/" + suffix;
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, product = "melos", version = "2.0.13",
+            packages = new[] { mirror, github }.Select(url => new { url, size = Package.Length, sha256 = Asset.Sha256 }),
+            accelerators = Array.Empty<string>(),
+            downloads = new { portableMirror = new { url = "https://cnb.cool/example/archive.zip" } }
+        });
+        var parsed = UpdateManifestParser.Parse(json, "melos").Manifest!;
+        var plan = UpdateSourcePlanPolicy.Prioritize(UpdateSourcePlanPolicy.BuildDownloadPlan(parsed), true, null);
+        Assert.AreEqual(2, plan.Count);
+        var damaged = (byte[])Package.Clone();
+        damaged[^1] ^= 1;
+        using var client = Client((host, _) => Task.FromResult(host switch
+        {
+            "cnb.cool" when failure == "denied" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+            "cnb.cool" when failure == "login" => Reply(new MemoryStream("<html>login</html>"u8.ToArray())),
+            "cnb.cool" when failure == "truncated" => Reply(new MemoryStream(Package[..^1])),
+            "cnb.cool" => Reply(new MemoryStream(damaged)),
+            "github.com" => Reply(new MemoryStream(healthyOrigin ? Package : damaged)),
+            _ => throw new InvalidOperationException("Unexpected host")
+        }));
+        var store = new UpdatePackageStore(_directory);
+        // Fullscreen deliberately skips probes, so the broken route is actually attempted.
+        var downloader = new UpdatePackageDownloader(store, client, TimeSpan.FromSeconds(3), () => true);
+        var selected = new List<string>();
+        var result = await downloader.DownloadFromPlanAsync(plan, parsed.Packages[0], parsed.Version,
+            s => selected.Add(s.HostName), null, default);
+        CollectionAssert.AreEqual(new[] { "cnb.cool", "github.com" }, selected);
+        Assert.AreEqual(healthyOrigin, result.Succeeded);
+        if (healthyOrigin)
+        {
+            Assert.AreEqual("github.com", result.SourceHost);
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(result.FilePath!));
+        }
+        else
+        {
+            Assert.IsNull(store.ReadPendingRecord());
+            Assert.IsFalse(Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, "*.exe").Any());
+        }
+    }
+
+    [TestMethod]
+    public async Task Bug645_RecentTrickleAfterBurstYieldsAtTenSecondsOnlyWithSpareCapacity()
+    {
+        const long kib = 1024;
+        using var client = Client((_, _) => Task.FromResult(Reply(new MemoryStream(Package))));
+        using var start = await UpdateDownloadStart.SelectAsync(client, [Direct, Mirror], TimeSpan.FromSeconds(2), default);
+        Assert.IsNotNull(start);
+        Assert.IsNotNull(start.FastBackup);
+        for (int i = 1; i <= 10; i++)
+        {
+            var total = 1200 * kib + i * 80 * kib;
+            Assert.AreEqual(i == 10, start.TryYieldToBackup(total, 120_000_000, TimeSpan.FromSeconds(i)));
+        }
+        using var noBackup = new UpdateDownloadStart(Direct, new HttpResponseMessage(), Stream.Null, default, 800_000);
+        using var recovered = await UpdateDownloadStart.SelectAsync(client, [Direct, Mirror], TimeSpan.FromSeconds(2), default);
+        Assert.IsNotNull(recovered);
+        for (int i = 1; i <= 12; i++)
+        {
+            Assert.IsFalse(noBackup.TryYieldToBackup(i * 70 * kib, 120_000_000, TimeSpan.FromSeconds(i)));
+            Assert.IsFalse(recovered.TryYieldToBackup((800 + i * 60 + Math.Max(0, i - 8) * 100) * kib,
+                120_000_000, TimeSpan.FromSeconds(i)));
+        }
+    }
+
+    [TestMethod]
     public async Task Bug489_EarlyBurstDoesNotMaskAStalledSecondMiB()
     {
         const long mib = 1024 * 1024;
@@ -264,6 +340,33 @@ public sealed class UpdateDownloadRoutingTests
     }
 
     [TestMethod]
+    public async Task Bug645_DomesticRangesDoNotSendTheObjectValidatorToGitHubProxies()
+    {
+        const long total = 64L * 1024 * 1024;
+        const string url = "https://cnb.cool/example/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe";
+        using var original = new HttpResponseMessage { Content = new ByteArrayContent([]) };
+        original.Content.Headers.ContentLength = total;
+        original.Headers.ETag = new("\"domestic-asset\"");
+        var hosts = new ConcurrentBag<string>();
+        using var client = new HttpClient(new RangeHandler((request, _) =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            Assert.AreEqual(original.Headers.ETag, request.Headers.IfRange?.EntityTag);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }));
+        Directory.CreateDirectory(_directory);
+        await using var output = File.Create(Path.Combine(_directory, "ranges"));
+        await using (var tail = new UpdateRangeDownload(client, url, total, original,
+            new DownloadPacing(null), TimeSpan.FromSeconds(5), default, [Direct, Mirror]))
+        {
+            await tail.AdvanceAsync(output, 1024, TimeSpan.FromSeconds(1.5));
+            await tail.AdvanceAsync(output, 2048, TimeSpan.FromSeconds(1.6));
+        }
+        Assert.IsTrue(hosts.Count > 1);
+        Assert.IsTrue(hosts.All(h => h == "cnb.cool"));
+    }
+
+    [TestMethod]
     public async Task Bug492_ResumeUsesRemainingBytesOnlyAndRequiresTheSameValidator()
     {
         const int mib = 1024 * 1024, total = 32 * mib, offset = 28 * mib;
@@ -393,6 +496,230 @@ public sealed class UpdateDownloadRoutingTests
             Assert.AreEqual(0L, file.Length);
         }
         if (mode == "stall") Assert.IsTrue(closed);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Bug644_SchedulingAFailedRangeAgainRetainsItsValidatedPrefixAndRetryLimit(bool recover)
+    {
+        const int mib = 1024 * 1024, size = 48 * mib, prefix = size - 4 * mib;
+        var bytes = new byte[4 * mib];
+        new Random(644).NextBytes(bytes);
+        using var original = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+        original.Content.Headers.ContentLength = size;
+        original.Headers.ETag = new("\"edition\"");
+        var offsets = new List<int>();
+        using var client = new HttpClient(new RangeHandler((request, _) =>
+        {
+            var interval = request.Headers.Range!.Ranges.Single();
+            int from = (int)interval.From!.Value;
+            offsets.Add(from);
+            Assert.AreEqual(size - 1, interval.To);
+            Assert.AreEqual(original.Headers.ETag, request.Headers.IfRange?.EntityTag);
+            if (offsets.Count > 1 && (!recover || offsets.Count <= 3))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = offsets.Count == 1
+                    ? new StreamContent(new InterruptedDownload(bytes, mib, Task.CompletedTask))
+                    : new ByteArrayContent(bytes, from - prefix, size - from)
+            };
+            response.Headers.ETag = original.Headers.ETag;
+            response.Content.Headers.ContentRange = new(from, size - 1, size);
+            return Task.FromResult(response);
+        }));
+        Directory.CreateDirectory(_directory);
+        await using var file = File.Create(Path.Combine(_directory, "resume-last"));
+        await using var transfer = new UpdateRangeDownload(client, Direct.Url, size, original,
+            new DownloadPacing(null), TimeSpan.FromSeconds(5), default, [Direct, Mirror]);
+        for (int i = 0; i < 8; i++)
+            await transfer.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(50 + i));
+        Assert.AreEqual(recover ? 4 : 6, offsets.Count);
+        Assert.AreEqual(prefix, offsets[0]);
+        Assert.IsTrue(offsets.Skip(1).All(offset => offset == prefix + mib), string.Join(", ", offsets));
+        Assert.AreEqual(recover ? size : prefix, transfer.ReceivedBytes(prefix));
+        if (!recover) return;
+        file.Position = prefix;
+        var saved = new byte[bytes.Length];
+        await file.ReadExactlyAsync(saved);
+        Assert.IsTrue(bytes.AsSpan().SequenceEqual(saved));
+    }
+
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task Bug644_PartialTailUsesOnlyAnAlreadyWorkingAlternativeForLargeGaps(bool alternative, bool burst)
+    {
+        const int mib = 1024 * 1024, size = 48 * mib, prefix = size - 8 * mib;
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var bytes = new byte[4 * mib];
+        new Random(644).NextBytes(bytes);
+        using var original = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+        original.Content.Headers.ContentLength = size;
+        original.Headers.ETag = new("\"strong\"");
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new ConcurrentQueue<(string Host, long From)>();
+        using var client = new HttpClient(new RangeHandler((request, _) =>
+        {
+            var interval = request.Headers.Range!.Ranges.Single();
+            int from = (int)interval.From!.Value, to = (int)interval.To!.Value;
+            Assert.AreEqual(original.Headers.ETag, request.Headers.IfRange?.EntityTag);
+            if (to == size - 1) requests.Enqueue((request.RequestUri!.Host, from));
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = from == size - bytes.Length
+                    ? new StreamContent(new InterruptedDownload(bytes, mib, hang.Task))
+                    : new ByteArrayContent(bytes, from % bytes.Length, to - from + 1)
+            };
+            response.Content.Headers.ContentRange = new(from, to, size);
+            response.Headers.ETag = original.Headers.ETag;
+            return Task.FromResult(response);
+        }));
+        Directory.CreateDirectory(_directory);
+        await using var file = File.Create(Path.Combine(_directory, "large-tail"));
+        await using var transfer = new UpdateRangeDownload(client, Direct.Url, size, original,
+            new DownloadPacing(null), TimeSpan.FromSeconds(5), cancel.Token, alternative ? [Direct, Mirror] : [Direct]);
+        await transfer.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(45));
+        await transfer.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(46));
+        await transfer.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(47));
+        Assert.AreEqual(1, requests.Count);
+        Assert.AreEqual(size - 3L * mib, transfer.ReceivedBytes(prefix));
+        int through = prefix, offset = size - 3 * mib;
+        if (burst)
+        {
+            // A fast prefix overtakes the stalled range, then stops half a MiB short.
+            through = offset = size - mib / 2;
+            file.Position = size - bytes.Length;
+            await file.WriteAsync(bytes.AsMemory(0, bytes.Length - mib / 2));
+            await transfer.AdvanceAsync(file, through, TimeSpan.FromSeconds(47.6));
+            await transfer.AdvanceAsync(file, through, TimeSpan.FromSeconds(48.9));
+            Assert.AreEqual(1, requests.Count);
+        }
+        var final = TimeSpan.FromSeconds(burst ? 49.2 : 48);
+        await transfer.AdvanceAsync(file, through, final);
+        if (!alternative)
+        {
+            await Task.Delay(50);
+            Assert.AreEqual(1, requests.Count);
+            return;
+        }
+        while (transfer.CompletedBytes < size - through)
+        {
+            await Task.Delay(10, cancel.Token);
+            await transfer.AdvanceAsync(file, through, final);
+        }
+        CollectionAssert.AreEqual(new[] { (Direct.HostName, size - 4L * mib), (Mirror.HostName, (long)offset) },
+            requests.ToArray());
+        Assert.AreEqual(size, transfer.ReceivedBytes(through));
+        file.Position = size - bytes.Length;
+        var saved = new byte[bytes.Length];
+        await file.ReadExactlyAsync(saved);
+        Assert.IsTrue(bytes.AsSpan().SequenceEqual(saved));
+    }
+
+    [TestMethod]
+    [DataRow("rescue-wins")]
+    [DataRow("rescue-fails")]
+    [DataRow("retry-first")]
+    [DataRow("cancel-both")]
+    public async Task Bug634_LastBlockRetryWaitsForTheSingleInFlightRescue(string scenario)
+    {
+        bool rescueFails = scenario == "rescue-fails";
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        const int mib = 1024 * 1024, size = 48 * mib, prefix = size - 8 * mib;
+        var bytes = new byte[4 * mib];
+        new Random(634).NextBytes(bytes);
+        using var original = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+        original.Content.Headers.ContentLength = size;
+        original.Headers.ETag = new("\"installer\"");
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rescuing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rescueCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offsets = new ConcurrentQueue<int>();
+        using var client = new HttpClient(new RangeHandler(async (request, token) =>
+        {
+            var interval = request.Headers.Range!.Ranges.Single();
+            int from = (int)interval.From!.Value, to = (int)interval.To!.Value;
+            Assert.AreEqual(original.Headers.ETag, request.Headers.IfRange?.EntityTag);
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent);
+            if (to == size - 1)
+            {
+                offsets.Enqueue(from);
+                switch (offsets.Count)
+                {
+                    case 1:
+                        response.Content = new StreamContent(new InterruptedDownload(bytes, 3 * mib, disconnect.Task));
+                        break;
+                    case 2:
+                        rescuing.TrySetResult();
+                        try { await release.Task.WaitAsync(token); }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            response.Dispose();
+                            rescueCancelled.TrySetResult();
+                            throw;
+                        }
+                        if (rescueFails) response.StatusCode = HttpStatusCode.RequestedRangeNotSatisfiable;
+                        break;
+                    default:
+                        retrying.TrySetResult();
+                        break;
+                }
+            }
+            if (response.Content is not StreamContent)
+                response.Content = new ByteArrayContent(bytes, from % bytes.Length, to - from + 1);
+            response.Content.Headers.ContentRange = new(from, to, size);
+            response.Headers.ETag = original.Headers.ETag;
+            return response;
+        }));
+        Directory.CreateDirectory(_directory);
+        await using var file = File.Create(Path.Combine(_directory, "last-block"));
+        await using var tail = new UpdateRangeDownload(client, Direct.Url, size, original,
+            new DownloadPacing(null), TimeSpan.FromSeconds(5), cancel.Token);
+        await tail.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(45));
+        await tail.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(46));
+        if (scenario == "retry-first")
+        {
+            disconnect.SetResult();
+            await rescuing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        await tail.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(48));
+        await rescuing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            disconnect.TrySetResult();
+            await Task.WhenAny(retrying.Task, Task.Delay(250));
+            Assert.IsFalse(retrying.Task.IsCompleted, "Another request already owns the last MiB.");
+            if (scenario == "cancel-both")
+            {
+                cancel.Cancel();
+                await rescueCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+                Assert.IsFalse(release.Task.IsCompleted, "The rescue must stop without the server releasing it.");
+                Assert.AreEqual(0L, tail.CompletedBytes);
+                Assert.AreEqual(2, offsets.Count);
+                return;
+            }
+        }
+        finally { release.TrySetResult(); }
+
+        for (int i = 0; i < 100 && tail.CompletedBytes == 0; i++)
+        {
+            await tail.AdvanceAsync(file, prefix, TimeSpan.FromSeconds(49));
+            await Task.Delay(10);
+        }
+        CollectionAssert.AreEqual(rescueFails
+            ? new[] { size - 4 * mib, size - mib, size - mib }
+            : new[] { size - 4 * mib, size - mib }, offsets.ToArray());
+        Assert.AreEqual(8L * mib, tail.CompletedBytes);
+        Assert.AreEqual(size, tail.ReceivedBytes(prefix));
+        file.Position = size - bytes.Length;
+        var saved = new byte[bytes.Length];
+        await file.ReadExactlyAsync(saved);
+        Assert.IsTrue(bytes.AsSpan().SequenceEqual(saved));
     }
 
     [TestMethod]

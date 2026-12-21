@@ -1,6 +1,7 @@
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.Lyrics;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -93,6 +94,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _lyricsInfoLineFilterEnabled = true;
     private LyricsMatchStrictness _lyricsMatchStrictness = LyricsMatchStrictness.Balanced;
     private LyricsSourceSettings _lyricsSource = LyricsSourceSettings.Default;
+    private ImmutableList<SongLyricsChoice> _songLyricsChoices = [];
     private ImmutableDictionary<string, int> _lyricTimingOffsets = ImmutableDictionary<string, int>.Empty;
     private ImmutableDictionary<string, int> _playerLyricTimingOffsets = ImmutableDictionary<string, int>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
     private ArtistSeparatorSettings _lyricsArtistSeparators = ArtistSeparatorSettings.Default;
@@ -205,6 +207,20 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     /// <summary>启用的歌词来源与它们的优先级顺序。/ The enabled lyric sources and their priority order.</summary>
     public LyricsSourceSettings LyricsSource { get => _lyricsSource; set => Set(ref _lyricsSource, value.Normalize()); }
+
+    /// <summary>按最近选择排序的单曲歌词。 / Per-recording selections, most recent first.</summary>
+    [AllowNull]
+    public IReadOnlyList<SongLyricsChoice> SongLyricsChoices
+    {
+        get => _songLyricsChoices;
+        set
+        {
+            if (ReferenceEquals(value, _songLyricsChoices)) return;
+            var next = (value ?? []).Where(x => x is { Valid: true }).DistinctBy(x => x.Track)
+                .Take(SongLyricsChoice.Capacity).ToImmutableList();
+            if (!_songLyricsChoices.SequenceEqual(next)) Set(ref _songLyricsChoices, next);
+        }
+    }
 
     /// <summary>
     /// 按曲目和歌词源保存的时间校准，正值表示歌词提前，单位为十分之一秒。
@@ -428,6 +444,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         LyricsInfoLineFilterEnabled = LyricsInfoLineFilterEnabled,
         LyricsMatchStrictness = LyricsMatchStrictness,
         LyricsSource = LyricsSource,
+        _songLyricsChoices = _songLyricsChoices,
         _lyricTimingOffsets = _lyricTimingOffsets,
         _playerLyricTimingOffsets = _playerLyricTimingOffsets,
         LyricsArtistSeparators = LyricsArtistSeparators,
@@ -727,6 +744,7 @@ public static class SettingsManager
             case nameof(AppSettings.LyricsUnsungOpacityPercent):
             case nameof(AppSettings.LyricsInfoLineFilterEnabled):
             case nameof(AppSettings.LyricsMatchStrictness):
+            case nameof(AppSettings.SongLyricsChoices):
             case nameof(AppSettings.LyricsSource): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.LyricsTextAlignment): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.TaskbarExperience): TaskbarExperienceSettingsChanged?.Invoke(null, EventArgs.Empty); break;

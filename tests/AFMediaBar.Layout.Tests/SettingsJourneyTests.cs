@@ -112,13 +112,39 @@ public sealed class SettingsJourneyTests
     [DataRow("重新检测", "Media.Diagnostic.Refresh")]
     [DataRow("notification monitor", "Media.Notification.FixedMonitor.Title")]
     [DataRow("通知顯示器", "Common.TargetMonitor")]
-    [DataRow("Windows startup apps", "About.Startup.OpenWindows")]
     public void Bug225_TheNamedActionIsTheFirstResult(string query, string target)
     {
         var hit = SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First();
         Assert.AreEqual(target, hit.TargetKey);
         if (target == "Common.TargetMonitor")
             Assert.AreEqual("Common.Group.TrackChangeNotification", hit.GroupKey);
+    }
+
+    [DataTestMethod]
+    [DataRow("Windows startup apps")]
+    [DataRow("Windows 启动应用")]
+    [DataRow("Windows 啟動應用程式")]
+    public void Bug632_Bug225_StartupSearchFollowsTheProfileAndRestoresTheAction(string query)
+    {
+        const string variable = SettingsPersistenceService.DataDirectoryEnvironmentVariable;
+        const string action = "About.Startup.OpenWindows";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        string FirstTarget() => SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First().TargetKey;
+        try
+        {
+            // Only build the index. Never open Windows settings or change startup registration.
+            Environment.SetEnvironmentVariable(variable, null);
+            Assert.AreEqual(action, FirstTarget());
+            Environment.SetEnvironmentVariable(variable, System.IO.Path.GetTempPath());
+            Assert.AreEqual("About.Row.Startup.Title", FirstTarget());
+            Assert.IsNull(SettingsSearchIndex.FindTarget(action));
+            Environment.SetEnvironmentVariable(variable, null);
+            Assert.AreEqual(action, FirstTarget());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
     }
 
     [STATestMethod]

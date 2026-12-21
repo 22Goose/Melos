@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Components;
 using AFMediaBar.ViewModels.Windows;
@@ -10,6 +11,53 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarTransportClickTests
 {
+    [STATestMethod]
+    public void Bug639_OnlyUncapturedReleaseOverTheSameButtonGetsOneFallback()
+    {
+        var control = new TaskBarMediaControl();
+        var song = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, CanPlayPause = true, CanSkipPrevious = true, CanSkipNext = true,
+            SourceId = "cloudmusic.exe", Title = "Track"
+        };
+        control.UpdateSongInfo(song);
+        var other = (ButtonBase)control.FindName("TaskbarFavoriteButton");
+        foreach (string name in new[] { "TaskbarRestPlayPauseButton", "TaskbarRestPreviousButton", "TaskbarRestNextButton",
+                     "TaskbarPlayPauseButton", "TaskbarPreviousButton", "TaskbarNextButton" })
+        {
+            var button = (ButtonBase)control.FindName(name);
+            void Down() => button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+            bool Release() => control.TryConsumeUncapturedTransport(button, over: true);
+
+            Down();
+            Assert.IsTrue(Release(), name);
+            Assert.IsFalse(Release());
+            Down();
+            button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.GotMouseCaptureEvent });
+            Assert.IsFalse(Release(), "A native press must never dispatch twice");
+            Down();
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.IsFalse(Release());
+            Down();
+            button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            Assert.IsFalse(Release());
+            Down();
+            Assert.IsFalse(control.TryConsumeUncapturedTransport(button, over: false));
+            Down();
+            Assert.IsFalse(control.TryConsumeUncapturedTransport(other, over: true));
+            Assert.IsFalse(Release());
+            Down();
+            control.UpdateSongInfo(song with { Title = "Other" });
+            control.UpdateSongInfo(song);
+            Assert.IsFalse(Release());
+            Down();
+            control.SuppressedClickSource = () => true;
+            Assert.IsFalse(Release());
+            control.SuppressedClickSource = null;
+        }
+    }
+
     [STATestMethod]
     public void RapidClicksAcrossRestAndHoverButtonsFollowTheDisplayedPlaybackState()
     {

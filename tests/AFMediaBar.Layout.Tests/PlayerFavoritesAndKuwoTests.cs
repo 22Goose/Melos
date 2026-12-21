@@ -347,6 +347,105 @@ public sealed class PlayerFavoritesAndKuwoTests
         Assert.AreEqual(248.0, KuwoClientControls.ResolveLyricsDurationHint(248.0));
     }
 
+    [STATestMethod]
+    public void Bug627_KuwoCachesSeparateRecordingsWithTheSameCaption()
+    {
+        var first = new LyricsResult("first", LyricsTextParser.Parse("[00:01.00]First"));
+        var second = new LyricsResult("second", LyricsTextParser.Parse("[00:02.00]Second"));
+        var source = new KuwoLyricsSource(duration => Task.FromResult<LyricsResult?>(duration == 240.599 ? first : second));
+        using var provider = new KuwoMusicMediaProvider(new LyricsService(source), null, Dispatcher.CurrentDispatcher);
+
+        Assert.AreSame(first, Sample(provider, 240.599, 215).Lyrics);
+        var changed = Sample(provider, 244.531, 0.25);
+        Assert.AreSame(second, changed.Lyrics);
+        Assert.AreEqual(0.25, changed.Position);
+        Assert.AreEqual(244.531, changed.Duration);
+        Assert.AreSame(second, Sample(provider, 0).Lyrics);
+        Assert.AreSame(first, Sample(provider, 240.599).Lyrics);
+        provider.TrimCachesToActiveTrack();
+        Assert.AreEqual(1, provider.CachedLyricsCount);
+        Assert.AreSame(first, Sample(provider, 240.599).Lyrics);
+        CollectionAssert.AreEqual(new double?[] { 240.599, 244.531 }, source.Durations);
+    }
+
+    [STATestMethod]
+    public void Bug627_KuwoCancelsLateLyricsWhenOnlyRecordingDurationChanges()
+    {
+        var delayed = new TaskCompletionSource<LyricsResult?>();
+        var second = new LyricsResult("second", LyricsTextParser.Parse("[00:02.00]Second"));
+        var source = new KuwoLyricsSource(duration => duration == 240.599
+            ? delayed.Task : Task.FromResult<LyricsResult?>(second));
+        using var provider = new KuwoMusicMediaProvider(new LyricsService(source), null, Dispatcher.CurrentDispatcher);
+
+        Assert.IsNull(Sample(provider, 240.599).Lyrics);
+        var pending = source.LastToken;
+        var changed = Sample(provider, 244.531);
+        Assert.IsTrue(pending.IsCancellationRequested);
+        delayed.SetResult(new LyricsResult("obsolete", LyricsTextParser.Parse("[00:01.00]Old")));
+        Assert.AreSame(second, changed.Lyrics);
+        Assert.AreSame(second, Sample(provider, 244.531, 2).Lyrics);
+        Assert.AreEqual(1, provider.CachedLyricsCount);
+        CollectionAssert.AreEqual(new double?[] { 240.599, 244.531 }, source.Durations);
+    }
+
+    [STATestMethod]
+    public void Bug627_KuwoClockDropoutDoesNotRestartAnActiveLookup()
+    {
+        var pending = new TaskCompletionSource<LyricsResult?>();
+        var source = new KuwoLyricsSource(_ => pending.Task);
+        using var provider = new KuwoMusicMediaProvider(new LyricsService(source), null, Dispatcher.CurrentDispatcher);
+
+        Sample(provider, 240.599);
+        var first = source.LastToken;
+        Assert.AreEqual(0d, Sample(provider, 0).Duration);
+        Sample(provider, 240.49);
+        Assert.IsFalse(first.IsCancellationRequested);
+        CollectionAssert.AreEqual(new double?[] { 240.599 }, source.Durations);
+    }
+
+    [STATestMethod]
+    public void Bug627_KuwoRefinesUnknownDurationOnceAndIgnoresPreviewAndClockJitter()
+    {
+        var source = new KuwoLyricsSource(_ => Task.FromResult<LyricsResult?>(null));
+        using var provider = new KuwoMusicMediaProvider(new LyricsService(source), null, Dispatcher.CurrentDispatcher);
+
+        foreach (double duration in new[] { 0, 25, 30, 35, 240.599, 240.49, 240.61, 240.48 })
+            Assert.AreEqual(duration, Sample(provider, duration).Duration);
+        CollectionAssert.AreEqual(new double?[] { null, 240.599 }, source.Durations);
+
+        provider.TrimCachesToActiveTrack();
+        Sample(provider, 30);
+        Sample(provider, 240.599);
+        CollectionAssert.AreEqual(new double?[] { null, 240.599, null }, source.Durations);
+    }
+
+    private static MediaSnapshot Sample(KuwoMusicMediaProvider provider, double duration, double position = 0)
+    {
+        MediaSnapshot? published = null;
+        void Observe(IMediaSourceProvider _, MediaSnapshot? snapshot) => published = snapshot;
+        provider.SnapshotChanged += Observe;
+        var reading = new KuwoPlayerReading("冬の花", "宮本浩次", true, position, duration);
+        provider.PublishReading(reading, DateTimeOffset.UtcNow, artworkService: null, CancellationToken.None);
+        Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+        provider.SnapshotChanged -= Observe;
+        Assert.IsNotNull(published);
+        return published;
+    }
+
+    private sealed class KuwoLyricsSource(Func<double?, Task<LyricsResult?>> lookup) : ILyricsProvider
+    {
+        public string SourceName => LyricsSourceCatalog.QQMusic;
+        internal List<double?> Durations { get; } = [];
+        internal CancellationToken LastToken { get; private set; }
+
+        public Task<LyricsResult?> GetLyricsAsync(LyricsRequest request, CancellationToken cancellationToken)
+        {
+            Durations.Add(request.DurationSeconds);
+            LastToken = cancellationToken;
+            return lookup(request.DurationSeconds);
+        }
+    }
+
     private static int[] CreateFilledBuffer(int width, int rows, int rgb)
     {
         var pixels = new int[width * rows];

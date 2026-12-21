@@ -42,8 +42,3 @@ export const MELOS_COMMUNITY = {
   qqGroupJoinUrl: '' as string,
   feedbackUrl: MELOS_ISSUES_URL,
 } as const;
-
-export const UPSTREAM_AF_REPO_URL = 'https://github.com/Fervent-Tempo/AF-Media-Bar';
-export const UPSTREAM_FLUENT_REPO_URL = 'https://github.com/unchihugo/FluentFlyout';
-export const GRADFLOW_REPO_URL = 'https://github.com/meerbahadin/gradflow';
-export const UPSTREAM_AFDIAN_URL = 'https://ifdian.net/a/amorfate';

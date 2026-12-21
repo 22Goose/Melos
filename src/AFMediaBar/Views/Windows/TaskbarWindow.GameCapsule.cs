@@ -10,6 +10,18 @@ public partial class TaskbarWindow
     private GameCapsuleWindow? _floating;
     private GameCapsuleWindow? _pulling;
     private double _pullAnchor;
+    // A successful manual drop hides its source only. Automatic game overlays,
+    // cancelled pulls and other monitors keep their own visibility decisions.
+    private bool HiddenByFloatingCapsule => _floating != null && SettingsManager.Current.Interaction.HideTaskbarWhenFloating;
+    private (TaskbarClientViewport Viewport, Point Center)? _returnAnchor;
+
+    private Point? CapsuleDockPoint()
+    {
+        if (CanAnchorPanel && MediaControl.IsVisible)
+            return MediaControl.PointToScreen(new(MediaControl.ActualWidth / 2, MediaControl.ActualHeight / 2));
+        return HiddenByFloatingCapsule && CanPresentDock && _returnAnchor is { } anchor &&
+            TryGetConfirmedTaskbarViewport(out var current) && current.Equals(anchor.Viewport) ? anchor.Center : null;
+    }
 
     private void CloseFloatingCapsule()
     {
@@ -30,8 +42,11 @@ public partial class TaskbarWindow
             owner.DismissGameCapsule();
             owner._floating?.Close();
         }
+        if (CapsuleDockPoint() is { } center && TryGetConfirmedTaskbarViewport(out var viewport))
+            _returnAnchor = (viewport, center);
         _floating = window;
         window.Land(route?.Target);
+        if (HiddenByFloatingCapsule) ApplyMediaBarVisibility();
         // Someone who has already pulled it out does not need a first-use interruption.
         MarkCapsuleGuideSeen();
     }
@@ -87,8 +102,7 @@ public partial class TaskbarWindow
         {
             window.Controls.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
             window.Controls.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
-            window.DockPoint = () => CanAnchorPanel && MediaControl.IsVisible ?
-                MediaControl.PointToScreen(new(MediaControl.ActualWidth/2,MediaControl.ActualHeight/2)) : null;
+            window.DockPoint = CapsuleDockPoint;
         }
         window.Controls.RequestPlaybackAsync = _viewModel.SetPlaybackAsync;
         window.Controls.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
@@ -100,7 +114,14 @@ public partial class TaskbarWindow
             window.Controls.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
             window.Controls.SkipNextRequested -= MediaControl_SkipNextRequested;
             if (ReferenceEquals(_pulling,window)) _pulling = null;
-            if (ReferenceEquals(_floating,window)) _floating = null;
+            if (ReferenceEquals(_floating, window))
+            {
+                bool restore = HiddenByFloatingCapsule;
+                _floating = null;
+                _returnAnchor = null;
+                // Rebuild the native input region after the floating HWND has retired.
+                if (restore && !HostUnavailable) Dispatcher.BeginInvoke(UpdatePosition, System.Windows.Threading.DispatcherPriority.Input);
+            }
             if (ReferenceEquals(_gameCapsule,window)) _gameCapsule = null;
         };
         try

@@ -8,6 +8,33 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class CapsuleBackgroundAndLyricMotionTests
 {
     [TestMethod]
+    [DataRow(40.0)]
+    [DataRow(50.6)]
+    [DataRow(-46.0)]
+    public void Bug638_FlatLyricsGlideOneRowWithoutOvershootOrAClippedIncomingTranslation(double pitch)
+    {
+        double previous = 0, opacity = 0;
+        for (int frame = 0; frame <= 80; frame++)
+        {
+            double t = frame / 80d;
+            double progress = TaskbarFullPanelWindow.FlatScrollProgress(t);
+            Assert.IsTrue(progress >= previous && progress <= 1);
+            Assert.IsTrue(progress - previous < .025);
+            double distance = pitch * (1 - progress);
+            var entry = TaskbarFullPanelWindow.FlatRowEntry(distance);
+            Assert.IsTrue(Math.Abs(entry.Offset) <= 4 && entry.Offset * pitch >= 0);
+            Assert.IsTrue(entry.Opacity >= opacity && entry.Opacity <= 1);
+            if (Math.Abs(distance) >= 10) Assert.AreEqual(0, entry.Opacity);
+            previous = progress;
+            opacity = entry.Opacity;
+        }
+        Assert.AreEqual(1, previous);
+        Assert.AreEqual(1, opacity);
+        Assert.AreEqual(0, TaskbarFullPanelWindow.FlatScrollProgress(-1));
+        Assert.AreEqual(1, TaskbarFullPanelWindow.FlatScrollProgress(1.1));
+    }
+
+    [TestMethod]
     public void CapsuleBackgroundModeDefaultsToTransparentAndNormalizesInvalidValues()
     {
         var defaults = TaskbarExperienceSettings.Default;

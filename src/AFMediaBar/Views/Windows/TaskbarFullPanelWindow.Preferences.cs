@@ -21,8 +21,6 @@ public partial class TaskbarFullPanelWindow
     private FullPanelPresentationSettings _lastPanelPreferences;
     private bool _preferencesDisposed;
     private bool _restoreSettingsButtonFocus;
-    private readonly DispatcherTimer _gearIdle = new() { Interval = TimeSpan.FromMilliseconds(1350) };
-    private long _lastGearReveal;
     private double _gearOpacityTarget;
     private bool _showSquareSleeve;
     private bool _qqLegacyNoticeDismissed;
@@ -33,12 +31,14 @@ public partial class TaskbarFullPanelWindow
         PanelMenuIsOpen || VolumeSlider?.IsMouseCaptureWithin == true || DeviceCombo?.IsDropDownOpen == true;
     private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
-    private MotionProfile ResolvePanelMotion() => _displaySuspended
+    // Audio feedback and selected backgrounds follow the user's motion budget.
+    // Only shell decoration inherits the isolated taskbar's lighter composition policy.
+    private MotionProfile ResolveContentMotion() => _displaySuspended
         ? MotionPolicy.Resolve(clientAreaAnimation: false, highContrast: false, lowPerformance: false)
-        // Win10's isolated taskbar card keeps the light transition after first paint
-        // as well. Do not restart continuous composition on the next snapshot or tier change.
-        : TransitionFor(FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences),
-            _anchorTaskbar?.HasIndependentDock == true);
+        : FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
+
+    private MotionProfile ResolvePanelMotion() =>
+        TransitionFor(ResolveContentMotion(), _anchorTaskbar?.HasIndependentDock == true);
 
     internal IReadOnlyList<MediaSessionOption> PanelSessionOptions =>
         _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: true);
@@ -70,15 +70,18 @@ public partial class TaskbarFullPanelWindow
 
         _lastPanelPreferences = PanelPreferences.Normalize();
         _activePanelScale = _lastPanelPreferences.PanelScale;
-        _gearIdle.Tick += GearIdle_Tick;
-        PanelRoot.PreviewMouseMove += PanelRoot_GearActivity;
+        PanelRoot.MouseEnter += (_, _) => UpdateGearVisibility();
         PanelRoot.MouseLeave += (_, _) => UpdateGearVisibility();
-        PanelFocusButton.MouseEnter += (_, _) => UpdateGearVisibility();
-        PanelFocusButton.MouseLeave += (_, _) => UpdateGearVisibility();
-        PanelFocusButton.IsKeyboardFocusedChanged += (_, _) => UpdateGearVisibility();
-        PanelMoreButton.MouseEnter += (_, _) => UpdateGearVisibility();
-        PanelMoreButton.MouseLeave += (_, _) => UpdateGearVisibility();
-        PanelMoreButton.IsKeyboardFocusedChanged += (_, _) => UpdateGearVisibility();
+        PanelQuickActions.MouseEnter += (_, _) => UpdateGearVisibility();
+        PanelQuickActions.MouseLeave += (_, _) => UpdateGearVisibility();
+        PanelQuickActions.IsKeyboardFocusWithinChanged += (_, _) => UpdateGearVisibility();
+        PanelQuickActions.SizeChanged += (_, _) => SyncPanelActionSpacing();
+        CompactTrackHeader.SizeChanged += (_, _) => SyncCompactTitleWidth();
+        CompactTrackArtist.IsVisibleChanged += (_, _) => SyncCompactTitleWidth();
+        PanelResizeScaleBadge.IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && MediaInfoSection.Visibility != Visibility.Visible) SyncPanelActionSpacing();
+        };
         IsVisibleChanged += (_, _) => UpdateGearVisibility();
         SettingsManager.SettingsChanged += PanelPreferences_Changed;
         ApplicationThemeManager.Changed += PanelTheme_Changed;
@@ -291,12 +294,40 @@ public partial class TaskbarFullPanelWindow
         }
         CantileverDockHost.Margin = panoramic ? new Thickness(23, 0, 17, compact ? 10 : 15)
             : new Thickness(20, 0, 16, 16);
-        PanelMoreButton.VerticalAlignment = VerticalAlignment.Top;
-        PanelMoreButton.Margin = new Thickness(0, 12, 16, 0);
 
         SyncPanelLyricsToggle();
-        ApplyAdaptiveLyricDrumSpacing();
+        SyncPanelActionSpacing();
         SyncStandbyVisualState();
+    }
+
+    // The top row reserves the space occupied by controls even when their ink fades out.
+    private double PanelActionWidth => Math.Max(58, PanelQuickActions?.ActualWidth ?? 0)
+        + (MediaInfoSection?.Visibility == Visibility.Collapsed &&
+           PanelResizeScaleBadge?.Visibility == Visibility.Visible ? 62 : 0);
+
+    internal static double CompactTitleLimit(double width, bool artist) =>
+        artist ? width - Math.Min(82, width * .36) : width;
+
+    private void SyncCompactTitleWidth()
+    {
+        if (_preferencesDisposed || !CompactTrackHeader.IsVisible) return;
+        CompactTrackTitle.MaxWidth =
+            CompactTitleLimit(CompactTrackHeader.ActualWidth, CompactTrackArtist.IsVisible);
+    }
+
+    private void SyncPanelActionSpacing()
+    {
+        if (_preferencesDisposed) return;
+        SyncPanelResizeBadgePosition();
+        // Match the row's optical center to the 28 DIP actions at y=12.
+        CompactTrackHeader.Height = 2 * (26 - ReadingArea.Margin.Top);
+        CompactTrackHeader.Margin = new Thickness(0, 0, PanelActionWidth + 12, 0);
+        if (PanoramicCaption.Visibility == Visibility.Visible && PanoramicPortrait.Visibility != Visibility.Visible)
+        {
+            var margin = PanoramicCaption.Margin;
+            PanoramicCaption.Margin = new Thickness(margin.Left, margin.Top, PanelActionWidth + 22, margin.Bottom);
+        }
+        ApplyAdaptiveLyricDrumSpacing();
     }
 
     private void ArrangePlaybackTime(bool square, bool panoramic)
@@ -495,39 +526,26 @@ public partial class TaskbarFullPanelWindow
         PanelMoreButton.Foreground = brush;
     }
 
-    private void PanelRoot_GearActivity(object sender, MouseEventArgs e)
-    {
-        if (!PanelRoot.IsMouseOver || PanelMoreButton.IsMouseOver || PanelFocusButton.IsMouseOver || ReferenceEquals(_panelPreferencesWindow?.Owner, this)) return;
-        long now = Environment.TickCount64;
-        if (_gearIdle.IsEnabled && now - _lastGearReveal < 180) return;
-        _lastGearReveal = now;
-        if (!_gearIdle.IsEnabled) UpdateGearVisibility();
-        else
-        {
-            _gearIdle.Stop();
-            _gearIdle.Start();
-        }
-    }
+    // BUG-658: buttons stay where a listener found them, including while the pointer is still.
+    internal static double QuickActionOpacity(bool onCard, bool interacting, bool highContrast) =>
+        interacting || highContrast ? 1 : onCard ? .76 : 0;
 
-    private void GearIdle_Tick(object? sender, EventArgs e) => UpdateGearVisibility(idle: true);
-
-    private void UpdateGearVisibility(bool idle = false)
+    private void UpdateGearVisibility()
     {
-        _gearIdle.Stop();
-        if (_preferencesDisposed) return;
+        if (_preferencesDisposed || PanelQuickActions is null) return;
         bool open = ReferenceEquals(_panelPreferencesWindow?.Owner, this);
         var motion = ResolvePanelMotion();
-        bool animate = IsVisible && motion.UseTransitions && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+        bool highContrast = SystemParameters.HighContrast;
+        bool animate = IsVisible && motion.UseTransitions && PanelMotionStrength > 0 && !highContrast;
         UpdateGearFill(open, animate && motion.UseDecorativeEffects ? motion.PositionDuration : TimeSpan.Zero);
-        bool keyboard = (PanelMoreButton.IsKeyboardFocused || PanelFocusButton.IsKeyboardFocused) && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        bool active = open || PanelMoreButton.IsMouseOver || PanelFocusButton.IsMouseOver || keyboard;
-        bool reveal = !idle && PanelRoot.IsMouseOver && IsVisible;
-        if (reveal && !active) _gearIdle.Start();
-        double opacity = active || SystemParameters.HighContrast ? 1 : reveal ? .72 : 0;
+        bool keyboard = PanelQuickActions.IsKeyboardFocusWithin && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+        bool interacting = open || PanelMenuIsOpen || PanelQuickActions.IsMouseOver || keyboard;
+        double opacity = QuickActionOpacity(PanelRoot.IsMouseOver || _melodyHoverQaOverride, interacting, highContrast);
+        PanelQuickActions.IsHitTestVisible = opacity > 0;
         if (animate && _gearOpacityTarget == opacity) return;
         _gearOpacityTarget = opacity;
         GlassControlMotion.Animate(PanelMoreIcon, OpacityProperty, opacity,
-            TimeSpan.FromMilliseconds(active ? 95 : reveal ? 150 : 320), animate);
+            TimeSpan.FromMilliseconds(interacting ? 95 : opacity > 0 ? 145 : 190), animate);
     }
 
     private void UpdateGearFill(bool open, TimeSpan turnDuration)
@@ -612,8 +630,6 @@ public partial class TaskbarFullPanelWindow
     private void DisposePanelPreferences()
     {
         _preferencesDisposed = true;
-        _gearIdle.Stop();
-        _gearIdle.Tick -= GearIdle_Tick;
         if (MelodyHoverHintButton?.ContextMenu is { } melodyMenu)
         {
             melodyMenu.IsOpen = false;

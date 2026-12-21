@@ -203,6 +203,25 @@
   let semanticChoice = null;
   let blurMode = 'smart';
   let mode = 'letters';
+  const studioKey = 'melos.focus.studio.v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(studioKey));
+    // An untouched mood follows the scene. Changing only ink or blur must not pin it.
+    if (Object.values(STUDIO_PRESETS).some(p => p.fx === saved?.fx))
+      semanticChoice = semanticMode = saved.fx;
+    if (['line', 'letters'].includes(saved?.mode)) mode = saved.mode;
+    if (['smart', 'soft', 'crisp'].includes(saved?.blur)) blurMode = saved.blur;
+    if (catalog.INK_ENGINES.some(e => e.id === saved?.ink)) inkOverride = saved.ink;
+  } catch {}
+
+  function saveStudio() {
+    try {
+      localStorage.setItem(studioKey, JSON.stringify({
+        fx: semanticChoice, mode, blur: blurMode, ink: inkOverride
+      }));
+    } catch {}
+  }
+
   let savedScene = {};
   const scenePreferenceKey = 'focus.background';
   try { savedScene = JSON.parse(localStorage.getItem(scenePreferenceKey)) || {}; } catch {}
@@ -603,6 +622,7 @@
     semanticChoice = semanticMode = cfg.fx;
     blurMode = cfg.blur;
     inkOverride = cfg.ink;
+    saveStudio();
     syncChrome();
     jumpLine(0);
     if (keepOpen) labInput.focus({ preventScroll: true });
@@ -1704,6 +1724,7 @@
 
   function chooseInk(id) {
     inkOverride = catalog.INK_ENGINES.some(e => e.id === id) ? id : 'auto';
+    saveStudio();
     syncChrome();
     jumpLine(0);
     wake();
@@ -1711,6 +1732,7 @@
 
   function chooseMode(nextMode) {
     mode = nextMode === 'line' ? 'line' : 'letters';
+    saveStudio();
     syncChrome();
     jumpLine(0);
     if (!dockEl.inert) wake();
@@ -1718,6 +1740,7 @@
 
   function chooseBlur(nextBlur) {
     blurMode = ['smart', 'soft', 'crisp'].includes(nextBlur) ? nextBlur : 'smart';
+    saveStudio();
     syncChrome();
     bgNeedsRepaint = true;
     if (!animationFrame) tick();

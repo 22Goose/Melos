@@ -329,8 +329,10 @@ internal static class NetEaseClientFavorite
 
     private static readonly HashSet<string> TrackBadgeNoise = new(StringComparer.OrdinalIgnoreCase)
     {
-        "-", "/", "·", "VIP", "SQ", "Hi-Res", "无损", "极高", "超清母带", "高清臻音", "沉浸环绕声", "原唱", "MV"
+        "-", "/", "·", "VIP", "SQ", "Hi-Res", "无损", "极高", "超清母带", "高清臻音", "沉浸环绕声", "原唱", "MV", "MV>", "本地", "本地音乐", "云盘"
     };
+
+    private static bool IsTrackBadge(string token) => TrackBadgeNoise.Contains(token.Trim().Trim('[', ']', '【', '】'));
 
     private static bool MatchesDisplayedTitle(string displayedTitle, string expectedTitle) =>
         displayedTitle.Equals(expectedTitle, StringComparison.OrdinalIgnoreCase) ||
@@ -351,7 +353,7 @@ internal static class NetEaseClientFavorite
 
         var meaningful = textTokens
             .Select(t => t.Trim())
-            .Where(t => t.Length > 0 && !TrackBadgeNoise.Contains(t))
+            .Where(t => t.Length > 0 && (!IsTrackBadge(t) || t.Equals(title, StringComparison.OrdinalIgnoreCase)))
             .ToArray();
         if (meaningful.Length < 2 || !MatchesDisplayedTitle(meaningful[0], title))
             return false;
@@ -370,7 +372,8 @@ internal static class NetEaseClientFavorite
             return false;
 
         var displayedTitle = string.Concat(groups[0]).Trim();
-        if (!MatchesDisplayedTitle(displayedTitle, expectedTitle))
+        if (!MatchesDisplayedTitle(displayedTitle, expectedTitle) &&
+            !MatchesDisplayedTitle(string.Concat(groups[0].Where(label => !IsTrackBadge(label))).Trim(), expectedTitle))
             return false;
         if (SameArtist(string.Join("/", groups.Skip(1).Select(group => string.Concat(group))), expectedArtist))
             return true;
@@ -378,7 +381,7 @@ internal static class NetEaseClientFavorite
         if (SameArtist(string.Join('/', labels), expectedArtist))
             return true;
         // The footer can put quality badges in separate text nodes alongside the credits.
-        var credits = labels.Where(label => !TrackBadgeNoise.Contains(label)).ToArray();
+        var credits = labels.Where(label => !IsTrackBadge(label)).ToArray();
         return SameArtist(string.Join("/", credits), expectedArtist) ||
             (credits.Length > 1 && SameArtist(string.Concat(credits), expectedArtist));
     }

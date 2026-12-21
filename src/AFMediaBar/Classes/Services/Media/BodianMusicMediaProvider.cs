@@ -623,7 +623,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: 1,
-            TimelineUpdatedAt: state.PositionSampledAt);
+            TimelineUpdatedAt: state.PositionSampledAt) { LyricsAlbum = track.Album };
 
         if (isPlaying || _snapshots.Current is null ||
             snapshot != (_snapshots.Current with { TimelineUpdatedAt = snapshot.TimelineUpdatedAt }))

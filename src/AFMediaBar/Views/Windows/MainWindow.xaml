@@ -27,6 +27,8 @@
                          Icon="{ui:SymbolIcon Play24}" Click="TrayCapsuleGuideItem_Click" />
             <ui:MenuItem x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
                          Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
+            <ui:MenuItem x:Name="TrayRestoreDesktopCardInput" Header="{DynamicResource Loc.Tray.RestoreDesktopCardInput}"
+                         Visibility="Collapsed" Icon="{ui:SymbolIcon CursorClick24}" Click="TrayRestoreDesktopCardInput_Click" />
             <ui:MenuItem x:Name="TrayQuickOpenMenuItem"
                          Header="{DynamicResource Loc.Common.QuickOpen}"
                          Icon="{ui:SymbolIcon Open24}"

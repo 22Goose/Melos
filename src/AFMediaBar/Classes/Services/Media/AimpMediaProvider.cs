@@ -469,7 +469,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: 1,
-            TimelineUpdatedAt: sampledAt);
+            TimelineUpdatedAt: sampledAt) { LyricsAlbum = track.Album };
 
         PublishSnapshot(snapshot);
 

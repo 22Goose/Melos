@@ -38,7 +38,8 @@ public partial class TaskbarFullPanelWindow
     private sealed record PanelLyricGlide(
         long StartedAt, double Duration, LyricPose Active, Color PreviewColor,
         LyricPose Previous, LyricPose Next, LyricPose Next2, bool CarriedActiveSubLyric,
-        bool PreviewEntry = false, int Direction = 1, DepartingLyricPose? Departing = null);
+        bool PreviewEntry = false, int Direction = 1, DepartingLyricPose? Departing = null,
+        bool FlatScroll = false);
 
     // The final line and dots share one left edge once there is no next line to roll into.
     private double EffectiveDrumStrength =>
@@ -170,10 +171,10 @@ public partial class TaskbarFullPanelWindow
     {
         double absAngle = Math.Abs(restAngleDegrees);
         if (drumStrength <= 0.01)
-            return absAngle >= 58.0 ? 0.0 : 0.64;
+            return absAngle >= 58.0 ? 0.0 : 0.74;
         return absAngle >= 58.0
             ? Math.Clamp(Math.Max(0.20, poseOpacity * 1.45), 0.18, 0.34)
-            : Math.Clamp(poseOpacity * 1.33, 0.58, 0.70);
+            : Math.Clamp(poseOpacity * 1.48, 0.68, 0.78);
     }
 
     private void ApplyRestingDrumGeometry()
@@ -331,8 +332,13 @@ public partial class TaskbarFullPanelWindow
         double strength = PanelMotionStrength;
         double drumStrength = EffectiveDrumStrength;
         bool flatMode = drumStrength <= 0.01;
+        double activeY = LyricCenter(PanelLyricViewport);
+        // For an ordinary line change, a single translation keeps the row spacing
+        // constant. Previews and jumps have no matching row to carry into focus.
+        bool flatScroll = flatMode && (forwardStep || backwardStep) && !smoothJump &&
+            !EmphasizesNextLyric && (previewY - activeY) * flowDir > 0;
         double baseDuration = flatMode
-            ? 0.15
+            ? flatScroll ? 0.23 + 0.10 * Math.Min(1, strength) : 0.15
             : previewEntry
                 ? 0.38 + 0.05 * strength
                 : smoothJump
@@ -342,7 +348,6 @@ public partial class TaskbarFullPanelWindow
         double duration = previewEntry || smoothJump
             ? baseDuration
             : Math.Max(flatMode ? 0.12 : 0.24, Math.Min(baseDuration, lineSpan));
-        double activeY = LyricCenter(PanelLyricViewport);
 
         double activeStartAngle = smoothJump
             ? flowDir * 52.0
@@ -351,7 +356,7 @@ public partial class TaskbarFullPanelWindow
                 : LyricDrumProjectionPolicy.PreviousRestAngleDegrees;
 
         LyricPose activePose = flatMode
-            ? new LyricPose(edgeStep ? previewY - activeY : flowDir * 5.0, Scale: 1.0, Opacity: 0.58, StartAngle: 0, EndAngle: 0)
+            ? new LyricPose(flatScroll || edgeStep ? previewY - activeY : flowDir * 5.0, Scale: 1.0, Opacity: 0.58, StartAngle: 0, EndAngle: 0)
             : smoothJump
                 ? new LyricPose(flowDir * 24.0 * strength, Scale: 0.88, Opacity: 0.42,
                     StartAngle: activeStartAngle, EndAngle: LyricDrumProjectionPolicy.ActiveRestAngleDegrees)
@@ -404,6 +409,13 @@ public partial class TaskbarFullPanelWindow
                     StartAngle: flowDir > 0 ? LyricDrumProjectionPolicy.EmergingStartAngleDegrees : LyricDrumProjectionPolicy.NextRestAngleDegrees,
                     EndAngle: LyricDrumProjectionPolicy.NextRestAngleDegrees);
 
+        if (flatScroll)
+        {
+            prevPose = prevPose with { Y = activePose.Y, Opacity = carryPrevious || carryPreviousFromEdge ? 1 : 0 };
+            nextPose = nextPose with { Y = activePose.Y, Opacity = carryNextFromOldActive || carryNextFromNext2 ? 1 : 0 };
+            next2Pose = next2Pose with { Y = activePose.Y, Opacity = carryEdge ? 1 : 0 };
+        }
+
         if (!flatMode && departing is not null && PanelDepartingLyric is not null && PanelDepartingLyricHost is not null)
         {
             PanelDepartingLyric.Text = departing.Text;
@@ -428,7 +440,8 @@ public partial class TaskbarFullPanelWindow
             carriedActiveSubLyric,
             previewEntry,
             flowDir,
-            departing);
+            departing,
+            flatScroll);
         ApplyPanelLyricGlide(_panelLyricGlide, 0);
         SyncDrumOpticalVisibility();
     }
@@ -458,6 +471,21 @@ public partial class TaskbarFullPanelWindow
         return LyricDrumProjectionPolicy.EvaluateDecelerationCurve(local);
     }
 
+    internal static double FlatScrollProgress(double time)
+    {
+        double t = Math.Clamp(time, 0, 1);
+        double remaining = 1 - t;
+        return 1 - (1 + 3 * t) * remaining * remaining * remaining;
+    }
+
+    // A fresh line has no previous slot. Bring it in only after the active
+    // translation clears it, inside the clipped lyric area in both directions.
+    internal static (double Offset, double Opacity) FlatRowEntry(double distanceLeft)
+    {
+        double opacity = 1 - Math.Min(1, Math.Abs(distanceLeft) / 10);
+        return (Math.Clamp(distanceLeft, -4, 4), opacity * opacity);
+    }
+
     private void ApplyPanelLyricGlide(PanelLyricGlide glide, double time)
     {
         double clamped = Math.Clamp(time, 0, 1);
@@ -467,8 +495,8 @@ public partial class TaskbarFullPanelWindow
 
         if (flatMode)
         {
-            // Classic Flat Original Melos mode: crisp 150ms orthographic crossfade (+5 DIP -> 0, Scale strictly 1.0, zero 3D cylinder distortion).
-            double eased = LyricDrumProjectionPolicy.EvaluateDecelerationCurve(clamped);
+            double eased = glide.FlatScroll ? FlatScrollProgress(clamped) :
+                LyricDrumProjectionPolicy.EvaluateDecelerationCurve(clamped);
             double remaining = 1.0 - eased;
             if (ActiveLyricDrumScale is not null)
                 ActiveLyricDrumScale.ScaleX = ActiveLyricDrumScale.ScaleY = 1.0;
@@ -490,7 +518,7 @@ public partial class TaskbarFullPanelWindow
                 ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.NextRestAngleDegrees, 0.64, 0.0), eased);
 
             if (PanelTranslationShift is not null)
-                PanelTranslationShift.Y = (forward ? 2.5 : -2.5) * remaining;
+                PanelTranslationShift.Y = glide.FlatScroll ? 0 : (forward ? 2.5 : -2.5) * remaining;
             PanelTranslationLyric.Opacity = 0.58 + 0.26 * eased;
             return;
         }
@@ -587,12 +615,22 @@ public partial class TaskbarFullPanelWindow
     {
         double remaining = 1.0 - eased;
         shift.X = 0.0;
-        shift.Y = pose.Y * remaining;
+        double distanceLeft = pose.Y * remaining;
+        if (pose.Opacity == 0)
+        {
+            var entry = FlatRowEntry(distanceLeft);
+            shift.Y = entry.Offset;
+            host.Opacity = targetOpacity * entry.Opacity;
+        }
+        else
+        {
+            shift.Y = distanceLeft;
+            host.Opacity = Math.Clamp(pose.Opacity + (targetOpacity - pose.Opacity) * eased, 0.0, 1.0);
+        }
         if (drumScale is not null)
             drumScale.ScaleX = drumScale.ScaleY = 1.0;
         if (fontScale is not null)
             fontScale.ScaleX = fontScale.ScaleY = 1.0;
-        host.Opacity = Math.Clamp(pose.Opacity + (targetOpacity - pose.Opacity) * eased, 0.0, 1.0);
     }
 
     private static void ApplyContextPose(

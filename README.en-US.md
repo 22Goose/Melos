@@ -2,10 +2,7 @@
 
 <div align="center">
 
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
-    <img src="docs/assets/icon_dark.png" alt="Melos record and sleeve mark" width="132" height="132">
-  </picture>
+  <img src="docs/assets/melos.png" alt="Melos" width="132" height="132">
 
   <h3>Leave desktop space for the songs that stay.</h3>
 
@@ -16,7 +13,7 @@
   <p>
     <a href="https://github.com/Yourkaikai/Melos/releases/latest"><img src="https://img.shields.io/github/v/release/Yourkaikai/Melos?style=flat-square&label=Release&color=111111" alt="Latest Release"></a>
     <img src="https://img.shields.io/badge/Windows-10%201809%2B%20%2F%2011%20x64-27272A?style=flat-square" alt="Windows 10 1809+ / 11 x64">
-    <a href="COPYING"><img src="https://img.shields.io/github/license/Yourkaikai/Melos?style=flat-square&color=3F3F46" alt="License"></a>
+    <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3F3F46?style=flat-square" alt="GPL-3.0-or-later"></a>
     <a href="https://github.com/Yourkaikai/Melos/stargazers"><img src="https://img.shields.io/github/stars/Yourkaikai/Melos?style=flat-square&color=18181B" alt="Stars"></a>
     <a href="https://github.com/Yourkaikai/Melos/releases"><img src="https://img.shields.io/github/downloads/Yourkaikai/Melos/total?style=flat-square&label=Downloads&color=27272A" alt="Downloads"></a>
   </p>
@@ -155,6 +152,13 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ## Privacy and Security
 
+**In development, not included in V2.0.13**
+
+- When components are missing, you can uncheck the online installation option in Setup. It only runs completed downloads with a trusted signature from Microsoft Corporation. Some features may remain unavailable until you run Setup again while online.
+- **Settings → Lyrics → Choose lyrics** uses only enabled sources and the same song metadata as automatic matching. Up to 64 selections are kept locally as a recording fingerprint, source and entry ID. Selections contain no lyric text. Entries without a stable ID apply only to the current playback. Choose **Use automatic** to clear the current selection.
+
+**Current release**
+
 - **China mirror** downloads the file through CNB and its distribution network. They receive your IP address and the file path. The website cannot read a file saved by your browser. You can check its SHA-256 against the release.
 - **Fast download** contacts third-party mirrors only when clicked (`v4.gh-proxy.org`, `cdn.gh-proxy.org`, `gh-proxy.com`). They receive your IP address, the public GitHub URL and the requested byte ranges. Requests omit credentials and the referring page. The browser checks the full SHA-256 before saving. You can resume in the same tab after a pause or interruption. Refreshing, closing or cancelling discards unfinished data.
 - Melos reads playback state and controls volume locally. It has no ads, telemetry or analytics.
@@ -208,12 +212,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Include your 
 
 ## License and Credits
 
-Melos is maintained by Yourkaikai under [GPL-3.0-or-later](COPYING). Upstream projects retain their original notices and licenses:
+Melos is maintained by Yourkaikai under [GPL-3.0-or-later](COPYING). Third-party code retains its original notices and licenses.
 
-- AF Media Bar by AmorFate under [MIT License](LICENSE). [Upstream repository](https://github.com/Fervent-Tempo/AF-Media-Bar) · [Upstream contributors](docs/contributors.json)
+- [MIT notice for included code](LICENSE)
 - FluentFlyout components under GPL-3.0-or-later. [FluentFlyout](https://github.com/unchihugo/FluentFlyout)
 - GradFlow shaders by Meer Bahadin under MIT License. [GradFlow](https://github.com/meerbahadin/gradflow) · [GradFlow license notice](src/AFMediaBar/Resources/Shaders/GradFlow-LICENSE.txt)
 
 ## Sponsorship
 
-Use the site's **Support Melos** dialog or the in-app **Support** page to support Melos. Upstream creator AmorFate accepts contributions on [Afdian](https://ifdian.net/a/amorfate).
+Use the site's **Support Melos** dialog or the in-app **Support** page to support Melos.

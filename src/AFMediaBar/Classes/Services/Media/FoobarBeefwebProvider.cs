@@ -664,7 +664,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: 1,
-            TimelineUpdatedAt: trayClock?.UpdatedAt ?? sampledAt);
+            TimelineUpdatedAt: trayClock?.UpdatedAt ?? sampledAt)
+        { LyricsAlbum = windowState.Album, NormalizeLyricsMetadata = true };
 
         PublishSnapshot(snapshot);
 
@@ -751,7 +752,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             CanChangeRepeat: canChangeRepeat,
             RepeatMode: repeatMode,
             PlaybackRate: 1,
-            TimelineUpdatedAt: sampledAt);
+            TimelineUpdatedAt: sampledAt)
+        { LyricsAlbum = state.Album, NormalizeLyricsMetadata = true };
 
         PublishSnapshot(snapshot);
 

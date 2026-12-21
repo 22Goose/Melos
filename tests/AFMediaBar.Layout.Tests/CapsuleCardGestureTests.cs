@@ -18,6 +18,182 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class CapsuleCardGestureTests
 {
+    [STATestMethod, DoNotParallelize]
+    public void Bug636_DetachedButtonsHaveTheirOwnHitTargetsBeforeDragOrResize()
+    {
+        var saved = SettingsManager.Current;
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        GameCapsuleWindow? window = null;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    MediaControlsVisible = true, SpectrumVisible = false,
+                    RestProgressVisible = true, CapsuleProgressSeekEnabled = true
+                }
+            };
+            window = new GameCapsuleWindow(0, monitor,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+                { Left = -20000, Top = -20000, Opacity = 0, Width = 384, Height = 64, SizeToContent = SizeToContent.Manual };
+            var bar = window.Controls;
+            var song = MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, SourceId = "test", Title = "First", CanPlayPause = true,
+                CanSkipNext = true, CanSkipPrevious = true, IsPlaying = true, CanSeek = true, Duration = 180
+            };
+            bar.ApplyFloatingLayout(null);
+            bar.ApplyPrimaryLength(384);
+            window.Update(song);
+            window.Show();
+            window.UpdateLayout();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            void Set(string name, bool value) => typeof(GameCapsuleWindow).GetField(name, flags)!.SetValue(window, value);
+            Point Center(FrameworkElement b) => b.TranslatePoint(new Point(b.ActualWidth/2, b.ActualHeight/2), window);
+            bool Hand(FrameworkElement b) => (window.InputHitTest(Center(b)) as FrameworkElement)?.Cursor == System.Windows.Input.Cursors.Hand;
+            Set("_landed", true);
+            Set("_unlocked", true);
+            var buttons = new[] { bar.TaskbarRestPreviousButton, bar.TaskbarRestPlayPauseButton, bar.TaskbarRestNextButton };
+            foreach (var button in buttons)
+                Assert.IsTrue(button.IsVisible && Hand(button), button.Name);
+            var commands = new List<string>();
+            bar.SkipPreviousRequested += (_, _) => commands.Add("previous");
+            bar.SkipNextRequested += (_, _) => commands.Add("next");
+            bar.RequestPlaybackAsync = (_, play) =>
+            {
+                commands.Add(play ? "play" : "pause");
+                return Task.FromResult(true);
+            };
+            foreach (var button in buttons)
+            {
+                var point = Center(button);
+                Assert.IsTrue(window.BeginTransportPress(point));
+                Assert.IsFalse(window.IsMouseCaptured);
+                Assert.IsTrue(window.ReleaseTransportPress(point, false));
+                Assert.IsFalse(window.ReleaseTransportPress(point, false));
+            }
+            CollectionAssert.AreEqual(new[] { "previous", "pause", "next" }, commands);
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[0])));
+            window.ReleaseTransportPress(Center(buttons[2]), false);
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[2])));
+            window.Update(song with { Title = "Second" });
+            window.Update(song);
+            window.ReleaseTransportPress(Center(buttons[2]), false);
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[2])));
+            window.Update(song with { CanSkipNext = false });
+            window.Update(song);
+            window.ReleaseTransportPress(Center(buttons[2]), false);
+            var recording = song with { SourceId = "cloudmusic.exe", NetEaseRecordingId = "1" };
+            window.Update(recording);
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[2])));
+            window.Update(recording with { NetEaseRecordingId = "2" });
+            window.ReleaseTransportPress(Center(buttons[2]), false);
+            window.Update(song);
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[1])));
+            window.ReleaseTransportPress(Center(buttons[1]), true);
+            Assert.AreEqual(3, commands.Count);
+            Assert.IsFalse(Hand(bar.SongInfoStackPanel));
+            foreach (var name in new[] { "_inFlight", "_returning" })
+            {
+                Set(name, true);
+                Assert.IsFalse(buttons.Any(Hand));
+                Set(name, false);
+            }
+            Set("_unlocked", false);
+            Assert.IsFalse(buttons.Any(Hand));
+            Set("_playbackOnly", true);
+            Assert.IsTrue(buttons.All(Hand));
+            window.Update(song with { CanSkipPrevious = false });
+            Assert.IsFalse(Hand(buttons[0]));
+            Assert.IsTrue(Hand(buttons[1]));
+            Assert.IsTrue(window.BeginTransportPress(Center(buttons[0])));
+            Assert.IsFalse(window.ReleaseTransportPress(Center(buttons[0]), false));
+            Assert.AreEqual(3, commands.Count);
+        }
+        finally
+        {
+            window?.Close();
+            SettingsManager.Current = saved;
+        }
+    }
+
+    [STATestMethod]
+    public void Bug637_FullscreenMoveClampsToOneScreenAndRestoresOnCancellation()
+    {
+        var area = new Rect(-21000, -21000, 1920, 1080);
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = area, workArea = area, dpiX = 168, dpiY = 168 };
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(GameCapsuleWindow);
+        foreach (nint foreground in new nint[] { 0, 1 })
+        {
+            var window = new GameCapsuleWindow(foreground, monitor,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+                { Left = -20000, Top = -20000, Width = 380, Height = 62, Opacity = 0, SizeToContent = SizeToContent.Manual };
+            try
+            {
+                window.Show();
+                var hwnd = new WindowInteropHelper(window).Handle;
+                void Set(string key, object value) => type.GetField(key, flags)!.SetValue(window, value);
+                var start = new System.Drawing.Point(-20500, -20600);
+                Set("_handle", hwnd);
+                Set("_position", start);
+                Set("_origin", start);
+                Set("_start", start);
+                Set("_playbackOnly", true);
+                Set("_fullscreenDragOwner", (nint)1);
+                var move = type.GetMethod("MoveFullscreen", flags)!;
+                var end = type.GetMethod("EndFullscreenMove", flags)!;
+                System.Drawing.Point Position() => (System.Drawing.Point)type.GetField("_position", flags)!.GetValue(window)!;
+                void Offset(int x, int y) => move.Invoke(window, [new System.Drawing.Point(start.X + x, start.Y + y)]);
+                Offset(6, 6);
+                Assert.AreEqual(start, Position());
+                Offset(14, 21);
+                Assert.AreEqual(new System.Drawing.Point(start.X + 14, start.Y + 21), Position());
+                Offset(-2000, -2000);
+                Assert.AreEqual(new System.Drawing.Point(-20982, -20982), Position());
+                end.Invoke(window, [false]);
+                Assert.AreEqual(start, Position());
+                Set("_fullscreenDragOwner", (nint)1);
+                Offset(19, 33);
+                end.Invoke(window, [true]);
+                Assert.AreEqual(new System.Drawing.Point(start.X + 19, start.Y + 33), Position());
+                Assert.IsFalse(window.IsMouseCaptured);
+                Assert.IsNull(type.GetField("_route", flags)!.GetValue(window));
+                Assert.IsNull(type.GetField("_fullscreenDragOwner", flags)!.GetValue(window));
+                if (foreground == 0)
+                {
+                    var clock = (System.Windows.Threading.DispatcherTimer)type.GetField("_watch", flags)!.GetValue(window)!;
+                    var poll = type.GetMethod("Poll", flags)!;
+                    var expected = Position();
+                    clock.Start();
+                    void StaleFrame() => Assert.IsTrue(NativeMethods.SetWindowPos(hwnd, 0, start.X, start.Y, 0, 0,
+                        NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER));
+                    var paint = type.GetMethod("CheckDroppedPosition", flags)!;
+                    StaleFrame();
+                    paint.Invoke(window, [null, EventArgs.Empty]);
+                    Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var frame));
+                    Assert.AreEqual(expected.X, frame.Left);
+                    Assert.AreEqual(expected.Y, frame.Top);
+                    // A second old surface can arrive when composition is suspended.
+                    StaleFrame();
+                    poll.Invoke(window, [null, EventArgs.Empty]);
+                    Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var restored));
+                    Assert.AreEqual(expected.X, restored.Left);
+                    Assert.AreEqual(expected.Y, restored.Top);
+                    for (int i = 1; i < 14; i++) poll.Invoke(window, [null, EventArgs.Empty]);
+                    Assert.IsFalse(clock.IsEnabled);
+                    StaleFrame();
+                    paint.Invoke(window, [null, EventArgs.Empty]);
+                    Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var idle));
+                    Assert.AreEqual(start.X, idle.Left);
+                    Assert.AreEqual(start.Y, idle.Top);
+                }
+            }
+            finally { window.Close(); }
+        }
+    }
+
     [TestMethod]
     public void Bug578_PreparationUsesOnlyTimeAlreadySpentHolding()
     {
@@ -122,6 +298,16 @@ public sealed class CapsuleCardGestureTests
                 {
                     Assert.AreEqual(opacity, layer.Opacity, .001);
                     Assert.AreEqual(0d, face.Opacity, .001);
+                    // BUG-636: the native window can still be showing this folded
+                    // frame after the handoff. Its hit area must include the buttons.
+                    var footprint = (Border)layer.Children[0];
+                    Assert.IsFalse(footprint.IsHitTestVisible);
+                    Assert.AreEqual(face.ActualWidth, footprint.Width, .001);
+                    Assert.AreEqual(face.ActualHeight, footprint.Height, .001);
+                    Assert.AreEqual(face.Margin.Top, Canvas.GetTop(footprint), .001);
+                    Assert.AreEqual(face.ActualHeight / 2, footprint.CornerRadius.TopLeft, .001);
+                    var fill = (System.Windows.Media.SolidColorBrush)footprint.Background;
+                    Assert.IsTrue(fill.IsFrozen && fill.Color.A * layer.Opacity >= 1 && fill.Color.A <= 3);
                 }
                 type.GetMethod("EndCarry", flags)!.Invoke(window, null);
                 Assert.AreEqual(opacity, face.Opacity, .001);

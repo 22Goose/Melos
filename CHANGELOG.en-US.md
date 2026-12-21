@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.14
+
+- Melos has a new blue and white music note icon. Player cards now draw more of their color from the album cover. Full screen and Settings stay visible while you hover over the card. Switch between original and translated lyrics right on the card when a translation is available.
+- Pick a different set of lyrics for the current song in Settings or return to automatic matching. Matching is more accurate for Japanese songs, collaborations and songs with the same title. Lyrics are less likely to jump back or show the wrong translation.
+- In Settings, choose whether to keep the taskbar capsule when you drag out a floating one. Desktop capsules and cards can hide temporarily as the pointer approaches. Lock a desktop card in place or let clicks pass through it. Right-click the tray icon to restore interaction.
+- Card settings now group layout, lyrics and motion controls by task. Choose separate visualizations for instrumental breaks and tracks without lyrics. Focus remembers your lyric mood and can keep the screen on during full-screen playback.
+- Improved taskbar layering, card opening animations and animated backgrounds on Windows 10 and with independent docking enabled. Improved vertical taskbar layouts and spectrum display on some devices with audio enhancements enabled.
+- Improved cover art and favorite status after switching tracks in NetEase Cloud Music, playback position updates in QQ Music and lyric continuity in Spotify. Reduced volume jumps when switching audio devices.
+- Improved recovery from interrupted updates and long waits near the end of a download. The installer now lets you skip downloading missing Microsoft components.
+
 ## V2.0.13
 
 - Reduced stalls when hovering over the capsule or reopening the player. On Windows 10, the capsule now docks in a separate window. On Windows 11, you can enable “Dock the capsule independently” in Settings → Application → General if the taskbar stops responding, then restart Melos.
@@ -189,5 +199,3 @@ The first public release of Melos.
 - Website previews follow real audio playback and support native navigation and reduced motion.
 - Melos now uses a charcoal and silver mark across the website and the Windows app.
 - The tray icon follows the taskbar theme and preserves the spindle hole and angled gap at small sizes.
-
-The AF Media Bar project maintains its own release history. [Upstream releases](https://github.com/Fervent-Tempo/AF-Media-Bar/releases)

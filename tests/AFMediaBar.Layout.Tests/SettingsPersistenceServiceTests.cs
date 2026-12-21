@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Converters;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
@@ -8,7 +9,10 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.Views.Windows;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace AFMediaBar.Layout.Tests;
 
@@ -55,6 +59,65 @@ public sealed partial class SettingsPersistenceServiceTests
         Assert.AreEqual(disabled, SettingsManager.Current.Interaction);
         var restored = disabled with { TrayClickAction = TrayClickAction.OpenSettings };
         Assert.AreEqual(restored, restored.Normalize());
+    }
+
+    [TestMethod]
+    public void CapsuleAndDesktopSwitchesPersistIndependentlyOfTrayAndTaskbarVisibility()
+    {
+        using var language = new LocalizationService();
+        var view = new InteractionViewModel(language, new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService());
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            Assert.IsTrue(view.CapsuleTrackPreviewEnabled && view.KeepTaskbarCapsuleEnabled && view.ShiftRightClickSettingsEnabled);
+            Assert.IsFalse(view.DesktopPointerAvoidanceEnabled);
+            view.CapsuleTrackPreviewEnabled = false;
+            view.KeepTaskbarCapsuleEnabled = false;
+            view.DesktopPointerAvoidanceEnabled = true;
+            view.ShiftRightClickSettingsEnabled = false;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.IsFalse(view.CapsuleTrackPreviewEnabled);
+        Assert.IsFalse(view.KeepTaskbarCapsuleEnabled);
+        Assert.IsFalse(view.ShiftRightClickSettingsEnabled);
+        Assert.IsTrue(view.DesktopPointerAvoidanceEnabled);
+        Assert.IsTrue(view.TrayTrackPreviewEnabled);
+        Assert.IsTrue(SettingsManager.Current.TaskbarBarEnabled);
+        view.ResetInteraction();
+        Assert.AreEqual(GlobalInteractionSettings.Default, SettingsManager.Current.Interaction);
+    }
+
+    [TestMethod]
+    public void TrayTrackPreviewDefaultsOnAndPersistsSeparatelyFromWheelHintsAndClicks()
+    {
+        using var language = new LocalizationService();
+        var view = new InteractionViewModel(language, new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService());
+        var defaults = GlobalInteractionSettings.Default;
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            Assert.IsTrue(view.TrayTrackPreviewEnabled);
+            view.TrayTrackPreviewEnabled = false;
+            Assert.AreEqual(defaults with { HideTrayTrackPreview = true }, SettingsManager.Current.Interaction);
+            view.WheelHintsEnabled = false;
+            view.TrayClickAction = TrayClickAction.OpenSettings;
+            writer.Flush();
+        }
+        SettingsManager.ResetAll();
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.IsFalse(view.TrayTrackPreviewEnabled);
+        Assert.IsFalse(view.WheelHintsEnabled);
+        view.TrayTrackPreviewEnabled = true;
+        Assert.AreEqual(defaults with { DisableWheelHints = true, TrayClickAction = TrayClickAction.OpenSettings },
+            SettingsManager.Current.Interaction);
+        view.TrayTrackPreviewEnabled = false;
+        view.ResetInteraction();
+        Assert.IsTrue(view.TrayTrackPreviewEnabled);
+        Assert.AreEqual(defaults, SettingsManager.Current.Interaction);
     }
 
     [TestMethod]
@@ -748,6 +811,55 @@ public sealed partial class SettingsPersistenceServiceTests
         Assert.AreEqual(CapsuleHost.Island, vm.CapsulePlacement);
         SettingsManager.ResetLayout();
         Assert.AreEqual(CapsuleHost.Taskbar, vm.CapsulePlacement);
+    }
+
+    [STATestMethod]
+    public void Bug626_ExternalDockRefreshesOpenPlacementControlsAndHint()
+    {
+        SettingsManager.Replace(new AppSettings());
+        using var localization = new LocalizationService();
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService(), localization);
+        var taskbar = new RadioButton();
+        var options = new StackPanel();
+        var hint = new TextBlock();
+        taskbar.SetBinding(RadioButton.IsCheckedProperty, new Binding(nameof(vm.CapsulePlacement))
+        {
+            Source = vm, Mode = BindingMode.OneWay, Converter = new GenericEnumToBooleanConverter(),
+            ConverterParameter = nameof(CapsuleHost.Taskbar)
+        });
+        options.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(vm.IsTaskbarHostingActive))
+            { Source = vm, Converter = new BooleanToVisibilityConverter() });
+        hint.SetBinding(TextBlock.TextProperty, new Binding(nameof(vm.PlacementHint)) { Source = vm });
+        try
+        {
+            vm.ChooseCapsuleHostCommand.Execute(CapsuleHost.Ball);
+            Assert.AreEqual(false, taskbar.IsChecked);
+            Assert.AreEqual(Visibility.Collapsed, options.Visibility);
+            Assert.AreEqual(Translations.Get("DisplayModes.Host.Ball"), hint.Text);
+
+            // DynamicIslandWindow.ReturnToTaskbar changes the settings directly.
+            SettingsManager.Current.TaskbarBarEnabled = true;
+            SettingsManager.Current.CapsulePlacement = CapsuleHost.Taskbar;
+            Assert.AreEqual(true, taskbar.IsChecked);
+            Assert.AreEqual(Visibility.Visible, options.Visibility);
+            Assert.AreEqual(Translations.Get("DisplayModes.Host.Taskbar"), hint.Text);
+
+            SettingsManager.Replace(new AppSettings { CapsulePlacement = CapsuleHost.Island });
+            Assert.AreEqual(false, taskbar.IsChecked);
+            Assert.AreEqual(Visibility.Collapsed, options.Visibility);
+            Assert.AreEqual(Translations.Get("DisplayModes.Host.Island"), hint.Text);
+        }
+        finally
+        {
+            BindingOperations.ClearAllBindings(taskbar);
+            BindingOperations.ClearAllBindings(options);
+            BindingOperations.ClearAllBindings(hint);
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            SettingsManager.SettingsChanged -= typeof(DisplayModesViewModel)
+                .GetMethod("OnSettingsChanged", instance)!.CreateDelegate<EventHandler<SettingsChangedEventArgs>>(vm);
+            SettingsManager.DesktopCardSettingsChanged -= typeof(DisplayModesViewModel)
+                .GetMethod("OnDesktopCardSettingsChanged", instance)!.CreateDelegate<EventHandler>(vm);
+        }
     }
 
     [TestMethod]

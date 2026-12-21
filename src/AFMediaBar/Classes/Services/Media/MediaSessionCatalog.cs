@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Threading;
+using System.Windows.Threading;
 using Windows.Media.Control;
 using WindowsMediaController;
 using static WindowsMediaController.MediaManager;
@@ -264,6 +265,22 @@ public sealed class MediaSessionCatalog : IDisposable
         _mediaManager?.ForceUpdate();
     }
 
+    // BUG-633. A tab can disappear between GetSessions and reading its AUMID.
+    // Read the id once per session and keep the later, still valid tabs.
+    internal static IEnumerable<(T Session, string Id, string Family)> BrowserSessions<T>(
+        IEnumerable<T> sessions, Func<T, string?> sourceId)
+    {
+        foreach (var session in sessions)
+        {
+            string? id;
+            try { id = sourceId(session); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { continue; }
+            if (id is not null && MediaSourceKindPolicy.GetBrowserFamily(id) is { } family)
+                yield return (session, id, family);
+        }
+    }
+
     // Generic web sessions are never auto-selected. Use their playing state as a discovery hint
     // and read their properties on demand only to verify matching YouTube Music web tracks.
     internal HashSet<string> GetPlayingBrowserFamilies()
@@ -272,10 +289,9 @@ public sealed class MediaSessionCatalog : IDisposable
         try
         {
             if (_mediaManager?.WindowsSessionManager?.GetSessions() is not { } sessions) return families;
-            foreach (var session in sessions)
+            foreach (var (session, _, family) in BrowserSessions(sessions, static s => s.SourceAppUserModelId))
             {
-                if (MediaSourceKindPolicy.GetBrowserFamily(session.SourceAppUserModelId) is not { } family ||
-                    !YouTubeMusicFavorite.WebBrowsers.Contains(family, StringComparer.OrdinalIgnoreCase)) continue;
+                if (!YouTubeMusicFavorite.WebBrowsers.Contains(family, StringComparer.OrdinalIgnoreCase)) continue;
                 try
                 {
                     if (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
@@ -297,6 +313,10 @@ public sealed class MediaSessionCatalog : IDisposable
         string browserFamily,
         CancellationToken cancellationToken)
     {
+        // The caller can be polling on the UI dispatcher. GetSessions and
+        // GetPlaybackInfo are synchronous even though the metadata read isn't.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        cancellationToken.ThrowIfCancellationRequested();
         if (_isDisposed || string.IsNullOrWhiteSpace(browserFamily))
             return Array.Empty<BrowserSmtcSnapshot>();
 
@@ -314,10 +334,10 @@ public sealed class MediaSessionCatalog : IDisposable
             return Array.Empty<BrowserSmtcSnapshot>();
 
         var results = new List<BrowserSmtcSnapshot>();
-        foreach (var session in nativeSessions)
+        foreach (var (session, id, family) in BrowserSessions(nativeSessions, static s => s.SourceAppUserModelId))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.Equals(MediaSourceKindPolicy.GetBrowserFamily(session.SourceAppUserModelId ?? string.Empty), browserFamily, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(family, browserFamily, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             try
@@ -335,7 +355,7 @@ public sealed class MediaSessionCatalog : IDisposable
                     ? 0
                     : Math.Clamp((timeline.Position - timeline.StartTime).TotalSeconds, 0, duration > 0 ? duration : double.MaxValue);
                 results.Add(new BrowserSmtcSnapshot(
-                    session.SourceAppUserModelId ?? string.Empty,
+                    id,
                     properties?.Title?.Trim() ?? string.Empty,
                     properties?.Artist?.Trim() ?? string.Empty,
                     properties?.AlbumTitle?.Trim() ?? string.Empty,
@@ -535,4 +555,42 @@ public sealed class MediaSessionCatalog : IDisposable
         MediaSession session,
         GlobalSystemMediaTransportControlsSessionTimelineProperties timelineProperties) =>
         AnyTimelinePropertyChanged?.Invoke(session, timelineProperties);
+}
+
+// BUG-633. A slow browser must not hold the taskbar dispatcher. Re-evaluate
+// selection on completion, without storing an old list of eligible sessions.
+internal sealed class BrowserPlaybackProbe : IDisposable
+{
+    private sealed record Hint(int Activity, int Connection, IReadOnlySet<string> Playing);
+    private readonly PlayerPresenceProbe<Hint> _probe;
+    private readonly Func<int> _connection;
+    private readonly Action _refresh;
+    private int _activity;
+
+    internal BrowserPlaybackProbe(Dispatcher dispatcher, Func<int> connection,
+        Func<IReadOnlySet<string>> scan, Action refresh)
+    {
+        _connection = connection;
+        _refresh = refresh;
+        // A browser's start event can be its last event. Accept a late hint:
+        // it can only start a fresh document check, never publish a song.
+        // One outstanding worker, no wait on the dispatcher and no retry timer.
+        _probe = new(dispatcher, () => new Hint(Volatile.Read(ref _activity), connection(), scan()),
+            Timeout.InfiniteTimeSpan);
+    }
+
+    internal void Invalidate() => Interlocked.Increment(ref _activity);
+    private bool IsCurrent(Hint hint) =>
+        hint.Activity == Volatile.Read(ref _activity) && hint.Connection == _connection();
+
+    internal IReadOnlySet<string>? Read() => _probe.Read(Ready, IsCurrent)?.Playing;
+
+    private void Ready()
+    {
+        // No follow-up session enumeration for the common case of a silent browser.
+        if (_probe.Read(null) is { } hint && (!IsCurrent(hint) || hint.Playing.Count > 0))
+            _refresh();
+    }
+
+    public void Dispose() => _probe.Dispose();
 }

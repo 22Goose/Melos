@@ -115,7 +115,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
 
             var className = new StringBuilder(128);
             NativeMethods.GetClassName(foreground, className, className.Capacity);
-            if (className.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+            if (FullscreenSuspensionPolicy.IsShellClassName(className.ToString()))
                 return false;
 
             var monitor = MonitorUtil.GetMonitor(foreground);
@@ -138,7 +138,8 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
                 bounds.Top,
                 bounds.Right - bounds.Left,
                 bounds.Bottom - bounds.Top);
-            return ForegroundFullscreenPolicy.IsFullscreen(windowBounds, monitor.monitorArea);
+            return ForegroundFullscreenPolicy.IsFullscreen(windowBounds, monitor.monitorArea) &&
+                !IsShellSurface(className.ToString(), processId);
         }
         catch (Exception exception)
         {
@@ -146,6 +147,11 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
             return false;
         }
     }
+
+    // Resolve only plausible fullscreen candidates. No UI Automation, title matching or persistent PID cache.
+    internal static bool IsShellSurface(string windowClass, int processId) =>
+        FullscreenSuspensionPolicy.IsShellSurface(windowClass,
+            processId > 0 && processId != Environment.ProcessId ? TaskbarOccupiedAreaProbe.ReadProcessName(processId) : null);
 
     private static bool IsValid(MonitorUtil.MonitorInfo monitor) =>
         !string.IsNullOrWhiteSpace(monitor.deviceId) &&

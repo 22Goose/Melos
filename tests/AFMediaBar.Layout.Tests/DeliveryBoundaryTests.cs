@@ -23,6 +23,37 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug659_MelosOwnsDistributionAndFeedbackWhileKeepingLicenseNotices()
+    {
+        var meta = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));
+        string Value(string field) => meta.Descendants(field).Single().Value;
+        const string repo = "https://github.com/Yourkaikai/Melos";
+        Assert.AreEqual(repo, Value("RepositoryUrl"));
+        Assert.AreEqual("Yourkaikai", Value("Company"));
+        Assert.AreEqual(Value("Company"), Value("Authors"));
+        Assert.AreEqual("Melos", Value("Product"));
+        Assert.AreEqual("GPL-3.0-or-later", Value("PackageLicenseExpression"));
+        foreach (string page in new[] { "README.md", "README.en-US.md" })
+        {
+            string readme = Read(page);
+            StringAssert.Contains(readme, "[GPL-3.0-or-later](COPYING)");
+            Assert.IsFalse(readme.Contains("shields.io/github/license/", StringComparison.OrdinalIgnoreCase),
+                "The repository detector only sees the MIT notice in LICENSE.");
+        }
+        Assert.AreEqual(repo, AFMediaBar.Classes.Services.Credits.CreditLinks.RepositoryUrl);
+        Assert.AreEqual(repo + "/issues", AFMediaBar.Classes.Services.Credits.CreditLinks.IssuesUrl);
+        using var snapshot = System.Text.Json.JsonDocument.Parse(Read("docs/contributors.json"));
+        Assert.AreEqual(AFMediaBar.Classes.Services.Credits.CreditsSourcePolicy.ContributorsApiUrl,
+            snapshot.RootElement.GetProperty("source").GetString());
+        var setup = Read("installer/AFMediaBar.iss");
+        StringAssert.Contains(setup, "#define MyAppPublisher \"" + Value("Company") + "\"");
+        StringAssert.Contains(setup, "AppSupportURL=" + repo + "/issues");
+        StringAssert.Contains(setup, @"Source: ""{#PublishDir}\LICENSE""");
+        StringAssert.Contains(setup, @"Source: ""{#PublishDir}\COPYING""");
+        StringAssert.Contains(Read("LICENSE"), "Copyright (c) 2026 AmorFate");
+    }
+
+    [TestMethod]
     public void Bug611_SourceArchiveRequiresEmbeddedSupportersAndOfflineTestTools()
     {
         var builder = Read("installer/build-source.ps1");

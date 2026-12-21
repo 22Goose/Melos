@@ -106,7 +106,6 @@ internal static class StringsEn
         table.Add("Panel.Preferences.ThemeHint.Aurora", "Flowing aurora curtains, colored by your cover.");
         table.Add("Panel.Preferences.InterludeStyle", "Intros, breaks and outros");
         table.Add("Panel.Preferences.DotsInLyricLine", "Show dots in the lyric line");
-        table.Add("Panel.Preferences.DotsInLyricLineNote", "Select Dots above to use this setting.");
         table.Add("Panel.Preferences.DotsInLyricLineHint", "When Dots is selected, align them with the lyrics and keep the last line during the outro. Turn off to center the dots.");
         table.Add("Panel.Preferences.MelodyStyle", "No lyrics");
         table.Add("Panel.Preferences.MelodyStyle.Auto", "Auto");
@@ -252,7 +251,7 @@ internal static class StringsEn
         table.Add("Credits.Reason.SchemaTooNew", "The sponsor list is schema version {0}, newer than the supported version {1}");
         table.Add("Credits.Reason.SponsorsShape", "The sponsor list has an unexpected shape");
         table.Add("Credits.Sponsors.Count", "{0} sponsors in total");
-        table.Add("Credits.Sponsors.None", "No sponsors yet. If this list does not appear, press Retry, or add entries to docs/sponsors.json in the repository");
+        table.Add("Credits.Sponsors.None", "Thank you to everyone who supports Melos, including those who chose to stay anonymous.");
         table.Add("Credits.SponsorSeparator", ", ");
         table.Add("Credits.Status.Failed", "The lists cannot be loaded right now: {0}");
         table.Add("Credits.Status.Partial", "Part of the lists cannot be loaded right now: {0}");
@@ -402,7 +401,7 @@ internal static class StringsEn
         table.Add("Quick.IdentifySongHint", "Open Shazam in your browser. Start recognition there and choose whether to allow microphone access.");
         table.Add("Quick.Design", "Style");
         table.Add("Quick.Lyrics", "Lyrics");
-        table.Add("Quick.Controls", "Controls");
+        table.Add("Quick.Controls", "Controls & motion");
         table.Add("Quick.Card", "Card preview");
         table.Add("Quick.Capsule", "Capsule preview");
         table.Add("Quick.PreviousLine", "One more night");
@@ -428,7 +427,7 @@ internal static class StringsEn
         table.Add("Common.Group.Application", "General");
         table.Add("Common.Group.ChooseDisplayMode", "Display mode");
         table.Add("Common.Group.Fonts", "Fonts");
-        table.Add("Common.Group.InAppRestLayer", "Taskbar capsule clicks & wheel");
+        table.Add("Common.Group.InAppRestLayer", "Capsule and desktop card");
         table.Add("Common.Group.IslandAppearance", "Dynamic island appearance");
         table.Add("Common.Group.Licenses", "Open-source licenses");
         table.Add("Common.Group.LyricsAlignment", "Lyric alignment");
@@ -790,7 +789,7 @@ internal static class StringsEn
 
         // ---- Interaction ----
         table.Add("Interaction.Header.Subtitle", "The result of each interaction on the media bar and the tray icon");
-        table.Add("Interaction.InApp.Group.Description", "Choose what happens when you click the cover or title, or scroll.");
+        table.Add("Interaction.InApp.Group.Description", "Choose how clicks, hovering, dragging and scrolling work.");
         table.Add("Interaction.Hidden.Capsule", "The capsule is off. Go to visibility settings.");
         table.Add("Interaction.Hidden.Text", "Text won't fit. Open orientation settings.");
         table.Add("Interaction.Hidden.NoRoom", "No room for the capsule. Adjust the dock position.");
@@ -808,6 +807,25 @@ internal static class StringsEn
         table.Add("Interaction.Row.TextClick.Title", "Title or lyrics click");
         table.Add("Interaction.Row.TrayClick.Description", "Right-click always opens the tray menu.");
         table.Add("Interaction.Row.TrayClick.Title", "Left-click tray icon");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Title", "Show music card on hover");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Description", "Hover over the title or lyrics. You can still press and drag when this is off.");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Title", "Keep the taskbar capsule when detached");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Description", "Turn off to show only the floating capsule. Double-click or drag it back to dock.");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Title", "Hide desktop players on hover");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Description", "Hide the floating capsule and desktop card under the pointer. Hold Ctrl to use them.");
+        table.Add("Interaction.Group.DesktopFocus", "Desktop card and full-screen focus");
+        table.Add("Search.Interaction.DesktopFocus.Description", "Card position, click-through and screen timeout.");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Title", "Lock card position");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Description", "Lock size and position. Playback controls still work.");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Title", "Click through the card");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Description", "Clicks reach the window below. Right-click the tray icon to restore controls.");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Title", "Keep the screen on in full-screen focus");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Description", "Only while playing. Pause, minimize or exit full screen to resume normal sleep settings.");
+        table.Add("Tray.RestoreDesktopCardInput", "Restore desktop card controls");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Title", "Shift + right-click opens settings");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Description", "Turn off to open the capsule menu instead.");
+        table.Add("Interaction.Row.TrayTrackPreview.Title", "Show music card on hover");
+        table.Add("Interaction.Row.TrayTrackPreview.Description", "Turn off to hide song details in tray tips.");
         table.Add("Interaction.SharedModifier.Callout", "Releasing the mouse button after scrolling won't trigger a click or open a menu.");
         table.Add("Interaction.SharedModifier.Group.Description", "Scrolling over the capsule and the tray icon can do different things.");
         table.Add("Interaction.Disabled", "disabled");
@@ -890,6 +908,26 @@ internal static class StringsEn
         table.Add("Lyrics.Separators.Remove", "Remove this separator");
         table.Add("Lyrics.Separators.Row.Description", "Matched exactly as typed");
         table.Add("Lyrics.Separators.Title", "Artist separators");
+        table.Add("Lyrics.Choose.Title", "Current track");
+        table.Add("Lyrics.Choose.Open", "Choose lyrics");
+        table.Add("Lyrics.Choose.Close", "Close");
+        table.Add("Lyrics.Choose.Cancel", "Cancel search");
+        table.Add("Lyrics.Choose.Restore", "Use automatic");
+        table.Add("Lyrics.Choose.Current", "In use");
+        table.Add("Lyrics.Choose.Use", "Use lyrics");
+        table.Add("Lyrics.Choose.Loading", "Looking for lyrics in enabled sources…");
+        table.Add("Lyrics.Choose.None", "No other lyrics found. Check Lyrics sources below or try a song link.");
+        table.Add("Lyrics.Choose.Hint", "Your pick applies to this track only. Entries without a stable ID last until the next track.");
+        table.Add("Lyrics.Choose.Applied", "Choice saved for this track.");
+        table.Add("Lyrics.Choose.Temporary", "Lyrics changed for this play only.");
+        table.Add("Lyrics.Choose.Restored", "Automatic matching restored.");
+        table.Add("Lyrics.Choose.Idle", "Play a song with a known duration to choose lyrics.");
+        table.Add("Lyrics.Choose.Untimed", "Plain text");
+        table.Add("Lyrics.Choose.Word", "Word sync");
+        table.Add("Lyrics.Choose.Line", "Line sync");
+        table.Add("Lyrics.Choose.Translated", "Translated");
+        table.Add("Lyrics.Choose.Changed", "Track or sources changed. Search again.");
+        table.Add("Lyrics.Choose.Unavailable", "Lyrics unavailable. Try again later.");
         table.Add("Lyrics.Source.Kugou", "Kugou Music");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
         table.Add("Lyrics.Source.LocalEmbedded", "Embedded lyrics");
@@ -1193,6 +1231,8 @@ internal static class StringsEn
         table.Add("Panel.FullPanel.PanoramicSleeve", "Panoramic cover");
         table.Add("Panel.FullPanel.SquareSleeve", "Square sleeve");
         table.Add("Panel.FullPanel.LyricsHide", "Hide panel lyrics");
+        table.Add("Panel.FullPanel.HideTranslation", "Show original only");
+        table.Add("Panel.FullPanel.ShowTranslation", "Show translation or romanization");
         table.Add("Panel.FullPanel.Untitled", "Untitled");
         table.Add("Panel.FullPanel.LyricsToggle", "Show panel lyrics");
         table.Add("Panel.FullPanel.LyricsEmpty", "No lyrics available");
@@ -1265,9 +1305,9 @@ internal static class StringsEn
         table.Add("Search.DisplayModes.MediaBarWidth.Description", "Adjust the position, width and material of the capsule and choose whether to show or control it in full screen.");
         table.Add("Search.DisplayModes.RestLayer.Description", "Album art, text alignment, output and volume");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "Monitor, position lock, and offset");
-        table.Add("Search.Interaction.InAppRestLayer.Description", "Taskbar capsule actions: artwork click, text click, and wheel");
+        table.Add("Search.Interaction.InAppRestLayer.Description", "Choose how clicks, hovering, dragging and scrolling work.");
         table.Add("Search.Interaction.SharedModifier.Description", "Chord-wheel modifier shared by the media bar and the tray");
-        table.Add("Search.Interaction.TrayIcon.Description", "Click and wheel behavior of the tray icon");
+        table.Add("Search.Interaction.TrayIcon.Description", "Tray icon clicks, hover preview and wheel actions");
         table.Add("Search.Lyrics.Alignment.Description", "Left, center, or right alignment of the lyrics");
         table.Add("Search.Lyrics.Display.Description", "Show lyrics, syllable highlight, language mode, 3D lyric drum, and next-line preview");
         table.Add("Search.Lyrics.Sources.Description", "Source priority and matching rules");
@@ -1700,7 +1740,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Corner.Title", "Fit to the bottom-left corner");
         table.Add("DisplayModes.Corner.Description", "When the corner is free, fill the taskbar height and hide the frame. Click the bottom-left corner to open the card.");
         table.Add("DisplayModes.GameCapsule.Click.Title", "Allow clicks in fullscreen");
-        table.Add("DisplayModes.GameCapsule.Click.Description", "Use the playback buttons on the floating capsule. Turn off to pass clicks through.");
+        table.Add("DisplayModes.GameCapsule.Click.Description", "Use the playback buttons or drag the artwork or text to move. Turn off to pass clicks through.");
         table.Add("DisplayModes.GameCapsule.Title", "Keep capsule in fullscreen");
         table.Add("DisplayModes.GameCapsule.Description", "Show the capsule automatically in fullscreen apps and borderless games until you exit fullscreen.");
         table.Add("FloatingCapsule.Return", "Release to dock");

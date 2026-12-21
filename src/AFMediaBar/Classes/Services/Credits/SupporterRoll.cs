@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace AFMediaBar.Classes.Services.Credits;
 
-// This is the Melos opt-in list. It is independent of upstream credits and
+// This list contains only approved Melos aliases. It
 // never reads the local supporter draft, payer identity or payment history.
 internal static class SupporterRoll
 {

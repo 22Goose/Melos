@@ -9,7 +9,7 @@
     -->
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Assets\icon_dark.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\Melos.ico</ApplicationIcon>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -22,13 +22,14 @@
     <RootNamespace>AFMediaBar</RootNamespace>
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
-    <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>2.0.13</Version>
-    <ReleaseDisplayVersion>V2.0.13</ReleaseDisplayVersion>
+    <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
+    <Version>2.0.14</Version>
+    <ReleaseDisplayVersion>V2.0.14</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Authors>AmorFate</Authors>
-    <Copyright>Copyright (c) 2026 AmorFate</Copyright>
+    <Authors>Yourkaikai</Authors>
+    <Company>Yourkaikai</Company>
+    <Copyright>Copyright (c) 2026 Yourkaikai and contributors</Copyright>
     <RepositoryUrl>https://github.com/Yourkaikai/Melos</RepositoryUrl>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
   </PropertyGroup>
@@ -89,16 +90,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!--
-      程序自身的图标：两套图形按"图形自身的颜色"命名，深色主题用白色图形、浅色主题用深色图形，
-      由 AppIconPolicy 决定当前用哪一套，并在主题变化时重新应用到窗口与托盘。
-      ApplicationIcon 只决定 exe 的静态 Win32 图标（资源管理器里看到的那个），它无法随主题变化，
-      因此取深色图形：它在默认的浅色资源管理器背景上清楚。
-      The application's own icons: the two artworks are named after their own colour, the dark theme uses the white artwork and the
-      light theme the dark one. AppIconPolicy decides which one is current and re-applies it to windows and the tray on theme
-      changes. ApplicationIcon only sets the executable's static Win32 icon (the one Explorer shows), which cannot follow the
-      theme, so it takes the dark artwork: that one reads clearly on Explorer's default light background.
-    -->
+    <!-- V4B 原画用于窗口、托盘和安装器，桌面快捷方式另外给系统箭头留白。
+         Use the full mark in the app and tray, and reserve the shortcut overlay in the desktop file.
+         Monochrome window/tray variants remain available for Windows high contrast. -->
+    <Resource Include="Assets\Melos.ico" />
+    <None Update="Assets\Melos-Shortcut.ico" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="Assets\icon_dark.ico" />
     <Resource Include="Assets\icon_white.ico" />
     <Resource Include="Assets\tray_dark.ico" />

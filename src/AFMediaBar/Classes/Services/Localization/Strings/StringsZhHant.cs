@@ -106,7 +106,6 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.ThemeHint.Aurora", "舒展流動的極光光幕，隨封面變色。");
         table.Add("Panel.Preferences.InterludeStyle", "前奏、間奏和尾奏");
         table.Add("Panel.Preferences.DotsInLyricLine", "圓點顯示在歌詞行中");
-        table.Add("Panel.Preferences.DotsInLyricLineNote", "在上方選擇「圓點」後，此設定生效。");
         table.Add("Panel.Preferences.DotsInLyricLineHint", "選擇「圓點」後，圓點和歌詞靠左對齊。尾奏時保留最後一句，關閉後圓點置中。");
         table.Add("Panel.Preferences.MelodyStyle", "無歌詞");
         table.Add("Panel.Preferences.MelodyStyle.Auto", "自動");
@@ -252,7 +251,7 @@ internal static class StringsZhHant
         table.Add("Credits.Reason.SchemaTooNew", "贊助名單的結構版本（{0}）高於本程式支援的版本（{1}）");
         table.Add("Credits.Reason.SponsorsShape", "贊助名單結構不正確");
         table.Add("Credits.Sponsors.Count", "共 {0} 位贊助者");
-        table.Add("Credits.Sponsors.None", "尚無贊助者。如果這份名單沒有出現，請點「重試」，或在倉庫的 docs/sponsors.json 裡補充");
+        table.Add("Credits.Sponsors.None", "感謝每一位支持 Melos 的朋友，也謝謝沒有留下名字的你。");
         table.Add("Credits.SponsorSeparator", "、");
         table.Add("Credits.Status.Failed", "暫時無法取得名單：{0}");
         table.Add("Credits.Status.Partial", "部分名單暫時無法取得：{0}");
@@ -402,7 +401,7 @@ internal static class StringsZhHant
         table.Add("Quick.IdentifySongHint", "在瀏覽器開啟 Shazam，點選辨識並自行決定是否允許麥克風。");
         table.Add("Quick.Design", "樣式");
         table.Add("Quick.Lyrics", "歌詞");
-        table.Add("Quick.Controls", "控制");
+        table.Add("Quick.Controls", "控制與動效");
         table.Add("Quick.Card", "卡片範例");
         table.Add("Quick.Capsule", "膠囊範例");
         table.Add("Quick.PreviousLine", "One more night");
@@ -428,7 +427,7 @@ internal static class StringsZhHant
         table.Add("Common.Group.Application", "一般");
         table.Add("Common.Group.ChooseDisplayMode", "顯示模式");
         table.Add("Common.Group.Fonts", "字型");
-        table.Add("Common.Group.InAppRestLayer", "工作列膠囊點擊與滾輪");
+        table.Add("Common.Group.InAppRestLayer", "膠囊與桌面卡片");
         table.Add("Common.Group.IslandAppearance", "動態島外觀");
         table.Add("Common.Group.Licenses", "開源授權");
         table.Add("Common.Group.LyricsAlignment", "歌詞對齊");
@@ -790,7 +789,7 @@ internal static class StringsZhHant
 
         // ---- Interaction ----
         table.Add("Interaction.Header.Subtitle", "為媒體列與托盤上的每種操作指定結果");
-        table.Add("Interaction.InApp.Group.Description", "選擇點擊封面、標題和捲動滾輪時的操作。");
+        table.Add("Interaction.InApp.Group.Description", "設定點擊、懸停、拖出和滾輪操作。");
         table.Add("Interaction.Hidden.Capsule", "膠囊已關閉，前往顯示設定");
         table.Add("Interaction.Hidden.Text", "直欄放不下文字，前往調整方向");
         table.Add("Interaction.Hidden.NoRoom", "工作列沒有空位，前往調整停靠位置");
@@ -808,6 +807,25 @@ internal static class StringsZhHant
         table.Add("Interaction.Row.TextClick.Title", "點擊標題或歌詞");
         table.Add("Interaction.Row.TrayClick.Description", "右鍵一律開啟系統匣選單。");
         table.Add("Interaction.Row.TrayClick.Title", "左鍵點擊系統匣圖示");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Title", "懸停時顯示音樂卡片");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Description", "滑鼠停在歌名或歌詞上時顯示。關閉後仍可長按拖出膠囊。");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Title", "拖出後保留工作列膠囊");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Description", "關閉後只顯示懸浮膠囊。按兩下或拖回工作列即可收回。");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Title", "滑鼠經過時自動避讓");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Description", "桌面上的懸浮膠囊和音樂卡片會暫時隱藏。按住 Ctrl 可操作。");
+        table.Add("Interaction.Group.DesktopFocus", "桌面卡片與全螢幕專注");
+        table.Add("Search.Interaction.DesktopFocus.Description", "卡片位置、滑鼠穿透和全螢幕亮屏。");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Title", "鎖定卡片位置");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Description", "避免拖曳或縮放，仍可切歌和調整進度。");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Title", "滑鼠穿透卡片");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Description", "點擊下方視窗時卡片仍可見。右鍵點選系統匣圖示可恢復。");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Title", "全螢幕專注時保持亮屏");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Description", "僅在播放時生效。暫停、最小化或離開全螢幕後恢復系統設定。");
+        table.Add("Tray.RestoreDesktopCardInput", "恢復桌面卡片操作");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Title", "Shift + 右鍵開啟設定");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Description", "關閉後，按住 Shift 右鍵點擊膠囊也會開啟選單。");
+        table.Add("Interaction.Row.TrayTrackPreview.Title", "懸停時顯示音樂卡片");
+        table.Add("Interaction.Row.TrayTrackPreview.Description", "關閉後，托盤提示也會隱藏歌名和歌手。");
         table.Add("Interaction.SharedModifier.Callout", "按住滑鼠鍵捲動後，放開不會觸發點擊或彈出選單。");
         table.Add("Interaction.SharedModifier.Group.Description", "同樣的捲動操作，在膠囊和系統匣上可以有不同的作用。");
         table.Add("Interaction.Disabled", "停用");
@@ -870,6 +888,26 @@ internal static class StringsZhHant
         table.Add("Lyrics.Row.SecondLine.Title", "第二行內容");
         table.Add("Lyrics.Row.ShowLyrics.Description", "依播放進度同步顯示目前句；關閉後顯示標題與歌手");
         table.Add("Lyrics.Row.ShowLyrics.Title", "在膠囊顯示歌詞");
+        table.Add("Lyrics.Choose.Title", "目前歌曲");
+        table.Add("Lyrics.Choose.Open", "更換歌詞");
+        table.Add("Lyrics.Choose.Close", "收合");
+        table.Add("Lyrics.Choose.Cancel", "取消搜尋");
+        table.Add("Lyrics.Choose.Restore", "恢復自動");
+        table.Add("Lyrics.Choose.Current", "使用中");
+        table.Add("Lyrics.Choose.Use", "用這版");
+        table.Add("Lyrics.Choose.Loading", "正在從已開啟的來源搜尋歌詞…");
+        table.Add("Lyrics.Choose.None", "找不到其他可用歌詞。請檢查下方「歌詞來源」的開關，或試試歌曲連結。");
+        table.Add("Lyrics.Choose.Hint", "只為這首歌記住選擇。沒有固定識別碼的歌詞僅本次生效。");
+        table.Add("Lyrics.Choose.Applied", "已為這首歌記住選擇。");
+        table.Add("Lyrics.Choose.Temporary", "已更換本次歌詞，切歌後恢復自動比對。");
+        table.Add("Lyrics.Choose.Restored", "已恢復自動比對。");
+        table.Add("Lyrics.Choose.Idle", "播放一首歌，取得歌曲長度後即可選擇歌詞。");
+        table.Add("Lyrics.Choose.Untimed", "無時間軸");
+        table.Add("Lyrics.Choose.Word", "逐字");
+        table.Add("Lyrics.Choose.Line", "逐行");
+        table.Add("Lyrics.Choose.Translated", "含翻譯");
+        table.Add("Lyrics.Choose.Changed", "歌曲或來源已變更，請重新搜尋。");
+        table.Add("Lyrics.Choose.Unavailable", "暫時無法取得歌詞，請稍後再試。");
         table.Add("Lyrics.Row.SyllableHighlight.Description", "目前行帶逐字時間軸時隨播放逐字亮起；暫停、高對比度或系統關閉動畫時不做擦亮");
         table.Add("Lyrics.Row.SyllableHighlight.Title", "逐字高亮");
         table.Add("Lyrics.Row.TwoLine.Badge", "需先啟用歌詞");
@@ -1193,6 +1231,8 @@ internal static class StringsZhHant
         table.Add("Panel.FullPanel.PanoramicSleeve", "寬幅封面");
         table.Add("Panel.FullPanel.SquareSleeve", "方形唱片");
         table.Add("Panel.FullPanel.LyricsHide", "隱藏面板歌詞");
+        table.Add("Panel.FullPanel.HideTranslation", "只看原文");
+        table.Add("Panel.FullPanel.ShowTranslation", "顯示譯文或音譯");
         table.Add("Panel.FullPanel.Untitled", "無標題");
         table.Add("Panel.FullPanel.LyricsToggle", "顯示面板歌詞");
         table.Add("Panel.FullPanel.LyricsEmpty", "暫無歌詞");
@@ -1265,9 +1305,9 @@ internal static class StringsZhHant
         table.Add("Search.DisplayModes.MediaBarWidth.Description", "調整膠囊位置、寬度和材質，選擇全螢幕時是否顯示膠囊和允許點擊。");
         table.Add("Search.DisplayModes.RestLayer.Description", "封面、文字對齊、裝置與音量按鈕");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "顯示器、位置鎖定與偏移");
-        table.Add("Search.Interaction.InAppRestLayer.Description", "點擊工作列膠囊時的動作：點封面、點文字、滾輪");
+        table.Add("Search.Interaction.InAppRestLayer.Description", "設定點擊、懸停、拖出和滾輪操作。");
         table.Add("Search.Interaction.SharedModifier.Description", "媒體列與托盤共用的組合滾輪按鍵");
-        table.Add("Search.Interaction.TrayIcon.Description", "托盤圖示的點選與滾輪行為");
+        table.Add("Search.Interaction.TrayIcon.Description", "托盤圖示的點選、懸停與滾輪操作");
         table.Add("Search.Lyrics.Alignment.Description", "歌詞靠左、置中還是靠右");
         table.Add("Search.Lyrics.Display.Description", "歌詞開關、逐字高亮、語言模式、3D 滾輪與膠囊下句預告");
         table.Add("Search.Lyrics.Sources.Description", "來源優先順序與比對規則");
@@ -1611,7 +1651,7 @@ internal static class StringsZhHant
         table.Add("Thanks.Register", "留下一個代號");
         table.Add("Thanks.How", "署名完全自願。無論剛剛支持，還是很久以前，都可以私訊我補登記，不需要再付款。想匿名的話，什麼都不用做。");
         table.Add("Thanks.Alias", "公開顯示的代號");
-        table.Add("Thanks.Rules", "最多 16 個字，支援中英文、數字、空格、短橫線、底線和間隔號。請不要填真名或聯絡方式。");
+        table.Add("Thanks.Rules", "最多 16 字，可用中英文、數字、空格和「-」「_」「·」。請勿填真名或聯絡方式。");
         table.Add("Thanks.Invalid", "請用文字或數字開頭，至少包含一個文字，最多 16 個字，連續數字不超過 4 位。");
         table.Add("Thanks.Consent", "我同意在 Melos 軟體、官網和公開儲存庫的感謝名單中展示這個代號。");
         table.Add("Thanks.Preview", "私訊預覽");
@@ -1700,7 +1740,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Corner.Title", "貼齊工作列左下角");
         table.Add("DisplayModes.Corner.Description", "左下角有空位時，膠囊填滿工作列高度並隱藏外框。點螢幕左下角展開卡片。");
         table.Add("DisplayModes.GameCapsule.Click.Title", "全螢幕時允許點擊");
-        table.Add("DisplayModes.GameCapsule.Click.Description", "點擊懸浮膠囊上的播放和切歌按鈕。關閉後，滑鼠會穿透膠囊。");
+        table.Add("DisplayModes.GameCapsule.Click.Description", "點按鈕控制播放，拖曳封面或文字移動膠囊。關閉後滑鼠穿透。");
         table.Add("DisplayModes.GameCapsule.Title", "全螢幕時保留膠囊");
         table.Add("DisplayModes.GameCapsule.Description", "在無邊框遊戲或全螢幕應用程式中自動顯示膠囊，退出全螢幕後收起。");
         table.Add("FloatingCapsule.Return", "放開收回工作列");

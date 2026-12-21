@@ -558,10 +558,6 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         }
     }
 
-    internal static bool IsSessionPlayingFresh(MediaSession session, DateTimeOffset now) =>
-        IsPlayingClaimed(session) &&
-        MediaPlaybackClaimPolicy.IsTimelineFresh(TryGetTimelineLastUpdated(session), now);
-
     /// <summary>"播放中"宣称是否可信：宣称本身成立，且时间轴在新鲜窗口内仍在佐证；
     /// 对从未上报时间轴的非浏览器桌面音乐播放器（如默认配置下的 foobar2000），
     /// 结合系统 WASAPI 活动音频会话核验其是否正在真实出声，同时保持浏览器谎报拦截不被放宽。
@@ -634,7 +630,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
     /// <summary>读取时间轴最后更新时间；会话读取失败时返回默认零值（= 从未佐证）。
     /// Reads the timeline's last update; a failed read returns the default zero value (= never backed).</summary>
-    private static DateTimeOffset TryGetTimelineLastUpdated(MediaSession session) =>
+    internal static DateTimeOffset TryGetTimelineLastUpdated(MediaSession session) =>
         TryGetTimelineInfo(session).LastUpdated;
 
     private static (DateTimeOffset LastUpdated, double DurationSeconds) TryGetTimelineInfo(MediaSession session)

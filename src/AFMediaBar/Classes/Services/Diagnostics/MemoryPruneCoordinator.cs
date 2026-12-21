@@ -70,9 +70,12 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private Dispatcher? _dispatcher;
     private DispatcherTimer? _timer;
     private Func<bool>? _playbackActivityProvider;
+    private PlayerPresenceProbe<PlaybackCheck>? _playbackProbe;
+    private PlaybackCheck? _lastPlaybackCheck;
+    private int _mediaVersion;
     private DateTime _mediaActiveAtUtc = DateTime.UtcNow;
     private volatile MemoryPruneLevel _level = MemoryPruneLevel.None;
-    private bool _evaluationScheduled;
+    private int _evaluationScheduled;
     private bool _started;
     private volatile bool _disposed;
 
@@ -157,6 +160,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _started = true;
         Current = this;
         _dispatcher = Dispatcher.CurrentDispatcher;
+        _playbackProbe = new(_dispatcher, CheckPlayback, notifyUnavailable: true);
         ParticipantNames = _participants.Select(participant => participant.PruneParticipantName).ToArray();
 
         _timer = new DispatcherTimer(DispatcherPriority.Background)
@@ -316,7 +320,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             _power.IsSessionLocked,
             _power.IsDisplayOff,
             Volatile.Read(ref _playbackActivityProvider),
-            DetectSmtcPlayback,
+            ReadSmtcPlayback,
             out var signals,
             LogStandalonePlaybackError);
         if (!MemoryPrunePolicy.ShouldApply(resolved, _level, _sinceLastDeepAction.Elapsed))
@@ -336,6 +340,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         _disposed = true;
+        _playbackProbe?.Dispose();
         Interlocked.Increment(ref _levelGeneration);
         lock (_trimGate)
         {
@@ -630,15 +635,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
         return causes.Count == 0 ? "有媒体或用户操作 media or user activity present" : string.Join("；", causes);
     }
 
-    internal bool IsPlaybackActive() =>
-        DetectPlaybackActive(
-            Volatile.Read(ref _playbackActivityProvider),
-            DetectSmtcPlayback,
-            LogStandalonePlaybackError);
-
-    internal static bool DetectPlaybackActive(
+    internal static bool? DetectPlaybackActive(
         Func<bool>? playbackActivityProvider,
-        Func<bool> smtcPlaybackDetector,
+        Func<bool?> smtcPlaybackDetector,
         Action<Exception>? onExternalError = null)
     {
         if (playbackActivityProvider is not null)
@@ -667,11 +666,16 @@ public sealed class MemoryPruneCoordinator : IDisposable
         bool isSessionLocked,
         bool isDisplayOff,
         Func<bool>? playbackActivityProvider,
-        Func<bool> smtcPlaybackDetector,
+        Func<bool?> smtcPlaybackDetector,
         out MemoryPruneSignals signals,
         Action<Exception>? onExternalError = null)
     {
-        if (DetectPlaybackActive(playbackActivityProvider, smtcPlaybackDetector, onExternalError))
+        // BUG-622. Power broadcasts run inside the window procedure. These levels
+        // outrank playback, so neither the provider nor the Windows catalog is needed.
+        var active = isSuspended || isSessionLocked || isDisplayOff
+            ? false
+            : DetectPlaybackActive(playbackActivityProvider, smtcPlaybackDetector, onExternalError);
+        if (active == true)
         {
             mediaActiveAtUtc = nowUtc;
         }
@@ -680,7 +684,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
             isSuspended,
             isSessionLocked,
             isDisplayOff,
-            nowUtc - mediaActiveAtUtc,
+            // A pending check prevents Idle without resetting the five-minute clock on every poll.
+            active is null ? TimeSpan.Zero : nowUtc - mediaActiveAtUtc,
             userIdle);
 
         return MemoryPrunePolicy.Resolve(signals);
@@ -689,18 +694,51 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private void LogStandalonePlaybackError(Exception ex) =>
         _log?.Warn("Prune", $"读取独立播放状态失败 / reading standalone playback status failed: {ex.Message}");
 
-    private bool DetectSmtcPlayback()
+    internal sealed record PlaybackCheck(int Version, int Connection, long Started, bool? Active);
+
+    // Unselected and filtered-out sessions still protect playback. Only this
+    // single-flight worker reads their native state, using the existing manager.
+    private PlaybackCheck CheckPlayback()
     {
-        if (!_catalog.TryGetSnapshot(out var sessions))
+        int version = Volatile.Read(ref _mediaVersion), connection = _catalog.ConnectionVersion;
+        return new(version, connection, Stopwatch.GetTimestamp(), DetectSmtcPlayback(version, connection));
+    }
+
+    private bool? ReadSmtcPlayback()
+    {
+        // An empty, ready catalog is conclusive, including during the first
+        // connection. No native read or worker is needed on the idle timer.
+        if (_catalog.TryGetSnapshot(out var sessions) && sessions.Length == 0)
         {
-            // 目录不可用（启动瞬间或正在重建）时按"有媒体"处理：宁可少剪一次，也不要误判成空闲把缓存全丢掉。
-            // While the catalog is unavailable — at startup or while it rebuilds — media is assumed to be present: skipping one prune is far
-            // better than mistaking it for idle and dropping every cache.
-            return true;
+            _lastPlaybackCheck = new(Volatile.Read(ref _mediaVersion), _catalog.ConnectionVersion, Stopwatch.GetTimestamp(), false);
+            return false;
         }
 
+        _lastPlaybackCheck = _playbackProbe?.Read(Evaluate, IsCurrentPlaybackCheck);
+        if (_lastPlaybackCheck is not null) return RecentSmtcPlayback();
+
+        // While checking, keep an existing Idle level only if the user is still
+        // idle. A timeout ends the wait and reports unknown, which restores None.
+        return _level == MemoryPruneLevel.Idle && _playbackProbe?.IsPending == true ? false : null;
+    }
+
+    private bool IsCurrentPlaybackCheck(PlaybackCheck check) =>
+        check.Version == Volatile.Read(ref _mediaVersion) && check.Connection == _catalog.ConnectionVersion;
+
+    private bool? RecentSmtcPlayback() =>
+        _lastPlaybackCheck is { } last && IsCurrentPlaybackCheck(last) &&
+        Stopwatch.GetElapsedTime(last.Started) < MemoryPrunePolicy.EvaluationInterval
+            ? last.Active : null;
+
+    private bool? DetectSmtcPlayback(int version, int connection)
+    {
+        if (!_catalog.TryGetSnapshot(out var sessions)) return null;
+
+        bool? result = false;
         foreach (var session in sessions)
         {
+            if (_disposed || version != Volatile.Read(ref _mediaVersion) || connection != _catalog.ConnectionVersion)
+                return null;
             if (!MediaSessionGuard.IsUsable(session))
             {
                 continue;
@@ -708,20 +746,18 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
             try
             {
-                if (MediaSessionGuard.ReportsPlaying(session))
-                {
-                    return true;
-                }
+                var active = MediaSessionGuard.ReadPlaying(session);
+                if (active == true) return true;
+                if (active is null) result = null;
             }
             catch (Exception ex)
             {
-                // 会话在读取过程中关闭是正常竞态，忽略即可；只有其他异常值得记一笔。
-                // A session closing mid-read is a normal race and is ignored; anything else is worth a line.
                 _log?.Warn("Prune", $"读取播放状态失败 / reading the playback status failed: {ex.Message}");
+                result = null;
             }
         }
 
-        return false;
+        return result;
     }
 
     private void OnEvaluationTick(object? sender, EventArgs e) => Evaluate();
@@ -752,7 +788,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         StopStartupTrimTimer();
         // The media cache already tells us about active playback. Do not do a synchronous
         // cross-process session query here or empty an actively rendering player's pages.
-        if (!DetectPlaybackActive(Volatile.Read(ref _playbackActivityProvider), static () => false, LogStandalonePlaybackError))
+        if (DetectPlaybackActive(Volatile.Read(ref _playbackActivityProvider), RecentSmtcPlayback, LogStandalonePlaybackError) == false)
             RequestTrim(MemoryTrimTrigger.StartupSettled);
     }
 
@@ -766,7 +802,11 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
     }
 
-    private void OnPowerStateChanged(object? sender, EventArgs e) => Evaluate();
+    private void OnPowerStateChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Increment(ref _mediaVersion);
+        Evaluate();
+    }
 
     private void OnAnySessionOpened(MediaSession session) => RequestMediaEvaluation();
 
@@ -783,23 +823,24 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// </summary>
     private void RequestMediaEvaluation()
     {
-        if (_disposed || _evaluationScheduled || _dispatcher is not { } dispatcher)
+        Interlocked.Increment(ref _mediaVersion);
+        if (_disposed || _dispatcher is not { } dispatcher ||
+            Interlocked.Exchange(ref _evaluationScheduled, 1) != 0)
         {
             return;
         }
 
-        _evaluationScheduled = true;
         try
         {
             dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                _evaluationScheduled = false;
+                Interlocked.Exchange(ref _evaluationScheduled, 0);
                 Evaluate();
             }));
         }
         catch (Exception ex)
         {
-            _evaluationScheduled = false;
+            Interlocked.Exchange(ref _evaluationScheduled, 0);
             _log?.Warn("Prune", $"投递媒体事件评估失败 / dispatching the media-triggered evaluation failed: {ex.Message}");
         }
     }

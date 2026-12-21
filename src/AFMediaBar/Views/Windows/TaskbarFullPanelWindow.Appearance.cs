@@ -12,6 +12,7 @@ namespace AFMediaBar.Views.Windows;
 public partial class TaskbarFullPanelWindow
 {
     private ImageSource? _paletteArtwork;
+    private PanelColorFieldPolicy.CardAlbum _paletteAlbum;
     private bool _hasArtworkPalette;
     private Color _coverAccent = Color.FromRgb(0xB3, 0xC0, 0xCD);
     private Color _coverSecondary = Color.FromRgb(0x96, 0xA8, 0xC2);
@@ -107,7 +108,9 @@ public partial class TaskbarFullPanelWindow
             _cardTopSheenHost.Visibility = Visibility.Visible;
 
         bool focusChanged = focus != _focusPalette;
-        bool coverChanged = !_hasArtworkPalette || !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) || focusChanged;
+        var album = PanelColorFieldPolicy.CardAlbum.From(_snapshot);
+        bool coverChanged = !_hasArtworkPalette || !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) || focusChanged ||
+            _paletteAlbum.ChangesPalette(album);
         bool stateChanged = _palettePlaying != playing;
         if (!coverChanged && !stateChanged)
             return;
@@ -116,14 +119,15 @@ public partial class TaskbarFullPanelWindow
             ResolvePanelMotion().UseDecorativeEffects && PanelMotionStrength > 0;
         bool hadPalette = _hasArtworkPalette;
         bool previousLightSurface = _activeColorField.IsLightSurface;
-        bool polarityFlip = false;
-        TimeSpan fieldDuration = PaletteMorphDuration(false);
-        TimeSpan detailDuration = DetailMorphDuration(false);
+        double scale = .65 + .35 * Math.Clamp(PanelMotionStrength, 0, 1);
+        var fieldDuration = TimeSpan.FromMilliseconds(460 * scale);
+        var detailDuration = TimeSpan.FromMilliseconds(420 * scale);
 
         if (coverChanged)
         {
             EnsureSmoothCosineOrbBrushes();
             StopArtworkPaletteTransitions(settle: false);
+            _paletteAlbum = album;
             _paletteArtwork = _snapshot.Artwork;
             _hasArtworkPalette = true;
             _focusPalette = focus;
@@ -150,7 +154,7 @@ public partial class TaskbarFullPanelWindow
             var field = PanelPreferences.VisualTheme != PlayerVisualTheme.Default
                 ? ResolveMelodyColorField(default)
                 : PanelColorFieldPolicy.ResolveCardStage(_snapshot.Artwork, _coverAccent, _coverSecondary,
-                    PanelPreferences.VisualTheme, SystemParameters.HighContrast);
+                    PanelPreferences.VisualTheme, SystemParameters.HighContrast, album);
             Color? artworkInk = null;
             if (_snapshot.Artwork is not null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast)
             {
@@ -166,9 +170,16 @@ public partial class TaskbarFullPanelWindow
             }
             if (focus)
                 field = PanelColorFieldPolicy.Soften(field);
-            polarityFlip = hadPalette && field.IsLightSurface != previousLightSurface;
-            fieldDuration = PaletteMorphDuration(polarityFlip);
-            detailDuration = DetailMorphDuration(polarityFlip);
+            // Cross-fading light text on dark into dark text on light necessarily
+            // passes through equal luminance. Commit both together on a polarity flip.
+            if (hadPalette && (field.IsLightSurface != previousLightSurface ||
+                field.UsesCloudPink != _activeColorField.UsesCloudPink)) animate = false;
+            if (field.UsesCloudPink != _activeColorField.UsesCloudPink)
+            {
+                var contour = field.UsesCloudPink ? new Components.AlbumInkContour(field.DockInkStrong) : null;
+                TitleText.Effect = contour;
+                KineticLyricStage.Effect = contour;
+            }
             _activeColorField = field;
             var panoramaShade = field.IsLightSurface
                 ? Mix(field.FieldEnd, Colors.White, 0.72)
@@ -185,8 +196,8 @@ public partial class TaskbarFullPanelWindow
 
             // With shared album ink the rail already has the chosen hue. Only reconcile
             // fallback colors when no chromatic artwork sample reached the lyrics.
-            Color alignedRailPrimary = primaryForRail;
-            Color? alignedRailSecondary = secondary;
+            Color alignedRailPrimary = field.PaperRailInk ?? primaryForRail;
+            Color? alignedRailSecondary = field.PaperRailInk ?? secondary;
             bool alignedChromatic = isChromatic;
             if (artworkInk is null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && followArtwork && _snapshot.Artwork is not null)
             {
@@ -275,8 +286,6 @@ public partial class TaskbarFullPanelWindow
             TintSolid("HiFiDockHoverBrush", field.DockHover, animate, detailDuration);
             TintSolid("HiFiDockDividerBrush", field.DockBorder, animate, detailDuration);
             TintSolid("HiFiContextLyricBrush", field.LyricContext, animate, detailDuration);
-            TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : field.OverlayInk(Color.FromArgb(0x11, 0xF0, 0xF5, 0xFF)), animate, detailDuration);
-            TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : field.OverlayInk(Color.FromArgb(0x1A, 0xE6, 0xEE, 0xFA)), animate, detailDuration);
 
             // Album-tinted velvet ambient occlusion cast rightward from the physical sleeve seam.
             // Lightens gracefully on luminous daylight stages (e.g. bright cerulean/coral) so the cover flows cleanly across the join.
@@ -342,15 +351,18 @@ public partial class TaskbarFullPanelWindow
                 animate, detailDuration);
 
             bool paperCaptions = field.IsLightSurface && PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
-            var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : field.OverlayInk(Color.FromRgb(7, 6, 9));
-            var caption = paperCaptions && !focus
+            var shade = field.UsesCloudPink ? field.FieldMid
+                : paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : field.OverlayInk(Color.FromRgb(7, 6, 9));
+            var caption = paperCaptions && !focus && !field.UsesCloudPink
                 ? PanelColorFieldPolicy.ResolvePaperCaption(field, artworkInk, secondary, shade)
                 : null;
-            var captionAlphas = caption.HasValue ? PaperCaptionShadeAlphas : CaptionShadeAlphas;
+            var captionAlphas = caption.HasValue || field.UsesCloudPink ? PaperCaptionShadeAlphas : CaptionShadeAlphas;
             for (int i = 0; i < captionAlphas.Length; i++)
                 AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, captionAlphas[i]), animate, fieldDuration);
-            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? caption?.Title ?? field.LyricSung : field.OverlayInk(Color.FromRgb(0xFC, 0xFD, 0xFF)), animate, detailDuration);
-            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? caption?.Artist ?? field.DockInkStrong : field.OverlayInk(Color.FromRgb(0xE2, 0xE9, 0xF4)), animate, detailDuration);
+            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions
+                ? caption?.Title ?? field.LyricSung : field.OverlayInk(Color.FromRgb(0xFC, 0xFD, 0xFF)), animate, detailDuration);
+            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions
+                ? caption?.Artist ?? field.DockInkStrong : field.OverlayInk(Color.FromRgb(0xE2, 0xE9, 0xF4)), animate, detailDuration);
 
             bool tonal = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !field.IsLightSurface;
             var targetStartPt = tonal ? new Point(0.55, 0) : new Point(0.30, 0);
@@ -368,7 +380,7 @@ public partial class TaskbarFullPanelWindow
 
             double orb1BaseOpacity = field.IsLightSurface ? 0.86 : (tonal && !focus ? 0.78 : 0.74);
             double orb2BaseOpacity = field.IsLightSurface ? 0.78 : (tonal && !focus ? 0.84 : 0.76);
-            double orb3BaseOpacity = field.IsLightSurface ? 0.72 : (tonal && !focus ? 0.82 : 0.67);
+            double orb3BaseOpacity = field.IsLightSurface ? .66 : tonal ? (focus ? .48 : .575) : .67;
             double silkBaseOpacity = field.IsLightSurface ? (richAlbumLight ? 0.48 : 0.30) : (tonal && !focus ? 0.42 : 0.28);
 
             byte orb1Alpha = field.IsLightSurface ? (byte)0xD4 : (tonal && !focus ? (byte)0xD8 : (byte)0xDC);
@@ -382,6 +394,8 @@ public partial class TaskbarFullPanelWindow
             {
                 double separation = field.AccentSeparation;
                 orb1BaseOpacity *= 1 - .64 * separation;
+                // Keep a cool edge saturated enough not to blend to khaki with amber.
+                if (HasCoolReflection(field)) orb1BaseOpacity = .96;
                 silkBaseOpacity *= 1 - .72 * separation;
             }
             bool broadWash = false;
@@ -498,17 +512,6 @@ public partial class TaskbarFullPanelWindow
         UpdateRepeatButtonVisual(_snapshot.RepeatMode, animate, detailDuration);
     }
 
-    private TimeSpan PaletteMorphDuration(bool polarityFlip)
-    {
-        double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
-        return TimeSpan.FromMilliseconds((polarityFlip ? 520.0 : 460.0) * scale);
-    }
-
-    private TimeSpan DetailMorphDuration(bool polarityFlip)
-    {
-        double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
-        return TimeSpan.FromMilliseconds((polarityFlip ? 385.0 : 420.0) * scale);
-    }
 
     private void EnsureSmoothCosineOrbBrushes()
     {
@@ -700,6 +703,12 @@ public partial class TaskbarFullPanelWindow
 
     private static Color Alpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
 
+    private static bool HasCoolReflection(PanelColorFieldPolicy.ColorFieldPalette field) =>
+        field.ShadowUndertone is { } reflection && field.AccentHighlight is { } highlight &&
+        OklchColor.FromColor(field.Orb2Core) is { H: >= 35 and <= 80, C: > .02 } &&
+        OklchColor.FromColor(highlight) is { H: >= 90 and <= 145 } &&
+        OklchColor.FromColor(reflection) is { H: >= 150 and <= 210, C: >= .018 };
+
     private static (Color Secondary, Color Primary, Color Shadow, Color Silk) GradeDarkAlbumWashes(
         PanelColorFieldPolicy.ColorFieldPalette field,
         double orb1PeakOpacity,
@@ -723,6 +732,14 @@ public partial class TaskbarFullPanelWindow
         bool chromatic = baseTone.C >= 0.015;
         bool hasAccentHighlight = field.AccentHighlight.HasValue;
         var accentTone = hasAccentHighlight ? OklchColor.FromColor(field.AccentHighlight!.Value) : default;
+
+        // A small yellow-green highlight over warm skin can turn the whole
+        // photograph khaki. Use a real cool reflection at the far edge if present.
+        if (HasCoolReflection(field))
+        {
+            var cool = OklchColor.FromColor(field.ShadowUndertone!.Value);
+            accentTone = accentTone with { H = OklchColor.LerpHue(cool.H, 188, .5), C = .10 };
+        }
 
         // Preserve genuine multi-pigment temperature harmony from the artwork (such as a warm
         // tungsten lamp against deep twilight moss, or moonlight against warm amber). For
@@ -845,7 +862,8 @@ public partial class TaskbarFullPanelWindow
         for (int step = 12; step > 0; step--)
         {
             Color candidate = Mix(field.Orb2Core, fullPrimary, step / 12.0);
-            if (IsLegible(Mix(ground, candidate, orb2PeakOpacity), 5.20, 4.60))
+            // Leave headroom for the brighter ScRGB overlap and top sheen.
+            if (IsLegible(Mix(ground, candidate, orb2PeakOpacity), 5.20, 4.85))
             {
                 primary = candidate;
                 break;
@@ -866,7 +884,7 @@ public partial class TaskbarFullPanelWindow
             Color candidate = new OklchColor(candL, candC, secondaryHue).ToColor();
             Color single = Mix(ground, candidate, orb1PeakOpacity);
             Color overlap = Mix(Mix(ground, primary, orb2PeakOpacity * 0.65), candidate, orb1PeakOpacity * 0.65);
-            if (IsLegible(single, 5.00, 4.55) && IsLegible(overlap, 4.85, 4.50))
+            if (IsLegible(single, 5.00, 4.75) && IsLegible(overlap, 4.85, 4.75))
             {
                 secondary = candidate;
                 break;
@@ -885,7 +903,7 @@ public partial class TaskbarFullPanelWindow
                 : 0.0;
             Color candidate = new OklchColor(candL, candC, silkHue).ToColor();
             Color peak = Mix(underSilk, candidate, silkPeakOpacity);
-            if (IsLegible(peak, 4.85, 4.50))
+            if (IsLegible(peak, 4.85, 4.75))
             {
                 silk = candidate;
                 break;

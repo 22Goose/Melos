@@ -1,7 +1,11 @@
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
+using AFMediaBar.Components;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -103,7 +107,88 @@ public sealed class PanelColorFieldPolicyTests
     }
 
     [TestMethod]
-    public void PaperCaptionKeepsPastelPigmentDistinctFromTheReadingInk()
+    public void Bug653_GoldenSleevesKeepDaylightAndDarkPhotographsKeepTheirDepth()
+    {
+        foreach (int rgb in new[] { 0xF5D232, 0xFFEE55, 0xCFA336, 0xFFFF00 })
+        {
+            var art = CreateArtwork(rgb);
+            var seed = Rgb(rgb);
+            var raw = PanelColorFieldPolicy.ResolveCardStage(art, seed, null, PlayerVisualTheme.Default, false);
+            var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, seed);
+            Assert.IsTrue(field.IsLightSurface, $"Expected daylight for {seed}");
+            var mid = OklchColor.FromColor(field.FieldMid);
+            Assert.IsTrue(mid is { L: > .90, C: > .035, H: >= 65 and <= 110 }, $"{mid}");
+            Assert.IsTrue(OklchColor.FromColor(field.LyricSung).H is >= 40 and <= 65);
+            CheckPaperContrast(field);
+            var caption = PanelColorFieldPolicy.ResolvePaperCaption(field, seed, null, field.FieldStart);
+            Assert.IsNotNull(caption);
+            Assert.IsTrue(OklchColor.FromColor(caption.Value.Title).H is >= 40 and <= 65);
+            Assert.IsNotNull(field.PaperRailInk);
+            Assert.IsTrue(OklchColor.FromColor(field.PaperRailInk.Value).H is >= 40 and <= 65);
+            Assert.AreEqual(PanelColorFieldPolicy.Resolve(art, seed),
+                PanelColorFieldPolicy.ResolveCardStage(art, seed, null, PlayerVisualTheme.Default, true));
+        }
+
+        var night = CreateArtwork((x, y) => x < 11 ? Rgb(0xFFDF20) : Rgb(0x111110));
+        Assert.IsFalse(PanelColorFieldPolicy.ResolveCardStage(night, Colors.Gold, null, PlayerVisualTheme.Default, false).IsLightSurface);
+    }
+
+    [TestMethod]
+    public void Bug653_LimeAndPinkStayDistinctFromGoldenPaperAndWhiteStaysNeutral()
+    {
+        foreach (int rgb in new[] { 0xBCCC11, 0xF889BC, 0xFFFBDE, 0xF6F6F7 })
+        {
+            var seed = Rgb(rgb);
+            var raw = PanelColorFieldPolicy.ResolveCardStage(CreateArtwork(rgb), seed, null, PlayerVisualTheme.Default, false);
+            var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, seed);
+            Assert.IsTrue(field.IsLightSurface, $"{seed}");
+            var tint = OklchColor.FromColor(field.FieldMid);
+            var ink = OklchColor.FromColor(field.LyricSung);
+            Assert.IsTrue(rgb switch
+            {
+                0xBCCC11 => tint.H is > 113 and < 140 && ink.H > 110,
+                0xF889BC => field.UsesCloudPink && ink.L > .90 && ink.C is > .025 and < .075 && OklchColor.HueDistance(ink.H, 0) < 12,
+                0xFFFBDE => tint.L > .94 && tint.C > .01,
+                _ => tint.C < .01 && ink.C < .01
+            }, $"{seed}: {tint}, {ink}");
+            if (field.UsesCloudPink) CheckCloudPink(field);
+            else CheckPaperContrast(field);
+        }
+    }
+
+    [TestMethod]
+    public void Bug653_ReflectionStaysInCornerAndReturnsWithoutAJump()
+    {
+        var rest = TaskbarFullPanelWindow.AlbumReflection(0, 0);
+        foreach (double strength in new[] { 0, .55, 1 })
+        {
+            var start = TaskbarFullPanelWindow.AlbumReflection(0, strength);
+            var last = start;
+            for (int frame = 1; frame <= 1200; ++frame)
+            {
+                var p = TaskbarFullPanelWindow.AlbumReflection(frame / 60d, strength);
+                Assert.IsTrue(Math.Abs(p.X - .88) <= .050001 && Math.Abs(p.Y - .90) <= .025001);
+                Assert.IsTrue((p - last).Length <= .00027 * strength);
+                if (strength == 0) Assert.AreEqual(rest, p);
+                last = p;
+            }
+            Assert.IsTrue((last - start).Length < 1e-9);
+            Assert.AreEqual(.88 + .05 * strength, TaskbarFullPanelWindow.AlbumReflection(5, strength).X, 1e-9);
+        }
+    }
+
+    private static void CheckPaperContrast(PanelColorFieldPolicy.ColorFieldPalette field)
+    {
+        foreach (var bg in new[] { field.FieldStart, field.FieldMid, field.FieldEnd, field.Orb1Core, field.Orb2Core, field.Orb3Core })
+        {
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, bg) >= 4.65);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricPeak, bg) >= 4.5);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, bg), bg) >= 4.5);
+        }
+    }
+
+    [TestMethod]
+    public void Bug653_PastelSleeveKeepsWhitePinkThroughTheSungHighlight()
     {
         var blush = Rgb(0xF1BAD7);
         var rose = Rgb(0xF6BECE);
@@ -111,17 +196,79 @@ public sealed class PanelColorFieldPolicyTests
         var raw = PanelColorFieldPolicy.Resolve(art, Colors.Gray);
         var field = PanelColorFieldPolicy.FinishAlbumSurface(raw, blush);
         var shade = Rgb(0xF7F1F2);
-        var caption = PanelColorFieldPolicy.ResolvePaperCaption(field, blush, rose, shade);
+        // Check the original paper fallback separately from the new white-pink ink.
+        var caption = PanelColorFieldPolicy.ResolvePaperCaption(raw, blush, rose, shade);
         Assert.IsNotNull(caption);
         var title = OklchColor.FromColor(caption.Value.Title);
         Assert.IsTrue(title.L > .46 && title.C > .14 && OklchColor.HueDistance(title.H, 355) < 5);
         Assert.IsTrue(OklchColor.FromColor(caption.Value.Artist).C < title.C / 3);
-        Assert.IsTrue(OklchColor.FromColor(field.LyricSung).L < .35);
+        Assert.IsTrue(field.UsesCloudPink && field.IsLightSurface);
+        var sung = OklchColor.FromColor(field.LyricSung);
+        var peak = OklchColor.FromColor(field.LyricPeak);
+        Assert.IsTrue(sung is { L: > .9, C: > .025 and < .075 } && OklchColor.HueDistance(sung.H, 0) < 12, $"{sung}");
+        Assert.IsTrue(peak.L > sung.L && peak.C < sung.C && OklchColor.HueDistance(peak.H, 0) < 12, $"{peak}");
+        Assert.IsTrue(field.LyricSung is { R: >= 248, G: >= 210, B: >= 220 } &&
+            field.LyricSung.B - field.LyricSung.G < 20 && field.LyricSung.R > field.LyricSung.B);
+        CheckCloudPink(field);
+        var focus = PanelColorFieldPolicy.Soften(field);
+        Assert.IsFalse(focus.UsesCloudPink);
+        Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(focus.LyricSung, focus.FieldMid) >= 4.5);
         Assert.AreEqual(raw, PanelColorFieldPolicy.Resolve(art, Colors.Gray));
-        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field, null, rose, shade));
-        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field, Colors.Gray, rose, shade));
-        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field with { PrintInk = rose }, blush, rose, shade));
-        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(field with { IsLightSurface = false }, blush, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(raw, null, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(raw, Colors.Gray, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(raw with { PrintInk = rose }, blush, rose, shade));
+        Assert.IsNull(PanelColorFieldPolicy.ResolvePaperCaption(raw with { IsLightSurface = false }, blush, rose, shade));
+    }
+
+    private static void CheckCloudPink(PanelColorFieldPolicy.ColorFieldPalette field)
+    {
+        Assert.IsTrue(field.UsesCloudPink && field.IsLightSurface);
+        Assert.IsNotNull(field.PaperRailInk);
+        foreach (var bg in new[] { field.FieldStart, field.FieldMid, field.FieldEnd, field.Orb1Core, field.Orb2Core, field.Orb3Core })
+        {
+            Assert.IsTrue(bg.R >= 245 && bg.B >= bg.G && bg.R >= bg.B && bg.G > 160, $"{bg}");
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.DockInkStrong, bg) >= 4.5);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.LyricContext, bg) >= 4.5);
+        }
+        foreach (var face in new[] { field.LyricSung, field.LyricPeak, field.LyricUnsung, field.OrbButtonStart })
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(field.DockInkStrong, face) >= 4.5);
+    }
+
+    [STATestMethod]
+    public void Bug653_CloudPinkPreservesThePaleFaceAndRendersADistinctEdgeAtBothScales()
+    {
+        var seed = Rgb(0xF4BBDA);
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(PanelColorFieldPolicy.Resolve(CreateArtwork(0xE4C6CF), seed), seed);
+        CheckCloudPink(field);
+        _ = Application.ResourceAssembly; // Register WPF pack URIs even when this test runs in isolation.
+        var edge = new AlbumInkContour(field.DockInkStrong);
+        Assert.IsTrue(edge.IsFrozen);
+        foreach (int scale in new[] { 1, 2 })
+        {
+            var label = new TextBlock
+            {
+                Text = "Lover 粉", FontSize = 19, FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(field.LyricSung), Effect = edge
+            };
+            var host = new Border { Background = new SolidColorBrush(field.FieldMid), Child = label, Padding = new Thickness(4) };
+            var size = new Size(160, 42);
+            host.Measure(size);
+            host.Arrange(new Rect(size));
+            host.UpdateLayout();
+            var frame = new RenderTargetBitmap(160 * scale, 42 * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            frame.Render(host);
+            var pixels = new int[frame.PixelWidth * frame.PixelHeight];
+            frame.CopyPixels(pixels, frame.PixelWidth * 4, 0);
+            // Measure actual pixels. The two light colors alone have little contrast.
+            int pale = 0, dark = 0;
+            foreach (int value in pixels)
+            {
+                var pixel = Rgb(value);
+                if (pixel.G >= field.LyricSung.G - 5) ++pale;
+                if (pixel.G < field.FieldMid.G && PanelArtworkPalettePolicy.ContrastRatio(pixel, field.FieldMid) >= 3) ++dark;
+            }
+            Assert.IsTrue(pale > 40 && dark > 20, $"scale={scale} pale={pale} edge={dark}");
+        }
     }
 
     [TestMethod]

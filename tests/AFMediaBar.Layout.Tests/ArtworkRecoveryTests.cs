@@ -6,8 +6,10 @@ using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Views.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -15,6 +17,92 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class ArtworkRecoveryTests
 {
+    [STATestMethod]
+    public void Bug614_ReturnToSongDoesNotWaitForItsCancelledArtworkOrLoseTheNewRequest()
+    {
+        var pending = new List<(CancellationToken Token, TaskCompletionSource<BitmapImage?> Reply)>();
+        var builder = new MediaSnapshotBuilder((_, _, _, token) =>
+        {
+            var reply = new TaskCompletionSource<BitmapImage?>();
+            pending.Add((token, reply));
+            return reply.Task;
+        }, new LyricsService());
+        var notifications = 0;
+        builder.EnrichmentCompleted += () => notifications++;
+        ImageSource? Select(string title) => builder.GetOnlineArtwork("KuGou.exe", title, "Artist", null);
+        try
+        {
+            Select("A");
+            Select("B");
+            Select("A");
+            Assert.AreEqual(3, pending.Count);
+            Assert.IsTrue(pending[0].Token.IsCancellationRequested);
+            Assert.IsTrue(pending[1].Token.IsCancellationRequested);
+            pending[0].Reply.SetResult(new BitmapImage());
+            pending[1].Reply.SetResult(null);
+            Assert.IsNull(Select("A"));
+            Assert.AreEqual(3, pending.Count);
+            Assert.AreEqual(0, notifications);
+            var cover = new BitmapImage();
+            pending[2].Reply.SetResult(cover);
+            Assert.AreSame(cover, Select("A"));
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            builder.DisposeStandaloneLyrics();
+            foreach (var request in pending) request.Reply.TrySetCanceled();
+        }
+    }
+
+    [STATestMethod]
+    public void Bug614_ReturnToCachedCoverRetiresOtherSongsPendingRequest()
+    {
+        var delayed = new TaskCompletionSource<BitmapImage?>();
+        var cover = new BitmapImage();
+        CancellationToken outstanding = default;
+        var builder = new MediaSnapshotBuilder((title, _, _, token) =>
+        {
+            if (title == "A") return Task.FromResult<BitmapImage?>(cover);
+            outstanding = token;
+            return delayed.Task;
+        }, new LyricsService());
+        try
+        {
+            builder.GetOnlineArtwork("music", "A", "Artist", null);
+            builder.GetOnlineArtwork("music", "B", "Artist", null);
+            Assert.AreSame(cover, builder.GetOnlineArtwork("music", "A", "Artist", null));
+            Assert.IsTrue(outstanding.IsCancellationRequested);
+            delayed.SetResult(new BitmapImage());
+            Assert.AreEqual(1, builder.CachedArtworkCount);
+        }
+        finally
+        {
+            builder.DisposeStandaloneLyrics();
+            delayed.TrySetCanceled();
+        }
+    }
+
+    [STATestMethod]
+    public void Bug614_OnlineCoverAndMissCooldownBelongToTheRequestedAlbum()
+    {
+        var studio = new BitmapImage();
+        var live = new BitmapImage();
+        var builder = new MediaSnapshotBuilder((_, _, album, _) =>
+            Task.FromResult(album switch { "Studio" => studio, "Live" => live, _ => null }), new LyricsService());
+        ImageSource? Select(string? album) => builder.GetOnlineArtwork("music", "Same song", "Artist", album);
+        try
+        {
+            Assert.IsNull(Select(null));
+            Select("Studio");
+            Assert.AreSame(studio, Select("Studio"));
+            Select("Live");
+            Assert.AreSame(live, Select("Live"));
+            Assert.AreSame(studio, Select("Studio"));
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
     [STATestMethod]
     public void Bug573_BusyPanelQueuesOneRefreshWithoutRetainingEveryArtworkAndSkipsRetiredViews()
     {

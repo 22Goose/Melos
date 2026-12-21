@@ -70,6 +70,7 @@ public sealed partial class GradFlowSurface : Decorator
         if (theme is PlayerVisualTheme.Default or PlayerVisualTheme.SolidColor || !GradFlowEffect.SupportsShader(theme))
         {
             Stop();
+            _shader?.DetachShader();
             _shader = null;
             _gpu.Effect = null;
             if (!ReferenceEquals(Child, _gpu))
@@ -81,6 +82,7 @@ public sealed partial class GradFlowSurface : Decorator
         if (changed)
         {
             Stop();
+            _shader?.DetachShader();
             _shader = new GradFlowEffect(theme) { Time = time };
             _gpu.Effect = _shader;
         }

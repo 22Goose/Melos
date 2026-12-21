@@ -34,18 +34,19 @@ public static class TaskbarVerticalLayout
     /// <summary>竖向任务栏预设基准宽度（DIP）。/ Base vertical taskbar preset width in DIPs.</summary>
     internal const double WidthDip = 80;
 
-    /// <summary>竖向任务栏最小横轴缩放系数（0.35 = 28 DIP，完整适配 48px @ 150% DPI = 32 DIP 的高分窄侧栏）。/ Minimum vertical cross-axis scale factor (0.35 = 28 DIP, fitting 48px @ 150% DPI = 32 DIP narrow sidebars).</summary>
-    internal const double MinimumScaleFactor = 0.35;
-
-    /// <summary>竖向任务栏最小横轴缩放百分比。/ Minimum vertical cross-axis scale percentage.</summary>
+    // Keep enough room for the 18 DIP cover and both 1 DIP edges, even at 200% scaling.
+    internal const double MinimumScaleFactor = MinimumCoverHeightDip / WidthDip;
     internal const double MinimumScalePercent = MinimumScaleFactor * 100d;
 
-    /// <summary>启用竖向文字的最小胶囊宽度（DIP）；低于此值（含 48px 与 62px 侧边任务栏）使用纯净可点击封面图腾模式。/ Minimum capsule width in DIPs that shows wrapped vertical text; narrower sidebars (48px &amp; 62px tiers) render the pure-cover totem.</summary>
     internal const double WideVerticalTextMinimumBarWidthDip = 68d;
+    internal const double TextSideInset = 4d;
+    // Three legible 10 DIP CJK glyphs, a 2 DIP font allowance, side insets and the border.
+    internal const double MinimumMeasuredWidth = 3 * 10 + 2 + 2 * (TextSideInset + ConnectedBorderDip);
+
+    internal static bool CanMeasureText(double width) => double.IsFinite(width) && width >= MinimumMeasuredWidth;
 
     /// <summary>
-    /// 判断给定竖向胶囊宽度是否应采用纯封面紧凑图腾模式（48px/62px 侧边任务栏及 125%–150% 高 DPI 场景不排挤迫换行文字）。
-    /// Determines whether a vertical capsule width uses the compact pure-cover totem tier (48px/62px and high-DPI sidebars render a crisp clickable album cover with no cramped wrapped text).
+    /// 未测得文字高度时，窄侧栏先显示完整封面。 / Start narrow sidebars with a complete cover until text is measured.
     /// </summary>
     public static bool UsesCompactPureCover(double barWidthDip) =>
         !double.IsFinite(barWidthDip) || barWidthDip < WideVerticalTextMinimumBarWidthDip;
@@ -85,14 +86,27 @@ public static class TaskbarVerticalLayout
         return new(inset, disc, inset + disc + 6, showProgress ? 10 : 6);
     }
 
+    // A partial text row yields the space back to the shell. The stored full-size request
+    // stays intact, so a returning slot can immediately recover the artist and title.
+    internal static double FitSlot(double widthDip, double availableHeightDip, bool showProgress,
+        double primaryTextHeightDip, double fullTextHeightDip)
+    {
+        if (availableHeightDip < MinimumCoverHeightDip || widthDip < MinimumCoverHeightDip) return 0;
+        if (primaryTextHeightDip <= 0 || UsesCompactPureCover(widthDip, availableHeightDip, showProgress, primaryTextHeightDip))
+            return Math.Min(widthDip, availableHeightDip);
+        var geometry = ResolveTextGeometry(widthDip, showProgress);
+        return geometry.Fits(availableHeightDip, fullTextHeightDip) ? availableHeightDip :
+            Math.Min(availableHeightDip, Math.Max(widthDip, geometry.HeightWithText(primaryTextHeightDip)));
+    }
+
     internal static bool UsesCompactPureCover(double widthDip, double availableHeightDip, bool showProgress,
         double primaryTextHeightDip = 0) =>
-        UsesCompactPureCover(widthDip) ||
+        !CanMeasureText(widthDip) ||
+        (UsesCompactPureCover(widthDip) && !(primaryTextHeightDip > 0)) ||
         !ResolveTextGeometry(widthDip, showProgress).Fits(availableHeightDip, primaryTextHeightDip);
 
     /// <summary>
-    /// 根据竖向任务栏可用宽度解析实际横轴缩放百分比；允许缩至 35%（28 DIP）以无裁切适配 48px @ 150% DPI（32 DIP）到 100+ DIP 的全部侧边任务栏，同时保留两侧呼吸留白。
-    /// Resolves the rendered thickness scale percentage for a vertical taskbar, scaling down to 35% (28 DIP) to fit everything from 48px @ 150% DPI (32 DIP) to 100+ DIP sidebars with breathing margins.
+    /// 按侧栏可用宽度缩放，尽量留出外侧间距。 / Fit the available sidebar with margins where possible.
     /// </summary>
     public static double ResolveThicknessScalePercent(double availableCrossSizeDip, double requestedPercent)
     {

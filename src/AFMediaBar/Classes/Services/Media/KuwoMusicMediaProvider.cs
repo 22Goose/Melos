@@ -38,6 +38,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
+    private double? _recordingDuration;
     private readonly ProviderSnapshotState _snapshots = new();
     private int _version;
     private volatile bool _nativeActive;
@@ -464,7 +465,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
 
                 if (reading is not null)
                 {
-                    PublishReading(reading, DateTimeOffset.UtcNow, token);
+                    PublishReading(reading, DateTimeOffset.UtcNow, ResolveOnlineArtworkService(), token);
                     int delay = reading.Playing == true
                         ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
@@ -500,13 +501,33 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
-    private void PublishReading(KuwoPlayerReading reading, DateTimeOffset sampledAt, CancellationToken token)
+    private double? ResolveRecordingDuration(KuwoPlayerReading reading)
     {
-        var trackKey = $"{reading.Title}\u001f{reading.Artist}";
+        var hint = KuwoClientControls.ResolveLyricsDurationHint(reading.DurationSeconds);
+        if (_recordingDuration is not { } original || _snapshots.Current is not { } previous ||
+            previous.Title != reading.Title || previous.Artist != reading.Artist)
+            return hint;
+
+        // Losing the shared clock must not interrupt an active lookup or discard its cached result.
+        // A VIP preview is a real stream, so keep its duration hint empty.
+        if (reading.DurationSeconds == 0 && (_lyricsLookup is not null ||
+            _currentTrackKey is { } key && _lyricsCache.TryGetValue(key, out _)))
+            return original;
+
+        // Compare with the first sample, so small corrections cannot accumulate across recordings.
+        return hint is { } duration && Math.Abs(duration - original) < 1.5 ? original : hint;
+    }
+
+    internal void PublishReading(
+        KuwoPlayerReading reading, DateTimeOffset sampledAt, OnlineArtworkService? artworkService, CancellationToken token)
+    {
+        var recordingDuration = ResolveRecordingDuration(reading);
+        var trackKey = $"{reading.Title}\u001f{reading.Artist}\u001f{Math.Round(recordingDuration ?? -1)}";
         bool trackChanged = !string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal);
         if (trackChanged)
         {
             _currentTrackKey = trackKey;
+            _recordingDuration = recordingDuration;
             _version++;
             CancelLyricsLookup();
         }
@@ -547,7 +568,6 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
             PublishSnapshot(snapshot);
         }
 
-        var artworkService = ResolveOnlineArtworkService();
         if (artworkService is not null && artwork is null && _artworkCache.TryBeginLoad(trackKey))
         {
             _ = LoadArtworkAsync(artworkService, trackKey, reading, version, token);
@@ -702,6 +722,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         if (_currentTrackKey is not null || _snapshots.Current is not null)
         {
             _currentTrackKey = null;
+            _recordingDuration = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
         }

@@ -64,6 +64,11 @@ public static partial class PanelColorFieldPolicy
         internal Color? PrintInk { get; init; }
         // The caption sits on the photograph, not on the moving lyric lights.
         internal Color? SleeveBand { get; init; }
+        // Use the same corrected hue for the small progress line on pastel sleeves.
+        internal bool UsesCloudPink { get; init; }
+        // An edition already has a coordinated lyric, rail and surface palette.
+        internal bool IsEdition { get; init; }
+        internal Color? PaperRailInk { get; init; }
         // Complementary washes cancel the base hue where they overlap.
         internal double AccentSeparation
         {
@@ -84,10 +89,59 @@ public static partial class PanelColorFieldPolicy
     }
 
     internal static ColorFieldPalette ResolveCardStage(ImageSource? artwork, Color accent, Color? secondary,
-        PlayerVisualTheme theme, bool highContrast) =>
-        artwork is null && theme == PlayerVisualTheme.Default && !highContrast
-            ? ProjectStandbyStage() with { UsesNeutralSolidInk = true }
-            : Resolve(artwork, accent, secondary);
+        PlayerVisualTheme theme, bool highContrast, CardAlbum album = default)
+    {
+        if (theme != PlayerVisualTheme.Default || highContrast)
+            return Resolve(artwork, accent, secondary);
+        if (artwork is null)
+            return ProjectStandbyStage() with { UsesNeutralSolidInk = true };
+        if (artwork is BitmapSource art && ProjectEdition(art, album) is { } edition) return edition;
+        if (!TryAnalyzeCover(artwork, true, out var sample))
+            return BuildFromColor(accent, secondary, isLightCover: false, isChromatic: true);
+        if (sample.PrintInk is null)
+        {
+            var dominant = OklchColor.FromColor(sample.Dominant);
+            if (sample.PaperTint is { } stock && sample.Secondary is null &&
+                OklchColor.FromColor(stock) is { H: >= 68 and <= 113, C: >= .025 } ivory)
+                return ProjectSunlitPaper(ivory) with { SleeveBand = sample.SleeveBand };
+
+            // A warm portrait, yellow type or a street lamp on a dark sleeve
+            // must not flip the card. Require both broad pigment and daylight.
+            if (sample.PaperTint is null && sample.Pigments is [var main, ..] &&
+                main.Coverage >= .28 && dominant.L >= .58)
+            {
+                var tone = OklchColor.FromColor(main.Color);
+                if (tone is { H: >= 68 and <= 132, L: >= .69, C: >= .065 })
+                    return ProjectSunlitPaper(tone) with { SleeveBand = sample.SleeveBand };
+                if (tone is { H: >= 325 or <= 12, L: >= .74 } && dominant.L >= .68)
+                    return ProjectPaperArtwork(main.Color) with { SleeveBand = sample.SleeveBand };
+            }
+        }
+        return ProjectAlbumSample(sample);
+    }
+
+    private static ColorFieldPalette ProjectAlbumSample(CoverSample sample) =>
+        sample.PaperTint is { } tint
+            ? ProjectPaperArtwork(tint, sample.Secondary) with { PrintInk = sample.PrintInk, SleeveBand = sample.SleeveBand }
+            : ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge, sample.PrintInk);
+
+    private static ColorFieldPalette ProjectSunlitPaper(OklchColor pigment)
+    {
+        // Roll golden shadows toward apricot and lime shadows toward fresh green.
+        bool lime = pigment.H > 113;
+        double hue = lime ? pigment.H : Math.Clamp(pigment.H, 74, 104);
+        double chroma = Math.Min(.16, pigment.C);
+        Color Tint(double l, double c, double shift = 0) =>
+            new OklchColor(l, chroma * c, hue + (lime ? -shift : shift)).ToColor();
+        var paper = ProjectPaperArtwork(Tint(.94, .70));
+        return paper with
+        {
+            FieldStart = Tint(.948, .85), FieldMid = Tint(.926, .90, -3),
+            FieldEnd = Tint(.90, .91, -8), SeamColor = Tint(.95, .81),
+            Orb1Core = Tint(.987, .24), Orb2Core = Tint(.929, 1),
+            Orb3Core = Tint(.864, .94, -13), CardTopSheen = Tint(.99, .16)
+        };
+    }
 
     public static ColorFieldPalette Resolve(ImageSource? artwork, Color fallbackAccent, Color? secondaryHint = null, bool followArtwork = true,
         bool useAlbumLights = true)
@@ -98,12 +152,7 @@ public static partial class PanelColorFieldPolicy
         if (TryAnalyzeCover(artwork, useAlbumLights, out var sample))
         {
             if (useAlbumLights)
-            {
-                if (sample.PaperTint is { } paper)
-                    return ProjectPaperArtwork(paper, sample.Secondary) with { PrintInk = sample.PrintInk, SleeveBand = sample.SleeveBand };
-
-                return ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge, sample.PrintInk);
-            }
+                return ProjectAlbumSample(sample);
 
             return BuildFromColor(sample.Dominant, sample.Secondary ?? secondaryHint,
                 sample.IsLightGalleryCover, sample.IsChromatic, sample.Tertiary, sample.DominanceRatio);
@@ -843,6 +892,15 @@ public static partial class PanelColorFieldPolicy
 
     private static readonly ConditionalWeakTable<BitmapSource, CachedCoverAnalysis> FrozenCoverCache = new();
 
+    private static BitmapSource DownsampleCover(BitmapSource bitmap)
+    {
+        BitmapSource source = bitmap.Format == PixelFormats.Bgra32
+            ? bitmap
+            : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        return new TransformedBitmap(source,
+            new ScaleTransform((double)SampleSide / source.PixelWidth, (double)SampleSide / source.PixelHeight));
+    }
+
     private static bool TryAnalyzeCover(ImageSource? image, bool useAlbumLights, out CoverSample result)
     {
         result = default;
@@ -872,11 +930,7 @@ public static partial class PanelColorFieldPolicy
         byte[]? rentedPixels = null;
         try
         {
-            BitmapSource source = bitmap.Format == PixelFormats.Bgra32
-                ? bitmap
-                : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
-            source = new TransformedBitmap(source,
-                new ScaleTransform((double)SampleSide / source.PixelWidth, (double)SampleSide / source.PixelHeight));
+            var source = DownsampleCover(bitmap);
 
             int width = source.PixelWidth;
             int height = source.PixelHeight;
@@ -1061,7 +1115,7 @@ public static partial class PanelColorFieldPolicy
                 }
                 result = new CoverSample(overall.Average, paperAccent, isLightGallery, pigments.Length > 0,
                     PaperTint: paper, Pigments: pigments, RightEdge: rightColor, PrintInk: printInk,
-                    SleeveBand: paper.HasValue && sleeveBand.Count > 0 ? sleeveBand.Average : null);
+                    SleeveBand: sleeveBand.Count > 0 ? sleeveBand.Average : null);
                 CacheResult(cacheEntry, useAlbumLights: true, valid: true, result);
                 return true;
             }
@@ -1269,6 +1323,7 @@ public static partial class PanelColorFieldPolicy
 
     internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field, Color? artworkAccent = null)
     {
+        if (field.IsEdition) return field;
         bool paper = field.IsLightSurface;
         var baseInk = paper ? Color.FromRgb(35, 32, 29) : Color.FromRgb(246, 246, 244);
         var ground = paper ? Color.FromRgb(255, 254, 251) : Color.FromRgb(22, 22, 24);
@@ -1278,6 +1333,13 @@ public static partial class PanelColorFieldPolicy
             var soft = Mix(color, ground, fade);
             if (paper || field.AlbumColorWeight <= 0) return soft;
             var tone = OklchColor.FromColor(color);
+            // Low-value yellows read as olive. Ease the shadow hue into copper,
+            // leaving reds, blues and neutral photographs untouched.
+            if (tone is { H: > 40 and < 118, C: > .012 })
+            {
+                double warmth = Math.Clamp(Math.Min((tone.H - 40) / 38, (118 - tone.H) / 13), 0, 1);
+                tone = tone with { H = tone.H - (tone.H - 43) * warmth * .80 };
+            }
             double lift = Math.Clamp((.43 - tone.L) * .52, 0, .074);
             double ratio = SampleStageChromaRatio(tone.H) * 1.12;
             // Back off the lightness before sacrificing hue or saturating the lyric ink.
@@ -1332,6 +1394,7 @@ public static partial class PanelColorFieldPolicy
 
         // Lower edge of the paper veil's opacity range across the title.
         var background = Mix(band, shade, .52);
+        if (tone.H is >= 68 and <= 113) hue = GoldenInkHue(hue);
         double chroma = Math.Min(.19, tone.C * 2.55);
         for (int step = 55; step >= 24; step--)
         {
@@ -1346,6 +1409,41 @@ public static partial class PanelColorFieldPolicy
         return null;
     }
 
+    private static bool IsRosePaper(ColorFieldPalette field, OklchColor accent)
+    {
+        if (!field.IsLightSurface || field.PrintInk.HasValue ||
+            accent is not { L: >= .58, C: >= .035, H: >= 325 or <= 12 }) return false;
+        var stock = OklchColor.FromColor(field.FieldMid);
+        return stock.C >= .009 && OklchColor.HueDistance(stock.H, accent.H) <= 42;
+    }
+
+    // Carry the pale sleeve into the card. The title and active line have
+    // a separate rose contour, so the paper never has to darken to burgundy.
+    private static ColorFieldPalette ProjectCloudPink(OklchColor accent)
+    {
+        double hue = OklchColor.LerpHue(accent.H, 6, .90);
+        Color Pink(double l, double c) => new OklchColor(l, c, hue).ToColor();
+        var sung = Pink(.946, .043);
+        var peak = Pink(.988, .010);
+        var ink = Pink(.394, .126);
+        var mid = Pink(.883, .078);
+        return ProjectPaperArtwork(mid) with
+        {
+            UsesCloudPink = true,
+            FieldStart = Pink(.933, .053), FieldMid = mid, FieldEnd = Pink(.90, .070),
+            SeamColor = mid, Orb1Core = Pink(.987, .010), Orb2Core = Pink(.842, .104),
+            Orb3Core = Pink(.834, .105), CardTopSheen = Alpha(peak, 0x2C),
+            OuterAura = Alpha(Pink(.79, .095), 0x40), CardBorder = Alpha(peak, 0x78),
+            LyricSung = sung, LyricPeak = peak, LyricUnsung = Pink(.905, .070),
+            LyricContext = Pink(.385, .100), LyricHalo = Alpha(sung, 0x4A),
+            DockInk = Alpha(ink, 0xEC), DockInkStrong = ink,
+            OrbButtonStart = peak, OrbButtonEnd = sung, OrbButtonInk = ink,
+            PaperRailInk = Pink(.585, .165), HeartActive = Pink(.54, .19)
+        };
+    }
+
+    private static double GoldenInkHue(double hue) => OklchColor.LerpHue(hue, 48, .80);
+
     // Keep the progress slit and sung words on the same pigment, even when a different
     // pigment fills the sleeve. Refit the ink to the card rather than copying a rail RGB.
     private static ColorFieldPalette ApplyAlbumInk(ColorFieldPalette field, Color accent)
@@ -1354,6 +1452,9 @@ public static partial class PanelColorFieldPolicy
         if (OpticalColorCurve.IsNeutralChroma(tone.C)) return field;
 
         bool paper = field.IsLightSurface;
+        if (IsRosePaper(field, tone)) return ProjectCloudPink(tone);
+        bool golden = paper && !field.PrintInk.HasValue && tone.H is >= 68 and <= 113;
+        if (golden) tone = tone with { H = GoldenInkHue(tone.H) };
         double chroma = Math.Min(.15, tone.C * 2.4);
         Color Ink(double lightness, double intensity)
         {
@@ -1391,10 +1492,11 @@ public static partial class PanelColorFieldPolicy
         double restL = OklchColor.FromColor(field.LyricUnsung).L;
         return field with
         {
+            PaperRailInk = golden ? Ink(.55, 1) : null,
             LyricSung = sung,
             LyricPeak = Ink(paper ? Math.Max(.10, sungL - .10) : Math.Min(.99, sungL + .13), .68),
             LyricContext = Ink(paper ? .245 : .90, .38),
-            LyricUnsung = FitInk(restL, .27, field.LyricUnsung.A, 4.5),
+            LyricUnsung = FitInk(restL, .27, field.LyricUnsung.A, paper ? 4.5 : 4.85),
             LyricHalo = Alpha(sung, field.LyricHalo.A)
         };
     }

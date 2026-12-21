@@ -307,6 +307,54 @@ public sealed class NetEaseMediaProviderTests
             isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
     }
 
+    [TestMethod]
+    public void Bug655_SameIdNewSongCannotBorrowTheOldArtworkLibraryIdOrLyrics()
+    {
+        var first = new PlayerInfo
+        {
+            Identity = "101", Title = "First", Artists = "Artist A", Album = "A",
+            Cover = "old-cover", Url = "", Duration = 200, Schedule = 137, Pause = false
+        };
+        var next = first with { Title = "Second", Artists = "Artist B", Album = "B", Duration = 225, Schedule = 1 };
+        var waiting = NetEaseMediaProvider.ResolveRecording(first, next);
+        StringAssert.StartsWith(waiting.Identity, "caption:");
+        Assert.AreEqual("", waiting.Cover);
+        var restored = next with { HasCatalogMetadata = true, Cover = "confirmed-cover" };
+        Assert.AreEqual(restored, NetEaseMediaProvider.ResolveRecording(first, restored));
+        var edition = first with { Album = "Live", Url = "old-url" };
+        var provisional = NetEaseMediaProvider.ResolveRecording(first, edition);
+        StringAssert.StartsWith(provisional.Identity, "caption:");
+        Assert.AreEqual(string.Empty, provisional.Url);
+        var unlabelled = first with { Album = "" };
+        Assert.AreEqual(unlabelled, NetEaseMediaProvider.ResolveRecording(first, unlabelled));
+        Assert.AreNotEqual(NetEaseMediaProvider.TrackCacheKey(first), NetEaseMediaProvider.TrackCacheKey(next));
+        Assert.AreEqual(waiting, NetEaseMediaProvider.ResolveRecording(first, next));
+        Assert.AreEqual("new-cover", NetEaseMediaProvider.ResolveRecording(first, next with { Cover = "new-cover" }).Cover);
+        var corrected = next with { Identity = "202", Cover = "current" };
+        Assert.AreEqual(corrected, NetEaseMediaProvider.ResolveRecording(first, corrected));
+        var paused = first with { Schedule = 12, Pause = true };
+        Assert.AreEqual(paused, NetEaseMediaProvider.ResolveRecording(first, paused));
+        Assert.AreEqual(NetEaseMediaProvider.TrackCacheKey(first), NetEaseMediaProvider.TrackCacheKey(paused));
+        Assert.AreNotEqual(NetEaseMediaProvider.TrackCacheKey(first), NetEaseMediaProvider.TrackCacheKey(first with { Album = "Live" }));
+    }
+
+    [TestMethod]
+    public void Bug655_NetEaseChecksTheSettledThumbnailOnlyOnTrackBoundaries()
+    {
+        var first = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "cloudmusic.exe", Title = "First", Artist = "Artist", LyricsAlbum = "A"
+        };
+        var next = first with { Title = "Second", LyricsAlbum = "B" };
+        Assert.IsTrue(MediaSessionService.NeedsNetEaseArtworkCheck(first, next));
+        Assert.IsFalse(MediaSessionService.NeedsNetEaseArtworkCheck(next, next with { Position = 11, IsPlaying = true }));
+        Assert.IsFalse(MediaSessionService.NeedsNetEaseArtworkCheck(next, first with { SourceId = "QQMusic.exe" }));
+        Assert.IsFalse(MediaSessionService.MatchesNetEaseArtworkReadback(next, "First", "Artist", "A"));
+        Assert.IsFalse(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Artist", "A"));
+        Assert.IsFalse(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Wrong", "B"));
+        Assert.IsTrue(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Artist", "B"));
+    }
+
     [STATestMethod]
     public void SongChangeAndPauseKeepEachLyricUpdateOnItsOwnPlaybackSample()
     {

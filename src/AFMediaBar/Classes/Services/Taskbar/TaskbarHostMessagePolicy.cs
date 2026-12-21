@@ -11,6 +11,13 @@ public static class TaskbarHostMessagePolicy
 {
     private const int ObjIdClient = -4;
 
+    // Focus may belong to a child button. A repaint/reorder of that button
+    // alone is not evidence that the tray's top-level Z order changed.
+    internal static bool IsDockOrderEvent(uint type, bool tray, bool focusedChild) =>
+        tray && type is NativeMethods.EVENT_SYSTEM_FOREGROUND or NativeMethods.EVENT_OBJECT_SHOW or
+            NativeMethods.EVENT_OBJECT_REORDER or NativeMethods.EVENT_OBJECT_FOCUS ||
+        focusedChild && type == NativeMethods.EVENT_OBJECT_FOCUS;
+
     // Shell buttons can be added, removed or regrouped without moving the tray itself.
     // Ignore focus, selection and progress changes inside the same WinEvent range.
     internal static bool IsLayoutEvent(uint type, int objectId) =>

@@ -469,13 +469,13 @@ public sealed class QQMusicFavoritePolicyTests
     [TestMethod]
     public void ParsePtuiCallback_Success_ParsesUrlAndNick()
     {
-        const string text = "ptuiCB('0','0','https://ptlogin2.y.qq.com/check_sig?pttype=1&uin=1057411712','0','登录成功！', 'AmorFate')";
+        const string text = "ptuiCB('0','0','https://ptlogin2.y.qq.com/check_sig?pttype=1&uin=1057411712','0','登录成功！', 'TestListener')";
         var cb = QQMusicQrLoginService.ParsePtuiCallback(text);
         Assert.IsNotNull(cb);
         Assert.AreEqual("0", cb.Code);
         Assert.AreEqual("https://ptlogin2.y.qq.com/check_sig?pttype=1&uin=1057411712", cb.Url);
         Assert.AreEqual("登录成功！", cb.Message);
-        Assert.AreEqual("AmorFate", cb.NickName);
+        Assert.AreEqual("TestListener", cb.NickName);
     }
 }
 

@@ -206,7 +206,7 @@ export const SITE_COPY = {
       },
     },
     footer: {
-      gradflow: '上游开源致谢：AF Media Bar (MIT) · FluentFlyout (GPL-3.0) · GradFlow (MIT)',
+      notices: '第三方许可',
     },
   },
   en: {
@@ -247,7 +247,7 @@ export const SITE_COPY = {
       },
     },
     footer: {
-      gradflow: 'Upstream credits: AF Media Bar (MIT) · FluentFlyout (GPL-3.0) · GradFlow (MIT)',
+      notices: 'Third-party notices',
     },
   },
 } as const;

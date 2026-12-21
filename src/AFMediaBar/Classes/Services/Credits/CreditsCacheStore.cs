@@ -34,7 +34,8 @@ public sealed class CreditsCacheStore
     /// <c>schemaVersion</c>, count as **no cache at all**, because otherwise an upgrade would be held back by that cache for a full 24 hours and the user would
     /// see "I installed the new version and the sponsor list still does not appear".
     /// </summary>
-    public const int CurrentSchemaVersion = 2;
+    // v2 can contain names and links from a different repository. Keep the old file unread until the first Melos refresh.
+    public const int CurrentSchemaVersion = 3;
 
     private readonly string _directoryPath;
     private readonly string _filePath;
@@ -75,7 +76,7 @@ public sealed class CreditsCacheStore
                 !root.TryGetProperty("cacheSchemaVersion", out var schemaElement) ||
                 schemaElement.ValueKind != JsonValueKind.Number ||
                 !schemaElement.TryGetInt32(out var schemaVersion) ||
-                schemaVersion < CurrentSchemaVersion ||
+                schemaVersion != CurrentSchemaVersion ||
                 !root.TryGetProperty("fetchedUtc", out var fetchedElement) ||
                 fetchedElement.ValueKind != JsonValueKind.String ||
                 !DateTimeOffset.TryParse(fetchedElement.GetString(), out var fetchedUtc))

@@ -1,8 +1,14 @@
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Windows.Foundation;
 using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 namespace AFMediaBar.Layout.Tests;
@@ -10,6 +16,218 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class NetEaseTransportTests
 {
+    [TestMethod]
+    [DataRow("caught up")]
+    [DataRow("expired")]
+    [DataRow("returned")]
+    [DataRow("system")]
+    [DataRow("disconnected")]
+    public void Bug619_StandaloneMustRetireTheOriginalCommandReadback(string reason)
+    {
+        long command = Stopwatch.GetTimestamp();
+        var observed = DateTimeOffset.UtcNow;
+        var old = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Title = "A", IsPlaying = true
+        };
+        var native = old with { SourceId = "cloudmusic.exe", Title = "B", IsPlaying = false };
+        MediaSessionService.NetEaseReadback? pending = new(native, observed, command, 4);
+        var tick = command + Stopwatch.Frequency / 2;
+        var shown = MediaSessionService.ApplyNetEaseReadback(old, ref pending, 4, tick);
+        Assert.AreEqual("B", shown.Title);
+        Assert.IsFalse(shown.IsPlaying);
+        var next = reason switch
+        {
+            "caught up" => shown,
+            "disconnected" => old with { IsConnected = false },
+            "system" => native,
+            _ => old
+        };
+        if (reason == "expired") tick += 2 * Stopwatch.Frequency;
+        Assert.AreSame(next, MediaSessionService.ApplyNetEaseReadback(next, ref pending, reason == "returned" ? 6 : 4, tick));
+        Assert.IsNull(pending);
+        Assert.AreSame(old, MediaSessionService.ApplyNetEaseReadback(old, ref pending, 4, tick));
+    }
+
+    [TestMethod]
+    public void Bug619_TemporaryPauseEndsWhenThePlayerCatchesUpOrTheOriginalDeadlinePasses()
+    {
+        var observed = DateTimeOffset.UtcNow;
+        var playing = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Title = "A", IsPlaying = true,
+            Position = 10, Duration = 200, TimelineUpdatedAt = observed.AddSeconds(-1), NetEaseRecordingId = "live"
+        };
+        var paused = playing with { SourceId = "cloudmusic.exe", IsPlaying = false, Position = 0 };
+        MediaSessionService.NetEaseReadback? pending = new(paused, observed, 0, 1);
+        var frozen = MediaSessionService.ApplyNetEaseReadback(playing, ref pending, 1, Stopwatch.Frequency);
+        Assert.IsFalse(frozen.IsPlaying);
+        Assert.AreEqual("live", frozen.NetEaseRecordingId);
+        Assert.AreEqual(11, frozen.Position);
+        Assert.AreSame(frozen, MediaSessionService.ApplyNetEaseReadback(frozen, ref pending, 1, Stopwatch.Frequency));
+        Assert.AreSame(playing, MediaSessionService.ApplyNetEaseReadback(playing, ref pending, 1, Stopwatch.Frequency));
+
+        pending = new(paused, observed, 0, 1);
+        for (var ms = 233; ms < 3000; ms += 233)
+        {
+            var sample = MediaSessionService.ApplyNetEaseReadback(playing, ref pending, 1, Stopwatch.Frequency * ms / 1000);
+            Assert.AreEqual(ms >= 2500, sample.IsPlaying, $"elapsed={ms} ms");
+        }
+    }
+
+    [TestMethod]
+    public void Bug619_PassiveProviderUpdatesCannotCreateOrRefreshNativeSessions()
+    {
+        var service = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs"));
+        Assert.IsFalse(service.Contains("NativeMediaTransport.FindCurrentAsync(", StringComparison.Ordinal));
+        var build = service[service.IndexOf("private bool BuildNativeSnapshot(", StringComparison.Ordinal)..
+            service.IndexOf("private void RefreshSnapshot(IReadOnlyList", StringComparison.Ordinal)];
+        Assert.IsFalse(build.Contains("_netEaseNativeReadback", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug620_StandaloneReadbackUsesTheBoundedNativeReader()
+    {
+        var transport = File.ReadAllText(Path.Combine(FindRepoRoot(),
+            "src/AFMediaBar/Classes/Services/Media/NetEaseTransport.cs"));
+        Assert.IsTrue(transport.Contains("await MediaSessionGuard.ReadNativePropertiesAsync(session)"));
+    }
+
+    private sealed class StalledRead : IAsyncOperation<int>
+    {
+        public uint Id => 1;
+        public AsyncStatus Status { get; private set; } = AsyncStatus.Started;
+        public Exception ErrorCode => null!;
+        public AsyncOperationCompletedHandler<int> Completed { get; set; } = null!;
+        public TaskCompletionSource Cancelling { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Cancel()
+        {
+            Cancelling.TrySetResult();
+            Resume.Task.Wait(TimeSpan.FromSeconds(4));
+        }
+        public void Close() { }
+        public int GetResults() => 1;
+        public void Finish() => Completed(this, Status = AsyncStatus.Completed);
+    }
+
+    [TestMethod]
+    public async Task Bug620_AlreadyCancelledCallerDoesNotRegisterABlockingNativeCancel()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        var operation = new StalledRead();
+        var read = MediaSessionGuard.WaitForReadAsync(operation, cancel.Token);
+        var error = await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => read);
+        Assert.AreEqual(cancel.Token, error.CancellationToken);
+        Assert.IsFalse(operation.Cancelling.Task.IsCompleted);
+    }
+
+    [TestMethod]
+    public async Task Bug620_StalledReadCannotHoldTheNextCommandOrReplayTheFirst()
+    {
+        var queue = new PanelAudioCommandQueue();
+        var operation = new StalledRead();
+        using var deadline = new CancellationTokenSource();
+        var sends = 0;
+        var first = queue.RunAsync(async () =>
+        {
+            sends++;
+            return await MediaSessionGuard.WaitForReadAsync(operation, deadline.Token) > 0;
+        }, () => true, default);
+        var second = queue.RunAsync(() => Task.FromResult(++sends == 2), () => true, default);
+        Assert.AreEqual(1, sends);
+        var cancel = Task.Run(() => deadline.Cancel());
+        try
+        {
+            await operation.Cancelling.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.IsTrue(await second.WaitAsync(TimeSpan.FromSeconds(1)));
+            await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(1)));
+        }
+        finally
+        {
+            operation.Resume.TrySetResult();
+            await cancel;
+            operation.Finish();
+        }
+        Assert.AreEqual(2, sends);
+    }
+
+    [TestMethod]
+    public void Bug621_ExistingWindowDispatchMustRecheckTheSelectionAndPlaybackIntent()
+    {
+        var folder = Path.Combine(FindRepoRoot(), "src/AFMediaBar/Classes/Services/Media");
+        var service = File.ReadAllText(Path.Combine(folder, "MediaSessionService.cs"));
+        Assert.IsTrue(service.Contains("netEaseProvider.TryExecuteCommandAsync(command, CanSend)"));
+        var transport = File.ReadAllText(Path.Combine(folder, "NetEaseTransport.cs"));
+        StringAssert.Contains(transport, "TrySendBackgroundAccessibleAsync(command, playerId, canDispatch)");
+        Assert.AreEqual(1, transport.Split("accDoDefaultAction(").Length - 1);
+    }
+
+    [TestMethod]
+    public async Task Bug621_SourceChangeWhileWaitingForTheWindowLockCancelsDiscovery()
+    {
+        var gate = (SemaphoreSlim)typeof(NetEaseTransport)
+            .GetField("AccessibleGate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(1)));
+        var current = true;
+        int checks = 0;
+        Task<bool?> command;
+        try
+        {
+            command = NetEaseTransport.TrySendAsync("next", int.MaxValue, () => { checks++; return current; });
+            Assert.AreEqual(1, checks);
+            Assert.IsFalse(command.IsCompleted);
+            current = false;
+        }
+        finally { gate.Release(); }
+        Assert.IsNull(await command.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.AreEqual(2, checks);
+        Assert.AreEqual(1, gate.CurrentCount);
+    }
+
+    [TestMethod]
+    [DataRow("returned", MediaTransportCommand.Next, 0)]
+    [DataRow("disconnected", MediaTransportCommand.Previous, 0)]
+    [DataRow("disposed", MediaTransportCommand.Pause, 0)]
+    [DataRow("timeout", MediaTransportCommand.Next, 0)]
+    [DataRow("new intent", MediaTransportCommand.Pause, 0)]
+    [DataRow("new intent", MediaTransportCommand.Play, 0)]
+    [DataRow("new intent", MediaTransportCommand.TogglePlayPause, 0)]
+    [DataRow("new intent", MediaTransportCommand.Next, 1)]
+    [DataRow("rapid skips", MediaTransportCommand.Next, 2)]
+    [DataRow("proxy disconnected after click", MediaTransportCommand.Next, 1)]
+    public void Bug621_ClickAfterDiscoveryMustBelongToTheOriginalSourceAndPlaybackIntent(
+        string change, MediaTransportCommand command, int expectedClicks)
+    {
+        var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        void Set(string field, object value) =>
+            typeof(MediaSessionService).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, value);
+        using var timeout = new CancellationTokenSource();
+        bool CanSend() => service.CanSendTransport(command, 0, 0);
+        Assert.IsTrue(CanSend());
+        // The window and button discovery can block while a newer user action arrives.
+        switch (change)
+        {
+            case "returned": Set("_transportSourceVersion", 2); break;
+            case "disconnected": Set("_transportSourceVersion", 1); break;
+            case "disposed": Set("_isDisposed", true); break;
+            case "timeout": timeout.Cancel(); break;
+            case "new intent": Set("_playbackIntent", 1); break;
+        }
+        var clicks = 0;
+        void Click()
+        {
+            clicks++;
+            if (change == "proxy disconnected after click") throw new COMException();
+        }
+        Assert.AreEqual(expectedClicks != 0, NetEaseTransport.TryInvokeBackgroundAction(CanSend, timeout.Token, Click));
+        if (change == "rapid skips")
+            Assert.IsTrue(NetEaseTransport.TryInvokeBackgroundAction(CanSend, timeout.Token, Click));
+        Assert.AreEqual(expectedClicks, clicks);
+    }
+
     [TestMethod]
     public void Bug517_MinimizedRailMustFinishExpandingBeforePress()
     {
@@ -172,13 +390,13 @@ public sealed class NetEaseTransportTests
     [DataRow("toggle")]
     public async Task Bug561_UnavailablePlaybackButtonsCannotSpawnAnotherClient(string command)
     {
-        Assert.IsNull(await NetEaseTransport.TrySendAsync(command, 0));
+        Assert.IsNull(await NetEaseTransport.TrySendAsync(command, 0, static () => true));
         var file = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "../../../../../src/AFMediaBar/Classes/Services/Media/NetEaseTransport.cs"));
         var code = File.ReadAllText(file);
         var playback = code[code.IndexOf("Task<bool?> TrySendAsync(", StringComparison.Ordinal)..
             code.IndexOf("internal static async Task<bool?> TrySendForegroundProtocolAsync", StringComparison.Ordinal)];
-        StringAssert.Contains(playback, "TrySendBackgroundAccessibleAsync(command, playerId)");
+        StringAssert.Contains(playback, "TrySendBackgroundAccessibleAsync(command, playerId, canDispatch)");
         Assert.IsFalse(playback.Contains("ProtocolAsync("));
         Assert.IsFalse(playback.Contains("Process.Start("));
     }

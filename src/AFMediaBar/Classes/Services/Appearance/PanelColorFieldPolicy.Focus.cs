@@ -66,6 +66,8 @@ public static partial class PanelColorFieldPolicy
             Math.Max(field.LyricUnsung.A, (byte)0xC0));
         return field with
         {
+            // Focus has already refitted opaque ink against its softer paper.
+            UsesCloudPink = false,
             FieldStart = start,
             FieldMid = mid,
             FieldEnd = end,

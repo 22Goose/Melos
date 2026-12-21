@@ -21,6 +21,17 @@ public sealed class NetEaseFavoriteRecordingTests
     private static string Client(MediaSnapshot track) =>
         QQMusicFavoriteService.BuildClientFavoriteResolveKey(track, spotify: false, netEase: true);
 
+    [TestMethod]
+    public void Bug655_FooterBadgesNeverSubstituteForTheDisplayedArtistOrTitle()
+    {
+        string[][] groups = [["泡沫", "VIP"], ["[本地]"], ["G.E.M.邓紫棋"], ["[MV>]"]];
+        Assert.IsTrue(NetEaseClientFavorite.MatchesTrackLabels(groups, "泡沫", "G.E.M.邓紫棋"));
+        Assert.IsFalse(NetEaseClientFavorite.MatchesTrackLabels(groups, "情话", "徐佳莹"));
+        Assert.IsFalse(NetEaseClientFavorite.MatchesTrackLabels(groups, "泡沫", "徐佳莹"));
+        Assert.IsFalse(NetEaseClientFavorite.MatchesTrackLabels([["泡沫"], ["本地"], ["MV>"]], "泡沫", "徐佳莹"));
+        Assert.IsTrue(NetEaseClientFavorite.MatchesTrackLabels([["本地"], ["Artist"]], "本地", "Artist"));
+    }
+
     private static string Cloud(MediaSnapshot track) => QQMusicFavoriteService.NetEaseCloudKey(track);
 
     private static long? Catalog(MediaSnapshot track, string id) => NetEaseCloudFavoriteClient
