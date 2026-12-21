@@ -1953,3 +1953,10 @@
 - **根因**　测试向窗口传入 175% 的模拟工作区。640 个逻辑像素换算为 1,120 像素，但实际窗口仍受宿主桌面约束。两种情况下右侧都正确保留了 18 像素间距。此前断言混淆了模拟目标和实际窗口宽度。
 - **修复**　纯布局固定检查 1,120 像素与 782～1902 边界。实际 WPF 窗口在桌面可容纳时核对完整宽度，所有环境另测 1,044 像素受限窗口的 858～1902 边界、抓取点、首帧和稳定帧。保留 100% 与 200% 往返，不修改应用代码。
 - **回归锚点**　CapsuleFlightTests.Bug662_MaximumWidthFitsTheSyntheticDestinationBeforeNativeLimits、Bug629_CrossScreenDropFitsTheRestoredWidthAndKeepsTheGrip。
+
+### BUG-663｜从发布页的独立源码包运行官网回归测试时缺少输入
+
+- **复现**　V2.0.15 的独立源码包可以构建应用。全量测试 4,307 项通过，BUG-642 读取官网模板时找不到文件。同一标签完整仓库通过 4,308 项。
+- **根因**　官网回归新增了三个文件依赖，源码打包脚本仍只收录两份网站构建脚本。完整检出包含这些文件，未暴露缺口。
+- **修复**　将官网模板、下载校验实现和操作组件逐个列入必需输入。打包前确认文件存在，继续只收录测试所需的网页文件。已发布的 V2.0.15 附件保持原样，复现该版完整测试请取相同标签的完整仓库。
+- **回归锚点**　DeliveryBoundaryTests.Bug377_SourceArchiveCarriesTestInputsWithoutPrivateDirectories、InstallerPrerequisiteTests.Bug642_ReleaseSiteUsesTheVerifiedInstallerForCrawlersAndBothDirectFallbacks。解压新生成的源码包后在独立目录构建并运行全量测试。

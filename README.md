@@ -22,9 +22,9 @@
     <b>简体中文</b> · <a href="README.en-US.md">English</a>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
-    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe"><b>国内直连安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe"><b>直下 V2.0.13 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13">Releases</a> ·
+    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe"><b>国内直连安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe"><b>直下 V2.0.15 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.15">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -34,14 +34,14 @@
 
 </div>
 
-## 下载 Melos V2.0.13
+## 下载 Melos V2.0.15
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
-| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 选择 `Melos-Setup-V2.0.13.exe`。若暂未同步，请用下方官方直连 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.13.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe)（121.7 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **免安装版** | [下载 `Melos-V2.0.13-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip)（144.9 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
+| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.15/Melos-V2.0.15-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
+| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 请核对文件名。若未看到 `Melos-Setup-V2.0.15.exe`，请使用上方国内直连 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.15.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe)（122.1 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **免安装版** | [下载 `Melos-V2.0.15-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.15/Melos-V2.0.15-win-x64.zip)（145.3 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
@@ -84,18 +84,18 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V2.0.13.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
+1. **安装运行**：双击 **`Melos-Setup-V2.0.15.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
 2. **播放一首歌**。在下方支持列表中的播放器里开始播放。普通网页不会自动接管胶囊。
 3. **没看到歌名？** 右键单击系统托盘里的 Melos 图标，打开「切换媒体源」。如果看到播放器旁的排查提示，点它查看对应步骤。否则选「找不到歌名？查看连接指引」。按提示调整播放器后，点「我开好了，重新连接」。
 
 <details>
 <summary><b>下载后怎样核对安装包？</b></summary>
 
-GitHub 上的 **V2.0.13 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.13 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13) 中 `SHA256SUMS.txt` 对应文件的值一致。
+GitHub 上的 **V2.0.15 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.15 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.15) 中 `SHA256SUMS.txt` 对应文件的值一致。
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.13.exe -Algorithm SHA256
-# 1f01fc5ce7facca56f58012a7c5d2635e9e07965371a93c490e971d0e552cda5
+Get-FileHash .\Melos-Setup-V2.0.15.exe -Algorithm SHA256
+# dc482b53958a7916f15fc25f9ea09d9272ba02eeefdc11e2b1709daef3049310
 ```
 
 校验值只用于检查文件内容是否一致。如果结果不符或 Windows 阻止运行，请停止安装，保留系统防护，向项目反馈文件名和提示内容。
@@ -155,12 +155,8 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ## 隐私与安全
 
-**开发中，尚未随 V2.0.13 发布**
-
 - 手动安装时，缺少微软组件的电脑可取消勾选联网补装。向导只会启动下载完成、签名可信且发布者为 Microsoft Corporation 的组件。跳过后部分功能可能暂不可用，联网后可重新运行安装包。
 - 「设置 → 歌词 → 更换歌词」只查询已开启的来源，使用和日常匹配相同的歌曲信息。选择后，本机最多保存 64 条曲目标识摘要、来源和条目编号，不保存歌词正文。没有固定编号的选择只对本次播放生效。点击「恢复自动」可清除当前曲目的选择。
-
-**当前版本**
 
 - 选择「国内直连」时，浏览器直接向 CNB 及其分发网络请求文件。对方会收到 IP 地址和文件路径。网站无法读取浏览器保存的文件，可按「下载后怎样核对安装包？」中的步骤自行核对。
 - 选择「多线下载」或「快速下载」时，浏览器会联系第三方加速站点（`v4.gh-proxy.org`、`cdn.gh-proxy.org`、`gh-proxy.com`）。站点会收到 IP 地址、公开的 GitHub 链接和请求的文件区间。请求不携带登录凭据或来源页。保存前会核对完整文件的 SHA-256。暂停或中断后可在同一页面继续，刷新、关闭或取消会丢弃未完成的分片。
@@ -173,7 +169,7 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ### Code signing policy（代码签名声明）
 
-V2.0.13 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
+V2.0.15 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
 
 - **Team roles / 维护者角色**：
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -182,6 +178,8 @@ V2.0.13 的 Windows 安装包未签名。签名服务与证书计划见 [SignPat
 - **Privacy policy / 隐私声明** — By default, Melos checks for updates and may request lyrics and cover art online. Account sign-in and syncing contact the relevant music service. 具体设置见上方「隐私与安全」。
 
 ## 从源码构建
+
+要运行 V2.0.15 的全部测试，请下载 [V2.0.15 完整源码](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.15.zip)。发布页的 `Melos-V2.0.15-source.zip` 可以编译应用，但缺少一项官网测试需要的三个文件。
 
 需要 Windows、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell。打开源码根目录运行以下命令：
 

@@ -76,7 +76,9 @@ public sealed class DeliveryBoundaryTests
         foreach (var path in new[]
         {
             ".github/workflows/build.yml", ".github/workflows/release.yml",
-            "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs", "docs/BUG_HISTORY.md"
+            "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs",
+            "website/index.html", "website/src/data/verifiedDownload.ts", "website/src/components/PackageActions.tsx",
+            "docs/BUG_HISTORY.md"
         })
         {
             StringAssert.Contains(builder, $"'{path}'");
