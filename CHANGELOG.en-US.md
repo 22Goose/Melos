@@ -2,7 +2,7 @@
 
 [简体中文](CHANGELOG.md) · English
 
-## V2.0.14
+## V2.0.15
 
 - Melos has a new blue and white music note icon. Player cards now draw more of their color from the album cover. Full screen and Settings stay visible while you hover over the card. Switch between original and translated lyrics right on the card when a translation is available.
 - Pick a different set of lyrics for the current song in Settings or return to automatic matching. Matching is more accurate for Japanese songs, collaborations and songs with the same title. Lyrics are less likely to jump back or show the wrong translation.
