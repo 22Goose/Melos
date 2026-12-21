@@ -66,7 +66,20 @@ public sealed class CapsuleFlightTests
         Assert.AreEqual(480, GameCapsuleGesture.FitWidth(restored.FloatingCapsuleWidth, new(0,0,1920,1080), 1.75));
     }
 
+    [TestMethod]
+    [TestCategory("BUG-662")]
+    public void Bug662_MaximumWidthFitsTheSyntheticDestinationBeforeNativeLimits()
+    {
+        var target = new Rect(0, 0, 1920, 1080);
+        const double dpi = 1.75;
+        var width = (int)Math.Ceiling(GameCapsuleGesture.FitWidth(640, target, dpi) * dpi);
+        Assert.AreEqual(1120, width);
+        var origin = GameCapsuleGesture.Constrain(new Pixel(1830 - 455, 465), target, width, 70, dpi);
+        Assert.AreEqual((782, 1902), (origin.X, origin.X + width));
+    }
+
     [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-662")]
     public void Bug629_CrossScreenDropFitsTheRestoredWidthAndKeepsTheGrip()
     {
         // Translate both synthetic displays offscreen. The window stays passive and transparent.
@@ -107,7 +120,18 @@ public sealed class CapsuleFlightTests
             Drop(wide, 900, 260, 640, 1280);
             Drop(narrow, -540, 320, -1060, -20);
             wide.dpiX = wide.dpiY = 168;
-            Drop(wide, 1830, 260, 782, 1902);
+            // The real HWND is still subject to the host desktop's tracking limit even
+            // when WM_DPICHANGED is sent for our synthetic 1920 px destination.
+            const int smCxVirtualScreen = 78;
+            if (NativeMethods.GetSystemMetrics(smCxVirtualScreen) >= 1120)
+            {
+                Drop(wide, 1830, 260, 782, 1902);
+                Drop(narrow, -540, 320, -1060, -20);
+            }
+
+            // Reproduce the 1044 px host limit independently of the real screen.
+            window.MaxWidth = 1044 / 1.75;
+            Drop(wide, 1830, 260, 858, 1902);
         }
         finally
         {

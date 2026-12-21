@@ -1946,3 +1946,10 @@
 - **根因**　测试提前关闭 AutoResetEvent，后台线程再通知时抛出 ObjectDisposedException。两次过近的通知也可能合并。日用版的释放回调为设备清理，不依赖该测试事件。
 - **修复**　按次数记录重置、闲置和退出通知，显式核对第三次释放与停止后的读取。保留采集线程异步退出，避免等待声卡驱动阻塞界面。
 - **回归锚点**　TaskbarStallTests.Bug459_IndependentBandCountsSurviveResetAndIdleRelease 新增 BUG-661 分类及退出检查，与慢采样测试成对复测。
+
+### BUG-662｜跨屏落位测试把模拟屏宽当成真实窗口上限
+
+- **来源**　发布前两台 Windows 构建机在 BUG-629 的最后一步均返回左右边界 858、1902，其余 4,306 项通过。本机给透明窗口设置 1,044 像素宽度上限后得到同一结果。
+- **根因**　测试向窗口传入 175% 的模拟工作区。640 个逻辑像素换算为 1,120 像素，但实际窗口仍受宿主桌面约束。两种情况下右侧都正确保留了 18 像素间距。此前断言混淆了模拟目标和实际窗口宽度。
+- **修复**　纯布局固定检查 1,120 像素与 782～1902 边界。实际 WPF 窗口在桌面可容纳时核对完整宽度，所有环境另测 1,044 像素受限窗口的 858～1902 边界、抓取点、首帧和稳定帧。保留 100% 与 200% 往返，不修改应用代码。
+- **回归锚点**　CapsuleFlightTests.Bug662_MaximumWidthFitsTheSyntheticDestinationBeforeNativeLimits、Bug629_CrossScreenDropFitsTheRestoredWidthAndKeepsTheGrip。
