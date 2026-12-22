@@ -25,9 +25,9 @@
     <b>简体中文</b> · <a href="README.en-US.md">English</a>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
-    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe"><b>国内直连安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe"><b>直下 V2.0.17 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.17">Releases</a> ·
+    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe"><b>国内直连安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe"><b>直下 V2.0.18 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.18">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -37,14 +37,14 @@
 
 </div>
 
-## 下载 Melos V2.0.17
+## 下载 Melos V2.0.18
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
-| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 请核对文件名。若未看到 `Melos-Setup-V2.0.17.exe`，请使用上方国内直连 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.17.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe)（121.8 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **免安装版** | [下载 `Melos-V2.0.17-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip)（145.0 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
+| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
+| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 请核对文件名。若未看到 `Melos-Setup-V2.0.18.exe`，请使用上方国内直连 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.18.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe)（121.8 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **免安装版** | [下载 `Melos-V2.0.18-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip)（145.0 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
@@ -87,18 +87,18 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V2.0.17.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
+1. **安装运行**：双击 **`Melos-Setup-V2.0.18.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
 2. **播放一首歌**。在下方支持列表中的播放器里开始播放。普通网页不会自动接管胶囊。
 3. **没看到歌名？** 右键单击系统托盘里的 Melos 图标，打开「切换媒体源」。如果看到播放器旁的排查提示，点它查看对应步骤。否则选「找不到歌名？查看连接指引」。按提示调整播放器后，点「我开好了，重新连接」。
 
 <details>
 <summary><b>下载后怎样核对安装包？</b></summary>
 
-GitHub 上的 **V2.0.17 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.17 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.17) 中 `SHA256SUMS.txt` 对应文件的值一致。
+GitHub 上的 **V2.0.18 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.18 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.18) 中 `SHA256SUMS.txt` 对应文件的值一致。
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.17.exe -Algorithm SHA256
-# 62937df205e19a02db4c6c984d16c9c636996ee7ea1c53b1bfcc7277f1512551
+Get-FileHash .\Melos-Setup-V2.0.18.exe -Algorithm SHA256
+# c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d
 ```
 
 校验值只用于检查文件内容是否一致。如果结果不符或 Windows 阻止运行，请停止安装，保留系统防护，向项目反馈文件名和提示内容。
@@ -173,7 +173,7 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ### Code signing policy（代码签名声明）
 
-V2.0.17 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
+V2.0.18 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
 
 - **Team roles / 维护者角色**：
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -183,7 +183,7 @@ V2.0.17 的 Windows 安装包未签名。签名服务与证书计划见 [SignPat
 
 ## 从源码构建
 
-可下载 [V2.0.17 源码包](https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-source.zip) 构建和测试桌面应用。要同时开发官网，请使用 [完整仓库](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.17.zip)。
+可下载 [V2.0.18 源码包](https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-source.zip) 构建和测试桌面应用。要同时开发官网，请使用 [完整仓库](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.18.zip)。
 
 需要 Windows、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell。打开源码根目录运行以下命令：
 

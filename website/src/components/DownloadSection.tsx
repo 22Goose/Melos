@@ -147,7 +147,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '支持哪些音乐播放器？',
-        a: '支持 QQ 音乐、网易云音乐、汽水音乐、酷我音乐、酷狗音乐、波点音乐、Spotify、Apple Music、YouTube Music 等。不同播放器支持的控制和歌词功能有所不同。要手动选择普通网页、PotPlayer 或 VLC，请先在「设置 → 媒体与通知」中开启「允许浏览器网页与其他播放器」，再右键单击 Melos 托盘图标，打开「切换媒体源」。普通网页不会自动接管播放。',
+        a: '支持 QQ 音乐、网易云音乐、汽水音乐、酷我音乐、酷狗音乐、波点音乐、Spotify、Apple Music、经典版 iTunes（试用）、YouTube Music 等。不同播放器支持的控制和歌词功能有所不同。要手动选择普通网页、PotPlayer 或 VLC，请先在「设置 → 媒体与通知」中开启「允许浏览器网页与其他播放器」，再右键单击 Melos 托盘图标，打开「切换媒体源」。普通网页不会自动接管播放。',
       },
       {
         q: '遇到 Bug 或想提新功能建议去哪里反馈？',
@@ -236,7 +236,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'Which music players work with Melos?',
-        a: 'Players include QQ Music, NetEase Cloud Music, Soda Music, Kuwo, Kugou, Bodian, Spotify, Apple Music and YouTube Music. Controls and lyrics vary by player. For regular tabs, PotPlayer or VLC, enable Allow web browsers & other players in Settings → Media & alerts. Right-click the Melos tray icon and choose Switch media source. Regular tabs never take over automatically.',
+        a: 'Players include QQ Music, NetEase Cloud Music, Soda Music, Kuwo, Kugou, Bodian, Spotify, Apple Music, classic iTunes for Windows (preview) and YouTube Music. Controls and lyrics vary by player. For regular tabs, PotPlayer or VLC, enable Allow web browsers & other players in Settings → Media & alerts. Right-click the Melos tray icon and choose Switch media source. Regular tabs never take over automatically.',
       },
       {
         q: 'Where can I report bugs or request features?',
