@@ -335,9 +335,9 @@ public partial class TaskbarWindow
     {
         if (current is not { } window) return;
         current = null;
-        // A click can arrive inside Explorer's child-window input callback.
-        // Release logical ownership now and retire only this HWND after it returns.
-        window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        // Release ownership now, then retire only this preview after the mouse
+        // callback returns. A stream of input must not leave it over the card.
+        window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             if (!window.IsVisible) return;
             using var operation = new UiFreezeWatchdog.Operation("Panel.ClosePreview");

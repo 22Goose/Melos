@@ -92,8 +92,8 @@ namespace AFMediaBar.Views.Windows
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
 
-        // Explorer 重启并重建任务栏子窗口时暂停旧宿主。
-        // Pause the old host while an Explorer restart rebuilds the taskbar child window.
+        // Explorer 重启并重建任务栏时暂停旧宿主。
+        // Pause the old host while an Explorer restart rebuilds the taskbar.
         internal static volatile bool TaskbarEnvironmentRecovering;
 
         bool ITaskbarWindowHostActions.IsEnvironmentRecovering => TaskbarEnvironmentRecovering;
@@ -358,7 +358,7 @@ namespace AFMediaBar.Views.Windows
                 }, DispatcherPriority.Background);
                 _displayMonitorService.Refresh();
                 // The topology watcher may have already restored the capsule by the time
-                // this broadcast reaches us. Keep matching parents through the stability check.
+                // this broadcast reaches us. Keep matching hosts through the stability check.
                 _occupiedAreaService.InvalidateCache();
                 RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: true);
                 handled = true;
@@ -371,8 +371,8 @@ namespace AFMediaBar.Views.Windows
         }
 
         /// <summary>
-        /// 等待任务栏环境稳定后修复脱离的子窗口，手动重载时重建全部窗口。
-        /// Repairs detached children after the shell stabilizes. An explicit reload replaces all hosts.
+        /// 任务栏环境稳定后重新绑定失效的宿主，手动重载时重建全部窗口。
+        /// Rebinds stale hosts after the shell stabilizes. An explicit reload replaces all hosts.
         /// </summary>
         internal void RequestTaskbarEnvironmentRecovery(bool preserveMatchingHosts)
         {
@@ -496,8 +496,7 @@ namespace AFMediaBar.Views.Windows
         #endregion
 
         /// <summary>
-        /// Closes and re-creates the docked taskbar window (e.g. after Explorer restarted
-        /// and destroyed the old taskbar together with our child window).
+        /// Recreates the local taskbar host, for example after Explorer replaces the tray.
         /// </summary>
         public void RecreateTaskbarWindow() => ApplyEffectiveTaskbarMonitorChange();
 
@@ -515,10 +514,10 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             foreach (var taskbarWindow in taskbarWindows)
-                _ = CloseTaskbarWindowAsync(taskbarWindow);
+                CloseTaskbarWindow(taskbarWindow);
         }
 
-        private async Task CloseTaskbarWindowAsync(TaskbarWindow taskbarWindow)
+        private void CloseTaskbarWindow(TaskbarWindow taskbarWindow)
         {
             taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
             taskbarWindow.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
@@ -529,17 +528,13 @@ namespace AFMediaBar.Views.Windows
             taskbarWindow.CompactFlyoutVisibilityChanged -= TaskbarWindow_CompactFlyoutVisibilityChanged;
             taskbarWindow.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
             taskbarWindow.SuspendForEnvironmentRecovery();
-            // Shutdown destroys all remaining HWNDs directly. Do not defer it to a dispatcher
-            // continuation which may never run. An ordinary replacement can await a safe detach.
-            if (!_isClosing)
-                await taskbarWindow.DetachFromTaskbarAsync();
             try
             {
                 taskbarWindow.Close();
             }
             catch (InvalidOperationException)
             {
-                // Explorer may already have destroyed the cross-process child HWND.
+                // A shutdown or display change may already have retired this HWND.
             }
         }
 
@@ -905,7 +900,7 @@ namespace AFMediaBar.Views.Windows
                 _fullPanelDismissalPresses.Remove(id);
                 if (_fullPanelWindows.TryGetValue(id, out var panel))
                     panel.Close();
-                _ = CloseTaskbarWindowAsync(previous[i]);
+                CloseTaskbarWindow(previous[i]);
             }
 
             bool needsRefresh = false;
@@ -2215,6 +2210,11 @@ namespace AFMediaBar.Views.Windows
 
         private void MouseInputMonitor_OnLeftButtonPressed(object? sender, NativeMouseButtonEventArgs e)
         {
+            // Already on the UI dispatcher, outside the native mouse hook.
+            if (_isClosing) return;
+            foreach (var window in _taskbarWindows)
+                window.ObserveTaskbarPress(e.ScreenX, e.ScreenY);
+
             Dispatcher.BeginInvoke(() =>
             {
                 if (_isClosing)

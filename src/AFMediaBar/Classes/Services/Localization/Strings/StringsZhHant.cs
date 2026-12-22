@@ -1484,6 +1484,7 @@ internal static class StringsZhHant
         table.Add("Update.Reason.InstallerStartFailed", "安裝程式未啟動。安裝檔已保留，可以重試。");
         table.Add("Update.Status.ReadyPortable", "安裝檔 {0} 已通過驗證。開啟安裝精靈後，目前的可攜版將結束。");
         table.Add("Update.Channel.Accelerated", "加速站台 {0}");
+        table.Add("Update.Channel.Cnb", "CNB 直連");
         table.Add("Update.Channel.Direct", "GitHub 直連");
         table.Add("Update.Install.Blocked.OtherInstances", "程式還有其他執行個體正在執行");
         table.Add("Update.Install.Blocked.Portable", "目前是免安裝版，無法自動安裝");
@@ -1821,11 +1822,6 @@ internal static class StringsZhHant
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "效能模式");
         table.Add("About.SoftwareRendering.Title", "軟體繪製");
-        table.Add("About.IndependentTaskbar.Title", "獨立停靠膠囊");
-        table.Add("About.IndependentTaskbar.Description", "點開卡片時工作列也卡住，可試用此選項。重新啟動 Melos 後生效。");
-        table.Add("About.IndependentTaskbar.EnablePending", "重新啟動 Melos 後，膠囊將獨立顯示在工作列上。");
-        table.Add("About.IndependentTaskbar.DisablePending", "膠囊仍在獨立顯示。重新啟動 Melos 後恢復預設停靠。");
-        table.Add("About.IndependentTaskbar.Active", "膠囊正獨立顯示在工作列上。關閉後需重新啟動 Melos。");
         table.Add("About.SoftwareRendering.Description", "膠囊或卡片顯示異常時可試用。重新啟動 Melos 後生效，可能增加 CPU 使用率。");
         table.Add("About.SoftwareRendering.EnablePending", "重新啟動 Melos 後，膠囊和卡片將改用軟體繪製，CPU 使用率可能增加。");
         table.Add("About.SoftwareRendering.DisablePending", "目前仍使用軟體繪製。重新啟動 Melos 後恢復預設繪製方式。");

@@ -276,7 +276,6 @@ namespace AFMediaBar
             // global animation frame-rate default so Efficiency PCs lock the clock at 60 Hz from frame 0.
             var settingsPersistenceService = Services.GetRequiredService<SettingsPersistenceService>();
             settingsPersistenceService.Initialize(Services.GetRequiredService<StartupRegistrationService>().ReadRecoveredPreference);
-            TaskbarDockService.InitializeHosting(SettingsManager.Current.UseIndependentTaskbar);
 
             var powerStateMonitor = Services.GetRequiredService<PowerStateMonitor>();
             var perfBudget = HardwarePerformanceTierPolicy.Initialize(powerStateMonitor, log);

@@ -84,7 +84,7 @@ public partial class TaskbarFullPanelWindow
     {
         if (PlayButton is null || _surfaceDisposed || _clickForeground.HasValue) return;
         var content = ResolveContentMotion();
-        var motion = TransitionFor(content, _anchorTaskbar?.HasIndependentDock == true);
+        var motion = TransitionFor(content, LightTaskbarEffects);
         double strength = PanelMotionStrength;
         bool playing = !_isClosing && IsVisible && _snapshot.IsConnected &&
             (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);

@@ -1967,3 +1967,59 @@
 - **根因**　图标避让使用的 6 DIP 最小间距也作为自动停靠的最终间距。即使任务栏有充足空间，胶囊仍紧贴可用区边界。
 - **修复**　自动停靠在屏幕端点时优先留出 12 DIP。先按原规则选空位和确定宽度，再用剩余空间补足间距。动画裁剪使用相同定位规则。保留图标间隙、拖动位置和左下角模式，不改存档。
 - **回归锚点**　Stage4TaskbarOverhaulTests.Bug664_AutoClearsTheRimAtBothScreenEdgesAcrossMonitorScales、Bug664_CrowdingConsumesOnlyTheSpareInsetAndKeepsThePaintEnvelope、Bug664_NoExtraGapAtIconsOrOnManualAndCornerPlacements。175% 下自动停靠距边 21 像素，空位仅余 4 像素时距边 14 像素，贴角模式仍从 0 开始。
+
+### BUG-665｜任务栏有空间时，自动宽度仍遮住长歌词
+
+- **复现**　GitHub #36，Win11 与网易云。在宽任务栏上选择自动宽度并播放长句。原控件在有足够余量时仍只请求 360 DIP。
+- **根因**　TaskBarMediaControl 测完主行和译文的宽度后，额外把包含封面、频谱和按钮的总长度限制为 360 DIP。宿主无法在空位变大时恢复完整请求。
+- **修复**　保留完整内容请求，交给任务栏现有的安全区、图标避让与边距逻辑裁定。固定宽度、贴角与空间不足时的滚动行为保持原规则。
+- **回归锚点**　FixedWidthLyricLayoutTests.Bug665_AutomaticLyricsRequestTheWholeWiderRowAndRecoverAfterAHostClamp。覆盖单行、宽译文、320 DIP 限宽后恢复和切到短句。隔离双进程 WPF 中文、英文实测约 525、510 DIP。待 #36 原机确认。
+
+### BUG-666｜国内直连下载时更新进度标为 GitHub 直连
+
+- **复现**　更新日志显示下载地址为 cnb.cool，进度旁却显示 GitHub 直连。切换下载来源后也可能显示旧名称。
+- **根因**　UpdatePresentationPolicy 把每个未标记为加速的地址都当作 GitHub。
+- **修复**　根据当前下载源的完整主机名选择简中、繁中和英文文案，保留加速线路说明，未知直连域名显示自身。下载策略与校验流程不变。
+- **回归锚点**　UpdateDownloadRoutingTests.Bug666_StatusUsesTheActiveDownloadHostAfterFallback。覆盖 CNB、GitHub、加速、空来源和相似域名。
+
+### BUG-667｜点击任务栏空白处时独立胶囊短暂落在磨砂层后方
+
+- **复现**　GitHub #35、#34，Win10 22H2。V2.0.15 录屏约 7.10 至 8.53 秒间胶囊被任务栏遮住。
+- **根因**　独立窗口依赖前台、焦点和层级事件校正顺序。任务栏在按下后才抬高且未再发送这些事件时，只能等后续定位。已在模拟宿主复现漏事件条件，原机的事件序列未知。
+- **修复**　复用鼠标按下通知。只在指针落入该屏任务栏时排队校正，并合并一次 48 毫秒后的复核。沿用当前绑定、全屏、自动隐藏、拖动与可见性保护，不激活窗口，不增加常驻轮询。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug667_IndependentPressChecksOrderAfterShellProcessingEvenWithoutFocusEvents。隔离双进程撤掉通知，在按下前或稍后覆盖胶囊均恢复。待 Win10 实机回测。
+
+### BUG-668｜点击任务栏胶囊后展开幅度小，收起只剩淡出
+
+- **复现**　GitHub #35、#32。对比 V2.0.10 与 V2.0.15，后者展开很快接近全尺寸，收起没有往胶囊缩回的过程。
+- **根因**　展开仅保留 8.5% 缩放，收起仍只看任务栏的轻量过渡策略。反向操作时首个缩放时钟也可能尚未走过第一帧。
+- **修复**　正常动效按同一胶囊锚点、同一强度等比展开和收回，最大强度在 76% 与 100% 间变化。从当前帧反向并替换旧时钟。维持固定原生窗口与无动态裁剪，保留系统减少动效、低性能与强度设置。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug668_TaskbarGrowthAndCollapseShareAPivotAndRespectReducedMotion。挂接与独立宿主实测打开、收回、反向重开、关闭释放渲染和模拟波形连续变化。待 Win10 原机观感确认。
+
+### BUG-669｜点击展开前，卡片准备期间任务栏的响应状态可能已改变
+
+- **复现**　DBG-020 后续防护。Win11 有点击卡片时连带任务栏失去响应的反馈，版本及首个停顿点待查。隔离进程可以在准备样式时让模拟任务栏停止处理消息。
+- **根因**　原有最后一次探测在应用设备模板、封面效果与入场初始值之前。此时宿主仍可能变慢或失去响应，先前的回执无法覆盖这段时间。未复现反馈机的永久卡死。
+- **修复**　在隐藏状态先完成样式准备，再异步复核当前任务栏、请求、显示器和前台。拒绝时释放未显示的卡片，记录宿主类型与所处阶段。保留点击不抢焦点以及 Win11 停靠偏好。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug669_ClickValidatesTheHostAfterTheLastColdVisualWork、Bug553_AFreshParentReplyIsRequiredAfterConstructionAndBeforeActivation。隔离双进程在初始缩放回调里让模拟任务栏停顿 950 毫秒，挂接和独立路径均在约 400 毫秒内拒绝显示，UI 计时器持续运行，恢复后可再次展开。DBG-020 继续等现场证据。
+
+### BUG-670｜胶囊界面停顿时，任务栏处理焦点和点击也要等它恢复
+
+- **复现**　DBG-020，关联 DBG-006、DBG-009。Win11 隔离桌面用另一进程模拟任务栏，旧版默认停靠，主动让胶囊持有焦点。分别在持有焦点、兼有鼠标捕获和卡片首帧暂停 Melos 界面线程 1250、1200、1650 毫秒。模拟任务栏处理焦点、点击和回执分别用了 1250、1203、1657 毫秒。
+- **根因**　跨线程父子或所有者关系会让 Windows 关联输入队列。挂入 Explorer 的任意一块屏幕都可能连带影响同一界面线程，先探测一次宿主不能覆盖稍后的停顿。此实验确认了连带等待机制，尚未定位反馈机上最初的停顿。
+- **修复**　所有屏幕统一使用本进程顶层窗口，移除跨进程挂接和设置入口。只接受无所有者或同线程且无上级的本地所有者。先设空区域，再按任务栏定位，仅放开胶囊所需区域，禁用或恢复环境时立即撤回。点击展开不主动抢焦点，准备后仍检查任务栏响应。动效预算与停靠方式分开。诊断增加模板、快照、设置与展示前复核阶段。
+- **回归锚点**　TaskbarDockRequestTests.Bug670_DockingHasNoShellReparentOrPreferenceBypass、TaskbarOwnerRecoveryTests.Bug670_MultipleMonitorsStayIndependentWhenOneTrayDisappears、TaskbarDeadlockAndAutoHideTests.Bug670_IndependentPlacementUsesTheCurrentScreenRectWithoutStealingFocus、SupportDiagnosticsTests.Bug670_ReportsWhichOpenStageStalledWithoutIncludingArbitraryLogText。隔离双进程 60、240 帧复测，模拟任务栏均在 Melos 恢复前处理完点击。60 帧强制停顿 6.3 秒期间，胶囊外四次追加模拟点击的回执均在 16 毫秒以内。仍待原机复测。
+
+### BUG-671｜闲置后首次点击胶囊，同步等后台回收占用的进程锁
+
+- **复现**　DBG-020，关联 BUG-558、569。Win11 隔离桌面，模拟 6 分钟无媒体活动、11 分钟无用户输入，按实际策略进入 Idle。让后台持有回收器的进程锁 2900 毫秒，60 帧首次点击等了 2902 毫秒才派发。30 帧同样会等锁。只经过关卡 15 秒的浮层回收、未进入 Idle 时，点击不经过这段恢复。
+- **根因**　取到界面线程栈，ResumeOnPanelInput → Apply → Restore → TrySetMemoryPriority 在 Monitor.Enter 等待。计数器读取和归还工作集共用这把锁。卡顿告警也会被同一把锁挡住。实验主动制造锁竞争，无法由此断言原机的锁被谁占用、有多久。
+- **修复**　界面线程保留参与者和定时器的档位通知。进程优先级、EcoQoS 和内存采样交给现有后台串行队列，以最近一次档位为准。息屏任务在读取计数器后、压缩后和归还工作集前复核是否过期。告警取不到锁也能写出阶段。
+- **回归锚点**　MemoryPrunePolicyTests.Bug671_ClickAndPowerChangesNeverWaitForTheProcessLock、Bug671_WakeDuringCounterReadCancelsDeepReclaimBeforeCompacting。相同 2900 毫秒占锁下，点击调度从 2901.59 降到 0.73 毫秒，WPF 首帧从 2966.79 降到 88.01 毫秒。另测从标题控件路由按下、松开，有悬停预览时 103.14 毫秒收到首帧。
+
+### BUG-672｜持续输入时卡片停在初始大小，播放动效未启动
+
+- **复现**　DBG-020 分支。在首帧后持续排入 1040 毫秒的 WPF 输入优先级任务，60 帧下到第 1000 毫秒卡片仍为 76%，已完全可见，波形循环和被动收起尚未启用。30 帧同样延后，初始比例为 100%，看不到缩放停顿。
+- **根因**　首帧后的交互恢复、预览退出和收起后的关窗排在 Background。持续输入使后台优先级的工作无法运行。这时仍能处理其他输入，与界面线程持锁停顿分开处理。
+- **修复**　首帧之后按 Loaded 优先级异步完成可见状态和交互恢复。预览退出及关窗也离开当前输入或动画回调后执行。保留过期请求检查、被动显示、减少动效和原帧率。设备、诊断与红心读取继续延后。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug672_FirstFrameAndCloseAreNotStarvedByQueuedInput、Bug553_PreviewIsReleasedImmediatelyButItsHwndClosesAfterInputReturns。隔离桌面 60 帧持续输入，播放态首轮检查已有波形订阅，约 400 毫秒达到全尺寸。模拟卡片关闭时仍有输入，收起和退出正常完成。仍未在反馈机查证永久卡死。

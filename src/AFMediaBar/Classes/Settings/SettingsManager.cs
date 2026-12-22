@@ -340,7 +340,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     /// <summary>下次启动时让 WPF 使用软件渲染。 / Request software rendering for WPF on next launch.</summary>
     public bool UseSoftwareRendering { get => _useSoftwareRendering; set => Set(ref _useSoftwareRendering, value); }
 
-    /// <summary>下次启动时独立停靠，避免共享输入。 / Use an independent taskbar host at next launch.</summary>
+    /// <summary>仅为回退旧版保留，当前版本始终独立停靠。 / Preserved for older versions only. All monitors now dock independently.</summary>
     public bool UseIndependentTaskbar { get => _useIndependentTaskbar; set => Set(ref _useIndependentTaskbar, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;

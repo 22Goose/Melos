@@ -53,12 +53,23 @@ public partial class TaskbarFullPanelWindow
         if (!IsVisible)
         {
             long request = ++_showRequest;
+            // Cold device templates and artwork can outlive the 120 ms tray reply.
+            // Finish those while hidden, then check the host just before showing.
+            SetTaskbarAnchor(taskbar);
+            PreparePanelSurface();
+            UiFreezeWatchdog.MarkPanel("ProbePreparedIndependent");
+            long probeStarted = Environment.TickCount64;
             bool responsive = await taskbar.CheckPanelHostAsync();
             // A later click, another entry point or shutdown now owns the panel.
             if (request != _showRequest || _surfaceDisposed || _isClosing || IsVisible) return;
             if (!responsive || !string.Equals(taskbar.HostMonitorDeviceId, monitorDeviceId,
                     StringComparison.OrdinalIgnoreCase) || NativeMethods.GetForegroundWindow() != foreground)
             {
+                if (!responsive)
+                {
+                    UiFreezeWatchdog.MarkPanel("PreparedHostRejected");
+                    AppLogService.Current?.Info("PanelOpen", $"prepared host rejected waitMs={Environment.TickCount64 - probeStarted}");
+                }
                 // Never leave an unshown window in the factory cache with live subscriptions.
                 Close();
                 return;
@@ -70,10 +81,15 @@ public partial class TaskbarFullPanelWindow
 
     internal void ToggleNearTaskbar(TaskbarWindow taskbar, string monitorDeviceId, bool showOnly = false)
     {
+        SetTaskbarAnchor(taskbar);
+        ToggleNearPhysical(taskbar.GetMediaBarScreenPhysicalBounds().ToRect(), monitorDeviceId, showOnly);
+    }
+
+    private void SetTaskbarAnchor(TaskbarWindow taskbar)
+    {
         _anchorTaskbar = taskbar;
         _anchorEdge = taskbar.CurrentTaskbarEdge;
         _lastAnchorRefreshTicks = Stopwatch.GetTimestamp();
-        ToggleNearPhysical(taskbar.GetMediaBarScreenPhysicalBounds().ToRect(), monitorDeviceId, showOnly);
     }
 
     internal void ShowAtWorkArea(Rect work, string monitorDeviceId)

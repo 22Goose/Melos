@@ -97,7 +97,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         _pruneCoordinator = pruneCoordinator;
         _displaySuspended = pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
-        InitializeComponent();
+        using (new UiFreezeWatchdog.Operation("Panel.Template")) InitializeComponent();
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
         _buttonPress = new PlaybackButtonPress(this, mediaSessionService, audioMonitor, lyrics: selected =>
@@ -136,9 +136,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _timer.Tick += Timer_Tick;
         ConfigureProgressTimer();
         _pruneCoordinator.LevelChanged += PanelPruneLevelChanged;
-        ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
+        using (new UiFreezeWatchdog.Operation("Panel.Snapshot"))
+            ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
-        ApplyFullPanelSettings(animate: false);
+        using (new UiFreezeWatchdog.Operation("Panel.Settings")) ApplyFullPanelSettings(animate: false);
     }
 
     public void ToggleNear(Rect anchor, string targetMonitorDeviceId)
@@ -174,13 +175,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
         }
 
-        using var prepare = new UiFreezeWatchdog.Operation("Panel.Prepare");
         bool fromClick = _clickForeground.HasValue;
         _anchor = anchor;
         _targetMonitorDeviceId = targetMonitorDeviceId;
-        ApplyMotionEffects();
-        SyncPanelGlowColor();
-        PreparePanelEntrance();
+        if (!fromClick) PreparePanelSurface();
         ShowActivated = false;
         _awaitingFirstFrame = true;
         using (new UiFreezeWatchdog.Operation("Panel.Show")) Show();
@@ -196,6 +194,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ScheduleDeferredOpenRefresh();
         }
     }
+
+    // One continuation after WPF has painted. A continuous input stream can
+    // indefinitely starve Background, leaving the card at its initial scale.
+    internal const DispatcherPriority PanelTransitionPriority = DispatcherPriority.Loaded;
 
     protected override void OnContentRendered(EventArgs e)
     {
@@ -214,8 +216,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             bool Retired() => _surfaceDisposed || _isClosing || !IsVisible || exit != _panelExitVersion;
             if (Retired()) return;
-            // A click on the capsule is a request to show the card. Never transfer
-            // Explorer's focus from a shared input queue, even if its last probe was fast.
+            // Keep focus on the window the user was working in.
             if (!IsActive) _passiveForeground = foreground;
             _clickForeground = null;
             // The user may have switched apps while we painted the non-activating window.
@@ -224,14 +225,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 RequestClose();
                 return;
             }
-            // Let the first input turn finish before starting continuous render callbacks.
+            // Resume only the visible controls here. Audio and player probes stay deferred.
             using var operation = new UiFreezeWatchdog.Operation("Panel.ResumeMotion");
             ResumeTaskbarScale();
             UpdatePlaybackMotion();
             RefreshPanelLyricRendering();
             UiFreezeWatchdog.MarkPanel("MotionResumed");
             ScheduleDeferredOpenRefresh();
-        }, DispatcherPriority.Background);
+        }, PanelTransitionPriority);
     }
 
     private async Task<bool> ActivatePanelAsync()
@@ -242,20 +243,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (!Current()) return false;
         if (IsActive) return true;
 
-        if (_anchorTaskbar is { } taskbar)
+        if (_anchorEdge.HasValue)
         {
-            bool ready = await taskbar.CheckPanelHostAsync();
-            if (!Current()) return false;
-            if (IsActive) return true;
-            // WM_NULL may succeed and WM_ACTIVATE still block on the very next message.
-            // Leave shared focus where it is. A direct press inside the card can activate it normally.
-            // Arm outside dismissal before the call too: Windows can deny a foreground request.
-            // OnActivated clears the marker only when focus has actually arrived.
+            // Taskbar cards stay passive until a direct press inside the card.
+            // This also covers a disappearing anchor and a close reversed mid-flight.
             _passiveForeground = NativeMethods.GetForegroundWindow();
-            bool activated = !taskbar.HasIndependentDock &&
-                TryActivateTaskbarPanel(ready, SettingsActivationGuard.Capture(), ActivateCurrent);
-            if (!IsActive && Current()) UiFreezeWatchdog.MarkPanel("ShownWithoutActivation");
-            return activated;
+            UiFreezeWatchdog.MarkPanel("ShownWithoutActivation");
+            return false;
         }
         if (SettingsActivationGuard.Capture() is { } queue &&
             (queue.IsHung || !await SettingsActivationGuard.CanActivateAsync(
@@ -266,18 +260,15 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         bool ActivateCurrent()
         {
             using var operation = new UiFreezeWatchdog.Operation("Panel.Activate");
-            return Current() && (IsActive || Activate());
+            return Current() && !_anchorEdge.HasValue && (IsActive || Activate());
         }
     }
 
-    internal static bool TryActivateTaskbarPanel(bool hostReady, SettingsActivationGuard? sharedQueue, Func<bool> activate) =>
-        hostReady && sharedQueue is null && activate();
-
     /// <summary>
     /// 将可能枚举进程、音频会话或外部播放器的面板诊断与客户端红心刷新延后到后台优先级，
-    /// 保证首帧展开流畅且不会在打开面板时阻塞与 Explorer 关联的 UI 线程。
+    /// 避免在打开面板时阻塞首帧。
     /// Defers diagnostic process/audio enumeration and client favorite refresh to Background priority
-    /// so opening the panel keeps first-frame visuals crisp without stalling the Explorer-coupled UI thread.
+    /// so opening the panel keeps first-frame visuals crisp without stalling the first frame.
     /// </summary>
     private void ScheduleDeferredOpenRefresh()
     {
@@ -362,7 +353,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
         }
 
-        var exitDuration = motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(401) : motion.ExitDuration;
+        double exitScale = _anchorEdge.HasValue ? TaskbarScale(ResolveContentMotion(), PanelMotionStrength) : 1;
+        var exitDuration = exitScale < 1 ? TimeSpan.FromMilliseconds(224) :
+            motion.UseDecorativeEffects ? TimeSpan.FromMilliseconds(401) : motion.ExitDuration;
         void QueueClose()
         {
             // Do not destroy a top-level HWND inside a WPF animation callback.
@@ -371,9 +364,20 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 if (!_isClosing || _surfaceDisposed || exitVersion != _panelExitVersion) return;
                 using var closing = new UiFreezeWatchdog.Operation("Panel.Close");
                 Close();
-            }, DispatcherPriority.Background);
+            }, PanelTransitionPriority);
         }
-        if (!motion.UseDecorativeEffects)
+        if (exitScale < 1)
+        {
+            // Collapse toward the same pivot without clipping or resizing the HWND.
+            PanelStack.Clip = null;
+            var shrink = new SineEase { EasingMode = EasingMode.EaseInOut };
+            var fade = new CubicEase { EasingMode = EasingMode.EaseIn };
+            shrink.Freeze();
+            fade.Freeze();
+            AnimateTaskbarScale(Math.Min(PanelScale.ScaleX, exitScale), exitDuration, true, shrink);
+            GlassControlMotion.Animate(PanelRoot, OpacityProperty, 0, exitDuration, true, completed: QueueClose, easing: fade);
+        }
+        else if (!motion.UseDecorativeEffects)
         {
             PanelStack.Clip = null;
             GlassControlMotion.Animate(PanelRoot, OpacityProperty, 0, exitDuration, true, completed: QueueClose);
@@ -435,14 +439,21 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         else if (!IsActive) _passiveForeground = NativeMethods.GetForegroundWindow();
     }
 
-    // While coupled to the taskbar, keep the transparent surface at its final
-    // geometry. The transport, live lyrics and global refresh budget stay intact.
+    // Keep the taskbar card at fixed native bounds during open and close.
     internal static MotionProfile TransitionFor(MotionProfile profile, bool taskbar) =>
         taskbar && profile.UseDecorativeEffects
             ? MotionPolicy.Resolve(clientAreaAnimation: true, highContrast: false, lowPerformance: true)
             : profile;
 
     private MotionProfile WindowTransition() => TransitionFor(ResolvePanelMotion(), _anchorEdge.HasValue);
+
+    private void PreparePanelSurface()
+    {
+        using var prepare = new UiFreezeWatchdog.Operation("Panel.Prepare");
+        ApplyMotionEffects();
+        SyncPanelGlowColor();
+        PreparePanelEntrance();
+    }
 
     private void PreparePanelEntrance()
     {
@@ -456,7 +467,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         PanelRoot.Opacity = motion.UseTransitions ? 0 : 1;
         PanelRoot.IsHitTestVisible = true;
-        PanelScale.ScaleX = EntranceScale(ResolveContentMotion(), PanelMotionStrength);
+        var content = ResolveContentMotion();
+        PanelScale.ScaleX = _anchorEdge.HasValue
+            ? TaskbarScale(content, PanelMotionStrength)
+            : EntranceScale(content, PanelMotionStrength);
         PanelScale.ScaleY = PanelScale.ScaleX;
         PanelTranslate.X = 0;
         PanelTranslate.Y = 0;
@@ -550,17 +564,25 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     internal static double EntranceScale(MotionProfile content, double strength) =>
         content.UseDecorativeEffects ? 1 - .085 * Math.Clamp(strength, 0, 1) : 1;
 
+    internal static double TaskbarScale(MotionProfile content, double strength) =>
+        content.UseDecorativeEffects ? 1 - .24 * Math.Clamp(strength, 0, 1) : 1;
+
     // The popup stays at its final HWND bounds. Animate just its local transform
     // about the anchor edge after the click's first frame, without a moving clip.
     private void ResumeTaskbarScale()
     {
-        if (!_anchorEdge.HasValue || _clickForeground.HasValue || PanelScale.ScaleX >= 1) return;
+        if (!_anchorEdge.HasValue || _clickForeground.HasValue) return;
         bool animate = ResolveContentMotion().UseDecorativeEffects && PanelMotionStrength > 0;
-        var duration = TimeSpan.FromMilliseconds(280);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var ease = new SineEase { EasingMode = EasingMode.EaseOut };
         ease.Freeze();
-        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, 1, duration, animate, easing: ease);
-        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleYProperty, 1, duration, animate, easing: ease);
+        // Also replace a just-started close clock whose first tick still reads 1.
+        AnimateTaskbarScale(1, TimeSpan.FromMilliseconds(320), animate, ease);
+    }
+
+    private void AnimateTaskbarScale(double scale, TimeSpan duration, bool animate, IEasingFunction ease)
+    {
+        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, scale, duration, animate, easing: ease);
+        GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleYProperty, scale, duration, animate, easing: ease);
     }
 
     private void AnimatePanelOpen(MotionProfile motion)
@@ -1570,7 +1592,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
 
         // Record the press now, but never synchronously destroy this HWND from WM_ACTIVATE.
-        // Without transitions RequestClose goes straight to Close, re-entering the shared input queue.
+        // Without transitions RequestClose goes straight to Close, re-entering the current input handler.
         DeactivatingForClose?.Invoke(this, EventArgs.Empty);
         long version = _panelExitVersion;
         Dispatcher.BeginInvoke(() =>

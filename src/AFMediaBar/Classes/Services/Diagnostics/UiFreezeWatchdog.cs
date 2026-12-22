@@ -197,7 +197,7 @@ public sealed class UiFreezeWatchdog : IDisposable
         if (warnStage > 0)
         {
             string? operation = CurrentOperation;
-            string counters = _trimmer.Capture().Describe();
+            string counters = _trimmer.TryCapture()?.Describe() ?? "process counters unavailable";
             _log.WarnImmediate(
                 "Watchdog",
                 $"UI 线程疑似无响应 / UI thread unresponsive ({stalledMs} ms, stage {warnStage}, priority=Input, tier={HardwarePerformanceTierPolicy.CurrentTier}, prune={MemoryPruneCoordinator.Current?.CurrentLevel}, operation={operation ?? "unknown"}{RecentPanelPhase(Environment.TickCount64)}): {counters}");

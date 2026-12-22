@@ -23,18 +23,8 @@ public enum TaskbarEdge
 }
 
 /// <summary>
-/// 任务栏停靠服务接口：定义将窗口嵌入 Explorer 任务栏的核心操作。
-/// Taskbar docking service interface: defines core operations for embedding windows into Explorer taskbar.
-///
-/// 职责 Responsibilities:
-/// 1. 定位任务栏窗口句柄（支持主任务栏和多监视器副任务栏）
-///    Locate taskbar window handle (supports main taskbar and multi-monitor secondary taskbars)
-/// 2. 将窗口停靠为任务栏的子窗口
-///    Dock window as child of taskbar
-/// 3. 计算和应用窗口在任务栏中的位置
-///    Calculate and apply window position within taskbar
-/// 4. 设置输入区域以实现点击穿透
-///    Set input region for click-through behavior
+/// 在指定任务栏上方独立显示本地胶囊，限制可交互区域。
+/// Presents a local popup above the selected taskbar with a restricted input region.
 ///
 /// 实现 Implementation:
 /// TaskbarDockService 实现此接口，移植自 FluentFlyout (GPL-3.0-or-later)。
@@ -93,30 +83,10 @@ public interface ITaskbarDockService
     bool IsTaskbarVertical(IntPtr taskbarHandle);
 
     /// <summary>
-    /// 在窗口所属线程发起。后台检查任务栏响应，回到原线程确认请求仍有效后再挂接。
-    /// Start on the window's owning thread. Probe the tray off-thread and recheck the request on the owner before attaching.
+    /// 异步检查任务栏响应，仅在本地窗口上配置独立停靠，不与 Explorer 建立父子或所有权关系。
+    /// Probe the tray asynchronously and prepare a local popup without a shell parent or owner.
     /// </summary>
-    Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach, bool independent = false);
-
-    /// <summary>
-    /// 关闭旧宿主前异步检查任务栏。超时或宿主已销毁时不再改动窗口。
-    /// Probe before detaching a retired host. Leave the HWND alone on timeout or if already destroyed.
-    /// </summary>
-    Task<bool> UndockWindowAsync(IntPtr windowHandle, Func<bool> canDetach);
-
-    /// <summary>
-    /// 定位并调整子窗口的大小，覆盖整个任务栏。
-    /// Positions and sizes the child window over the taskbar.
-    ///
-    /// 坐标转换 Coordinate Conversion:
-    /// 屏幕坐标 → 任务栏客户端坐标（ScreenToClient）后调用 SetWindowPos。
-    /// Coordinates are converted from screen space to taskbar-client space (ScreenToClient) before SetWindowPos.
-    ///
-    /// 这条路径只写任务栏客户区坐标；MUST NOT 在 Shell 自动隐藏期间把子窗口屏幕矩形与一个已经过期的父窗口屏幕矩形做二次纠偏。
-    /// This path writes taskbar-client coordinates only; it MUST NOT apply a second screen-space correction against a parent rectangle that may already
-    /// be stale during the Shell auto-hide animation.
-    /// </summary>
-    void SetWindowPosition(IntPtr windowHandle, IntPtr taskbarHandle, RECT taskbarRect, int width, int height);
+    Task<bool> DockWindowAsync(IntPtr windowHandle, IntPtr taskbarHandle, Func<bool> canAttach);
 
     /// <summary>
     /// 应用输入区域，使窗口仅在指定矩形区域可见和可交互（SetWindowRgn）。

@@ -121,9 +121,8 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
-    public void Bug603_DockPreferenceSurvivesRestartWithoutChangingTheLiveHostOrRendering()
+    public void Bug603_LegacyDockPreferenceSurvivesForRollbackWithoutChangingRendering()
     {
-        var current = TaskbarDockService.IndependentHost;
         using (var writer = new SettingsPersistenceService(_directory))
         {
             writer.Initialize();
@@ -136,7 +135,6 @@ public sealed partial class SettingsPersistenceServiceTests
         reader.Initialize();
         Assert.IsTrue(SettingsManager.Current.UseIndependentTaskbar);
         Assert.IsFalse(SettingsManager.Current.UseSoftwareRendering);
-        Assert.AreEqual(current, TaskbarDockService.IndependentHost);
     }
 
     [TestMethod]

@@ -291,7 +291,6 @@ namespace AFMediaBar.Components
         private readonly List<MarqueeTextState> _marqueeTexts = [];
         private readonly DispatcherTimer _marqueeTimer;
         private const double PreferredConnectedCapsuleLengthDip = 328;
-        private const double MaximumAutomaticLyricLengthDip = 360;
         private double _minimumPrimaryLength = 120;
         private readonly DispatcherTimer _progressTimer;
         private readonly DispatcherTimer _hoverOpenTimer;
@@ -2773,9 +2772,8 @@ namespace AFMediaBar.Components
              SettingsManager.Current.TaskbarExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage);
 
         /// <summary>
-        /// 在宿主收到 WM_CANCELMODE / WM_CAPTURECHANGED / 应用失活时强制释放控件侧残留的鼠标捕获（如进度条拖拽），
-        /// 防止跨进程 SetParent 共享输入队列连带锁死整个系统任务栏。
-        /// Force-releases any control-side mouse capture (such as progress scrubbing) on host cancellation or deactivation so shared SetParent input queues never lock the taskbar.
+        /// 宿主取消输入或失去激活时结束控件侧的鼠标捕获。
+        /// Release control-side capture on host cancellation or deactivation.
         /// </summary>
         internal void CancelActivePointerCapture()
         {
@@ -4176,8 +4174,8 @@ namespace AFMediaBar.Components
                     visibleComponents.Contains(TaskbarRestComponent.MediaText))
                     contentWidth = Math.Max(contentWidth, PreferredConnectedCapsuleLengthDip);
                 _minimumPrimaryLength = ContentWidth(0);
-                if (lyricsVisible && _snapshot.IsConnected && experience.LengthMode == TaskbarLengthMode.FollowContent)
-                    contentWidth = Math.Max(_minimumPrimaryLength, Math.Min(contentWidth, MaximumAutomaticLyricLengthDip));
+                // Keep the full line request. Only the host knows the live safe slot and can
+                // restore the requested width when taskbar icons move out of the way.
                 request = request with
                 {
                     Width = _snapshot.IsConnected

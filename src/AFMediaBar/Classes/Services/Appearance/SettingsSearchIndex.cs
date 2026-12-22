@@ -448,8 +448,6 @@ public static class SettingsSearchIndex
             "120hz", "240hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps", "power saver");
         Row("About.SoftwareRendering.Title", "硬件加速", "硬體加速", "兼容模式", "相容模式", "显卡", "顯示卡",
             "GPU", "hardware acceleration", "compatibility mode", "software rendering");
-        if (Environment.OSVersion.Version.Build >= 22000)
-            Row("About.IndependentTaskbar.Title", "任务栏卡死", "工作列無回應", "冻结", "冻结任务栏", "taskbar freeze", "Explorer");
 
         Group(1, "Common.Group.SettingsFile", "Search.Application.SettingsFile.Description", "默认设置", "預設設定", "defaults");
         Row("About.Row.SaveDefaults.Title", "保存默认", "覆盖我的默认设置", "覆寫我的預設設定", "replace defaults");

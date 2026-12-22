@@ -9,16 +9,10 @@ public static class TaskbarRecoveryPolicy
     /// <summary>最大恢复尝试次数。/ Maximum recovery attempts.</summary>
     public const int MaximumAttempts = 8;
 
-    // 保留常规重试时序，超时后只允许一次由系统回执唤醒的复核。
-    // Keep normal timings and budget for one last check on a native reply.
-    internal const int ParkingCheckLimit = MaximumAttempts + 1;
     internal const uint ExplorerResponsiveTimeoutMs = 120;
 
     internal static bool FreshReply(long? tick, long now) =>
         tick.HasValue && now - tick.Value is >= 0 and <= ExplorerResponsiveTimeoutMs;
-
-    internal static bool NeedsParkingReply(int checks, bool pendingHide, bool freshResponse) =>
-        checks == MaximumAttempts && (pendingHide || !freshResponse);
 
     /// <summary>初次恢复等待毫秒数。/ Initial recovery delay in milliseconds.</summary>
     public const int InitialDelayMilliseconds = 900;

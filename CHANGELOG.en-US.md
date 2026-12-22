@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.17
+
+- Opening a card after a period of inactivity no longer waits for background memory cleanup. Cards can finish opening and closing during continuous input.
+- On Windows 10 and 11, the capsule now docks independently to reduce the risk of an unresponsive Melos blocking the taskbar. The separate setting has been removed.
+- The capsule is less likely to slip behind the taskbar when you click it. The card expands from the capsule and shrinks back to the same point.
+- With automatic width enabled, longer lyrics and translations can use the available taskbar space while leaving room for other icons.
+- The update progress indicator now shows the active download source, including CNB for direct downloads in China.
+
 ## V2.0.16
 
 - Restored the original record and sleeve icon. Window icons follow the app theme, and the tray icon follows the taskbar theme.

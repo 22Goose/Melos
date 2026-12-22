@@ -110,4 +110,19 @@ public sealed class SupportDiagnosticsTests
         CollectionAssert.AreEqual(new[] { "听众", "QA" },
             SupporterRoll.Parse("""["听众","ＱＡ","qa",null,"@private","订单12345"]""").ToArray());
     }
+    [TestMethod]
+    public void Bug670_ReportsWhichOpenStageStalledWithoutIncludingArbitraryLogText()
+    {
+        var events = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:00:00.010 [WRN] [Watchdog] UI thread unresponsive (4200 ms, stage 1, operation=Panel.Template, lastPanel=CheckClickHost, ageMs=101)",
+            "2026-12-19 11:00:01.010 [WRN] [Watchdog] UI thread unresponsive (4200 ms, stage 1, operation=Panel.Snapshot, lastPanel=ProbePreparedIndependent, ageMs=88)",
+            "2026-12-19 11:00:02.010 [WRN] [Watchdog] UI thread unresponsive (4200 ms, stage 1, operation=Panel.Settings, lastPanel=PreparedHostRejected, ageMs=77)",
+            "2026-12-19 11:00:03.010 [INF] [PanelOpen] prepared host rejected waitMs=391 title=Hidden"
+        ], Now);
+        Assert.AreEqual(4, events.Length);
+        StringAssert.Contains(events[0], "operation=Panel.Template");
+        StringAssert.Contains(events[1], "lastPanel=ProbePreparedIndependent ageMs=88 operation=Panel.Snapshot");
+        StringAssert.Contains(events[2], "lastPanel=PreparedHostRejected ageMs=77 operation=Panel.Settings");
+        Assert.AreEqual("12-19 11:00:03  panel.preparedBlocked  waitMs=391", events[3]);
+    }
 }

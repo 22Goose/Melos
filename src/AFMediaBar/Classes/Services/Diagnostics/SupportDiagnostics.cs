@@ -14,12 +14,12 @@ internal static class SupportDiagnostics
         @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune)\] (?<body>.+)$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Detail = new(
-        @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
+        @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // Export only known scopes, never the raw operation supplied by a caller.
     private static readonly Regex Operation = new(
-        @", (operation=(?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Cleanup|Close|ClosePreview|Closing|Create|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))",
+        @", (operation=(?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Template|Snapshot|Settings|Cleanup|Close|ClosePreview|Closing|Create|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Memory = new(
         @"WorkSet ([0-9]+(?:[.,][0-9]+)?) MB / Private ([0-9]+(?:[.,][0-9]+)?) MB / GC ([0-9]+(?:[.,][0-9]+)?) MB / 句柄 handles ([0-9]+) / 线程 threads ([0-9]+)",
@@ -42,7 +42,7 @@ internal static class SupportDiagnostics
         var now = DateTime.Now;
         var text = new StringBuilder();
         text.AppendLine($"Melos {version} | Windows {Environment.OSVersion.Version} | {now:yyyy-MM-dd HH:mm:ss}");
-        text.AppendLine($"Taskbar independent={TaskbarDockService.IndependentHost}");
+        text.AppendLine("Taskbar independent=True");
         var vendor = hw.VendorId switch { 0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", _ => "other" };
         text.AppendLine($"GPU {vendor} {hw.DedicatedVramMiB:F0} MiB | WPF {hw.WpfRenderTier} | software={hw.IsSoftwareRendering || hw.IsSoftwareAdapter} | WPF SoftwareOnly={hw.IsSoftwareRendering}");
         text.AppendLine($"RAM {hw.TotalRamGiB:F1} GiB | CPU x{hw.LogicalCoreCount} | battery={power.IsOnBattery} saver={power.IsBatterySaverActive} rdp={power.IsRemoteSession}");
@@ -108,6 +108,7 @@ internal static class SupportDiagnostics
                 "Perf" when body.Contains("graphics changed", StringComparison.Ordinal) => "gpu.change",
                 "Perf" when body.Contains("power profile changed", StringComparison.Ordinal) => "power.change",
                 "PanelOpen" when body.StartsWith("blocked ", StringComparison.Ordinal) => "panel.blocked",
+                "PanelOpen" when body.StartsWith("prepared host rejected ", StringComparison.Ordinal) => "panel.preparedBlocked",
                 "PanelOpen" when body.StartsWith("slow ", StringComparison.Ordinal) => "panel.slow",
                 "QQSeek" when body.StartsWith("Window ", StringComparison.Ordinal) => "qq.window",
                 "QQSeek" when body.StartsWith("Click ", StringComparison.Ordinal) => "qq.click",

@@ -51,7 +51,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private readonly object _trimGate = new();
     private DateTime _lastTrimUtc;
     private bool _trimWorkerActive;
-    private (MemoryPruneLevel Level, string Reason, int Generation)? _pendingReclaim;
+    private readonly record struct LevelChange(MemoryPruneLevel Level, string Reason, int Generation);
+    private LevelChange? _pendingLevel;
     private int _levelGeneration;
 
     /// <summary>
@@ -344,7 +345,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         Interlocked.Increment(ref _levelGeneration);
         lock (_trimGate)
         {
-            _pendingReclaim = null;
+            _pendingLevel = null;
         }
         Volatile.Write(ref _playbackActivityProvider, null);
         if (ReferenceEquals(Current, this))
@@ -387,66 +388,33 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
         }
 
-        var generation = Interlocked.Increment(ref _levelGeneration);
         _level = level;
         if (level >= MemoryPruneLevel.DisplayOff)
-        {
-            // 电源及锁屏回调只同步执行节流，压缩 GC 与工作集交还统一交给串行后台线程。
-            // Power and lock callbacks apply throttling here and queue compaction and working-set trimming on the serial worker.
-            _trimmer.ApplyIdleThrottling();
             _sinceLastDeepAction.Restart();
-            EnqueueDeepReclaim(level, reason, generation);
-            UpdateEvaluationInterval(level);
-            RaiseLevelChanged(level, reason);
-            return;
-        }
 
-        lock (_trimGate)
-        {
-            _pendingReclaim = null;
-        }
-
-        if (level == MemoryPruneLevel.Idle)
-        {
-            _trimmer.ApplyIdleThrottling();
-
-            // 空闲档只加一遍温和回收（后台 GC，不动工作集）：工作集交给"显示器关闭 / 睡眠"两档，
-            // 因为空闲档之后用户可能马上回来。
-            // The idle level adds one gentle reclaim — a background collection that leaves the working set alone — because the working set belongs to the
-            // display-off and suspend levels, and after the idle level the user may come straight back.
-            RequestTrim(MemoryTrimTrigger.IdleLevelEntered);
-        }
-        else
-        {
-            _trimmer.Restore();
-        }
-
+        // UI timers resume immediately. Even restoring process priority can wait
+        // for a native counter read or working-set trim on the process lock.
+        QueueProcessLevel(new(level, reason, Interlocked.Increment(ref _levelGeneration)));
         UpdateEvaluationInterval(level);
-        WriteLog(level, reason, reclaim: null);
         RaiseLevelChanged(level, reason);
     }
 
-    private void EnqueueDeepReclaim(MemoryPruneLevel level, string reason, int generation)
+    private void QueueProcessLevel(LevelChange change)
     {
-        bool startWorker;
         lock (_trimGate)
         {
-            // 档位路径即将执行深度回收，按需路径的节流也要跟着走：否则紧接着关掉一个浮层就会再收一遍。
-            // The level path is scheduling a deep reclaim, so the on-demand throttle has to move with it; otherwise closing a panel right afterwards
-            // would collect all over again.
-            _lastTrimUtc = DateTime.UtcNow;
-            _pendingReclaim = (level, reason, generation);
-            startWorker = !_trimWorkerActive;
-            if (startWorker)
-            {
-                _trimWorkerActive = true;
-            }
+            if (_disposed) return;
+            if (change.Level >= MemoryPruneLevel.DisplayOff)
+                _lastTrimUtc = DateTime.UtcNow;
+
+            // Coalesce transitions while a native call is in flight. The same
+            // worker applies the latest level last, including a return to None.
+            _pendingLevel = change;
+            if (_trimWorkerActive) return;
+            _trimWorkerActive = true;
         }
 
-        if (startWorker)
-        {
-            _ = Task.Run(() => RunTrimWorker(initialTrim: null));
-        }
+        _ = Task.Run(() => RunTrimWorker(initialTrim: null));
     }
 
     private void RunTrimWorker((MemoryTrimTrigger Trigger, MemoryTrimStrength Strength)? initialTrim)
@@ -472,46 +440,29 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
             while (true)
             {
-                (MemoryPruneLevel Level, string Reason, int Generation) pending;
+                LevelChange pending;
                 lock (_trimGate)
                 {
-                    if (_disposed || _pendingReclaim is not { } next)
+                    if (_disposed || _pendingLevel is not { } next)
                     {
-                        _pendingReclaim = null;
+                        _pendingLevel = null;
                         _trimWorkerActive = false;
                         completed = true;
                         return;
                     }
 
                     pending = next;
-                    _pendingReclaim = null;
-                }
-
-                if (_disposed || Volatile.Read(ref _levelGeneration) != pending.Generation)
-                {
-                    continue;
+                    _pendingLevel = null;
                 }
 
                 try
                 {
-                    var reclaim = _trimmer.Reclaim(pending.Level);
-                    if (_disposed)
-                    {
-                        continue;
-                    }
-
-                    if (Volatile.Read(ref _levelGeneration) != pending.Generation)
-                    {
-                        ReconcileTrimmerAfterSupersededReclaim();
-                        continue;
-                    }
-
-                    WriteLog(pending.Level, pending.Reason, reclaim);
+                    ApplyProcessLevel(pending);
                 }
                 catch (Exception ex)
                 {
                     if (!_disposed)
-                        _log?.Warn("Prune", $"深度回收失败 / deep reclaim failed ({pending.Level}): {ex.Message}");
+                        _log?.Warn("Prune", $"进程档位调整失败 / process level change failed ({pending.Level}): {ex.Message}");
                 }
             }
         }
@@ -521,25 +472,45 @@ public sealed class MemoryPruneCoordinator : IDisposable
             {
                 lock (_trimGate)
                 {
-                    _pendingReclaim = null;
+                    _pendingLevel = null;
                     _trimWorkerActive = false;
                 }
             }
         }
     }
 
-    private void ReconcileTrimmerAfterSupersededReclaim()
+    private void ApplyProcessLevel(LevelChange change)
     {
-        var current = _level;
-        if (current == MemoryPruneLevel.None)
+        bool Current() => !_disposed && Volatile.Read(ref _levelGeneration) == change.Generation;
+        if (!Current()) return;
+
+        MemoryReclaimResult? result = null;
+        if (change.Level >= MemoryPruneLevel.DisplayOff)
         {
-            _trimmer.Restore();
-        }
-        else if (current == MemoryPruneLevel.Idle)
-        {
-            _trimmer.Restore();
             _trimmer.ApplyIdleThrottling();
+            result = _trimmer.ReclaimIfCurrent(change.Level, Current);
         }
+        else
+        {
+            // Both None and Idle leave the low memory priority used while asleep.
+            _trimmer.ApplyRunningPriority(idle: change.Level == MemoryPruneLevel.Idle);
+            if (change.Level == MemoryPruneLevel.Idle && Current())
+            {
+                const MemoryTrimTrigger trigger = MemoryTrimTrigger.IdleLevelEntered;
+                bool trim;
+                lock (_trimGate)
+                {
+                    var now = DateTime.UtcNow;
+                    trim = Current() && MemoryTrimPolicy.ShouldTrim(trigger, _lastTrimUtc, now);
+                    if (trim) _lastTrimUtc = now;
+                }
+                if (trim)
+                    WriteTrimLog(trigger, _trimmer.TrimWorkingSet(MemoryTrimPolicy.ResolveStrength(trigger)));
+            }
+        }
+
+        if (Current())
+            WriteLog(change.Level, change.Reason, result);
     }
 
     private void UpdateEvaluationInterval(MemoryPruneLevel level)

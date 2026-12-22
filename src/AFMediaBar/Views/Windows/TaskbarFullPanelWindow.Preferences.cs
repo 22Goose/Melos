@@ -31,14 +31,16 @@ public partial class TaskbarFullPanelWindow
         PanelMenuIsOpen || VolumeSlider?.IsMouseCaptureWithin == true || DeviceCombo?.IsDropDownOpen == true;
     private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
-    // Audio feedback and selected backgrounds follow the user's motion budget.
-    // Only shell decoration inherits the isolated taskbar's lighter composition policy.
+    // Input isolation is unrelated to graphics capability. Keep the established
+    // Win10 decoration budget without downgrading lyric motion on Win11.
+    private bool LightTaskbarEffects => _anchorEdge.HasValue && Environment.OSVersion.Version.Build < 22000;
+
     private MotionProfile ResolveContentMotion() => _displaySuspended
         ? MotionPolicy.Resolve(clientAreaAnimation: false, highContrast: false, lowPerformance: false)
         : FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
 
     private MotionProfile ResolvePanelMotion() =>
-        TransitionFor(ResolveContentMotion(), _anchorTaskbar?.HasIndependentDock == true);
+        TransitionFor(ResolveContentMotion(), LightTaskbarEffects);
 
     internal IReadOnlyList<MediaSessionOption> PanelSessionOptions =>
         _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: true);

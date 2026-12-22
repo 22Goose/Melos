@@ -144,18 +144,6 @@
                                 IsEnabled="{Binding ViewModel.SettingsReady}"
                                 IsChecked="{Binding ViewModel.UseSoftwareRendering, Mode=TwoWay}" />
                         </components:SettingsRow>
-                        <components:SettingsRow
-                            Visibility="{Binding ViewModel.ShowsIndependentTaskbar, Converter={StaticResource AfBooleanToVisibilityConverter}}"
-                            Icon="{ui:SymbolIcon Window24}"
-                            Title="{DynamicResource Loc.About.IndependentTaskbar.Title}"
-                            Description="{Binding ViewModel.IndependentTaskbarDescription}">
-                            <ui:ToggleSwitch x:Name="IndependentTaskbarToggle"
-                                AutomationProperties.Name="{DynamicResource Loc.About.IndependentTaskbar.Title}"
-                                AutomationProperties.HelpText="{Binding ViewModel.IndependentTaskbarDescription}"
-                                Style="{StaticResource AfSettingsToggleStyle}"
-                                IsEnabled="{Binding ViewModel.SettingsReady}"
-                                IsChecked="{Binding ViewModel.UseIndependentTaskbar, Mode=TwoWay}" />
-                        </components:SettingsRow>
                     </StackPanel>
                 </components:SettingsGroup>
 

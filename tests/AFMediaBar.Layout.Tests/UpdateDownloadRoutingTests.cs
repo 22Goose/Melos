@@ -997,6 +997,19 @@ public sealed class UpdateDownloadRoutingTests
     }
 
     [TestMethod]
+    public void Bug666_StatusUsesTheActiveDownloadHostAfterFallback()
+    {
+        var mirror = new UpdateDownloadSource("https://cnb.cool/Yourkaikai/Melos/-/releases/download/test/setup.exe", "cnb.cool", false);
+        var github = new UpdateDownloadSource("https://github.com/Yourkaikai/Melos/releases/download/test/setup.exe", "github.com", false);
+        var state = UpdateState.Initial("1.0.0") with { Phase = UpdatePhase.Downloading, ActiveSource = mirror };
+        StringAssert.Contains(UpdatePresentationPolicy.ResolveStatusText(state, null, DateTimeOffset.UtcNow), "CNB");
+        StringAssert.Contains(UpdatePresentationPolicy.ResolveStatusText(state with { ActiveSource = github }, null, DateTimeOffset.UtcNow), "GitHub");
+        StringAssert.Contains(UpdatePresentationPolicy.ResolveChannelText(Mirror), Mirror.HostName);
+        Assert.AreEqual(string.Empty, UpdatePresentationPolicy.ResolveChannelText(null));
+        Assert.IsFalse(UpdatePresentationPolicy.ResolveChannelText(mirror with { HostName = "cnb.cool.example" }).Contains("CNB", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Bug453_ChoosingSourceIsCancelableAndEndsWhenTheChannelIsKnown()
     {
         var state = UpdateState.Initial("1.0.0") with

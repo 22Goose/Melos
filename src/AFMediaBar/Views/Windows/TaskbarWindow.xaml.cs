@@ -28,8 +28,8 @@ using static AFMediaBar.Classes.Interop.NativeMethods;
 namespace AFMediaBar.Views.Windows;
 
 /// <summary>
-/// 透明子窗口覆盖整个任务栏，媒体栏通过 Canvas 放置并用 SetWindowRgn 裁剪。
-/// A transparent child window spans the whole taskbar; the media bar is placed on a canvas
+/// 本进程的透明顶层窗口对齐任务栏，媒体栏通过 Canvas 放置并用 SetWindowRgn 裁剪。
+/// A local transparent popup spans the taskbar; the media bar is placed on a canvas
 /// and clipped with SetWindowRgn so the rest of the taskbar remains visible and click-through.
 /// </summary>
 public partial class TaskbarWindow : Window
@@ -146,7 +146,6 @@ public partial class TaskbarWindow : Window
 
     private bool _isClosing;
     private bool _isEnvironmentSuspended;
-    private bool _isDetachedFromTaskbar;
     private bool _setupComplete;
     private TaskbarMotionState _taskbarMotionState;
     private IntPtr _taskbarLocationHook;
@@ -514,7 +513,7 @@ public partial class TaskbarWindow : Window
         ApplyCapsuleAlphaSurface();
     }
 
-    // Explorer can destroy our child HWND while WPF has a layout pass queued. Window's
+    // A monitor change can retire our popup while WPF has a layout pass queued. Window's
     // GetWindowMinMax calls FailFast if its composition target is gone, before it checks
     // for a detached source. Reject that pass before entering either base override.
     private bool HasLiveLayoutTarget => CanEnterWindowLayout(_isClosing,
@@ -539,8 +538,8 @@ public partial class TaskbarWindow : Window
         using (new UiFreezeWatchdog.Operation("Taskbar.Surface"))
             _appearanceService.ApplyPerPixelSurface(this);
         _alphaSurfaceDark = Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Dark;
-        // DWM/主题重设后强制失效区域缓存并重申 SetWindowRgn，防止整条任务栏宽度的透明子窗残留拦截点击。
-        // Invalidate the region cache and re-assert SetWindowRgn after DWM/theme updates so the full-taskbar child HWND never blocks taskbar clicks.
+        // DWM/主题重设后强制失效区域缓存并重申 SetWindowRgn，防止整条任务栏宽度的透明窗口残留拦截点击。
+        // Invalidate the region cache and re-assert SetWindowRgn after DWM/theme updates so the full-taskbar popup never blocks taskbar clicks.
         _lastAppliedPaintRegion = null;
         if (_setupComplete && !_isEnvironmentSuspended && !IsTaskbarPresentationSuspended)
         {
@@ -554,42 +553,31 @@ public partial class TaskbarWindow : Window
 
     /// <summary>任务栏正在自动隐藏/显示，或已经缩进屏幕边缘时，宿主不参与布局与输入。/ While the taskbar is moving or hidden at the screen edge, the host takes no part in layout or input.</summary>
     private bool _capsuleDisabled;
-    // 记录首次挂接或停放后的本地父窗。零表示桌面，null 表示已停靠。
-    // The original or parked parent can be the desktop (zero). Null means attached.
-    private IntPtr? _localParent;
-    private TaskbarDockService.ParkingTarget? _independentDock;
+    private TaskbarDockService.DockBinding? _independentDock;
     internal bool HasIndependentDock => _independentDock.HasValue;
 
-    private TaskbarDockService.ParkingTarget CurrentDock =>
-        _independentDock ?? TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
     private object? _pendingDock;
     private long _retryDockAfter;
-    private CancellationTokenSource? _pendingParking;
     private bool IsTaskbarPresentationSuspended => _capsuleDisabled || _taskbarMotionState.IsMoving || _taskbarMotionState.IsHidden;
 
     internal TaskbarRecoveryPolicy.Target HostBinding
     {
         get
         {
-            if (_isClosing || _isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
+            if (_isClosing || _windowHandle == IntPtr.Zero)
                 return new(_targetMonitorDeviceId, IntPtr.Zero);
             if (_independentDock is { } dock)
                 return new(_targetMonitorDeviceId, dock.IsCurrent ? dock.Tray : IntPtr.Zero);
-            var parent = GetParent(_windowHandle);
-            // Keep a busy tray's local host for the next timer retry, not a new window on every topology tick.
-            if (parent == _localParent)
-                parent = _lastTaskbarHandle;
-            return new(_targetMonitorDeviceId, parent);
+            // Preserve the local host while a busy tray is being probed.
+            return new(_targetMonitorDeviceId, _lastTaskbarHandle);
         }
     }
 
-    // 停用后输入区域立即归零，但挂起的托盘可能延迟 WPF 隐藏，停放后的坐标也会指向隐藏 owner。
-    // A suspended tray can delay WPF Hide. Once parked, screen coordinates refer to the hidden owner.
     internal bool CanAnchorPanel => !_capsuleDisabled && !HostUnavailable && SettingsManager.Current.TaskbarBarEnabled &&
-        _localParent is null && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true } &&
+        _independentDock.HasValue && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true } &&
         IsVisible && PresentationSource.FromVisual(this) is not null;
 
-    private bool HostUnavailable => _isClosing || _isEnvironmentSuspended || _isDetachedFromTaskbar;
+    private bool HostUnavailable => _isClosing || _isEnvironmentSuspended;
 
     // Painting, hit testing and visibility must all agree, even for a late frame during shell recovery.
     private bool CanPresentCapsule => !HiddenByFloatingCapsule && CanPresentDock;
@@ -663,15 +651,38 @@ public partial class TaskbarWindow : Window
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         if (_taskbarLocationHook == IntPtr.Zero) return;
         _hookedTaskbarHandle = taskbarHandle;
-        if (TaskbarDockService.IndependentHost)
-            _taskbarForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
-                IntPtr.Zero, _taskbarLocationCallback, unchecked((uint)processId), threadId,
-                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        _taskbarForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero, _taskbarLocationCallback, unchecked((uint)processId), threadId,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
+
+    private bool _dockPressPending;
+
+    internal void ObserveTaskbarPress(int x, int y)
+    {
+        if (_independentDock is not { } dock || HostUnavailable || IsTaskbarPresentationSuspended ||
+            _isDragging || !IsVisible || !_taskbarMotionState.HasObservation ||
+            !DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = x, Y = y }))
+            return;
+
+        QueueDockOrderRepair(dock);
+        if (!_dockPressPending) _ = RecheckAfterTaskbarPressAsync(dock);
+    }
+
+    // The shell may raise a blank stretch of taskbar *after* the press, without
+    // sending a new focus or layout event. Bound this to one trailing check.
+    private async Task RecheckAfterTaskbarPressAsync(TaskbarDockService.DockBinding dock)
+    {
+        _dockPressPending = true;
+        await Task.Delay(48);
+        _dockPressPending = false;
+        if (_independentDock == dock && !HostUnavailable)
+            QueueDockOrderRepair(dock);
     }
 
     // Activating Explorer can raise the taskbar without changing its rectangle.
     // Recheck once after the shell event, never inside the hook or on a faster timer.
-    private void QueueDockOrderRepair(TaskbarDockService.ParkingTarget dock)
+    private void QueueDockOrderRepair(TaskbarDockService.DockBinding dock)
     {
         if (Interlocked.Exchange(ref _dockOrderQueued, 1) != 0) return;
         Dispatcher.BeginInvoke(() =>
@@ -844,7 +855,7 @@ public partial class TaskbarWindow : Window
         }
         if (!_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var taskbarRect))
         {
-            // A suspended host skips UpdatePosition, so a vanished parent cannot be recovered
+            // A suspended host skips UpdatePosition, so a vanished taskbar cannot be recovered
             // by polling its stale HWND. Leave the fast settle loop and use normal shell recovery.
             _taskbarMotionSettleTimer.Stop();
             if (IsTaskbarPresentationSuspended && !_hostActions.IsEnvironmentRecovering)
@@ -1047,19 +1058,17 @@ public partial class TaskbarWindow : Window
         {
             CancelCardGesture();
             DismissCapsuleGuide();
-            // An external parent teardown need not pass through OnClosing.
+            // Native teardown need not pass through OnClosing.
             _isClosing = true;
             _coldProbeCheck.Cancel();
             return IntPtr.Zero;
         }
         if (msg == WM_NCDESTROY)
         {
-            // Explorer 会在 TaskbarCreated 到达 MainWindow 前销毁任务栏子 HWND；立即阻止媒体回调。
-            // Explorer destroys taskbar child HWNDs before TaskbarCreated reaches MainWindow;
-            // block media callbacks immediately so they cannot show an already closed Window.
+            // Retire pending work before the dispatcher can deliver another media callback.
             _isClosing = true;
             _pendingDock = null;
-            _pendingParking?.Cancel();
+            _independentDock = null;
             _windowHandle = IntPtr.Zero;
             _isDragging = false;
             _isDragPending = false;
@@ -1239,7 +1248,6 @@ public partial class TaskbarWindow : Window
     {
         try
         {
-            _localParent = GetParent(_windowHandle);
             _lastTaskbarHandle = _taskBarService.GetSelectedTaskbarHandle(_targetMonitorDeviceId, out _);
             ApplyLayoutSettings(SettingsManager.Current.WindowMode, SettingsManager.Current.LayoutOrientationMode, _lastTaskbarHandle);
             SyncCapsuleVisibility();
@@ -1280,11 +1288,9 @@ public partial class TaskbarWindow : Window
 
         try
         {
-            bool independent = TaskbarDockService.IndependentHost;
-            var target = TaskbarDockService.ParkingTarget.Capture(child, tray, independent);
-            bool attached = await _taskBarService.DockWindowAsync(child, tray, Current, independent);
-            // A replacement might have arrived between the native change and this continuation.
-            if (!Current() || (attached && (independent ? !target.IsCurrent : GetParent(child) != tray)))
+            var target = TaskbarDockService.DockBinding.Capture(child, tray);
+            bool attached = await _taskBarService.DockWindowAsync(child, tray, Current);
+            if (!Current() || (attached && !target.IsCurrent))
                 return;
 
             if (!attached)
@@ -1294,10 +1300,8 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
-            _independentDock = independent ? target : null;
-            _localParent = null;
-            if (independent)
-                AppLogService.Current?.Info("Taskbar", "Independent input host ready.");
+            _independentDock = target;
+            AppLogService.Current?.Info("Taskbar", "Independent input host ready.");
             ApplyCapsuleAlphaSurface();
             ObserveTaskbarMotion();
             if (!IsTaskbarPresentationSuspended && !_hostActions.IsEnvironmentRecovering)
@@ -1346,7 +1350,6 @@ public partial class TaskbarWindow : Window
                 {
                     ApplyMediaBarVisibility();
                     _independentDock = null;
-                    _localParent = GetParent(_windowHandle);
                 }
                 RegisterTaskbarLocationHook(taskbarHandle);
             }
@@ -1356,7 +1359,7 @@ public partial class TaskbarWindow : Window
 
             if (interop.Handle == IntPtr.Zero)
             {
-                // Our HWND was destroyed with the old taskbar; let MainWindow recreate the window.
+                // Our local HWND has been retired; let MainWindow recreate the window.
                 if (_hostActions.IsEnvironmentRecovering)
                     return;
 
@@ -1367,17 +1370,14 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
-            // A WPF popup may already have a local owner. Only a real change of
-            // a live attachment needs the host's stability-checked recreation path.
-            var currentParent = GetParent(interop.Handle);
             if (_pendingDock != null)
                 return;
-            if (_localParent is { } local && currentParent == local)
+            if (_independentDock is not { } dock)
             {
                 RequestDock(taskbarHandle);
                 return;
             }
-            if (_independentDock is { } dock ? !dock.IsCurrent : currentParent != taskbarHandle)
+            if (!dock.IsCurrent || dock.Tray != taskbarHandle)
             {
                 Dispatcher.BeginInvoke(_hostActions.RequestTaskbarHostReload, DispatcherPriority.Background);
                 return;
@@ -1385,7 +1385,6 @@ public partial class TaskbarWindow : Window
 
             if (taskbarHandle != IntPtr.Zero && interop.Handle != IntPtr.Zero)
             {
-                _localParent = null;
                 var child = interop.Handle;
                 int revision = _nativePlacement.Revision;
                 Dispatcher.BeginInvoke(() =>
@@ -1403,11 +1402,11 @@ public partial class TaskbarWindow : Window
 
     private void CalculateAndSetPosition(IntPtr taskbarHandle, IntPtr taskbarWindowHandle)
     {
-        // A queued UpdatePosition may outlive its host or its parent. Reject it before any native work.
+        // A queued UpdatePosition may outlive its host or its tray. Reject it before any native work.
         if (HostUnavailable || IsTaskbarPresentationSuspended ||
             taskbarHandle == IntPtr.Zero || taskbarWindowHandle == IntPtr.Zero ||
             taskbarHandle != _lastTaskbarHandle || taskbarWindowHandle != _windowHandle ||
-            (_independentDock is { } dock ? !dock.IsCurrent : GetParent(taskbarWindowHandle) != taskbarHandle))
+            _independentDock is not { } dock || dock.Tray != taskbarHandle || !dock.IsCurrent)
             return;
         // Prevent overlapping updates - if a previous update is still running, skip this tick.
         if (_positionUpdateInProgress)
@@ -1495,7 +1494,7 @@ public partial class TaskbarWindow : Window
     private RECT PositionBar(bool animationFrame = false)
     {
         // Resize/replay frames cannot mark a safe layout or reveal stale geometry on their own.
-        // The canvas and occupancy budget share the verified parent-client origin, dimensions and DPI.
+        // The canvas and occupancy budget share the verified taskbar client origin, dimensions and DPI.
         if (!TryGetConfirmedTaskbarViewport(out var viewport))
         {
             SetSafePlacement(false);
@@ -1762,13 +1761,12 @@ public partial class TaskbarWindow : Window
             Dispatcher.BeginInvoke(UpdatePosition, DispatcherPriority.Background);
 
         // 修改 Visibility 前在 UI 线程再次检查；Explorer 可能在媒体回调与显示步骤之间销毁子 HWND。
-        // Recheck on the UI thread immediately before touching Window.Visibility. Explorer
-        // can destroy the child HWND between a media callback and this presentation step.
+        // The tray may have been replaced since the media callback. Check the binding again before showing.
         // "无媒体时完全隐藏"由控件判定（它知道静置层最后是否一个组件都没排），宿主只把结论落到窗口上：
-        // 隐藏整条媒体栏 MUST 隐藏窗口本身，控件里做可见性只会留下一个仍然吃掉点击的透明子窗口。
+        // 隐藏整条媒体栏 MUST 隐藏窗口本身，控件里做可见性只会留下一个仍然吃掉点击的透明窗口。
         // "Hide completely without media" is decided by the control (it knows whether the rest layer ended up with no component at all)
         // and the host merely applies that verdict to the window: hiding the whole bar MUST hide the window itself, because a
-        // control-level visibility change would leave a transparent child window that still swallows clicks.
+        // control-level visibility change would leave a transparent window that still swallows clicks.
         ApplyMediaBarVisibility();
     }
 
@@ -1796,65 +1794,6 @@ public partial class TaskbarWindow : Window
             Dispatcher.BeginInvoke(UpdatePosition, DispatcherPriority.Background);
     }
 
-    private async Task ParkDisabledHostAsync()
-    {
-        using var request = new CancellationTokenSource();
-        _pendingParking = request;
-        var target = TaskbarDockService.ParkingTarget.Capture(_windowHandle, _lastTaskbarHandle);
-        bool Current() => !request.IsCancellationRequested && !HostUnavailable && _capsuleDisabled &&
-            !SettingsManager.Current.TaskbarBarEnabled && _localParent is null &&
-            _windowHandle == target.Child && _lastTaskbarHandle == target.Tray && target.IsCurrent;
-        try
-        {
-            await Dispatcher.Yield(DispatcherPriority.Loaded);
-            static bool Fresh(long? tick) =>
-                TaskbarRecoveryPolicy.FreshReply(tick, Environment.TickCount64);
-
-            // 最后一轮也要完成隐藏后的复检。只在可见转隐藏时额外检查一次，避免使用过期的托盘响应。
-            // A successful hide, even on the final attempt, needs a fresh response before reparenting.
-            for (int attempt = 0; attempt < TaskbarRecoveryPolicy.ParkingCheckLimit && Current(); attempt++)
-            {
-                var response = await target.GetResponseTickAsync(request.Token);
-                if (!Current()) return;
-                if (Fresh(response) && Visibility == Visibility.Visible)
-                {
-                    ApplyMediaBarVisibility(parking: true, verified: target);
-                    if (Visibility != Visibility.Visible)
-                    {
-                        await Dispatcher.Yield(DispatcherPriority.Loaded);
-                        if (!Current()) return;
-                        response = await target.GetResponseTickAsync(request.Token);
-                        if (!Current()) return;
-                    }
-                }
-                if (Fresh(response) && Visibility != Visibility.Visible)
-                {
-                    var owner = TaskbarDockService.TryMoveToLocalOwner(target.Child, target.Tray);
-                    if (owner != IntPtr.Zero)
-                    {
-                        _localParent = owner;
-                        return;
-                    }
-                }
-                if (attempt + 1 < TaskbarRecoveryPolicy.MaximumAttempts)
-                    await Task.Delay(TaskbarRecoveryPolicy.GetDelay(attempt), request.Token);
-                else
-                {
-                    // The binding or its reply can expire while the dispatcher is busy.
-                    // Only one wake-up is allowed. The next pass rechecks the binding and probes from scratch.
-                    if (!TaskbarRecoveryPolicy.NeedsParkingReply(attempt + 1, Visibility == Visibility.Visible, Fresh(response)) ||
-                        !Current() || !await target.WaitForTrayReplyAsync(request.Token))
-                        return;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        finally
-        {
-            if (_pendingParking == request) _pendingParking = null;
-        }
-    }
-
     // Keep the host for tray volume/device menus, but run no capsule samplers while hidden.
     private void SyncCapsuleVisibility(bool afterRecovery = false)
     {
@@ -1863,7 +1802,6 @@ public partial class TaskbarWindow : Window
             return;
 
         _pendingDock = null;
-        _pendingParking?.Cancel();
         _retryDockAfter = 0;
         _capsuleDisabled = disabled;
         _taskbarMotionState = default;
@@ -1875,14 +1813,8 @@ public partial class TaskbarWindow : Window
             _fullscreenProbeTimer.Stop();
             DismissGameCapsule();
             CloseFloatingCapsule();
-            // 立即清空命中区。已停靠时等后台确认托盘响应，再请求 WPF 隐藏并暂挂。
-            // Clear the input region now. Defer the native hide of a docked host until the tray responds.
-            // SetParent can already have succeeded while its async caller still sees the old owner.
-            if (_lastTaskbarHandle != IntPtr.Zero && GetParent(_windowHandle) == _lastTaskbarHandle)
-            {
-                _localParent = null;
-                _ = ParkDisabledHostAsync();
-            }
+            // Hiding and releasing the native hit region are entirely local.
+            _independentDock = null;
             ApplyTaskbarPresentationState(default);
             return;
         }
@@ -2208,16 +2140,15 @@ public partial class TaskbarWindow : Window
 
     private bool _visibilityProbePending;
 
-    private async Task ProbeVisibilityAsync(TaskbarDockService.ParkingTarget binding)
+    private async Task ProbeVisibilityAsync(TaskbarDockService.DockBinding binding)
     {
-        // A tray linked by SetParent must not be polled synchronously from our WPF thread.
         // Read the requested visibility again on delivery, never apply a queued show/hide.
         var response = await binding.GetResponseTickAsync(CancellationToken.None).ConfigureAwait(false);
         if (Dispatcher.HasShutdownStarted) return;
         _ = Dispatcher.BeginInvoke(() =>
         {
             _visibilityProbePending = false;
-            if (!HostUnavailable && binding.IsCurrent && TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64))
+            if (!HostUnavailable && _independentDock == binding && binding.IsCurrent && TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64))
                 ApplyMediaBarVisibility(verified: binding, verifyNative: true);
         }, DispatcherPriority.Normal);
     }
@@ -2229,58 +2160,42 @@ public partial class TaskbarWindow : Window
     /// stably visible. <see cref="TaskbarHostVisibilityPolicy"/> is the sole authority: the host remains hidden while the taskbar hides, reveals, or
     /// stays auto-hidden, and returns only after the visible rectangle settles.
     /// </summary>
-    private void ApplyMediaBarVisibility(bool parking = false, TaskbarDockService.ParkingTarget? verified = null,
-        bool verifyNative = false)
+    private void ApplyMediaBarVisibility(TaskbarDockService.DockBinding? verified = null, bool verifyNative = false)
     {
-        if (_isClosing || _isEnvironmentSuspended || (_capsuleDisabled && _pendingParking != null && !parking))
-        {
+        if (_isClosing || _isEnvironmentSuspended)
             return;
-        }
 
-        var target = CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }
+        var target = _independentDock.HasValue && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
-        // A shell change can hide the docked child while WPF still considers it visible.
-        // Only check its own WS_VISIBLE bit on the slow tick, not the parent's visibility.
+        var hwnd = _windowHandle;
         bool repair = Visibility == target && target == Visibility.Visible && verifyNative &&
-            (_independentDock.HasValue ? !IsWindowVisible(_windowHandle) : IsHiddenDockedChild(_windowHandle, _lastTaskbarHandle));
+            !IsWindowVisible(hwnd);
         if (Visibility == target && !repair)
             return;
 
         var wasHidden = Visibility != Visibility.Visible;
-        var hwnd = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
+        // Never wait for Explorer to hide a local popup. Only showing it requires a fresh probe.
+        if (target == Visibility.Visible)
         {
-            // Hiding an independent popup only touches our own queue. Do it immediately,
-            // even while Explorer is unresponsive or has already replaced the tray.
-            var parent = _independentDock is { } independent
-                ? target == Visibility.Visible ? independent.Tray : IntPtr.Zero
-                : GetParent(hwnd);
-            if (parent != IntPtr.Zero && verified is null)
+            if (_independentDock is not { } popup || popup.Child != hwnd || popup.Tray != _lastTaskbarHandle ||
+                !popup.IsCurrent || !IsWindowVisible(popup.Tray))
+                return;
+            if (verified != popup)
             {
                 if (!_visibilityProbePending)
                 {
                     _visibilityProbePending = true;
-                    _ = ProbeVisibilityAsync(_independentDock ?? TaskbarDockService.ParkingTarget.Capture(hwnd, parent));
+                    _ = ProbeVisibilityAsync(popup);
                 }
                 return;
             }
-            if (verified is { } binding &&
-                (binding.Child != hwnd || binding.Tray != parent || !binding.IsCurrent))
-                return;
         }
-        else if (verified.HasValue)
-        {
-            return;
-        }
-        if (target == Visibility.Visible && _independentDock is { } popup &&
-            (!popup.IsCurrent || !IsWindowVisible(popup.Tray)))
-            return;
         if (repair)
         {
             if (verified is { } tray && tray.Tray == _lastTaskbarHandle &&
                 _lastAppliedPaintRegion is { HasRect: true } region && MatchesNativePaintRegion(region))
-                RevealDockedChild(tray);
+                RevealDockedPopup(tray);
             return;
         }
         if (target == Visibility.Collapsed && hwnd != IntPtr.Zero)
@@ -2290,27 +2205,16 @@ public partial class TaskbarWindow : Window
         Visibility = target;
         if (target == Visibility.Visible && _independentDock is { } shown)
             TaskbarDockService.AlignIndependent(shown, default, move: false);
-        // 运动期间不请求背景采样：那一刻窗口正在被父窗口带着走，采样矩形没有意义，恢复后由位置计时器补一次。
-        // No background sampling is requested while the taskbar moves: the window is being carried by its parent at that moment, the sample
-        // rectangle means nothing, and the position timer asks for one after the motion settles.
+        // Sample only after the tray has settled.
         if (wasHidden && target == Visibility.Visible && !_taskbarMotionState.IsMoving)
         {
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
         }
     }
 
-    internal static bool IsHiddenDockedChild(nint child, nint parent)
-    {
-        const int visible = 0x10000000; // WS_VISIBLE
-        return child != 0 && parent != 0 && (GetWindowLong(child, GWL_STYLE) & (WS_CHILD | visible)) == WS_CHILD &&
-            GetParent(child) == parent;
-    }
-
-    internal static bool RevealDockedChild(TaskbarDockService.ParkingTarget binding) =>
-        binding.IsCurrent && (binding.Independent
-            ? IsWindowVisible(binding.Tray) && !IsWindowVisible(binding.Child) &&
-              TaskbarDockService.AlignIndependent(binding, default, move: false)
-            : IsHiddenDockedChild(binding.Child, binding.Tray)) &&
+    internal static bool RevealDockedPopup(TaskbarDockService.DockBinding binding) =>
+        binding.IsCurrent && IsWindowVisible(binding.Tray) && !IsWindowVisible(binding.Child) &&
+        TaskbarDockService.AlignIndependent(binding, default, move: false) &&
         NativeMethods.SetWindowPos(binding.Child, 0, 0, 0, 0, 0,
             SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
 
@@ -2322,8 +2226,6 @@ public partial class TaskbarWindow : Window
             return;
 
         _isClosing = true;
-        // Direct shutdown and Explorer teardown cannot await a reply. Let WPF destroy
-        // the child without hiding or reparenting it through a synchronous shell probe.
         SuspendForEnvironmentRecovery();
     }
 
@@ -2338,7 +2240,6 @@ public partial class TaskbarWindow : Window
 
         _isEnvironmentSuspended = true;
         _pendingDock = null;
-        _pendingParking?.Cancel();
         SuspendTaskbarInput();
         UnregisterTaskbarLocationHook();
         _fullscreenProbeTimer.Stop();
@@ -2486,26 +2387,6 @@ public partial class TaskbarWindow : Window
         Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
     }
 
-    internal Task<bool> DetachFromTaskbarAsync()
-    {
-        if (_isClosing || _isDetachedFromTaskbar || _windowHandle == IntPtr.Zero)
-            return Task.FromResult(false);
-
-        _isDetachedFromTaskbar = true;
-        _pendingDock = null;
-        _pendingParking?.Cancel();
-        InvalidateNativeTaskbarPlacement();
-        var child = _windowHandle;
-        if (_independentDock.HasValue)
-        {
-            ApplyCapsulePaintRegion(child, default, 1.0);
-            Hide();
-            _independentDock = null;
-            return Task.FromResult(true);
-        }
-        return _taskBarService.UndockWindowAsync(child, () => !_isClosing && _windowHandle == child);
-    }
-
     private void MediaControl_SkipPreviousRequested(object? sender, EventArgs e) =>
         Execute(_viewModel.SkipPreviousCommand);
 
@@ -2531,8 +2412,7 @@ public partial class TaskbarWindow : Window
         if (_isClosing || _isEnvironmentSuspended)
             return;
 
-        // The active/focused window need not be Explorer after the last card closed. Check the
-        // actual parent before another Show, after returning the WS_CHILD mouse message.
+        // Return from the mouse message before probing the tray and opening the panel.
         long version = ++_panelRequestVersion;
         // A single user action should not queue behind continuous render/input work.
         // BeginInvoke still returns the native mouse message before probing Explorer.
@@ -2548,9 +2428,9 @@ public partial class TaskbarWindow : Window
             UiFreezeWatchdog.MarkPanel("ResumeFromIdle");
             _memoryPruneCoordinator.ResumeOnPanelInput();
             UiFreezeWatchdog.MarkPanel("CheckClickHost");
-            var binding = CurrentDock;
+            if (_independentDock is not { } binding) return;
             bool Current() => version == _panelRequestVersion && CanAnchorPanel &&
-                binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle;
+                _independentDock == binding && binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle;
             if (await CanDispatchPanelAsync(binding, Current))
             {
                 long waited = Environment.TickCount64 - queuedAt;
@@ -2567,17 +2447,17 @@ public partial class TaskbarWindow : Window
     }
 
     // Constructing a first panel can outlast the 120 ms Explorer reply.
-    // Check the actual parent again at the native Show / activation boundary.
+    // Check the tray again at the native Show boundary.
     internal Task<bool> CheckPanelHostAsync()
     {
         if (!CanAnchorPanel) return Task.FromResult(false);
         long version = _panelRequestVersion;
-        var binding = CurrentDock;
+        if (_independentDock is not { } binding) return Task.FromResult(false);
         return CanDispatchPanelAsync(binding, () => version == _panelRequestVersion && CanAnchorPanel &&
-            binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle);
+            _independentDock == binding && binding.Child == _windowHandle && binding.Tray == _lastTaskbarHandle);
     }
 
-    internal static async Task<bool> CanDispatchPanelAsync(TaskbarDockService.ParkingTarget binding, Func<bool> current)
+    internal static async Task<bool> CanDispatchPanelAsync(TaskbarDockService.DockBinding binding, Func<bool> current)
     {
         // Reuse the activation guard's single bounded retry, and reject a reply that
         // sat in the dispatcher queue too long even if the original click is still current.
