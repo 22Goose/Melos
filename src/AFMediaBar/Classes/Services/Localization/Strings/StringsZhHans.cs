@@ -1328,7 +1328,7 @@ internal static class StringsZhHans
         table.Add("Service.MediaSource.SaltPlayer", "椒盐音乐");
         table.Add("Service.MediaSource.NeriPlayer", "音理音理");
         table.Add("Service.MediaSource.HuaweiMusic", "华为音乐");
-        table.Add("Media.Diagnostic.Guide.ITunes", "旧版 iTunes 可能不会向 Windows 发送歌曲信息。请确认系统媒体卡片能显示正在播放的歌曲。");
+        table.Add("Media.Diagnostic.Guide.ITunes", "请在 Windows 版 iTunes 里播放音乐。如果 iTunes 只显示播客和有声书，请改用 Apple Music 播放音乐。");
         table.Add("Service.MediaSource.SodaMusic", "汽水音乐");
         table.Add("Service.MediaSource.Unknown", "未知来源");
         table.Add("Service.Startup.ExecutablePathUnavailable", "无法确定程序路径，无法写入启动项");

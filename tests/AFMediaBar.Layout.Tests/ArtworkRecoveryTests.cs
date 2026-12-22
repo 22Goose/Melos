@@ -216,6 +216,58 @@ public sealed class ArtworkRecoveryTests
     }
 
     [TestMethod]
+    public void Bug676_AppleMusicAlbumChangeCannotReuseAnEarlierEdition()
+    {
+        var first = MediaSnapshot.Disconnected with
+        {
+            SourceId = AppleMusicTimeline.SourceId, IsConnected = true, Title = "Same", Artist = "Singer",
+            LyricsAlbum = "First"
+        };
+        var next = first with { LyricsAlbum = "Second" };
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(first, next));
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(next, first));
+        Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(next, next with { Position = 123 }));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", "First"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", null));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(first, "Same", "Singer", "Second"));
+        Assert.IsTrue(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", "Second"));
+        Assert.IsTrue(RecordingAlbum.Conflicts("First", "Second"));
+        Assert.IsFalse(RecordingAlbum.Conflicts(null, "Second"));
+        Assert.IsFalse(RecordingAlbum.Conflicts("Second - Single", "Second"));
+    }
+
+    [STATestMethod]
+    public void Bug677_NetEaseThumbnailOnlyCorrectionsCanArriveAfterTheDelayedCheck()
+    {
+        var old = new DrawingImage();
+        var corrected = new DrawingImage();
+        ImageSource? shown = old;
+        var current = ("Same", "Singer", "Second");
+        foreach (var thumbnail in new DrawingImage?[] { old, null, corrected, null })
+        {
+            if (MediaSessionService.ShouldRefreshArtworkAfterMetadata("cloudmusic.exe", current, current,
+                    shown is not null, hasNetEaseThumbnail: thumbnail is not null))
+                shown = MediaSnapshotBuilder.SelectRetainedArtworkAfterDecode(shown, thumbnail);
+        }
+        Assert.AreSame(corrected, shown);
+        var system = MediaSnapshot.Disconnected with
+        {
+            SourceId = "cloudmusic.exe", IsConnected = true, Title = "Same", Artist = "Singer",
+            Artwork = old, LyricsAlbum = "First"
+        };
+        var client = system with
+        {
+            SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Artwork = null,
+            LyricsAlbum = "Second", NetEaseRecordingId = "202"
+        };
+        Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, client));
+        Assert.IsNull(MediaSessionService.ResolveMergedProviderArtwork(system, client));
+        Assert.AreSame(old, MediaSessionService.ResolveMergedProviderArtwork(system, client with { LyricsAlbum = "" }));
+        Assert.AreSame(corrected, MediaSessionService.ResolveMergedProviderArtwork(
+            system with { Artwork = corrected, LyricsAlbum = "Second" }, client));
+    }
+
+    [TestMethod]
     public void Bug572_BusyAppleReadDefersVerificationOnceWithoutReplacingTheCommand()
     {
         var reads = new NativeSnapshotReads();
@@ -260,6 +312,8 @@ public sealed class ArtworkRecoveryTests
             source.IndexOf("private async Task PublishNetEaseReadbackAsync", StringComparison.Ordinal)];
         int check = refresh.IndexOf("!MatchesAppleArtworkReadback(", StringComparison.Ordinal);
         Assert.IsTrue(check > 0 && check < refresh.IndexOf("metadata.SeedFromExternalRead(", StringComparison.Ordinal));
+        int empty = refresh.IndexOf("verifyArtwork && properties.Thumbnail is null", StringComparison.Ordinal);
+        Assert.IsTrue(empty > 0 && empty < refresh.IndexOf("metadata.SeedFromExternalRead(", StringComparison.Ordinal));
         StringAssert.Contains(refresh, "BuildNativeSnapshot(selected, current, cachedProperties)");
     }
 

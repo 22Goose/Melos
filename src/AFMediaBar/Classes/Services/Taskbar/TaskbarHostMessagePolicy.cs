@@ -11,6 +11,12 @@ public static class TaskbarHostMessagePolicy
 {
     private const int ObjIdClient = -4;
 
+    // A top-level tray is a child of the desktop for accessibility events. Raising it
+    // can report only a reorder of the desktop's client, with no event on the tray.
+    internal static bool IsDesktopReorder(uint type, nint hwnd, int objectId, int childId) =>
+        type == NativeMethods.EVENT_OBJECT_REORDER && objectId == ObjIdClient && childId == 0 &&
+        hwnd != 0 && hwnd == NativeMethods.GetDesktopWindow();
+
     // Focus may belong to a child button. A repaint/reorder of that button
     // alone is not evidence that the tray's top-level Z order changed.
     internal static bool IsDockOrderEvent(uint type, bool tray, bool focusedChild) =>

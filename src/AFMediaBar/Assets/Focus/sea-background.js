@@ -12,6 +12,7 @@
   let layerEl = null;
   let posterEl = null;
   let bridgeCanvas = null;
+  let reflection = null;
   let video = null;
 
   let activeTier = null;
@@ -180,6 +181,8 @@
     active = false;
     suspend();
     clearBridge();
+    reflection?.remove();
+    reflection = null;
     activeTier = null;
     pendingTime = null;
     refractKey = '';
@@ -237,7 +240,15 @@
     const source = !reducedState && hasVideoFrame()
       ? video
       : (bridgeCanvas || (posterEl?.naturalWidth ? posterEl : null));
-    if (drawCover(ctx, source, w, h)) return true;
+    if (drawCover(ctx, source, w, h)) {
+      if (reflection) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'color';
+        ctx.drawImage(reflection, 0, 0, w, h);
+        ctx.restore();
+      }
+      return true;
+    }
 
     const fallback = ctx.createLinearGradient(0, 0, w, h);
     fallback.addColorStop(0, swatch[0]);
@@ -256,6 +267,20 @@
 
     const tier = chooseTier(frame);
     syncPoster(tier);
+
+    // Leave the native video on its own plane. Only the low-resolution
+    // reflected light above it changes when the album switches.
+    const light = window.focusAlbum.lightFor('sea', frame.reduced);
+    if (light !== reflection) {
+      reflection?.remove();
+      reflection = light;
+      if (light) {
+        // Keep each real glint and trough at its own brightness. This blends
+        // on the compositor, without reading a single playing video frame.
+        light.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:color';
+        layerEl.append(light);
+      }
+    }
 
     if (frame.reduced || frame.paused || document.hidden) {
       suspend();

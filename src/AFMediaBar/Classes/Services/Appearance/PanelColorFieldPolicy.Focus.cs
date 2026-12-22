@@ -1,10 +1,27 @@
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
 public static partial class PanelColorFieldPolicy
 {
     internal const double FocusLyricLightScale = 0.40;
+
+    // Match the standard card even when Focus opens directly from the capsule.
+    // Read the original frozen image, not the smaller JPEG sent to the page.
+    internal static ColorFieldPalette ResolveFocusAlbum(BitmapSource source, CardAlbum album,
+        (Color Primary, Color Secondary, bool IsChromatic)? rail, bool soften, bool highContrast)
+    {
+        var palette = PanelArtworkPalettePolicy.Resolve(source);
+        var secondary = rail?.Secondary ?? Mix(palette.Accent, palette.Highlight, .45);
+        var field = ResolveCardStage(source, palette.Accent, secondary, PlayerVisualTheme.Default, highContrast, album);
+        if (highContrast) return field;
+        Color? ink = rail is { IsChromatic: true } colors ? colors.Primary : null;
+        if (rail.HasValue && field.PrintInk is { } print) ink = print;
+        field = FinishAlbumSurface(field, ink);
+        return soften ? Soften(field) : field;
+    }
 
     internal static ColorFieldPalette Soften(ColorFieldPalette field)
     {

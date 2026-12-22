@@ -26,7 +26,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     internal const string MemoryPlayerSourceId = "cloudmusic";
     internal const string NetEaseProviderKey = "provider:cloudmusic";
     internal const string NetEaseWindowClass = "OrpheusBrowserHost";
-    private const string CaptionIdentityPrefix = "caption:";
+    internal const string CaptionIdentityPrefix = "caption:";
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(233);
     private static readonly TimeSpan[] MemoryRetryBackoff =
     [
@@ -171,7 +171,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
     internal static bool MatchesSystemRecording(MediaSnapshot system, MediaSnapshot sample)
     {
-        if (!TitlesMatch(system.Title, sample.Title))
+        if (!TitlesMatch(system.Title, sample.Title) || RecordingAlbum.Conflicts(system.LyricsAlbum, sample.LyricsAlbum))
             return false;
         return TrackMetadataNormalizer.HaveCompatibleArtists(system.Artist, sample.Artist);
     }

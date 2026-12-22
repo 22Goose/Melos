@@ -56,7 +56,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _isClosing;
     private long _panelExitVersion;
     private bool _awaitingFirstFrame;
-    private long _deferredOpenRefreshVersion;
+    private DispatcherOperation? _deferredOpenRefresh;
     private int _deviceApplyVersion;
     private int _volumeApplyVersion;
     private Rect? _anchor;
@@ -272,10 +272,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// </summary>
     private void ScheduleDeferredOpenRefresh()
     {
-        long version = ++_deferredOpenRefreshVersion;
-        Dispatcher.BeginInvoke(() =>
+        // A blocked Background queue must not retain a closed card per click.
+        if (_deferredOpenRefresh is not null) return;
+        _deferredOpenRefresh = Dispatcher.BeginInvoke(() =>
         {
-            if (_isClosing || !IsVisible || _surfaceDisposed || version != _deferredOpenRefreshVersion)
+            _deferredOpenRefresh = null;
+            if (_isClosing || !IsVisible || _surfaceDisposed)
                 return;
 
             using (new UiFreezeWatchdog.Operation("Panel.Audio")) _ = RefreshAudioAsync();
@@ -336,7 +338,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         // Closing can reverse before OnClosed. Discard unsubmitted input without losing player confirmation.
         CancelPanelSeeking(includeSubmitted: false);
         RetirePendingReconnect();
-        _deferredOpenRefreshVersion++;
+        CancelDeferredOpenRefresh();
         long exitVersion = ++_panelExitVersion;
         CleanupPanelResizeForClose();
         if (AudioFlyoutPopup is not null) SetAudioDock(false, false);
@@ -414,6 +416,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 Close();
         };
         closeFallback.Start();
+    }
+
+    private void CancelDeferredOpenRefresh()
+    {
+        _deferredOpenRefresh?.Abort();
+        _deferredOpenRefresh = null;
     }
 
     private void StopCloseFallbackTimer()
@@ -1375,23 +1383,23 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// <summary>鼠标正按住音量滑块（拖动中）：拖动期间的 ValueChanged 不逐格下发，落点仍由松手路径统一应用。
     /// Mouse is holding the volume slider (dragging): ValueChanged stays passive so per-tick changes do not spam
     /// the mixer; the release path applies the landing value as before.</summary>
-    private string? _volumeDragProcess;
+    private ApplicationVolumeSnapshot? _volumeDragStart;
 
     private void VolumeSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isClosing || _currentVolume is not { } volume) return;
-        _volumeDragProcess = volume.ProcessName;
+        _volumeDragStart = volume;
         _volumeApplyVersion++;
         _pendingMuteTarget = null;
     }
 
     private async void VolumeSlider_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (_volumeDragProcess is not { } process)
+        if (_volumeDragStart is not { } start)
             return;
-        _volumeDragProcess = null;
+        _volumeDragStart = null;
         if (!_isClosing && Mouse.LeftButton == MouseButtonState.Released &&
-            PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
+            start.SameRoute(_currentVolume))
             await QueueVolumeApplyAsync((int)Math.Round(VolumeSlider.Value), TimeSpan.Zero);
         else
             ApplyVolumeToUi();
@@ -1409,17 +1417,17 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         var value = (int)Math.Round(e.NewValue);
         VolumeText.Text = $"{value}%";
-        if (_volumeDragProcess is not null)
+        if (_volumeDragStart is not null)
             return;
         _ = QueueVolumeApplyAsync(value, VolumeWheelApplyDelay);
     }
 
     private async void VolumeSlider_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_volumeDragProcess is not { } process)
+        if (_volumeDragStart is not { } start)
             return;
-        _volumeDragProcess = null;
-        if (!PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
+        _volumeDragStart = null;
+        if (!start.SameRoute(_currentVolume))
         {
             ApplyVolumeToUi();
             return;
@@ -1456,9 +1464,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         try
         {
             // Keep the user's preview across late mixer reads, but never transfer it to another process.
-            if (_volumeDragProcess is { } process && !PanelAudioConfirmationPolicy.SameProcess(process, _currentVolume))
+            if (_volumeDragStart is { } start && !start.SameRoute(_currentVolume))
             {
-                _volumeDragProcess = null;
+                _volumeDragStart = null;
                 if (VolumeSlider.IsMouseCaptureWithin && Mouse.Captured is UIElement captured)
                     captured.ReleaseMouseCapture();
             }
@@ -1467,7 +1475,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             MuteIconButton.IsEnabled = _currentVolume is not null;
             VolumeAvailableControls.Visibility = _currentVolume is not null ? Visibility.Visible : Visibility.Collapsed;
             VolumeUnavailableText.Visibility = _currentVolume is not null ? Visibility.Collapsed : Visibility.Visible;
-            if (_volumeDragProcess is null)
+            if (_volumeDragStart is null)
             {
                 VolumeSlider.Value = _currentVolume?.VolumePercent ?? 0;
                 VolumeText.Text = _currentVolume is null ? Translations.Get("Panel.Volume.Unavailable") : $"{_currentVolume.VolumePercent}%";
@@ -1599,7 +1607,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             if (version == _panelExitVersion && IsVisible && !IsActive && !KeepOpen())
                 RequestClose();
-        }, DispatcherPriority.Background);
+        }, PanelTransitionPriority);
     }
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1633,6 +1641,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         UiFreezeWatchdog.MarkPanel("Closed");
         RetirePendingReconnect();
         StopCloseFallbackTimer();
+        CancelDeferredOpenRefresh();
         DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
         if (DeviceCombo is not null)

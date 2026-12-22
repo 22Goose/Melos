@@ -25,6 +25,7 @@ public static class MediaRepeatAvailability
     public static bool ShouldHideWhenUnavailable(string? sourceId) =>
         !string.IsNullOrWhiteSpace(sourceId) &&
         (MediaSourceKindPolicy.IsBrowser(sourceId) ||
+         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.ITunesIds) ||
          IsFoobar(sourceId) ||
          MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.KuwoIdFragments));
 

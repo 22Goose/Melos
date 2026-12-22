@@ -124,7 +124,33 @@
       }
     }
     g.putImageData(filmImg,0,0);
-    return {plate,w,h,glints};
+    return {plate,w,h,glints,haze};
+  }
+
+  // Reuse the exact fibre trajectories of the silver undercoat. Only the
+  // reflected light moves with them, so the dark interval stays clear.
+  function reflect(plate,light){
+    if(plate.light===light)return plate.reflection;
+    const {haze}=plate;
+    const reflection=plate.reflection??=canvas(haze.width,haze.height);
+    const g=reflection.getContext('2d');
+    g.save();
+    g.globalCompositeOperation='copy';
+    g.drawImage(haze,0,0);
+    g.globalCompositeOperation='source-over';
+    g.drawImage(haze,0,0);
+    g.globalCompositeOperation='source-in';
+    const strip=g.createLinearGradient(0,0,haze.width*.27,haze.height);
+    strip.addColorStop(0,light.tone('#aec9db',3,.50));
+    strip.addColorStop(.32,light.tone('#c5d0dc',3,.46));
+    strip.addColorStop(.51,'#00000000');
+    strip.addColorStop(.78,light.tone('#879fb0',3,.45));
+    strip.addColorStop(1,light.tone('#d2e7f2',2,.55));
+    g.fillStyle=strip;
+    g.fillRect(0,0,haze.width,haze.height);
+    g.restore();
+    plate.light=light;
+    return reflection;
   }
   function wrap(ctx, paragraph, width) {
     const rows = [];
@@ -264,12 +290,23 @@
     ctx.translate(-w*(.016+sway*.007),-h*(.019+Math.sin(time*.067)*.006));
     ctx.scale(1.032,1.038);
     ctx.drawImage(atmosphere.plate,0,0,w,h);
+    const pigment=window.focusAlbum.material(reduced);
+    if(pigment){
+      ctx.save();
+      ctx.globalCompositeOperation='screen';
+      ctx.globalAlpha=.84*pigment.amount;
+      ctx.drawImage(reflect(atmosphere,pigment),0,0,w,h);
+      ctx.restore();
+    }
+    const glint=pigment?.tone('#d7dcda',3,.83,.90);
     for(const light of atmosphere.glints){
       const midpoint=((light.start + time*light.speed)%1.3)-.14;
       const length=.022+.017*(1+Math.sin(light.phase));
       const gradient=ctx.createLinearGradient((midpoint-length)*w,0,(midpoint+length)*w,0);
       gradient.addColorStop(0,'transparent');
-      gradient.addColorStop(.57,'rgba(215,220,218,'+light.alpha+')');
+      gradient.addColorStop(.57,glint
+        ? glint+Math.round(light.alpha*(1+.72*pigment.amount)*255).toString(16).padStart(2,'0')
+        : 'rgba(215,220,218,'+light.alpha+')');
       gradient.addColorStop(1,'transparent');
       ctx.strokeStyle=gradient;ctx.lineWidth=.63;
       fiberPath(ctx,w,h,midpoint-length,midpoint+length,light.band,light.bank,light.phase,.002);

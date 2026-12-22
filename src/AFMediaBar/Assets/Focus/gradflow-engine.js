@@ -26,6 +26,24 @@
     }
   `;
 
+  // The title and neighbouring verses remain visible outside the tracking
+  // band. Roll off only bright highlights there, leaving deep colours, the
+  // margins and the ink-on-paper shaders alone. Shared by both render paths.
+  const READING_LIGHT = `
+    float readingArea() {
+      vec2 d = abs(vUv - 0.5);
+      float line = 1.0 - smoothstep(0.10, 0.35, d.y);
+      return 1.0 - smoothstep(0.13 + 0.14 * line, 0.53, d.x);
+    }
+    vec3 softenGlare(vec3 color) {
+      float night = 1.0 - smoothstep(0.18, 0.84, u_pocket.r);
+      float level = dot(color, vec3(0.213, 0.715, 0.072));
+      float high = max(level - 0.20, 0.0);
+      float shoulder = high * high / (max(0.01, level) * (0.24 + high));
+      return color - mix(color, vec3(level), 0.42) * shoulder * readingArea() * night;
+    }
+  `;
+
   const GLSL_HEADER = `
     #ifdef GL_FRAGMENT_PRECISION_HIGH
       precision highp float;
@@ -50,8 +68,11 @@
     uniform vec3 u_wordFocus;
     uniform vec4 u_pocket;
     uniform float u_applyPost;
+    uniform float u_open;
 
     varying vec2 vUv;
+
+    ${READING_LIGHT}
 
     #define PI 3.14159265359
     #define TAU 6.28318530718
@@ -69,6 +90,18 @@
   `;
 
   const GLSL_HELPERS = {
+    radiance: `
+      uniform float u_album;
+      // An additive light source can exceed the full RGB range. Roll its
+      // peak off as a unit before the reading pocket, avoiding false-colour
+      // rings where separate channels would clip at different radii.
+      vec3 radiance(vec3 color) {
+        float peak = max(color.r, max(color.g, color.b));
+        float high = max(peak - 0.65, 0.0);
+        float loss = high * high / ((0.35 + high) * max(0.01, peak));
+        return clamp(color * (1.0 - u_album * loss), 0.0, 1.0);
+      }
+    `,
     rot: `
       mat2 Rot(float a) {
         float s = sin(a);
@@ -260,7 +293,8 @@
           finalColor = mix(finalColor, color3Mix, patterns.x * 0.5);
           vec3 originalPattern = vec3(cos(centeredUv * vec2(d, a)) * 0.6 + 0.4, cos(a + d) * 0.5 + 0.5);
           originalPattern = cos(originalPattern * cos(vec3(d, a, 2.5)) * 0.5 + 0.5);
-          return mix(finalColor, originalPattern * finalColor, 0.3);
+          float pearl = smoothstep(0.64, 0.98, u_pocket.r);
+          return mix(finalColor, originalPattern * finalColor, mix(0.30, 0.045, pearl));
         }
       `,
     },
@@ -327,6 +361,7 @@
     [TYPE_NUMBER.aurora]: {
       helpers: ['advNoise', 'fbm'],
       code: `
+        uniform float u_album;
         float auroraBloom(float x, float r) { float q = x / r; return exp(-q * q); }
         float auroraSheet(float d, float height, float folds, float turn) {
           float core = exp(-abs(d) / 0.022);
@@ -357,14 +392,17 @@
           mint += auroraSheet(returnHem - y, 0.095, 0.24 + 0.48 * ribs, turn) * pocket * 0.45;
           float right = auroraBloom(x - 0.92, 0.33);
           float indigo = auroraSheet(back - y, 0.19, 0.36 + 0.25 * sin(fibers * 0.51 + 1.65), auroraBloom(x - 0.92, 0.08)) * right * 0.66;
-          vec3 sky = u_color2 + vec3(0.028, 0.040, 0.108) * (1.0 - y);
-          sky += vec3(0.010, 0.064, 0.068) * auroraBloom(front - y, 0.30) * nearWeight;
+          // Carry the two curtains into the horizon and the diffuse airglow.
+          vec3 horizon = mix(vec3(0.028, 0.040, 0.108), u_color3 * 0.098, u_album);
+          vec3 airglow = mix(vec3(0.010, 0.064, 0.068), u_color1 * 0.078, u_album);
+          vec3 sky = u_color2 + horizon * (1.0 - y);
+          sky += airglow * auroraBloom(front - y, 0.30) * nearWeight;
           return clamp(sky + u_color1 * mint * 0.92 + u_color3 * indigo, 0.0, 1.0);
         }
       `,
     },
     [TYPE_NUMBER.eclipse]: {
-      helpers: [],
+      helpers: ['radiance'],
       code: `
         vec3 shade(vec2 uv, float time) {
           vec2 p = centered(uv) * 2.0;
@@ -385,7 +423,7 @@
           color *= mix(0.4, 1.0, smoothstep(-0.3, 0.02, d));
           color += u_color1 * (corona * (0.5 + 0.5 * arc) + flare * 0.35);
           color += u_color3 * (rim * (0.35 + 0.65 * arc) + corona * corona * arc * 0.55);
-          return clamp(color, 0.0, 1.0);
+          return radiance(color);
         }
       `,
     },
@@ -457,7 +495,7 @@
       `,
     },
     [TYPE_NUMBER.rays]: {
-      helpers: ['hash21', 'vnoise'],
+      helpers: ['hash21', 'vnoise', 'radiance'],
       code: `
         vec3 shade(vec2 uv, float time) {
           vec2 p = centered(uv);
@@ -475,13 +513,14 @@
           vec3 color = mix(u_color2 * 0.55, u_color2, uv.y);
           color += u_color1 * beam;
           color += u_color3 * (pow(beam, 2.5) * 0.9 + exp(-dist * 5.0) * 0.6);
-          return clamp(color, 0.0, 1.0);
+          return radiance(color);
         }
       `,
     },
     [TYPE_NUMBER.topo]: {
       helpers: ['hash21', 'vnoise', 'vfbm'],
       code: `
+        uniform float u_album;
         float topoHeight(vec2 p, float t) {
           return vfbm(p + vec2(t * 0.06, -t * 0.04));
         }
@@ -500,6 +539,9 @@
           float pixel = zoom / max(u_resolution.y, 1.0);
           float distPx = abs(fract(v) - 0.5) / (slope * levels * pixel + 0.0001);
           float line = 1.0 - smoothstep(0.5, 1.6, distPx);
+          // Keep contours crisp in the margins but quiet under the verses.
+          float margin = smoothstep(0.35, 1.0, length((uv - 0.5) * vec2(2.8, 2.0)));
+          line *= 1.0 - 0.66 * u_album * (1.0 - margin);
           vec3 color = mix(u_color2, u_color1, smoothstep(0.25, 0.8, h));
           color = mix(color, u_color3, line * 0.85);
           return clamp(color, 0.0, 1.0);
@@ -578,18 +620,14 @@
           v = smoothstep(0.2, 0.8, v + 0.22 * sin(cp.x * 2.0 + t * 0.4));
           float tint = vfbm3(cp * 1.3 + vec2(7.0, 2.0) - t * 0.05);
           float radius = sqrt(v) * 0.62;
-          // Thin the halftone screen naturally behind active letterpress lyrics so warm cream paper opens cleanly around dark ink
-          if (u_lyricBand.w > 0.002) {
-            vec2 hRel = uv - u_lyricBand.xy;
-            float hRx = hRel.x / max(u_lyricBand.z * 1.48, 0.30);
-            float hRy = hRel.y / 0.21;
-            float hPocket = exp(-(hRx * hRx + hRy * hRy * 1.35)) * u_lyricBand.w;
-            radius *= (1.0 - 0.86 * hPocket);
-          }
+          // Grade the actual dot screen, leaving open paper across the title,
+          // bilingual lines and adjacent verses even on a paused first frame.
+          float paper = readingArea();
+          radius *= 1.0 - 0.75 * paper;
           float pixel = cells / max(u_resolution.y, 1.0);
           float dotMask = 1.0 - smoothstep(radius - pixel, radius + pixel, length(f));
           vec3 ink = mix(u_color1, u_color3, smoothstep(0.4, 0.65, tint));
-          return mix(u_color2, ink, dotMask);
+          return mix(u_color2, ink, dotMask * (1.0 - 0.90 * paper));
         }
       `,
     },
@@ -691,7 +729,7 @@
 
   const GLSL_SINGLE_MAIN = `
     void main() {
-      vec2 uv = vUv;
+      vec2 uv = 0.5 + (vUv - 0.5) * (1.0 - 0.062 * u_open);
       float time = u_time;
       float aspect = u_resolution.x / max(u_resolution.y, 1.0);
 
@@ -728,6 +766,7 @@
           color += u_color3 * halo * 0.032;
         }
 
+        color = softenGlare(color);
         if (u_noise > 0.001) {
           float grain = noise(vUv * 200.0 + time * 0.1);
           color *= (1.0 - u_noise * 0.4 + u_noise * grain * 0.4);
@@ -769,6 +808,7 @@
       return p;
     }
 
+    ${READING_LIGHT}
     ${GLSL_HELPERS.hash21}
     ${GLSL_HELPERS.vnoise}
     ${GLSL_HELPERS.vfbm3}
@@ -808,6 +848,7 @@
         color += u_color3 * halo * 0.032;
       }
 
+      color = softenGlare(color);
       if (u_noise > 0.001) {
         float grain = noise(vUv * 200.0 + time * 0.1);
         color *= (1.0 - u_noise * 0.4 + u_noise * grain * 0.4);
@@ -820,7 +861,7 @@
   const SINGLE_UNIFORM_NAMES = [
     'u_time', 'u_time2', 'u_color1', 'u_color2', 'u_color3', 'u_scale',
     'u_noise', 'u_resolution', 'u_pointer', 'u_lyricBand', 'u_wordFocus',
-    'u_pocket', 'u_applyPost',
+    'u_pocket', 'u_applyPost', 'u_open', 'u_album',
   ];
 
   const MORPH_UNIFORM_NAMES = [
@@ -842,14 +883,19 @@
   function packConfig(stage) {
     const preset = window.focusCatalog.GRADFLOW_PRESETS[stage.gradflowPreset || stage.id]
       || window.focusCatalog.GRADFLOW_PRESETS.cyber;
-    const pt = stage.pocketTint || [0.04, 0.05, 0.08];
+    const silk = window.focusAlbum?.silkFor(stage);
+    const material = preset.type === 'silk' ? null
+      : window.focusSceneColors?.(stage.id, window.focusAlbum?.getPalette?.());
+    const pt = silk?.pocketTint || material?.pocketTint || stage.pocketTint || [0.04, 0.05, 0.08];
+    const stops = [normColor(preset.color1), normColor(preset.color2), normColor(preset.color3)];
+    const [color1, color2, color3] = material?.colors || window.focusAlbum?.recolor(stops, stage) || stops;
     return {
-      color1: normColor(preset.color1),
-      color2: normColor(preset.color2),
-      color3: normColor(preset.color3),
+      color1, color2, color3,
+      album: Number(Boolean(material)),
       speed: preset.speed,
       scale: preset.scale,
-      noise: preset.noise,
+      noise: silk ? (silk.paper ? .035 : .065) : preset.noise,
+      paper: Number(silk?.paper ?? (stage.polarity === 'light')),
       type: TYPE_NUMBER[preset.type] ?? TYPE_NUMBER.silk,
       pocket: [pt[0], pt[1], pt[2], stage.pocketStrength ?? 0.16],
     };
@@ -882,6 +928,7 @@
   let fromCfg = null;
   let targetCfg = null;
   let transitionStart = 0;
+  let mixStart = 0;
   let transitionDuration = 1400;
   let state = {
     time: 0,
@@ -894,6 +941,7 @@
     lyricBand: [0.5, 0.51, 0.28, 0],
     wordFocus: [0.5, 0.51, 0],
     speedMultiplier: 1,
+    open: 0,
   };
 
   function releaseFBOs() {
@@ -1120,6 +1168,7 @@
     gl.uniform3fv(u.u_color1, current.color1);
     gl.uniform3fv(u.u_color2, current.color2);
     gl.uniform3fv(u.u_color3, current.color3);
+    if (u.u_album) gl.uniform1f(u.u_album, current.album);
     gl.uniform1f(u.u_scale, current.scale);
     gl.uniform1f(u.u_noise, current.noise);
     gl.uniform2f(u.u_resolution, w, h);
@@ -1128,6 +1177,7 @@
     gl.uniform3fv(u.u_wordFocus, state.wordFocus);
     gl.uniform4fv(u.u_pocket, current.pocket);
     gl.uniform1f(u.u_applyPost, applyPost);
+    gl.uniform1f(u.u_open, state.open);
   }
 
   function setStage(stage, instant = false) {
@@ -1147,9 +1197,11 @@
         color1: [...current.color1],
         color2: [...current.color2],
         color3: [...current.color3],
+        album: current.album,
         speed: current.speed,
         scale: current.scale,
         noise: current.noise,
+        paper: current.paper,
         type: state.type,
         pocket: [...current.pocket],
       };
@@ -1160,6 +1212,9 @@
         state.type = next.type;
         state.mix = 0;
       }
+      // A late sleeve can change only colours in the middle of a texture
+      // morph. Continue from the visible noise front instead of replaying it.
+      mixStart = state.mix;
     }
     // Kick off async compilation immediately on stage select so it runs in parallel with DOM/dissolve.
     if (ensureGL()) {
@@ -1206,19 +1261,23 @@
     // Smooth transition interpolation
     if (transitionStart > 0) {
       const elapsed = performance.now() - transitionStart;
-      const raw = Math.min(1, elapsed / transitionDuration);
+      // The media query can already match in the final animation frame
+      // before its change event. A paused viewer may never draw another.
+      const raw = reduced ? 1 : Math.min(1, elapsed / transitionDuration);
       const ease = raw * raw * (3 - 2 * raw);
       current = {
         color1: lerp3(fromCfg.color1, targetCfg.color1, ease),
         color2: lerp3(fromCfg.color2, targetCfg.color2, ease),
         color3: lerp3(fromCfg.color3, targetCfg.color3, ease),
+        album: lerp(fromCfg.album, targetCfg.album, ease),
         speed: lerp(fromCfg.speed, targetCfg.speed, ease),
         scale: lerp(fromCfg.scale, targetCfg.scale, ease),
         noise: lerp(fromCfg.noise, targetCfg.noise, ease),
+        paper: lerp(fromCfg.paper, targetCfg.paper, ease),
         type: targetCfg.type,
         pocket: lerp4(fromCfg.pocket, targetCfg.pocket, ease),
       };
-      if (state.prevType !== state.type) state.mix = raw;
+      if (state.prevType !== state.type) state.mix = lerp(mixStart, 1, raw);
       if (raw >= 1) {
         transitionStart = 0;
         state.mix = 1;
@@ -1235,7 +1294,8 @@
         : 1.0
     );
     const kSpeed = 1 - Math.exp(-dt * 4.5);
-    state.speedMultiplier = lerp(state.speedMultiplier, targetSpeedMult, kSpeed);
+    state.open = reduced ? 0 : coupling?.open ?? 0;
+    state.speedMultiplier = lerp(state.speedMultiplier, targetSpeedMult * (coupling?.flow ?? 1), kSpeed);
 
     if (!reduced) {
       const effSpeed = current.speed * state.speedMultiplier;
@@ -1363,21 +1423,23 @@
   }
 
   function drawFallback(ctx, w, h, stage, reduced) {
-    const preset = window.focusCatalog.GRADFLOW_PRESETS[stage.gradflowPreset || stage.id]
-      || window.focusCatalog.GRADFLOW_PRESETS.cyber;
+    const cfg = current || packConfig(stage);
+    const channels = c => c.map(v => Math.round(v * 255)).join(',');
     const sway = reduced ? 0 : Math.sin(state.time * 0.65) * 0.18;
-    const c1 = `rgb(${preset.color1.r},${preset.color1.g},${preset.color1.b})`;
-    const c2 = `rgb(${preset.color2.r},${preset.color2.g},${preset.color2.b})`;
-    const c3 = `rgb(${preset.color3.r},${preset.color3.g},${preset.color3.b})`;
+    // Keep the middle of the fallback on the same side of the ink as the
+    // shader, including presets whose second stop is a bright highlight.
+    const c1 = channels(cfg.color1);
+    const c2 = channels(lerp3(cfg.color2, cfg.pocket, .58));
+    const c3 = channels(cfg.color3);
     const grad = ctx.createLinearGradient(0, 0, w * (1 + sway), h * (1 - sway));
-    grad.addColorStop(0, c1);
-    grad.addColorStop(0.55, c2);
-    grad.addColorStop(1, c3);
+    grad.addColorStop(0, 'rgb(' + c1 + ')');
+    grad.addColorStop(0.55, 'rgb(' + c2 + ')');
+    grad.addColorStop(1, 'rgb(' + c3 + ')');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
     const bloom = ctx.createRadialGradient(w * 0.28, h * 0.34, 0, w * 0.28, h * 0.34, Math.max(w, h) * 0.65);
-    bloom.addColorStop(0, `rgba(${preset.color3.r},${preset.color3.g},${preset.color3.b},0.34)`);
-    bloom.addColorStop(1, `rgba(${preset.color2.r},${preset.color2.g},${preset.color2.b},0)`);
+    bloom.addColorStop(0, 'rgba(' + c3 + ',0.34)');
+    bloom.addColorStop(1, 'rgba(' + c2 + ',0)');
     ctx.fillStyle = bloom;
     ctx.fillRect(0, 0, w, h);
   }
@@ -1403,6 +1465,10 @@
     drawFallback,
     project,
     getCanvas: () => canvas,
+    paperWeight: () => current?.paper ?? 0,
+    resumeAfterPhoto(ms) {
+      if (transitionStart > 0) transitionStart += ms;
+    },
     isTransitioning: () => transitionStart > 0 || (state.mix < 0.999 && state.prevType !== state.type),
     isReady: (stage) => {
       if (!stage) return hasFrame;

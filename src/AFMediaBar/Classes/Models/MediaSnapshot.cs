@@ -69,6 +69,9 @@ public sealed record MediaSnapshot(
     // Keep the original SMTC position and publication time for transport acknowledgements.
     internal AppleMusicDisplayClock? AppleMusicClock { get; init; }
 
+    // Process, playlist and track IDs protect seeks across a restart or a same-name recording.
+    internal string? ITunesRecordingId { get; init; }
+
     // A seek must not follow QQ across two editions with identical names and lengths.
     internal int? QQRecordingVersion { get; init; }
     // 同名、同艺人和同时长也可能是不同录音。 / Identical labels and durations can represent different recordings.

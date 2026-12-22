@@ -356,6 +356,10 @@ public static partial class NativeMethods
     [LibraryImport("user32.dll")]
     public static partial IntPtr GetForegroundWindow();
 
+    /// <summary>取得当前桌面窗口，用于识别顶层窗口的排序通知。/ Identifies the desktop that reports top-level window reordering.</summary>
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetDesktopWindow();
+
     /// <summary>判断窗口是否可见。 / Determines whether a window is visible.</summary>
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

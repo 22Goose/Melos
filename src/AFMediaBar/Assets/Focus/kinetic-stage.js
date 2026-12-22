@@ -236,11 +236,17 @@
     // Show the same settled ink at that boundary; normal play, mid-line pauses and the preview keep their own timing.
     const showSettledCue = frame.reduced || (frame.isLive && frame.paused && age === 0);
 
-    const totalEntranceBudget = airTheme ? Math.min(1.34, dur * 0.35) : Math.min(1.18, dur * 0.30);
-    const attack = mode === 'letters'
+    const liveWords = frame.isLive && mode === 'letters' && frame.wordCues?.length;
+    const totalEntranceBudget = frame.isLive ? Math.min(.42, dur * .26) :
+      airTheme ? Math.min(1.34, dur * 0.35) : Math.min(1.18, dur * 0.30);
+    const attack = liveWords ? Math.min(attackSec, .27, dur * .2) : mode === 'letters'
       ? Math.min(attackSec, totalEntranceBudget * 0.54)
       : Math.min(attackSec, dur * 0.24);
-    const release = Math.min(releaseSec, dur * 0.16); // Exit always faster than entrance
+    // Preserve a shared hold, especially if the last syllable lands just
+    // before the next line. No early, reverse-order exit across live lyrics.
+    const lastStart = liveWords ? frame.wordCues.at(-1).start : 0;
+    const release = frame.isLive ? Math.min(releaseSec, .18, dur * .12, (dur - lastStart) * .22)
+      : Math.min(releaseSec, dur * 0.16);
     const stagger = mode === 'letters' && n > 1
       ? Math.min(staggerCap, (totalEntranceBudget - attack) / (n - 1))
       : 0;
@@ -259,16 +265,17 @@
       const s = i / Math.max(1, n - 1);
       const cue = mode === 'letters' ? frame.wordCues?.[plan.glyphs[i].index] : null;
       let start = cue?.start ?? i * stagger;
-      if (mode === 'line' && airTheme === 'dusk') start = s * 0.23;
+      if (mode === 'line' && airTheme === 'dusk') start = s * (frame.isLive ? Math.min(.1, dur * .1) : .23);
       if (mode === 'line' && airTheme === 'tide') {
-        start = 0.15 * clamp(window.focusCoverFields.waterline(plan.glyphs[i].nx, frame.reduced ? 0 : frame.t));
+        const delay = frame.isLive ? Math.min(.09, dur * .1) : .15;
+        start = delay * clamp(window.focusCoverFields.waterline(plan.glyphs[i].nx, frame.reduced ? 0 : frame.t));
       }
       starts[i] = start;
-      const enterDuration = cue ? Math.max(0.01, Math.min(attack, cue.end - cue.start))
+      const enterDuration = cue ? Math.max(.01, Math.min(attack, (cue.end - cue.start) * (frame.isLive ? .4 : 1)))
         : Math.max(frame.isLive ? 0.01 : 0.18, attack);
       const e = showSettledCue ? 1 : clamp((age - start) / enterDuration);
       const leaveStart = frame.isLive
-        ? Math.max(start + enterDuration, dur - release - 0.055 * s)
+        ? Math.max(start + enterDuration, dur - release)
         : dur - release - 0.055 * s;
       const leaveDuration = frame.isLive ? Math.max(0.01, dur - leaveStart)
         : Math.max(0.16, release - 0.035 * s);
@@ -323,6 +330,55 @@
 
   function bakeInkGlyphs(plan, build) {
     return plan.glyphs.map(glyph => glyph.isColorEmoji || !glyph.inkBounds ? null : build(glyph, glyph.index));
+  }
+
+  // A readable copy stays under the arriving ink. Reuse the layout's exact
+  // baselines, including on a wrapped line. Never synthesize word timing.
+  function drawReadingGuide(ctx, frame, plan, stage, timing, hasWords) {
+    if (!frame.isLive || frame.reduced || !plan.font || (!hasWords && !timing.leaves[0])) return;
+    const arrival = smooth(frame.age / Math.min(.11, frame.duration * .15));
+    ctx.save();
+    ctx.font = plan.font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = stage.ink?.stops?.[0] || (stage.polarity === 'light' ? '#102e39' : '#fffaf4');
+    for (const glyph of plan.glyphs) {
+      if (!glyph.inkBounds || glyph.isColorEmoji) continue;
+      const ahead = hasWords ? arrival * .51 * (1 - smooth(timing.enters[glyph.index])) : 0;
+      const tail = .48 * smooth((timing.leaves[glyph.index] - .45) / .55);
+      if (ahead + tail < .005) continue;
+      ctx.globalAlpha = ahead + tail;
+      ctx.fillText(glyph.char, glyph.cx, glyph.top + glyph.originY);
+    }
+    ctx.restore();
+  }
+
+  // The same soft edge as the DOM verses, travelling across a whole timed
+  // word rather than restarting on every glyph. It follows the song clock,
+  // so a pause or a backwards seek lands on exactly the same note.
+  function shadeSustain(ctx, frame, plan, timing) {
+    let first = null;
+    for (let i = 0; i < plan.glyphs.length; i++) {
+      const glyph = plan.glyphs[i], cue = frame.wordCues[glyph.index];
+      if (!glyph.inkBounds || glyph.isColorEmoji || !cue || cue.end - cue.start < .56 ||
+          frame.age < cue.start || frame.age >= cue.end) continue;
+      if (!first) first = glyph;
+      const next = plan.glyphs[i + 1];
+      if (next?.row === glyph.row && frame.wordCues[next.index] === cue && next.inkBounds && !next.isColorEmoji) continue;
+      const x = first.inkBounds.left, width = glyph.inkBounds.right - x;
+      const progress = (frame.age - cue.start) / (cue.end - cue.start);
+      const edge = x + width * (1.45 * progress - .225);
+      const shade = ctx.createLinearGradient(edge - width * .225, 0, edge + width * .225, 0);
+      shade.addColorStop(0, 'transparent');
+      shade.addColorStop(1, '#000');
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = .37 * smooth(timing.enters[i]) * (1 - smooth(timing.leaves[i]));
+      ctx.fillStyle = shade;
+      ctx.fillRect(x, glyph.cy - plan.size * .64, width, plan.size * 1.28);
+      ctx.restore();
+      first = null;
+    }
   }
 
   function drawSourceEmoji(ctx, plan, timing, mods) {
@@ -555,7 +611,7 @@
           const dyStrip = top + (box * sy) / ph;
           const dhStrip = (box * sh) / ph + 0.35;
 
-          const driftX = (loose * loose * -0.44 + depart * 0.36) * size * (0.65 + 0.55 * Math.sin(phase));
+          const driftX = (loose * loose * -0.44 + depart * 0.36) * size * (0.65 + 0.55 * Math.sin(phase)) * (frame.isLive ? .26 : 1);
           const driftY = isWave
             ? (loose * 0.26 - depart * 0.22) * size * Math.cos(phase * 1.1)
             : (loose * 0.16 - depart * 0.14) * size * (u - 0.5 + 0.35 * Math.sin(phase));
@@ -575,7 +631,8 @@
       });
     }
 
-    flushStripWithShadow(ctx, { ...frame, size }, stage, rect, stage.refractAlpha || 0.20, size * 0.04, 1.05);
+    const refract = (stage.refractAlpha || .20) * (frame.isLive && mode === 'letters' && frame.wordCues ? .62 : 1);
+    flushStripWithShadow(ctx, { ...frame, size }, stage, rect, refract, size * .04, 1.05);
     return telemetry;
   }
 
@@ -1570,6 +1627,21 @@
     const { mods, motifs } = fx && semanticMode !== 'off'
       ? fx.computeGlyphMods(plan, timing, frame, semanticMode)
       : { mods: null, motifs: [] };
+    const hasWords = frame.isLive && !frame.reduced && !(frame.paused && frame.age === 0) &&
+      mode === 'letters' && frame.wordCues?.length;
+    if (mods && frame.isLive) {
+      // Preserve the selected motif while keeping a short phrase or a held
+      // vowel on its baseline. The full artwork remains available in previews.
+      for (let i = 0; i < mods.length; i++) {
+        const mod = mods[i];
+        const cue = frame.wordCues?.[i];
+        if (!mod || (frame.duration >= 1.2 && !(cue && cue.end - cue.start >= .56))) continue;
+        mod.dx *= .32;
+        mod.dy *= .32;
+        mod.rot *= .32;
+        mod.scale = 1 + (mod.scale - 1) * .32;
+      }
+    }
 
     // 1. Semantic Back Atmosphere Layer (spotlight beam for "光", sunburst rays for "亮", landing ripples)
     if (fx && motifs.length) {
@@ -1578,6 +1650,7 @@
 
     // 2. Kinetic Ink Engine with Per-Glyph Semantic Motion (tilt/sway/float/heartbeat/flash scale)
     let telemetry = timing.telemetry;
+    drawReadingGuide(ctx, frame, plan, effectiveStage, timing, hasWords);
     if (airTheme) {
       window.focusAirStage.draw(ctx, frame, airTheme, plan, timing);
     } else {
@@ -1629,6 +1702,8 @@
       }
       drawSourceEmoji(ctx, plan, timing, mods);
     }
+
+    if (hasWords) shadeSustain(ctx, frame, plan, timing);
 
     // 3. Inner Stroke Illumination Pass ("亮" lights up from inside its own strokes, "光" warms under spotlight)
     if (mods) {

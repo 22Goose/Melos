@@ -118,7 +118,7 @@ public sealed class ApplicationVolumeService
         lock (_gate)
         {
             var aggregates = new Dictionary<string, Aggregate>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, _) =>
+            ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, control) =>
             {
                 if (!aggregates.TryGetValue(processName, out var aggregate))
                 {
@@ -132,7 +132,8 @@ public sealed class ApplicationVolumeService
                     state,
                     level,
                     muted,
-                    includeIcons ? _iconService.GetIconData(processId, iconPath) : null);
+                    includeIcons ? _iconService.GetIconData(processId, iconPath) : null,
+                    SessionId(control));
             });
 
             var currentAggregate = aggregates.Values
@@ -157,61 +158,67 @@ public sealed class ApplicationVolumeService
         }
     }
 
-    /// <summary>
-    /// 将指定进程的所有匹配音频会话设置为限制后的百分比，并报告是否至少更新一项。
-    /// Applies the clamped percentage to all matching audio sessions for a process and reports whether any session changed.
-    /// </summary>
-    public bool SetApplicationVolume(string processName, int volumePercent)
+    /// <summary>调整当前会话组的音量。 / Sets the level for the current session group.</summary>
+    public bool SetApplicationVolume(string processName, int volumePercent) =>
+        ApplyToProcess(processName, volumePercent, false, null, () => true);
+
+    /// <summary>切换当前会话组的静音状态。 / Mutes or unmutes the current session group.</summary>
+    public bool SetApplicationMute(string processName, bool muted) =>
+        ApplyToProcess(processName, null, muted, null, () => true);
+
+    internal bool ApplyToProcess(string processName, int? percent, bool mute,
+        ApplicationVolumeSnapshot? expected, Func<bool> current)
     {
         lock (_gate)
         {
-            var target = Math.Clamp(volumePercent, 0, 100) / 100f;
-            var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
-            {
-                if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
-
-                var context = VolumeEventContext;
-                Marshal.ThrowExceptionForHR(volume.SetMasterVolume(target, ref context));
-                if (target > 0)
-                {
-                    context = VolumeEventContext;
-                    Marshal.ThrowExceptionForHR(volume.SetMute(false, ref context));
-                }
-
-                changed = true;
-            });
-            return changed;
+            if (!current()) return false;
+            var actual = GetApplicationsCore(null, null, includeIcons: false)
+                .FirstOrDefault(item => string.Equals(item.ProcessName, processName, StringComparison.OrdinalIgnoreCase));
+            if (actual is null) return false;
+            if (expected is not null) actual = actual with { OutputVersion = expected.OutputVersion };
+            return ApplyToSessions(expected ?? actual, actual, percent, mute, current);
         }
     }
 
-    /// <summary>
-    /// 将指定进程的所有匹配音频会话设为静音/取消静音，并报告是否至少更新一项。
-    /// 与 SetApplicationVolume 一样走会话枚举；调用方（面板静音按钮）随后重读快照以反映真实状态。
-    /// Sets mute on all matching audio sessions for a process and reports whether any session changed.
-    /// Enumerates sessions exactly like SetApplicationVolume; the caller (the panel's mute button) re-reads
-    /// the snapshot afterwards to reflect the real state.
-    /// </summary>
-    public bool SetApplicationMute(string processName, bool muted)
+    private static string? SessionId(ISimpleAudioVolume control) =>
+        ((IAudioSessionControl2)control).GetSessionInstanceIdentifier(out var id) >= 0 &&
+        !string.IsNullOrEmpty(id) ? id : null;
+
+    internal static bool MatchesSession(ApplicationVolumeSnapshot route, AudioSessionState state, string? id) =>
+        state == (route.HasActiveSession ? AudioSessionState.Active : AudioSessionState.Inactive) &&
+        id is not null && Array.BinarySearch(route.SessionIds, id, StringComparer.Ordinal) >= 0;
+
+    // An intentional positive adjustment may lift a mute the user saw. Do not unmute
+    // individual muted streams in a mixed group or a newly muted stream.
+    internal static bool ShouldUnmute(ApplicationVolumeSnapshot expected, ApplicationVolumeSnapshot actual, int percent) =>
+        percent > 0 && expected.IsMuted && actual.IsMuted;
+
+    internal bool ApplyToSessions(ApplicationVolumeSnapshot expected, ApplicationVolumeSnapshot actual,
+        int? percent, bool mute, Func<bool> current)
     {
         lock (_gate)
         {
-            var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
+            if (!expected.SameRoute(actual) || actual.SessionIds.Length == 0 || !current()) return false;
+            var changed = 0;
+            ForEachSession((_, candidate, _, _, _, state, _, muted, volume) =>
             {
-                if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                if (!string.Equals(candidate, actual.ProcessName, StringComparison.OrdinalIgnoreCase) ||
+                    !MatchesSession(actual, state, SessionId(volume)) || !current()) return;
 
                 var context = VolumeEventContext;
-                Marshal.ThrowExceptionForHR(volume.SetMute(muted, ref context));
-                changed = true;
+                if (percent is int level)
+                {
+                    Marshal.ThrowExceptionForHR(volume.SetMasterVolume(Math.Clamp(level, 0, 100) / 100f, ref context));
+                    if (muted && ShouldUnmute(expected, actual, level) && current())
+                        Marshal.ThrowExceptionForHR(volume.SetMute(false, ref context));
+                }
+                else
+                {
+                    Marshal.ThrowExceptionForHR(volume.SetMute(mute, ref context));
+                }
+                changed++;
             });
-            return changed;
+            return changed == actual.SessionIds.Length && current();
         }
     }
 
@@ -340,6 +347,7 @@ public sealed class ApplicationVolumeService
         private double _total;
         private int _count;
         private bool _allMuted = true;
+        private readonly List<string> _sessionIds = [];
         private string? _sessionName;
         private string? _executablePath;
         private byte[]? _iconData;
@@ -352,7 +360,7 @@ public sealed class ApplicationVolumeService
             ? ResolveFallbackDisplayName(ProcessName, _executablePath)
             : _sessionName;
 
-        public void Add(string? displayName, string? executablePath, AudioSessionState state, float volume, bool muted, byte[]? iconData)
+        public void Add(string? displayName, string? executablePath, AudioSessionState state, float volume, bool muted, byte[]? iconData, string? sessionId = null)
         {
             if (string.IsNullOrWhiteSpace(_sessionName) && !string.IsNullOrWhiteSpace(displayName))
             {
@@ -376,8 +384,10 @@ public sealed class ApplicationVolumeService
                 _total = 0;
                 _count = 0;
                 _allMuted = true;
+                _sessionIds.Clear();
             }
 
+            if (sessionId is not null) _sessionIds.Add(sessionId);
             _total += volume;
             _count++;
             _allMuted &= muted;
@@ -401,7 +411,11 @@ public sealed class ApplicationVolumeService
             _count == 0 ? 0 : (int)Math.Round(_total / _count * 100),
             _allMuted,
             isCurrentMedia,
-            _iconData);
+            _iconData)
+        {
+            HasActiveSession = HasActiveSession,
+            SessionIds = _sessionIds.Count == _count ? _sessionIds.Order(StringComparer.Ordinal).ToArray() : []
+        };
     }
 
     private enum EDataFlow { Render, Capture, All }

@@ -41,16 +41,27 @@
     }
     g.restore();
   }
-  function film(g,t) {
-    g.fillStyle='rgba(62,23,41,.16)';g.fillRect(0,0,1,1);
-    pool(g,.08+.04*Math.sin(t*.081),.12,.62,.75,[[0,'rgba(255,195,120,.58)'],[.47,'rgba(241,119,76,.23)'],[1,'rgba(217,113,88,0)']]);
-    pool(g,.90,.76,.62,.85,[[0,'rgba(56,23,62,.70)'],[.60,'rgba(72,34,66,.31)'],[1,'rgba(62,30,51,0)']]);
-    foldedEdge(g,t,.02,.165,'255,173,110');
-    foldedEdge(g,t,.179,.067,'98,33,66');
-    pool(g,.73+Math.sin(t*.049)*.10,-.27,.41,.83,[[0,'rgba(255,222,174,.36)'],[.6,'rgba(222,141,127,.13)'],[1,'rgba(222,141,127,0)']]);
+  function paint(light,base,role,level,weight,alpha) {
+    const color = light?.tone(base,role,level,weight) || base;
+    const channels = [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');
+    return alpha == null ? channels : 'rgba('+channels+','+alpha+')';
+  }
+  function film(g,t,light) {
+    // Let the hot side of the fold keep a little amber, with its reverse
+    // taking the darker album pigment. The two edges travel together.
+    g.fillStyle=paint(light,'#3e1729',1,.15,.68,.16);g.fillRect(0,0,1,1);
+    const amount = light?.amount || 0;
+    pool(g,.08+.04*Math.sin(t*.081),.12,.62,.75,[
+      [0,paint(light,'#ffc378',3,.81,.42,.58+.17*amount)],[.47,paint(light,'#f1774c',1,.59,.52,.23)],[1,'rgba(217,113,88,0)']]);
+    pool(g,.90,.76,.62,.85,[
+      [0,paint(light,'#38173e',0,.11,.72,.70)],[.60,paint(light,'#482242',1,.19,.75,.31)],[1,'rgba(62,30,51,0)']]);
+    foldedEdge(g,t,.02,.165,paint(light,'#ffad6e',3,.76,.48));
+    foldedEdge(g,t,.179,.067,paint(light,'#622142',0,.21,.79));
+    pool(g,.73+Math.sin(t*.049)*.10,-.27,.41,.83,[
+      [0,paint(light,'#ffdeae',2,.84,.75,.36)],[.6,paint(light,'#de8d7f',1,.64,.78,.13)],[1,'rgba(222,141,127,0)']]);
   }
   const gaussian=x=>Math.exp(-x*x);
-  let waterGlass;
+  let waterGlass,litGlass,lastLight;
   function makeWaterGlass() {
     const c=document.createElement('canvas');c.width=720;c.height=456;
     const surface=c.getContext('2d'),image=surface.createImageData(c.width,c.height);
@@ -78,11 +89,38 @@
     }
     surface.putImageData(image,0,0);return c;
   }
-  function water(g,t) {
+  function reflectedGlass(light) {
+    if (!light) return waterGlass;
+    if (lastLight === light) return litGlass;
+    if (!litGlass) {
+      litGlass=document.createElement('canvas');
+      litGlass.width=waterGlass.width;
+      litGlass.height=waterGlass.height;
+    }
+    // Carry the reflection along the moving caustic's own silhouette.
+    const g=litGlass.getContext('2d');
+    g.save();
+    g.globalCompositeOperation='copy';
+    g.drawImage(waterGlass,0,0);
+    g.globalCompositeOperation='source-atop';
+    const ramp=g.createLinearGradient(0,litGlass.height,litGlass.width,0);
+    ramp.addColorStop(0,light.tone('#46aaa4',3,.76,.63));
+    ramp.addColorStop(.70,light.tone('#9298cd',2,.83,.85));
+    ramp.addColorStop(1,light.tone('#9298cd',1,.68,.81));
+    g.globalAlpha=.89*light.amount;
+    g.fillStyle=ramp;
+    g.fillRect(0,0,litGlass.width,litGlass.height);
+    g.restore();
+    lastLight=light;
+    return litGlass;
+  }
+  function water(g,t,light) {
     if(!waterGlass)waterGlass=makeWaterGlass();
-    pool(g,.07,.87,.82,.79,[[0,'rgba(5,102,102,.78)'],[.53,'rgba(8,67,86,.44)'],[1,'rgba(8,58,77,0)']]);
-    pool(g,.80,-.12,.59,.78,[[0,'rgba(98,132,165,.65)'],[.47,'rgba(51,94,142,.31)'],[1,'rgba(45,76,124,0)']]);
-    g.drawImage(waterGlass,-.083+.033*Math.sin(t*.068),-.075+.028*Math.sin(t*.09+.6),1.16,1.15);
+    pool(g,.07,.87,.82,.79,[[0,paint(light,'#056666',1,.36,.29,.78)],
+      [.53,paint(light,'#084356',0,.23,.39,.44)],[1,'rgba(8,58,77,0)']]);
+    pool(g,.80,-.12,.59,.78,[[0,paint(light,'#6284a5',2,.51,.78,.65)],
+      [.47,paint(light,'#335e8e',3,.34,.66,.31)],[1,'rgba(45,76,124,0)']]);
+    g.drawImage(reflectedGlass(light),-.083+.033*Math.sin(t*.068),-.075+.028*Math.sin(t*.09+.6),1.16,1.15);
   }
   function waterline(screenX,t) {
     const u=(screenX+.083-.033*Math.sin(t*.068))/1.16;
@@ -94,8 +132,11 @@
   function drawBackground(g,frame,theme){
     const t=frame.reduced?0:frame.t;
     g.save();g.scale(frame.w,frame.h);
-    if(theme==='dusk')film(g,t);else water(g,t);
+    const warmth=frame.filmAmount ?? (theme==='dusk'?1:0);
+    const alpha=g.globalAlpha;
+    if(warmth<1){g.globalAlpha=alpha*(1-warmth);water(g,t,frame.coverLight)}
+    if(warmth>0){g.globalAlpha=alpha*warmth;film(g,t,frame.coverLight)}
     g.restore();
   }
-  window.focusCoverFields={ filmEdge,waterline,drawBackground,deactivate() { waterGlass = undefined; } };
+  window.focusCoverFields={ filmEdge,waterline,drawBackground,deactivate() { waterGlass = litGlass = lastLight = undefined; } };
 })();

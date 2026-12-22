@@ -162,8 +162,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             var applications = await Task.Run(() => _volumeService.GetApplications(
                 _mediaSessionService.SelectedSourceId,
                 _mediaSessionService.SelectedSourceName)).WaitAsync(TimeSpan.FromSeconds(3));
-            var rows = applications.Select(application =>
+            if (_disposed || output != OutputVersion) return;
+            var rows = applications.Select(read =>
             {
+                var application = read with { OutputVersion = output };
                 var row = Applications.FirstOrDefault(existing => string.Equals(existing.ProcessName, application.ProcessName, StringComparison.OrdinalIgnoreCase));
                 if (row is null) return new ApplicationVolumeItemViewModel(application, QueueApplicationVolume);
                 row.Synchronize(application, !_volumeApplyVersions.ContainsKey(row.ProcessName) &&
@@ -261,7 +263,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     internal async Task<ApplicationVolumeItemViewModel?> ReadMenuVolumeAsync(MediaSnapshot source)
     {
         if (!source.IsConnected) return null;
-        var volume = await Task.Run(() => _volumeService.GetCurrentMediaVolume(source.SourceId, source.SourceName))
+        var volume = await Task.Run(() => _audioInteraction.GetMediaVolume(source.SourceId, source.SourceName))
             .WaitAsync(TimeSpan.FromSeconds(3));
         return volume is null ? null : new ApplicationVolumeItemViewModel(volume, QueueApplicationVolume);
     }
@@ -330,6 +332,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         int version,
         TimeSpan delay)
     {
+        var snapshot = application.Snapshot;
+        var edit = application.EditVersion;
+        var mediaEdit = snapshot.SourceId is null ? 0 : _audioInteraction.BeginMediaEdit();
         bool IsCurrent() => !_disposed &&
             _volumeApplyVersions.TryGetValue(application.ProcessName, out var current) && current == version;
         string? error = null;
@@ -341,7 +346,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             }
 
             if (!await _volumeWrites.RunAsync(
-                    () => Task.Run(() => _volumeService.SetApplicationVolume(application.ProcessName, volumePercent)),
+                    () => Task.Run(() => _audioInteraction.ApplyVolumeChange(snapshot, volumePercent, false, mediaEdit,
+                        () => !_disposed && edit == application.EditVersion)),
                     IsCurrent, CancellationToken.None))
                 error = Translations.Get("Audio.Volume.Unavailable");
         }

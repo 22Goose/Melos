@@ -273,6 +273,10 @@ internal static class NetEaseClientFavorite
                     if (!SameArtist(names, snapshot.Artist) || !item.TryGetProperty("id", out var identifier) ||
                         !long.TryParse(identifier.ToString(), out long id) || !AcceptsSongId(snapshot, id))
                         continue;
+                    if (song.TryGetProperty("album", out var album) && album.ValueKind == JsonValueKind.Object &&
+                        album.TryGetProperty("name", out var label) && label.ValueKind == JsonValueKind.String &&
+                        RecordingAlbum.Conflicts(snapshot.LyricsAlbum, label.GetString()))
+                        continue;
                     if (matchedId.HasValue && matchedId != id)
                         return null;
                     matchedId = id;

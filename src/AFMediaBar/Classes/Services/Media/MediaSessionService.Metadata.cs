@@ -110,18 +110,19 @@ public sealed partial class MediaSessionService
 
         if (failure is not null) LogRefreshError("metadata", failure);
         RefreshAfterMetadata(session, titleOnly, (oldTitle, oldArtist, oldAlbum),
-            (properties?.Title, properties?.Artist, properties?.AlbumTitle));
+            (properties?.Title, properties?.Artist, properties?.AlbumTitle),
+            NetEaseTransport.IsSource(session.Id) && properties?.Thumbnail is not null);
         state.NotifyTitleReaders();
     }
 
     private void RefreshAfterMetadata(MediaSession session, bool titleOnly,
         (string? Title, string? Artist, string? Album) previous,
-        (string? Title, string? Artist, string? Album) current)
+        (string? Title, string? Artist, string? Album) current, bool hasNetEaseThumbnail)
     {
         // A session the menu asked about can become the active source during the read.
         if (_selection.SelectedKey == session.Id)
         {
-            if (ShouldRefreshArtworkAfterMetadata(session.Id, previous, current, _lastSnapshot.Artwork is not null))
+            if (ShouldRefreshArtworkAfterMetadata(session.Id, previous, current, _lastSnapshot.Artwork is not null, hasNetEaseThumbnail))
                 Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             ScheduleRefresh();
         }
@@ -137,10 +138,10 @@ public sealed partial class MediaSessionService
 
     internal static bool ShouldRefreshArtworkAfterMetadata(string sourceId,
         (string? Title, string? Artist, string? Album) previous,
-        (string? Title, string? Artist, string? Album) current, bool hasArtwork) =>
-        // BUG-566: Apple Music can publish the new title with the old thumbnail, then
+        (string? Title, string? Artist, string? Album) current, bool hasArtwork, bool hasNetEaseThumbnail = false) =>
+        // BUG-566 / BUG-677: both players can publish the new title with the old thumbnail, then
         // correct just the thumbnail. This runs on metadata reads, not timeline ticks.
-        IsAppleMusic(sourceId) || previous.Title is null || previous != current || !hasArtwork;
+        IsAppleMusic(sourceId) || hasNetEaseThumbnail || previous.Title is null || previous != current || !hasArtwork;
 
     private static Task<bool> HasNoTrackClockAsync(GlobalSystemMediaTransportControlsSession control) =>
         Task.Run(() =>

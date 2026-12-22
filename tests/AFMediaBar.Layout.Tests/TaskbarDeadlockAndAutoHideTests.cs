@@ -477,6 +477,86 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         StringAssert.Contains(repair, "DispatcherPriority.Input");
     }
 
+    [STATestMethod]
+    public void Bug686_DesktopReorderRestoresThePopupBehindTheMenuWithoutMovingIt()
+    {
+        // The same three windows, with the tray raised after the press checks have ended.
+        using var tray = TestTrayDocking.VisibleTray("Late tray");
+        using var popup = TestTrayDocking.VisibleTray("Late capsule");
+        using var menu = TestTrayDocking.VisibleTray("Flyout");
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(service.DockAndPump(popup.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(popup.Handle, tray.Handle);
+        Assert.IsTrue(GetWindowRect(popup.Handle, out var before));
+        const uint flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        // HWND_TOPMOST alone does not fix the order within the band on a busy desktop.
+        Assert.IsTrue(SetWindowPos(menu.Handle, -1, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(popup.Handle, tray.Handle, 0, 0, 0, 0, flags));
+
+        nint[] Order()
+        {
+            var order = new List<nint>();
+            Assert.IsTrue(EnumWindows((window, _) =>
+            {
+                if (window == tray.Handle || window == popup.Handle || window == menu.Handle)
+                    order.Add(window);
+                return true;
+            }, 0));
+            return order.ToArray();
+        }
+
+        var desktop = GetDesktopWindow();
+        Assert.AreNotEqual(IntPtr.Zero, desktop);
+        Assert.IsTrue(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_REORDER, desktop, -4, 0));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_REORDER, menu.Handle, -4, 0));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_REORDER, desktop, -4, 1));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_REORDER, desktop, OBJID_WINDOW, 0));
+        Assert.IsFalse(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_FOCUS, desktop, -4, 0));
+
+        CollectionAssert.AreEqual(new[] { menu.Handle, tray.Handle, popup.Handle }, Order());
+        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, move: false));
+        CollectionAssert.AreEqual(new[] { menu.Handle, popup.Handle, tray.Handle }, Order());
+        Assert.IsTrue(GetWindowRect(popup.Handle, out var after));
+        Assert.AreEqual(before, after);
+        Assert.AreNotEqual(popup.Handle, GetForegroundWindow());
+    }
+
+    [TestMethod]
+    public void Bug686_OnlyTheBoundShellCanRequestDesktopRepairAndPressChecksStop()
+    {
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(),
+            "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        var desktop = host.Split("TaskbarHostMessagePolicy.IsDesktopReorder(")[1]
+            .Split("TaskbarHostMessagePolicy.IsDockOrderEvent(")[0];
+        StringAssert.Contains(desktop, "hook == _taskbarLocationHook");
+        StringAssert.Contains(desktop, "current.ThreadId == eventThread");
+        StringAssert.Contains(desktop, "current.Tray == _hookedTaskbarHandle");
+        StringAssert.Contains(desktop, "QueueDockOrderRepair(current)");
+        Assert.IsFalse(desktop.Contains("AlignIndependent("));
+        var recheck = host.Split("private void RecheckAfterTaskbarPress(")[1].Split("private void QueueDockOrderRepair(")[0];
+        StringAssert.Contains(recheck, "--_remainingDockPressChecks > 0");
+        StringAssert.Contains(recheck, "_dockPressRecheck.Stop()");
+    }
+
+    [TestMethod]
+    public void Bug682_FailedRevealDoesNotProbeTheSameUnresponsiveTrayEveryFrame()
+    {
+        var probe = new TaskbarRecoveryPolicy.VisibilityProbe();
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        Assert.IsTrue(probe.TryStart(dock, 0));
+        Assert.IsFalse(probe.TryStart(dock, 16));
+        probe.Complete(null, 120);
+        for (long now = 121; now < 720; now += 4)
+            Assert.IsFalse(probe.TryStart(dock, now));
+        Assert.IsTrue(probe.TryStart(dock, 720));
+        probe.Complete(null, 840);
+        var replacement = dock with { Tray = 5 };
+        Assert.IsTrue(probe.TryStart(replacement, 841));
+        probe.Complete(842, 842);
+        Assert.IsTrue(probe.TryStart(replacement, 843));
+    }
+
     [TestMethod]
     public void Bug667_IndependentPressChecksOrderAfterShellProcessingEvenWithoutFocusEvents()
     {
@@ -487,7 +567,9 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         var press = host.Split("internal void ObserveTaskbarPress(")[1].Split("private void QueueDockOrderRepair(")[0];
         StringAssert.Contains(press, "_independentDock is not { } dock");
         StringAssert.Contains(press, "ContainsPointer(_taskbarMotionState.LastRect");
-        StringAssert.Contains(press, "if (!_dockPressPending)");
+        StringAssert.Contains(press, "_pressedDock = dock;");
+        Assert.IsTrue(Regex.IsMatch(press, @"_dockPressRecheck\.Stop\(\);\s*_dockPressRecheck\.Start\(\);"));
+        StringAssert.Contains(press, "_pressedDock = null;");
         StringAssert.Contains(press, "_independentDock == dock");
         Assert.AreEqual(2, press.Split("QueueDockOrderRepair(dock);").Length - 1);
         Assert.IsFalse(press.Contains("SetForegroundWindow"));
@@ -661,6 +743,35 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         StringAssert.Contains(anchor, "protected override void OnActivated");
         StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "MainWindow.xaml.cs")),
             "panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY)");
+    }
+
+    [STATestMethod]
+    public void Bug681_DismissBeforeBackgroundAndDiscardPendingWorkOnClose()
+    {
+        var windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        var main = File.ReadAllText(Path.Combine(windows, "MainWindow.xaml.cs")).Split("private void MouseInputMonitor_OnLeftButtonPressed(")[1];
+        int dismiss = main.IndexOf("panel.DismissPassivePanelOutside(", StringComparison.Ordinal);
+        Assert.IsTrue(dismiss > 0 && dismiss < main.IndexOf("Dispatcher.BeginInvoke(", StringComparison.Ordinal));
+        var panel = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.xaml.cs"));
+        StringAssert.Contains(panel.Split("private void Window_Deactivated(")[1].Split("private async void Window_PreviewKeyDown")[0],
+            "}, PanelTransitionPriority);");
+        StringAssert.Contains(panel.Split("internal void RequestClose()")[1].Split("void QueueClose()")[0], "CancelDeferredOpenRefresh();");
+        StringAssert.Contains(panel.Split("private void OnClosed(")[1], "CancelDeferredOpenRefresh();");
+
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var type = typeof(TaskbarFullPanelWindow);
+        var card = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        var field = type.GetField("_deferredOpenRefresh", flags)!;
+        var cancel = type.GetMethod("CancelDeferredOpenRefresh", flags)!;
+        for (int i = 0; i < 24; i++)
+        {
+            var operation = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => Assert.Fail("A retired panel was refreshed.")));
+            field.SetValue(card, operation);
+            cancel.Invoke(card, null);
+            Assert.IsNull(field.GetValue(card));
+            Assert.AreEqual(DispatcherOperationStatus.Aborted, operation.Status);
+        }
     }
 
     [STATestMethod]

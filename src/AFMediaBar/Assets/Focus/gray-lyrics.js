@@ -5,6 +5,8 @@
     ? new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
     : null;
   const wordSegmenter = segmenter && new Intl.Segmenter('zh-CN', { granularity: 'word' });
+  const japaneseWords = segmenter && new Intl.Segmenter('ja', { granularity: 'word' });
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const whitespace = /^\s+$/u;
   const latinWordChar = /^(?!.*\u20e3)[\p{Script=Latin}\p{Number}]/u;
   const wordJoiner = /^['’.‐‑-]$/u;
@@ -111,7 +113,9 @@
 
   function classifyBreaks(text, parts, chars, opens, closes) {
     const phraseEnds = new Set();
-    if (Array.isArray(parts) && parts.join('') === text) {
+    // Character-level timestamps are not phrase boundaries. Prefer pauses
+    // and whole words when a provider timestamps every individual syllable.
+    if (Array.isArray(parts) && parts.length < chars.length * .75 && parts.join('') === text) {
       let position = 0;
       for (const part of parts) {
         position += part.length;
@@ -119,7 +123,9 @@
       }
     }
     const wordEnds = new Set();
-    for (const { index } of wordSegmenter?.segment(text) || []) wordEnds.add(index);
+    const japanese = kana.test(text);
+    const words = japanese ? japaneseWords : wordSegmenter;
+    for (const { index } of words?.segment(text) || []) wordEnds.add(index);
 
     const breaks = [];
     let offset = 0;
@@ -135,8 +141,12 @@
         || (leftWord && wordJoiner.test(after) && latinWordChar.test(chars[i + 1] || ''))
         || (rightWord && wordJoiner.test(before) && latinWordChar.test(chars[i - 2] || ''))) continue;
 
-      const strongBreak = phraseEnds.has(offset) || whitespace.test(before) || clauseEnd.test(before);
-      breaks.push({ index: i, penalty: strongBreak ? 0 : wordEnds.has(offset) ? 1 : 2 });
+      if (japanese && /^[ぁぃぅぇぉっゃゅょァィゥェォッャュョー]$/u.test(after)) continue;
+      const word = wordEnds.has(offset);
+      const pause = whitespace.test(before) || clauseEnd.test(before);
+      // Keep a Japanese particle with the preceding word when possible.
+      const phrase = japanese ? word && /^[がをではにへともて]$/u.test(before) : phraseEnds.has(offset);
+      breaks.push({ index: i, penalty: pause ? 0 : phrase ? .25 : word ? .65 : 1.5 });
     }
     return breaks;
   }
@@ -144,11 +154,11 @@
   function chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, maxHeight) {
     const whole = measureRow(0, chars.length);
     const single = { rows: [whole], size: Math.min(preferredSize, safeWidth / Math.max(0.25, whole.emWidth)) };
-    if (single.size >= Math.min(72, preferredSize * 0.84)) return single;
+    if (single.size >= preferredSize * .84) return single;
 
     const breaks = classifyBreaks(text, parts, chars, opens, closes);
     const wrappedSize = preferredSize * 0.86;
-    const minWrappedSize = Math.min(30, wrappedSize * 0.72);
+    const minWrappedSize = wrappedSize * 0.72;
     const best = { 2: null, 3: null };
 
     function consider(rows, penalty) {
@@ -195,12 +205,14 @@
 
   function layout(ctx, frame, stage, inkStyle, reserveStickers = false) {
     const { w, h, text, parts } = frame;
+    const hasTranslation = reserveStickers && Boolean(frame.hasTranslation);
     const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
     const stageId = typeof stage === 'string' ? stage : (stage?.id || 'cyber');
     const styleKey = inkStyle || (typeof stage === 'object' ? stage?.inkStyle : null) || 'silk';
     if (cached && cached.w === w && cached.h === h && cached.text === text &&
         cached.stageId === stageId && cached.styleKey === styleKey && cached.density === density &&
-        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers) {
+        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers &&
+        cached.hasTranslation === hasTranslation) {
       if (cached.parts === parts) return cached;
       if (Array.isArray(parts) && parts.length === cached.parts?.length &&
           parts.every((part, index) => part === cached.parts[index])) {
@@ -224,6 +236,9 @@
       typo.weight = 400;
     }
     const chars = splitGraphemes(text);
+    const brief = chars.length <= 5;
+    if (brief) typo.tracking = Math.max(.11, typo.tracking);
+    else if (chars.length > 15) typo.tracking = Math.min(.055, typo.tracking);
     const faces = chars.map(ch => {
       if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;
       if (!flagSequence.test(ch)) return emojiFamily;
@@ -249,7 +264,7 @@
       const nextWest = !faces[i + 1] && westernGlyph.test(next);
       if (opens[i] || closes[i + 1]) return 0.012;
       // Display-scale Latin headlines look far cleaner with subtle optical tightening than loose CJK tracking.
-      if (curWest && nextWest) return -0.012;
+      if (curWest && nextWest) return brief ? .006 : -.012;
       // Mixed CJK <-> Latin boundary gets crisp editorial breathing room.
       if (curWest !== nextWest) return 0.065;
       return typo.tracking;
@@ -267,7 +282,7 @@
     }
 
     const safeWidth = Math.min(w * 0.82, h * 1.70);
-    const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.07 : 1;
+    const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.14 : 1;
     const preferredSize = Math.min(140, Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145) * (type?.scale || 1));
     const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
     const font = textFont(size);
@@ -351,7 +366,7 @@
 
     ctx.restore();
     cached = {
-      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers,
+      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers, hasTranslation,
       w, h,
       size,
       font,

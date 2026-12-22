@@ -152,6 +152,123 @@ public sealed class SodaMusicContentionTests
     }
 
     [STATestMethod]
+    [DataRow("native")]
+    [DataRow("display")]
+    [DataRow("steady")]
+    [DataRow("timeout")]
+    public void Bug675_LateReadCannotPublishAcrossSessionOrSleepBoundaries(string mode) =>
+        RunWithDispatcher(async () =>
+        {
+            var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var titles = new List<string>();
+            using var release = new ManualResetEventSlim();
+            int reads = 0;
+            using var provider = new SodaMusicMediaProvider(token =>
+            {
+                if (Interlocked.Increment(ref reads) != 1) return new("C", "Artist", 2, 160, true);
+                entered.TrySetResult(token);
+                release.Wait(TimeSpan.FromSeconds(5));
+                return new("A", "Artist", 11, 120, true);
+            }, (_, _, _, _) => false);
+            provider.Observe(new("A", "Artist", 9, 120, true), DateTimeOffset.UtcNow);
+            provider.SnapshotChanged += (_, snapshot) =>
+            {
+                if (snapshot is null) return;
+                titles.Add(snapshot.Title);
+                if (snapshot.Title == "C") recovered.TrySetResult();
+            };
+            provider.Start();
+            try
+            {
+                var token = await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                if (mode == "native")
+                {
+                    provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected with
+                        { IsConnected = true, SourceId = provider.PrimarySourceId, Title = "B" });
+                    provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected);
+                }
+                if (mode == "display")
+                {
+                    provider.Prune(MemoryPruneLevel.DisplayOff);
+                    provider.Prune(MemoryPruneLevel.None);
+                }
+                if (mode == "timeout")
+                {
+                    await Task.Delay(2300);
+                    Assert.IsTrue(token.IsCancellationRequested);
+                    Assert.AreEqual(1, reads);
+                }
+            }
+            finally { release.Set(); }
+            await recovered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            CollectionAssert.AreEqual(mode == "steady" ? new[] { "A", "C" } : new[] { "C" }, titles);
+        });
+
+    [STATestMethod]
+    public void Bug675_EnteredCommandCannotSendAfterDisplayReturns() =>
+        RunWithDispatcher(async () =>
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            int sent = 0;
+            using var provider = new SodaMusicMediaProvider(_ => null, (_, _, _, current) =>
+            {
+                entered.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(3));
+                if (!current()) return false;
+                Interlocked.Increment(ref sent);
+                return true;
+            });
+            provider.Observe(new("A", "Artist", 9, 120, true), DateTimeOffset.UtcNow);
+            var first = provider.TryExecuteCommandAsync(MediaTransportCommand.Next);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                provider.Prune(MemoryPruneLevel.DisplayOff);
+                provider.Prune(MemoryPruneLevel.None);
+            }
+            finally { release.Set(); }
+            Assert.IsFalse(await first);
+            Assert.AreEqual(0, sent);
+        });
+
+    [STATestMethod]
+    public void Bug675_EnteredCommandReleasesSharedQueueButRetainsExclusiveAccessUntilReturn() =>
+        RunWithDispatcher(async () =>
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            int calls = 0, sent = 0;
+            using var provider = new SodaMusicMediaProvider(_ => null, (_, _, _, current) =>
+            {
+                Interlocked.Increment(ref calls);
+                entered.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(5));
+                if (!current()) return false;
+                Interlocked.Increment(ref sent);
+                return true;
+            });
+            provider.Observe(new("A", "Artist", 9, 120, true), DateTimeOffset.UtcNow);
+            var queue = new PanelAudioCommandQueue();
+            var first = queue.RunAsync(() => provider.TryExecuteCommandAsync(MediaTransportCommand.Next),
+                () => true, CancellationToken.None);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                var nextPlayer = queue.RunAsync(() => Task.FromResult(true), () => true, CancellationToken.None);
+                Assert.IsTrue(await nextPlayer.WaitAsync(TimeSpan.FromSeconds(3)));
+                Assert.IsFalse(await first);
+                Assert.IsFalse(await provider.TryExecuteCommandAsync(MediaTransportCommand.Next));
+                Assert.AreEqual(1, calls);
+            }
+            finally { release.Set(); }
+            Assert.IsTrue(await provider.TryExecuteCommandAsync(MediaTransportCommand.Next));
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual(1, sent);
+        });
+
+    [STATestMethod]
     [DataRow(120, true)]
     [DataRow(450, true)]
     [DataRow(1100, false)]

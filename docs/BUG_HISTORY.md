@@ -2023,3 +2023,113 @@
 - **根因**　首帧后的交互恢复、预览退出和收起后的关窗排在 Background。持续输入使后台优先级的工作无法运行。这时仍能处理其他输入，与界面线程持锁停顿分开处理。
 - **修复**　首帧之后按 Loaded 优先级异步完成可见状态和交互恢复。预览退出及关窗也离开当前输入或动画回调后执行。保留过期请求检查、被动显示、减少动效和原帧率。设备、诊断与红心读取继续延后。
 - **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug672_FirstFrameAndCloseAreNotStarvedByQueuedInput、Bug553_PreviewIsReleasedImmediatelyButItsHwndClosesAfterInputReturns。隔离桌面 60 帧持续输入，播放态首轮检查已有波形订阅，约 400 毫秒达到全尺寸。模拟卡片关闭时仍有输入，收起和退出正常完成。仍未在反馈机查证永久卡死。
+
+### BUG-673｜专注换歌在后台重新编码未缩放的解码帧时可能丢失封面
+
+- **复现**　全屏封面测试使用 BitmapFrame 从本地文件解码并冻结。增加输出尺寸后，部分封面无需缩放。后台重新编码时触发跨线程访问异常。该输入在独立验收中可复现，未确认实际播放器是否提供相同类型的原图。
+- **根因**　从未缩放的 BitmapFrame 新建 JPEG 帧时，默认重载尝试读取原解码器的元数据。解码器仍受创建线程限制。
+- **修复**　只传入封面像素，跳过原始元数据、缩略图和颜色上下文的复制。保留后台编码和过期结果检查。
+- **回归锚点**　FocusAlbumPaletteTests.Bug673_UnscaledDecodedCoverCanBePrintedOnAnotherThread。
+
+### BUG-674｜QQ 音乐稍晚返回歌词时，长前奏也可能跳过专辑转场
+
+- **复现**　实际播放中观测到换曲后约 2.96 秒才有歌词，独立读取同一录音的首句为 21.715 秒。模拟先收到封面、随后才收到该时间轴时，旧版未生成转场。未在前台操作用户播放器复现。
+- **根因**　封面就绪与等候首句时间共用 2 秒期限，短于单个歌词源的正常请求时间。
+- **修复**　仅当新封面已及时到达、仍在等该曲的歌词时，允许开头 5 秒内补齐时序。继续校验当前封面、暂停、首句余量和解码耗时。等待期间不遮住画面。
+- **回归锚点**　FocusAlbumPaletteTests.Bug674_LateQqTimingReusesThePreparedCover。日用 test.6 起已取消换歌全屏展示封面，改为背景变色与文字过渡。tests/focus-album-reveal.test.mjs 验证延迟到达的歌词或封面不会触发二次淡出。
+
+### BUG-675｜汽水音乐恢复后又发出旧曲，慢命令占住其他播放器的队列
+
+- **版本 / 提交**　V2.0.17 后续候选，关联 DBG-008。
+- **来源**　12 月 22 日隔离探针用真实调度器和虚拟曲目重放系统接管后退出、熄屏后恢复，两种场景各三次都发出旧曲 A。正常连续读取应保留 A、C。已进入的切歌调用长时间不返回时，共用播控队列也会一直等待。
+- **涉及文件**　SodaMusicMediaProvider.cs、SodaMusicContentionTests.cs。
+- **根因**　读取返回时只看当前是否启用，无法识别中间经历过切换。原有 800 毫秒限制只约束等待访问，进入客户端后没有时限。
+- **修复**　系统接管、退出及熄屏时使先前的读取和命令失效。进入客户端两秒后取消请求，停止等待并忽略迟到结果。客户端调用退出前保留独占，避免连续派发。读取超时清除过时快照，原调用退出后可继续轮询。
+- **回归锚点**　SodaMusicContentionTests.Bug675 覆盖会话往返、熄屏恢复、正常顺序、超时后恢复和跨播放器播控。BUG-432 的短等待与串行约束继续通过。未复现反馈机的启动卡死。已经进入系统原生调用的操作无法撤销，若调用始终不退出，汽水本身仍需等待。
+
+### BUG-676｜Apple Music 切到另一张专辑的同名录音时仍可能沿用旧图
+
+- **版本 / 提交**　V2.0.17 后续候选，关联 GitHub #25。
+- **来源**　沿 BUG-566、BUG-572 的延迟缩略图路径回放同名同歌手、专辑不同的两首录音。
+- **涉及文件**　MediaSessionService.cs、MediaSnapshotBuilder.cs、RecordingAlbum.cs、ArtworkRecoveryTests.cs。
+- **根因**　封面核对只比较标题与歌手，换专辑未安排核对。旧专辑的回读可通过检查，空图也能覆盖缓存的媒体属性。
+- **修复**　专辑变化也合并到切歌后的单次核对。已知专辑要求回读匹配，空图不写入核对缓存。两张已知专辑冲突时释放旧封面，保留专辑信息后补时的同曲图片。
+- **回归锚点**　ArtworkRecoveryTests.Bug676、Bug566、Bug572 覆盖专辑往返、过期及空图、进度刷新和并发读取。尚未在反馈版本 Apple Music 上验证。
+
+### BUG-677｜网易云补发封面未更新，同名录音换专辑时红心可能沿用上一首
+
+- **版本 / 提交**　V2.0.17 后续候选，关联 DBG-010。
+- **来源**　沿 BUG-655 回放标题先到、图片晚于定时核对到达，以及相同标题、歌手、时长的录音切换专辑。
+- **涉及文件**　MediaSessionService.Metadata.cs、MediaSessionService.cs、MediaSnapshotBuilder.cs、RecordingAlbum.cs、NetEaseMediaProvider.cs、NetEaseClientFavorite.cs、NetEaseCloudFavoriteClient.cs、QQMusicFavoriteService.NetEase.cs、ArtworkRecoveryTests.cs、NetEaseFavoriteRecordingTests.cs。
+- **根因**　已有图且文字不变时忽略后到的缩略图。客户端与系统曲目信息合并、本地和云端曲库匹配均漏查专辑冲突。缺少编号或仅有窗口标题生成的编号时，两张专辑共用红心查询结果。
+- **修复**　允许网易云后续媒体属性中的缩略图纠正旧图。已知专辑冲突时不合并两首录音，不借用另一首的编号或封面。缺少可靠录音编号时按专辑区分红心查询，保留原有操作顺序检查。
+- **回归锚点**　ArtworkRecoveryTests.Bug677、NetEaseFavoriteRecordingTests.Bug677 覆盖延迟补图、专辑冲突与缺失、临时编号、本地播放列表、私人 FM 及曲库候选。未操作真实收藏，未在网易云 3.1.41 上复测。
+
+### BUG-678｜调节当前播放器音量或静音时，旧输出设备上的会话也被改写
+
+- **版本 / 提交**　基于 V2.0.17 的本地候选，未发布。
+- **来源**　DBG-005，接续 BUG-631。QQ 音乐等应用在多个设备保留同名会话时可达。尚未在反馈机重现无操作静音。
+- **涉及文件**　ApplicationVolumeSnapshot、ApplicationVolumeService、AudioInteractionService、VolumeOutputChangeTests。
+- **根因**　读取只统计活动组，写入却遍历所有同名会话。正音量还会取消每一路静音，包含已经空闲或混合组里单独静音的会话。
+- **修复**　使用同一组音频会话实例读写。全空闲时保留暂停调节，实例信息不完整时放弃写入。只有用户对原先和当前均整组静音的会话主动设置正音量时才随之解除静音。会话标识仅在内存核对。
+- **回归锚点**　VolumeOutputChangeTests.Bug678 覆盖新旧设备枚举顺序、混合静音、暂停、零值、标识缺失与诊断输出。模拟会话，未实际切换设备。
+
+### BUG-679｜切换播放器、输出或调节入口后，旧音量操作可能覆盖新值
+
+- **版本 / 提交**　基于 V2.0.17 的本地候选，未发布。
+- **来源**　DBG-005 代码核查。大卡片或胶囊已排队写入 0%，在延迟期内又从托盘调高音量，前一操作仍可能最后执行。
+- **涉及文件**　AudioInteractionService、TaskbarVolumeSession、TaskbarWindow、TaskbarFullPanelWindow、AudioControlViewModel、ApplicationVolumeItemViewModel、PanelVolumeDragTests、VolumeOutputChangeTests。
+- **根因**　各入口单独淘汰旧请求，拖动只核对进程名，队列放行后未在系统写入前复核播放器、设备及会话实例。
+- **修复**　当前媒体的绝对音量操作与滚轮共用操作顺序，保留滚轮连续增减。拖动遇到同进程会话替换时丢弃旧落点。写入前复核来源和输出版本、会话及操作是否有效。显式选择的混音器应用仍按该应用和输出核对。
+- **回归锚点**　VolumeOutputChangeTests.Bug679、PanelVolumeDragTests.Bug679、Bug246。模拟同名会话替换、来源切回、设备切回、跨入口抢先调节和拖到零。已进入系统的单次写入无法撤回。
+
+### BUG-680｜QQ 音乐跳转可能因未结束的预热或可选底栏读取提前失败
+
+- **版本 / 提交**　基于 V2.0.17 的本地候选，未发布。
+- **来源**　接续 BUG-560、568、580、581、607、609，核查隐藏窗口和偶发超时分支。
+- **涉及文件**　QQMusicProgress、QQMusicFooterReaderTests。
+- **根因**　取消悬停后先进行 120 毫秒窗口探测，旧读取还占着播放器时可能提前返回。点击后可选时钟的窗口探测失败或控件消失也会中止系统进度确认。
+- **修复**　在原有 1.5 秒预算内先等旧读取释放，再探测响应。点击后遇到可选底栏无响应或控件失效，停止访问该底栏，继续核实系统进度。补点前再核对选择、进程、曲目与布局。保留隐藏恢复、暂停和真实方向位移要求。
+- **回归锚点**　QQMusicFooterReaderTests.Bug680 检查执行顺序，另复测阻塞模拟、预热让路、隐藏状态恢复、曲名分隔符及暂停确认。未操控真实 QQ 音乐，隐藏到托盘的低频超时仍需原机验证。
+
+### BUG-681｜持续输入时卡片点外部不收起，重复展开留下待执行的刷新
+
+- **复现**　沿 BUG-672 复核连续输入。卡片失焦与点外部收起仍需等待 Background。队列积压时，旧点击还可能作用在后来展开的卡片上。未复现反馈机永久冻结。
+- **根因**　收到全局按下通知后再次延迟查找当前窗口。已关闭卡片的设备和诊断刷新仅作废版本，调度队列仍引用旧卡片。
+- **修复**　在已有的界面输入回调中处理未激活卡片。失焦后按首帧相同优先级异步收起，保留重新激活与退出版本检查。合并每张卡片的后台刷新，收起与直接关窗时撤销待执行项。设备和诊断工作仍留在后台优先级。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug681_DismissBeforeBackgroundAndDiscardPendingWorkOnClose、Bug672_FirstFrameAndCloseAreNotStarvedByQueuedInput。验证 24 次排队及取消、输入与关窗调度顺序。
+
+### BUG-682｜任务栏连续按下时漏掉末次层级复查，显示探测超时后重复发起
+
+- **复现**　独立停靠中两次按下间隔小于 48 毫秒，第二次按下后任务栏晚于第一次复查抬高。另在宿主无响应、胶囊等候重新显示时，布局与媒体连续更新可反复触发响应检查。
+- **根因**　BUG-667 只保留第一次按下后的复查。已绑定窗口的显示探测仅拦截并发请求，未沿用初次停靠的失败冷却。
+- **修复**　保留即时校正，从末次按下重新安排一次 48 毫秒复查，撤销绑定时停表。未收到回执的同一绑定在 600 毫秒内不重试显示探测，替换绑定不沿用旧冷却。隐藏和用户开卡不经过该冷却。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug682_FailedRevealDoesNotProbeTheSameUnresponsiveTrayEveryFrame、Bug667_IndependentPressChecksOrderAfterShellProcessingEvenWithoutFocusEvents。覆盖高频请求、单次在途、冷却边界和更换宿主，核对层级复查调度。Win10 原机和 Win11 26H2 长挂占用待测。
+
+### BUG-683｜点击展开时，仍在等待读数的自动回收可能继续压缩和交还内存
+
+- **复现**　自动回收已启动，在后台读取进程计数器时点击胶囊。即使处于播放档，启动安定或关设置触发的旧回收仍可能在开卡期间压缩堆和交还工作集。
+- **根因**　BUG-671 的有效性检查覆盖了息屏回收。独立触发的按需回收及进入空闲后的温和回收仍可在读数完成后继续执行。
+- **修复**　开卡输入作废此前的自动回收请求，在读取计数器前后及压缩后交还工作集前复核。进入空闲触发的回收沿用档位检查。保留手动压缩、节流及后台串行执行。
+- **回归锚点**　MemoryPrunePolicyTests.Bug683_StaleAutomaticReclaimStopsBeforeGcEvenIfThePlayerWasAlreadyActive、Bug671_WakeDuringCounterReadCancelsDeepReclaimBeforeCompacting。模拟计数器读取期间输入，覆盖深度和温和回收。已开始的 GC 不可中断，未确认反馈机首个停顿点。
+
+### BUG-684｜展开卡片歌词在部分刷新率下少画帧，双语切行最初几帧被边缘裁切
+
+- **复现**　模拟 75、90、144 Hz 显示回调与 60 帧切行上限，旧算法每秒平均只放行 37.5、45、48 帧。192 DPI 隔离桌面实看双语前进时当前译文被底边裁切，回退时当前主句碰到上边。
+- **根因**　按上次实际绘制时间重新计算间隔，丢失未对齐刷新的余量。BUG-638 已照顾新出现的上下文行，升为当前行的双语文字仍从第一帧就使用完整高度。
+- **修复**　按目标时间推进歌词刷新，长停顿后跳过旧帧，保留原性能档和 60、45 帧上限。平面模式中仅在起点越界时让当前歌词按原预览行高度入场，随位移放大到正常尺寸。
+- **回归锚点**　CapsuleBackgroundAndLyricMotionTests.Bug684_LyricFramesKeepTheBudgetAcrossFractionalDisplayRates、Bug684_ActiveBilingualPairFitsFromTheFirstFrame、Bug638_FlatLyricsGlideOneRowWithoutOvershootOrAClippedIncomingTranslation。模拟 30、45、60 帧预算。192 DPI 隔离 WPF 单语前进、双语前进和回退各看六帧，包含起始相邻帧。未测反馈机实际帧率。
+
+### BUG-685｜任务栏前一扇窗口拒绝层级调整，连带取消胶囊的移动和缩放
+
+- **来源**　全量测试与独立停靠测试中，Bug119_DestroyedTrayCannotPublishAndAReplacementCan 均在首次测量失败。模拟任务栏可见且绑定有效，双方均为 96 DPI。任务栏为 800×40，胶囊停在原点的 150×28。另一个进程的相邻窗口仍有效，SetWindowPos 返回错误 5。
+- **根因**　调整胶囊大小、位置和层级共用一次调用。相邻窗口拒绝充当层级参照时，位置也未生效。窗口随时消失时同样可能失去参照。
+- **修复**　仅在具体相邻窗口被拒绝或已失效时重新核对绑定和可见性。仍有效时单独移动自己的窗口，沿用原层级。任务栏退出置顶时同步降层。保留正常层级复查，不抢焦点或强制置顶。
+- **回归锚点**　TaskbarPlacementRecoveryTests.Bug119_DestroyedTrayCannotPublishAndAReplacementCan 保留原断言。Bug685_DeniedOrDestroyedNeighborMustNotCancelPlacementOrRaiseThePopup 覆盖错误 5、1400、无关错误、失效任务栏和非置顶。Win10 #35 的原机掉层仍待验证。
+
+### BUG-686｜任务栏延迟抬高时，胶囊被盖住直至下次定位
+
+- **复现**　对应 GitHub #34、#35。Win11 隔离桌面上用另一进程模拟任务栏，先点桌面再点任务栏，按下约 100 毫秒后只抬高任务栏。命中从胶囊变为任务栏，约 1.4 秒后才恢复。复现不依赖 BUG-685 的相邻窗口拒绝。Win10 22H2 原机事件顺序待确认。
+- **根因**　顶层窗口排序时，任务栏线程发出的 EVENT_OBJECT_REORDER 可以只指向桌面客户区。原过滤只认任务栏自身和子控件焦点，错过最后一次按下复查后便要等稳态定位。
+- **修复**　沿用限定进程和线程的现有钩子，核对当前钩子与绑定。桌面排序只排队校正前后顺序，不重算按钮布局。末次按下后每 48 毫秒最多复查六次，收到排序通知后只保留一次，解绑停表。保留弹出菜单优先、跟随任务栏退出置顶和不激活约束。
+- **回归锚点**　TaskbarDeadlockAndAutoHideTests.Bug686_DesktopReorderRestoresThePopupBehindTheMenuWithoutMovingIt、Bug686_OnlyTheBoundShellCanRequestDesktopRepairAndPressChecksStop、Bug667_IndependentPressChecksOrderAfterShellProcessingEvenWithoutFocusEvents。跨进程另测延迟抬高、连按、无按下通知、撤掉钩子、菜单、隐藏与降层。

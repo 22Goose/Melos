@@ -6,13 +6,14 @@ const clamp=t=>Math.max(0,Math.min(1,t));
 function smooth(t){t=clamp(t);return t*t*(3-2*t)}
 function rng(seed){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 let ctx,w,h,fontSize,segment,index,text='',plates=[],stars=[],letters=[],sample;
+let litBank,bankLight;
 function surface(width,height){const c=document.createElement('canvas');c.width=Math.ceil(width);c.height=Math.ceil(height);return c}
 function glow(g,x,y,r,color){const grad=g.createRadialGradient(x,y,0,x,y,r);grad.addColorStop(0,color);grad.addColorStop(1,'transparent');g.fillStyle=grad;g.fillRect(x-r,y-r,r*2,r*2)}
 // Grain banks have a dense eroded lip, a fine veil and loose sand between the two.
 function dustPlates(){
  const scale=Math.min(1.05,1480/Math.max(w,h)),width=Math.ceil(w*scale),height=Math.ceil(h*scale);
  const random=rng(881),portrait=h>w, area=width*height;
- plates=[];stars=[];
+ plates=[];stars=[];litBank=bankLight=undefined;
  const curves=[
   u=>.12+.27*Math.sin(u*4.5+.04)+.037*Math.sin(u*9.1+.4),
   u=>.79+.18*Math.sin(u*5.2+.63)-.049*Math.sin(u*9.3-.1),
@@ -118,23 +119,49 @@ function typeset(){
  }
 
 }
-function dust(t){
+// Tint only the nearest bank of grit, leaving the distant gold and silver
+// grains intact. Reuse the original alpha mask, including its eroded edge.
+function frontBank(plate,light){
+ if(!light)return plate;
+ if(light===bankLight)return litBank;
+ litBank??=surface(plate.width,plate.height);
+ const g=litBank.getContext('2d');
+ g.save();
+ g.globalCompositeOperation='copy';
+ g.drawImage(plate,0,0);
+ g.globalCompositeOperation='source-atop';
+ g.globalAlpha=.82*light.amount;
+ const shine=g.createLinearGradient(0,0,plate.width,0);
+ shine.addColorStop(0,light.tone('#b09265',3,.60));
+ shine.addColorStop(.29,light.tone('#f6e1ab',2,.79,.72));
+ shine.addColorStop(.68,light.tone('#b09265',1,.59));
+ shine.addColorStop(1,light.tone('#e6c590',3,.72));
+ g.fillStyle=shine;
+ g.fillRect(0,0,plate.width,plate.height);
+ g.restore();
+ bankLight=light;
+ return litBank;
+}
+function dust(t,light){
+ const tone=light?.tone||((base)=>base);
  const g=ctx,base=g.createLinearGradient(w*.17,0,w*.76,h);
- base.addColorStop(0,'#1c1b1b');base.addColorStop(.33,'#17171b');base.addColorStop(.62,'#15161b');base.addColorStop(1,'#221e1b');
+ base.addColorStop(0,tone('#1c1b1b',1,.125,.82));base.addColorStop(.33,tone('#17171b',0,.09,.69));
+ base.addColorStop(.62,tone('#15161b',0,.077,.61));base.addColorStop(1,tone('#221e1b',1,.126,.71));
  g.fillStyle=base;g.fillRect(0,0,w,h);
  // Broad indirect light separates the planes without lighting the resting lyric area.
- glow(g,w*.14,h*.28,Math.max(h*.58,w*.30),'#a17c495b');
- glow(g,w*.85,h*.70,Math.max(h*.55,w*.28),'#9573543d');
+ glow(g,w*.14,h*.28,Math.max(h*.58,w*.30),tone('#a17c49',3,.50,.85)+'5b');
+ glow(g,w*.85,h*.70,Math.max(h*.55,w*.28),tone('#957354',2,.46,.69)+'3d');
  glow(g,w*.57,h*.57,Math.max(h*.60,w*.29),'#12151a72');
  plates.forEach((v,i)=>{
   const dx=Math.sin(t*.105+i*1.63)*w*(.008+i*.002),dy=Math.cos(t*.092+i)*h*.011;
-  g.drawImage(v,-w*.025+dx,-h*.025+dy,w*1.05,h*1.05);
+  g.drawImage(i===0?frontBank(v,light):v,-w*.025+dx,-h*.025+dy,w*1.05,h*1.05);
  });
+ const bright=tone('#e4cb9c',2,.85,.62),dim=tone('#b2a89a',1,.68,.87),spark=tone('#dbc599',3,.77,.76)+'46';
  for(const [x,y,z,offset] of stars){
   const px=x*w+Math.sin(t*.125+offset)*5, py=y*h+Math.cos(t*.09+offset)*5;
   g.globalAlpha=.13+z*.42+.09*Math.sin(offset+t*.50);
-  g.fillStyle=z>.65?'#e4cb9c':'#b2a89a';g.beginPath();g.arc(px,py,.35+z*z*.90,0,TAU);g.fill();
-  if(z>.955)glow(g,px,py,4.6,'#dbc59946');
+  g.fillStyle=z>.65?bright:dim;g.beginPath();g.arc(px,py,.35+z*z*.90,0,TAU);g.fill();
+  if(z>.955)glow(g,px,py,4.6,spark);
  }
  g.globalAlpha=1;
 }
@@ -158,11 +185,11 @@ function drawBackground(context,frame){
  const resized=w!==frame.w || h!==frame.h;
  w=frame.w;h=frame.h;segment=frame.duration;index=frame.index;
  if(resized)dustPlates();
- dust(frame.reduced ? 0 : frame.t);
+ dust(frame.reduced ? 0 : frame.t,window.focusAlbum.material(frame.reduced));
  return resized;
 }
 return {drawBackground,deactivate(){
- w=h=0;plates=[];stars=[];letters=[];sample=undefined;text='';
+ w=h=0;plates=[];stars=[];letters=[];sample=litBank=bankLight=undefined;text='';
 },draw(context,frame){
  const resized=drawBackground(context,frame);
  if(resized||text!==frame.text){text=frame.text;typeset()}

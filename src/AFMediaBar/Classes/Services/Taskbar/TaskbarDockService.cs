@@ -28,15 +28,16 @@ public class TaskbarDockService : ITaskbarDockService
     private const int ToolWindow = 0x80; // WS_EX_TOOLWINDOW
     private const int Topmost = 0x08; // WS_EX_TOPMOST
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowPos", ExactSpelling = true)]
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos", ExactSpelling = true, SetLastError = true)]
     private static extern bool PositionPopup(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    private const uint PopupPositionFlags = SWP_NOACTIVATE | 0x0200; // SWP_NOOWNERZORDER
 
     // Follow the tray's actual Z order, including when Explorer yields to a fullscreen
     // application. Do not pin the capsule above Start, flyouts or other topmost windows.
     internal static bool AlignIndependent(DockBinding binding, RECT area, bool move)
     {
         const uint previous = 3; // GW_HWNDPREV
-        const uint noOwnerZOrder = 0x0200;
         if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) ||
             (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
             return false;
@@ -48,8 +49,31 @@ public class TaskbarDockService : ITaskbarDockService
             return true;
         if (after == 0 || after == binding.Child || (!top && (GetWindowLong(after, GWL_EXSTYLE) & Topmost) != 0))
             after = top ? -1 : wasTop ? -2 : 0; // HWND_TOPMOST / HWND_NOTOPMOST / HWND_TOP
-        return PositionPopup(binding.Child, after, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
-            SWP_NOACTIVATE | noOwnerZOrder | (aligned ? SWP_NOZORDER : 0) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+        if (PositionPopup(binding.Child, after, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
+            PopupPositionFlags | (aligned ? SWP_NOZORDER : 0) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)))
+            return true;
+
+        return TryPositionWithoutNeighbor(binding, area, move, after, Marshal.GetLastPInvokeError());
+    }
+
+    // BUG-685: a foreign predecessor can deny SetWindowPos or disappear between the two calls.
+    // The shell's next ordinary order check can retry. Never promote over a game or a flyout here.
+    internal static bool TryPositionWithoutNeighbor(DockBinding binding, RECT area, bool move, nint after, int error)
+    {
+        const int accessDenied = 5, invalidWindowHandle = 1400;
+        if (error is not (accessDenied or invalidWindowHandle) || after == 0 || after == -1 || after == -2 ||
+            after == binding.Child || after == binding.Tray || !binding.IsCurrent || !IsWindowVisible(binding.Tray) ||
+            (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
+            return false;
+
+        // If Explorer has already yielded its topmost band, the capsule must yield as well.
+        bool demote = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0 &&
+                      (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == 0;
+        if (!move && !demote) return true;
+        return PositionPopup(binding.Child, demote ? -2 : 0, area.Left, area.Top,
+            area.Right - area.Left, area.Bottom - area.Top,
+            PopupPositionFlags | (demote ? 0 : SWP_NOZORDER) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)) &&
+            binding.IsCurrent && IsWindowVisible(binding.Tray);
     }
 
     private readonly IDisplayMonitorService _displayMonitorService;

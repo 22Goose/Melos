@@ -26,7 +26,29 @@ public partial class TaskbarFullPanelWindow
     private PanelLyricGlide? _panelLyricGlide;
     private bool _panelLyricRenderingSubscribed;
     private bool _panelLyricMotionDisposed;
-    private long _panelLyricLastRenderTick;
+    private LyricFrameClock _panelLyricClock;
+
+    internal struct LyricFrameClock
+    {
+        private long _nextFrame;
+        private int _rate;
+
+        internal bool Take(long now, int rate)
+        {
+            long period = Stopwatch.Frequency / rate;
+            // Keep the existing 0.8 ms jitter allowance. A 144 Hz display can only
+            // present a 60 Hz glide on alternating two- and three-refresh gaps.
+            if (_rate != rate || now - _nextFrame >= period)
+            {
+                _rate = rate;
+                _nextFrame = now + period;
+                return true;
+            }
+            if (now + Stopwatch.Frequency / 1250 < _nextFrame) return false;
+            _nextFrame += period;
+            return true;
+        }
+    }
 
     private readonly record struct LyricPose(
         double Y,
@@ -260,6 +282,9 @@ public partial class TaskbarFullPanelWindow
 
         double previewY = animate && !smoothJump ? LyricCenter(EmphasizesNextLyric ? PanelLyricViewport :
             flowDir > 0 ? PanelNextLyric : PanelPrevLyric) : 0;
+        var previewHost = flowDir > 0 ? NextLyricHost : PrevLyricHost;
+        double previewCenter = animate && !smoothJump ? LyricCenter(previewHost) : 0;
+        double previewHeight = previewHost.ActualHeight;
         double previewFontSize = flowDir > 0
             ? PanelNextLyric.FontSize * _panelNextLyricScale.ScaleY
             : PanelPrevLyric.FontSize * _panelPrevLyricScale.ScaleY;
@@ -414,6 +439,12 @@ public partial class TaskbarFullPanelWindow
             prevPose = prevPose with { Y = activePose.Y, Opacity = carryPrevious || carryPreviousFromEdge ? 1 : 0 };
             nextPose = nextPose with { Y = activePose.Y, Opacity = carryNextFromOldActive || carryNextFromNext2 ? 1 : 0 };
             next2Pose = next2Pose with { Y = activePose.Y, Opacity = carryEdge ? 1 : 0 };
+
+            // The active pair is taller than the previous preview. Keep its first
+            // frame inside the old slot and grow around the row's center as it moves.
+            var start = FlatActiveRow(activePose.Y, LyricCenter(LiveLyricsCard), LiveLyricsCard.ActualHeight,
+                previewCenter, previewHeight, LyricTheaterRoot.ActualHeight);
+            activePose = activePose with { Y = start.Offset, Scale = start.Scale };
         }
 
         if (!flatMode && departing is not null && PanelDepartingLyric is not null && PanelDepartingLyricHost is not null)
@@ -471,6 +502,18 @@ public partial class TaskbarFullPanelWindow
         return LyricDrumProjectionPolicy.EvaluateDecelerationCurve(local);
     }
 
+    internal static (double Offset, double Scale) FlatActiveRow(double offset, double center, double height,
+        double previewCenter, double previewHeight, double viewport)
+    {
+        if (height <= 0 || previewHeight <= 0 || viewport <= 0 ||
+            (center + offset >= height / 2 && center + offset <= viewport - height / 2))
+            return (offset, 1);
+
+        double slot = Math.Min(Math.Min(height, previewHeight), viewport);
+        double start = Math.Clamp(previewCenter, slot / 2, viewport - slot / 2);
+        return (start - center, slot / height);
+    }
+
     internal static double FlatScrollProgress(double time)
     {
         double t = Math.Clamp(time, 0, 1);
@@ -499,7 +542,8 @@ public partial class TaskbarFullPanelWindow
                 LyricDrumProjectionPolicy.EvaluateDecelerationCurve(clamped);
             double remaining = 1.0 - eased;
             if (ActiveLyricDrumScale is not null)
-                ActiveLyricDrumScale.ScaleX = ActiveLyricDrumScale.ScaleY = 1.0;
+                ActiveLyricDrumScale.ScaleX = ActiveLyricDrumScale.ScaleY =
+                    glide.FlatScroll ? 1.0 - (1.0 - glide.Active.Scale) * remaining : 1.0;
             if (ActiveLyricShift is not null)
             {
                 ActiveLyricShift.X = 0.0;
@@ -732,7 +776,7 @@ public partial class TaskbarFullPanelWindow
     private void SetPanelLyricRendering(bool active)
     {
         if (active == _panelLyricRenderingSubscribed) return;
-        _panelLyricLastRenderTick = 0;
+        _panelLyricClock = default;
         if (active) CompositionTarget.Rendering += PanelLyricMotion_Rendering;
         else CompositionTarget.Rendering -= PanelLyricMotion_Rendering;
         _panelLyricRenderingSubscribed = active;
@@ -754,17 +798,11 @@ public partial class TaskbarFullPanelWindow
             Math.Min(DisplayRefreshRatePolicy.CurrentDesiredFrameRate, tierMaxHz),
             30,
             hasActiveGlide ? 60 : 45);
-        double minFrameMs = (1000.0 / capHz) - 0.8;
 
         bool glideCompleting = _panelLyricGlide is { } pendingGlide &&
             (Stopwatch.GetElapsedTime(pendingGlide.StartedAt, now).TotalSeconds >= pendingGlide.Duration || !PanelLyricCanGlide);
-        if (!glideCompleting &&
-            _panelLyricLastRenderTick != 0 &&
-            Stopwatch.GetElapsedTime(_panelLyricLastRenderTick, now).TotalMilliseconds < minFrameMs)
-        {
+        if (!glideCompleting && !_panelLyricClock.Take(now, capHz))
             return;
-        }
-        _panelLyricLastRenderTick = now;
 
         if (_panelLyricGlide is { } glide)
         {

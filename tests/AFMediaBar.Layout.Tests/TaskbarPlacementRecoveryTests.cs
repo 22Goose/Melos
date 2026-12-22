@@ -193,6 +193,33 @@ public sealed class TaskbarPlacementRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug685_DeniedOrDestroyedNeighborMustNotCancelPlacementOrRaiseThePopup()
+    {
+        var dock = new TestDock();
+        using var tray = TestTrayDocking.VisibleTray("Independent tray");
+        using var other = HiddenSource("Other popup", 100, 30);
+        using var child = HiddenSource("Capsule", 150, 28);
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out var target));
+        nint neighbor = other.Handle;
+        bool Place(int error) => TaskbarDockService.TryPositionWithoutNeighbor(binding, target, true, neighbor, error);
+        Assert.IsFalse(Place(87), "An unrelated native error must still reject the placement.");
+        Assert.IsFalse(TaskbarDockService.TryPositionWithoutNeighbor(binding, target, true, -1, 5));
+        Assert.IsTrue(Place(5));
+        Assert.IsTrue(GetWindowRect(child.Handle, out var measured));
+        Assert.AreEqual(target, measured);
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+        Assert.AreEqual(0, GetWindowLong(child.Handle, GWL_EXSTYLE) & 0x8, "Never force topmost.");
+        Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle));
+        other.Dispose();
+        Assert.IsTrue(Place(1400));
+        Assert.IsTrue(TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, neighbor, 5));
+        tray.Dispose();
+        Assert.IsFalse(Place(1400));
+    }
+
+    [STATestMethod]
     public void Bug119_DestroyedTrayCannotPublishAndAReplacementCan()
     {
         var dock = new TestDock();

@@ -43,6 +43,9 @@
     const margin = Math.max(3, size * 0.14);
     const top = Math.min(...ink.map(r => r.top));
     const bottom = Math.max(...ink.map(r => r.bottom));
+    // The translation begins immediately below the last ink row, including
+    // when the stage has been scaled to fit a narrow window.
+    const floor = plan.hasTranslation ? Math.min(bottom, h - margin) : h - margin;
     const ranked = [...motifs].sort((a, b) => b.priority - a.priority || a.start - b.start);
     for (const [i, motif] of ranked.entries()) {
       const focus = plan.glyphs[motif.focusIndex];
@@ -53,7 +56,7 @@
       const nominal = clamp(size * (i === 0 ? 0.55 : 0.47), 12, 62);
       // Interior rows can use the gap on either side. A compact mark there is preferable
       // to sending it to a distant word. Only use the outside margin if both gaps are full.
-      const interior = motif.row > 0 && motif.row < plan.rows - 1;
+      const interior = motif.row > 0 && (motif.row < plan.rows - 1 || plan.hasTranslation);
       for (const shelf of interior ? ['word', 'compact', 'outside'] : ['word', 'outside']) {
         if (motif.sticker) break;
         const compact = shelf === 'compact';
@@ -66,7 +69,7 @@
           for (const side of [preferred, -preferred]) {
             const edge = shelf === 'outside' ? (side < 0 ? top : bottom) : (side < 0 ? bounds.top : bounds.bottom);
             const y = edge + side * (ry + (compact ? Math.min(padding, 1.4) : padding));
-            if (y - ry < margin || y + ry > h - margin) continue;
+            if (y - ry < margin || y + ry > floor) continue;
             for (const shift of [0, 0.42, -0.42, 0.82, -0.82]) {
               const x = clamp(anchorX + size * shift, margin + rx, w - margin - rx);
               const rect = { left: x - rx, right: x + rx, top: y - ry, bottom: y + ry };

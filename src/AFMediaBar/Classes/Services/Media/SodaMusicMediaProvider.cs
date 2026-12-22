@@ -22,6 +22,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     private bool? _intent;
     private bool? _playing;
     private volatile int _recordingVersion;
+    private volatile int _generation;
     private bool _native;
     private bool _disposed;
     private MemoryPruneLevel _pruneLevel;
@@ -49,6 +50,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         bool native = snapshot.IsConnected && CanHandle(snapshot.SourceId);
         if (native == _native) return;
         _native = native;
+        _generation++;
         if (native)
         {
             _timer.Stop();
@@ -69,21 +71,38 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public void Prune(MemoryPruneLevel level)
     {
         _pruneLevel = level;
-        if (level >= MemoryPruneLevel.DisplayOff) _timer.Stop();
+        if (level >= MemoryPruneLevel.DisplayOff)
+        {
+            _generation++;
+            _timer.Stop();
+        }
         else ForceRefreshNow();
     }
 
     private async void OnTick(object? sender, EventArgs e)
     {
-        if (_disposed || !_access.Wait(0)) return;
+        if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff || !_access.Wait(0)) return;
+        int generation = _generation;
         try
         {
-            var token = _lifetime.Token;
+            if (!await RunExclusiveAsync(PollAsync, _lifetime.Token) && !_disposed && generation == _generation)
+                Clear();
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (ObjectDisposedException) when (_disposed) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("SodaSource", $"Poll failed: {ex.GetType().Name}");
+            if (!_disposed && generation == _generation) _timer.Interval = TimeSpan.FromMilliseconds(3500);
+        }
+
+        async Task<bool> PollAsync(CancellationToken token)
+        {
             bool allowed = MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
             var read = allowed
                 ? await Task.Run(() => _read(token), token)
                 : null;
-            if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff) return;
+            if (_disposed || token.IsCancellationRequested || generation != _generation) return false;
             var now = DateTimeOffset.UtcNow;
             if (read is not null)
             {
@@ -94,15 +113,40 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             // source during that brief gap. Every command still checks the live player's title.
             else if (!allowed || now - _lastRead > TimeSpan.FromSeconds(2)) Clear();
             _timer.Interval = TimeSpan.FromMilliseconds(_current is null ? 3500 : _pruneLevel == MemoryPruneLevel.Idle ? 1700 : 500);
+            return true;
         }
-        catch (OperationCanceledException) when (_disposed) { }
-        catch (ObjectDisposedException) when (_disposed) { }
-        catch (Exception ex)
+    }
+
+    // BUG-675: bound the caller's wait, not the lifetime of a native MSAA call.
+    // A stuck client must never occupy the shared command queue or admit a second
+    // native operation. Only release the slot once the original call has unwound.
+    private async Task<bool> RunExclusiveAsync(Func<CancellationToken, Task<bool>> operation, CancellationToken parent)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var work = RunAndReleaseAsync(timeout.Token);
+        try { return await work.WaitAsync(timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            AppLogService.Current?.Info("SodaSource", $"Poll failed: {ex.GetType().Name}");
-            if (!_disposed) _timer.Interval = TimeSpan.FromMilliseconds(3500);
+            _ = ObserveLateCallAsync(work);
+            return false;
         }
-        finally { _access.Release(); }
+
+        async Task<bool> RunAndReleaseAsync(CancellationToken deadline)
+        {
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(parent, deadline);
+                return await operation(linked.Token);
+            }
+            finally { _access.Release(); }
+        }
+
+        static async Task ObserveLateCallAsync(Task<bool> pending)
+        {
+            try { await pending.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { AppLogService.Current?.Info("SodaSource", $"Late call failed: {ex.GetType().Name}"); }
+        }
     }
 
     internal void Observe(SodaClientReading read, DateTimeOffset now)
@@ -184,15 +228,17 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         Func<bool>? canSend, CancellationToken token)
     {
         var target = _current;
-        if (_disposed || _native || target is null || canSend?.Invoke() == false) return false;
+        if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff || target is null || canSend?.Invoke() == false) return false;
         int recording = _recordingVersion;
-        bool Current() => recording == _recordingVersion && canSend?.Invoke() != false;
+        int generation = _generation;
 
-        // Match the 800 ms admission budget used by Kuwo and Kugou. Never time out
-        // an operation already inside MSAA or let another command overlap it.
         if (!await _access.WaitAsync(TimeSpan.FromMilliseconds(800), token)) return false;
-        try
+        return await RunExclusiveAsync(SendAsync, token);
+
+        async Task<bool> SendAsync(CancellationToken token)
         {
+            bool Current() => !token.IsCancellationRequested && generation == _generation &&
+                recording == _recordingVersion && canSend?.Invoke() != false;
             token.ThrowIfCancellationRequested();
             if (_disposed || _native || !Current() || stillSelected?.Invoke() == false) return false;
             bool? wanted = command switch
@@ -209,7 +255,8 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
                 if (known == wanted) return true;
             }
             var sent = await Task.Run(() => _invoke(command, target, token, Current), token);
-            if (!sent || _disposed || _native || recording != _recordingVersion || stillSelected?.Invoke() == false) return false;
+            if (!sent || _disposed || _native || token.IsCancellationRequested || generation != _generation ||
+                recording != _recordingVersion || stillSelected?.Invoke() == false) return false;
             if (wanted.HasValue)
             {
                 _intent = wanted;
@@ -218,7 +265,6 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             ForceRefreshNow();
             return true;
         }
-        finally { _access.Release(); }
     }
 
     public Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null,

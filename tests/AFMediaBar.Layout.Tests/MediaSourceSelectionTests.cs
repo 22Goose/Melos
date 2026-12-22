@@ -455,7 +455,7 @@ public sealed class MediaSourceSelectionTests
             _ => throw new AssertFailedException("Repeated timeline query")));
         Set(media, "_pendingRefresh", 0);
         var pending = typeof(MediaSessionService).GetField("_pendingRefresh", Members)!;
-        void Completed(bool menu) => Invoke(media, "RefreshAfterMetadata", tab, menu, ("Old", "", ""), ("New", "", ""));
+        void Completed(bool menu) => Invoke(media, "RefreshAfterMetadata", tab, menu, ("Old", "", ""), ("New", "", ""), false);
         var posted = new List<DispatcherOperation>();
         void Capture(object? sender, DispatcherHookEventArgs e) => posted.Add(e.Operation);
         var ui = Dispatcher.CurrentDispatcher;

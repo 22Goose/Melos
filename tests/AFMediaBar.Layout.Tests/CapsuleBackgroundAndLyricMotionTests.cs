@@ -8,6 +8,50 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class CapsuleBackgroundAndLyricMotionTests
 {
     [TestMethod]
+    [DataRow(75, 60)]
+    [DataRow(90, 60)]
+    [DataRow(144, 60)]
+    [DataRow(240, 60)]
+    [DataRow(60, 45)]
+    [DataRow(144, 30)]
+    public void Bug684_LyricFramesKeepTheBudgetAcrossFractionalDisplayRates(int refresh, int rate)
+    {
+        var clock = new TaskbarFullPanelWindow.LyricFrameClock();
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        int shown = 0, last = -1;
+        for (int i = 0; i < 2 * refresh; i++)
+        {
+            long now = second * i / refresh;
+            if (!clock.Take(now, rate)) continue;
+            if (last >= 0)
+                Assert.IsTrue(i - last <= (int)Math.Ceiling((double)refresh / rate));
+            shown++;
+            last = i;
+        }
+        Assert.AreEqual(rate * 2, shown);
+        Assert.IsTrue(clock.Take(10 * second, rate));
+        Assert.IsFalse(clock.Take(10 * second + 1, rate), "No catch-up burst after suspension.");
+        Assert.IsTrue(clock.Take(11 * second, 45));
+        Assert.IsTrue(clock.Take(11 * second + second / 60, 60), "A new glide must not inherit the sweep deadline.");
+    }
+
+    [TestMethod]
+    [DataRow(50.0, 109.0)]
+    [DataRow(-46.0, 15.0)]
+    public void Bug684_ActiveBilingualPairFitsFromTheFirstFrame(double distance, double preview)
+    {
+        var start = TaskbarFullPanelWindow.FlatActiveRow(distance, 62, 45, preview, 31, 124);
+        for (int i = 0; i <= 30; i++)
+        {
+            double remaining = 1 - TaskbarFullPanelWindow.FlatScrollProgress(i / 30d);
+            double center = 62 + start.Offset * remaining;
+            double half = 22.5 * (1 - (1 - start.Scale) * remaining);
+            Assert.IsTrue(center - half >= -0.001 && center + half <= 124.001);
+        }
+        Assert.AreEqual((40.5, 1d), TaskbarFullPanelWindow.FlatActiveRow(40.5, 62, 27, 102.5, 20, 124));
+    }
+
+    [TestMethod]
     [DataRow(40.0)]
     [DataRow(50.6)]
     [DataRow(-46.0)]

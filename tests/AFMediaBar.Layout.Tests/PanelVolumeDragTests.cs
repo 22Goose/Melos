@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -36,6 +37,7 @@ public sealed class PanelVolumeDragTests
         var monitor = new AudioMonitorService();
         lifetime.Token.Register(monitor.Dispose);
         Set(panel, "_audioMonitor", monitor);
+        Set(panel, "_audioInteractionService", RuntimeHelpers.GetUninitializedObject(typeof(AudioInteractionService)));
         panel.DeviceCombo = new();
         panel.MuteIcon = new();
         panel.MuteIconButton = new();
@@ -59,6 +61,23 @@ public sealed class PanelVolumeDragTests
         Invoke(panel, "VolumeSlider_ValueChanged", panel.VolumeSlider, new RoutedPropertyChangedEventArgs<double>(28, 79));
         Assert.AreEqual("79%", panel.VolumeText.Text);
         return panel;
+    }
+
+    [STATestMethod]
+    public void Bug679_SamePlayerSessionReplacementDuringDragDropsZeroBeforeRelease()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var panel = StartDrag(lifetime);
+        try
+        {
+            panel.VolumeSlider.Value = 0;
+            Refresh(panel, Volume("player-a", 64) with { SessionIds = ["replacement"] });
+            var before = Version(panel);
+            Invoke(panel, "VolumeSlider_MouseLeftButtonUp", panel.VolumeSlider, null);
+            Assert.AreEqual(before, Version(panel));
+            Assert.AreEqual(64d, panel.VolumeSlider.Value);
+        }
+        finally { lifetime.Cancel(); }
     }
 
     [STATestMethod]

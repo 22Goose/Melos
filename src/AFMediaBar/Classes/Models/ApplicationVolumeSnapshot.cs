@@ -7,4 +7,18 @@ public sealed record ApplicationVolumeSnapshot(
     int VolumePercent,
     bool IsMuted,
     bool IsCurrentMedia,
-    byte[]? IconData);
+    byte[]? IconData)
+{
+    // Session instance IDs are private to routing. Never include them in diagnostics.
+    internal string[] SessionIds { get; init; } = [];
+    internal bool HasActiveSession { get; init; }
+    internal string? SourceId { get; init; }
+    internal int SourceVersion { get; init; }
+    internal int OutputVersion { get; init; }
+
+    internal bool SameRoute(ApplicationVolumeSnapshot? other) =>
+        other is not null && string.Equals(ProcessName, other.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(SourceId, other.SourceId, StringComparison.OrdinalIgnoreCase) &&
+        SourceVersion == other.SourceVersion && OutputVersion == other.OutputVersion &&
+        SessionIds.AsSpan().SequenceEqual(other.SessionIds);
+}

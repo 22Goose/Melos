@@ -25,6 +25,29 @@ public static class TaskbarRecoveryPolicy
     public static TimeSpan GetDelay(int attempt) =>
         TimeSpan.FromMilliseconds(attempt == 0 ? InitialDelayMilliseconds : RetryDelayMilliseconds);
 
+    // Position, animation and media updates can all ask to reveal the same popup.
+    // Only an unanswered probe should hold off the next one, and only for this binding.
+    internal struct VisibilityProbe
+    {
+        private TaskbarDockService.DockBinding? _target;
+        private long _retryAfter;
+        private bool _pending;
+
+        internal bool TryStart(TaskbarDockService.DockBinding target, long now)
+        {
+            if (_pending || (_target == target && now < _retryAfter)) return false;
+            _target = target;
+            _pending = true;
+            return true;
+        }
+
+        internal void Complete(long? reply, long now)
+        {
+            _pending = false;
+            _retryAfter = reply.HasValue ? 0 : now + RetryDelayMilliseconds;
+        }
+    }
+
     internal readonly record struct Target(string DeviceId, IntPtr Handle);
 
     // Several configured screens may fall back to a single primary taskbar. Creation

@@ -2215,15 +2215,18 @@ namespace AFMediaBar.Views.Windows
             foreach (var window in _taskbarWindows)
                 window.ObserveTaskbarPress(e.ScreenX, e.ScreenY);
 
+            // Handle this press against the current cards. Deferring until Background
+            // can dismiss a later card instead, or never run under continuous input.
+            // Instant motion can remove a panel from the dictionary during dismissal.
+            if (_fullPanelWindows.Count != 0)
+                foreach (var panel in _fullPanelWindows.Values.ToArray())
+                    panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY);
+
             Dispatcher.BeginInvoke(() =>
             {
                 if (_isClosing)
                     return;
 
-                // Instant motion can remove a panel from the dictionary during dismissal.
-                if (_fullPanelWindows.Count != 0)
-                    foreach (var panel in _fullPanelWindows.Values.ToArray())
-                        panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY);
                 ContextMenuHelper.CloseIfOutside(TrayMenu, e.ScreenX, e.ScreenY);
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.CloseContextMenuIfOutside(e.ScreenX, e.ScreenY);

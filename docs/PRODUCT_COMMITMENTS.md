@@ -33,7 +33,8 @@
 | 红心失败或必须鼠标划过才更新，BUG-474、498、501 | 本体收藏、取消应主动同步，状态读取失败可以重试。MusicPlayer2 需反向检查，鼠标不经过胶囊时两端一致才通过 |
 | MusicBee 切歌变快进、MusicTag 内嵌 FLAC，BUG-536～537 | 专注换歌与跳句分开，已有 IPC 插件可提供路径时读本地标签。模拟宿主和文件样本已测，真实插件待验。仅系统媒体会话未必提供文件路径 |
 | Apple Music、Spotify，BUG-562、566、572 | 切歌后核验封面并处理延迟读冲突，保留 Spotify 选源歧义保护。真实客户端换歌、暂停和封面一致性仍待验。[#25](https://github.com/Yourkaikai/Melos/issues/25) 桌面封面和 [#6](https://github.com/Yourkaikai/Melos/issues/6) 网页歌词分开跟进 |
-| 其他来源，BUG-470、476、481、593 | 音理音理、华为音乐、旧 iTunes 只对已知系统媒体标识提供识别。波点切歌进度、[MoeKoe #18](https://github.com/Yourkaikai/Melos/issues/18)、[foobar2000 #16](https://github.com/Yourkaikai/Melos/issues/16) 托盘歌词保留对应版本验证。[Listen1 #22](https://github.com/Yourkaikai/Melos/issues/22) 先确认来源能否稳定区分，不扩大到所有浏览器标签页 |
+| iTunes，BUG-593、FEAT-013 | 系统媒体会话已有歌名时沿用系统控制。缺少歌名时，V2.0.18 可从已运行的经典 iTunes 读取歌曲、专辑封面和进度，按播放列表能力提供播控。已用跨进程模拟播放器验证，待 Windows 经典客户端实测。未接入收藏。 |
+| 其他来源，BUG-470、476、481、593 | 音理音理、华为音乐只对已知系统媒体标识提供识别。波点切歌进度、[MoeKoe #18](https://github.com/Yourkaikai/Melos/issues/18)、[foobar2000 #16](https://github.com/Yourkaikai/Melos/issues/16) 托盘歌词保留对应版本验证。[Listen1 #22](https://github.com/Yourkaikai/Melos/issues/22) 先确认来源能否稳定区分，不扩大到所有浏览器标签页 |
 
 
 ## 胶囊、卡片与专注

@@ -19,6 +19,101 @@ public sealed class VolumeOutputChangeTests
         new("synthetic", "Synthetic", percent, false, true, null);
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug678_MutationsTargetExactlyTheGroupUsedForReadback(bool oldFirst)
+    {
+        var aggregate = new ApplicationVolumeService.Aggregate("QQMusic", false);
+        void Old() => aggregate.Add(null, null, SessionState.Inactive, 0.01f, true, null, "private-old");
+        if (oldFirst) Old();
+        aggregate.Add(null, null, SessionState.Active, 0.8f, false, null, "private-b");
+        aggregate.Add(null, null, SessionState.Active, 0.6f, true, null, "private-a");
+        if (!oldFirst) Old();
+        var target = aggregate.Create(true);
+        Assert.AreEqual(70, target.VolumePercent);
+        Assert.IsTrue(ApplicationVolumeService.MatchesSession(target, SessionState.Active, "private-a"));
+        Assert.IsTrue(ApplicationVolumeService.MatchesSession(target, SessionState.Active, "private-b"));
+        Assert.IsFalse(ApplicationVolumeService.MatchesSession(target, SessionState.Inactive, "private-old"));
+        Assert.IsFalse(ApplicationVolumeService.MatchesSession(target, SessionState.Inactive, "private-b"));
+        Assert.IsFalse(ApplicationVolumeService.MatchesSession(target, SessionState.Active, "replacement"));
+        Assert.IsFalse(ApplicationVolumeService.ShouldUnmute(target, target, 72));
+        Assert.IsFalse(target.ToString().Contains("private-", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Bug678_PausedPlayerIsAdjustableButOnlyAnExplicitPositiveEditCanLiftAnObservedMute()
+    {
+        var aggregate = new ApplicationVolumeService.Aggregate("synthetic", false);
+        aggregate.Add(null, null, SessionState.Inactive, 0.8f, true, null, "paused");
+        var target = aggregate.Create(true);
+        Assert.IsTrue(ApplicationVolumeService.MatchesSession(target, SessionState.Inactive, "paused"));
+        Assert.IsFalse(ApplicationVolumeService.MatchesSession(target, SessionState.Expired, "paused"));
+        Assert.IsTrue(ApplicationVolumeService.ShouldUnmute(target, target, 82));
+        Assert.IsFalse(ApplicationVolumeService.ShouldUnmute(target, target, 0));
+        Assert.IsFalse(ApplicationVolumeService.ShouldUnmute(target with { IsMuted = false }, target, 82));
+        aggregate.Add(null, null, SessionState.Inactive, 0.8f, true, null, null);
+        Assert.IsFalse(ApplicationVolumeService.MatchesSession(aggregate.Create(true), SessionState.Inactive, "paused"));
+    }
+
+    [TestMethod]
+    public void Bug679_DelayedZeroCannotFollowAnotherSelectionOutputOrSessionEvenUnderTheSameProcessName()
+    {
+        var bar = new TaskbarVolumeSession();
+        var original = Volume(78) with { SourceId = "example", SourceVersion = 3, OutputVersion = 2, SessionIds = ["old"] };
+        foreach (var replacement in new[]
+        {
+            original with { SourceVersion = 5 }, original with { SourceId = "other" },
+            original with { OutputVersion = 4 }, original with { SessionIds = ["new"] }
+        })
+        {
+            bar.AcceptRead(bar.SourceVersion, original);
+            bar.Queue(0);
+            var write = bar.TakePending()!;
+            Assert.AreEqual(0, write.Percent);
+            Assert.IsTrue(write.Volume.SameRoute(original with { VolumePercent = 80 }));
+            Assert.IsFalse(write.Volume.SameRoute(replacement));
+            bar.AcceptRead(bar.SourceVersion, replacement);
+            Assert.IsFalse(bar.IsCurrent(write));
+        }
+    }
+
+    [TestMethod]
+    public void Bug679_TrayWheelRetiresAPendingPanelZeroButEveryWheelDeltaInTheBurstStillCounts()
+    {
+        var audio = (AudioInteractionService)RuntimeHelpers.GetUninitializedObject(typeof(AudioInteractionService));
+        var panel = audio.BeginMediaEdit();
+        var bar = new TaskbarVolumeSession();
+        bar.AcceptRead(0, Volume(20));
+        bar.Queue(0, audio.BeginMediaEdit());
+        Assert.IsFalse(audio.IsLatestEdit(panel));
+        var first = audio.BeginWheelStep();
+        var second = audio.BeginWheelStep();
+        Assert.IsFalse(audio.IsLatestEdit(bar.TakePending()!.MediaEdit));
+        Assert.IsTrue(audio.IsCurrentWheelBatch(first));
+        Assert.IsTrue(audio.IsCurrentWheelBatch(second));
+        var drag = audio.BeginMediaEdit();
+        Assert.IsFalse(audio.IsCurrentWheelBatch(second));
+        Assert.IsTrue(audio.IsLatestEdit(drag));
+    }
+
+    [TestMethod]
+    public void Bug679_NewWheelSupersedesBothDebouncedAndDequeuedZeroAndZeroDoesNotClearMute()
+    {
+        var bar = new TaskbarVolumeSession();
+        bar.AcceptRead(0, Volume(20) with { IsMuted = true });
+        bar.Queue(0);
+        bar.CancelPending();
+        Assert.IsNull(bar.TakePending());
+        bar.Queue(0);
+        var write = bar.TakePending()!;
+        bar.CancelPending();
+        Assert.IsFalse(bar.IsCurrent(write));
+        bar.ConfirmPercent(0);
+        Assert.IsTrue(bar.Current!.IsMuted);
+        Assert.AreEqual(0, bar.DisplayedPercent);
+    }
+
+    [TestMethod]
     [DataRow(true, 80, false)]
     [DataRow(false, 80, false)]
     [DataRow(true, 20, true)]

@@ -79,6 +79,30 @@ test('Focus reserves a lyric slot through timed rests and hands off at the exact
   assert.equal(presentationAt(lines, 42, 0).line, lines[2]);
 });
 
+test('opening, instrumental gaps and the tail follow cue times without guessing at chorus or tempo', () => {
+  const window = { focusEmojiCatalog: {} };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { presentationAt, restMotion } = window.focusMediaTimeline;
+  const lines = [{start: 6, end: 10}, {start: 11, end: 15}, {start: 24, end: 30}];
+  const pose = t => {
+    const rest = presentationAt(lines, t, 42)?.rest;
+    return rest ? restMotion(rest, t) : null;
+  };
+  assert.equal(pose(0).open, 0);
+  assert.equal(pose(3.3).open, 1);
+  assert.ok(pose(5.99).open < .001);
+  assert.equal(pose(10.5), null);
+  assert.equal(pose(15).flow, 1);
+  const hold = pose(20);
+  assert.equal(hold.open, 1);
+  assert.ok(hold.flow > pose(3.3).flow && hold.flow < 1.3);
+  assert.ok(pose(23.95).open < .002);
+  assert.equal(pose(24), null);
+  assert.ok(pose(31).flow > pose(34).flow && pose(34).flow > pose(41).flow);
+  assert.deepEqual(pose(20), hold);
+});
+
 test('Focus can keep the cover during a timed rest and gives the incoming lyric a beat', () => {
   const window = { focusEmojiCatalog: {} };
   const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');

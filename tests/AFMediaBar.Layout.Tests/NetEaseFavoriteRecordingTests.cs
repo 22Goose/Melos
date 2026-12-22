@@ -34,8 +34,28 @@ public sealed class NetEaseFavoriteRecordingTests
 
     private static string Cloud(MediaSnapshot track) => QQMusicFavoriteService.NetEaseCloudKey(track);
 
-    private static long? Catalog(MediaSnapshot track, string id) => NetEaseCloudFavoriteClient
-        .FromCatalogMatch(track, new NeteaseSearchResult("Same", ["Singer"], "", null, 200000, id))?.SongId;
+    private static long? Catalog(MediaSnapshot track, string id, string album = "") => NetEaseCloudFavoriteClient
+        .FromCatalogMatch(track, new NeteaseSearchResult("Same", ["Singer"], album, null, 200000, id))?.SongId;
+
+    [TestMethod]
+    public void Bug677_SameLabelsWithoutAnIdCannotKeepTheOtherAlbumsHeart()
+    {
+        var a = Track(null) with { LyricsAlbum = "First" };
+        var b = a with { LyricsAlbum = "Second" };
+        Assert.AreNotEqual(Client(a), Client(b));
+        Assert.AreNotEqual(Cloud(a), Cloud(b));
+        var caption = NetEaseMediaProvider.CaptionIdentityPrefix + "Same\u001fSinger";
+        Assert.AreNotEqual(Client(a with { NetEaseRecordingId = caption }), Client(b with { NetEaseRecordingId = caption }));
+        Assert.AreNotEqual(Cloud(a with { NetEaseRecordingId = caption }), Cloud(b with { NetEaseRecordingId = caption }));
+        Assert.AreEqual(Client(a), Client(a with { LyricsAlbum = "First - Single" }));
+        Assert.AreEqual(Client(a with { NetEaseRecordingId = "101" }), Client(Track("101")));
+        Assert.IsNull(Resolve(b, 101, album: "First"));
+        Assert.IsNull(Resolve(b, null, 101, "First"));
+        Assert.AreEqual(202L, Resolve(b, 202, album: "Second"));
+        Assert.AreEqual(101L, Resolve(a, 101, album: "First"));
+        Assert.IsNull(Catalog(b, "101", "First"));
+        Assert.AreEqual(202L, Catalog(b, "202", "Second"));
+    }
 
     [TestMethod]
     public void Bug380_ClientRechecksTheHeartWhenRecordingChangesButNotWhenDurationArrives()
@@ -105,11 +125,11 @@ public sealed class NetEaseFavoriteRecordingTests
         Assert.IsNull(Catalog(Track(id), "0"));
     }
 
-    private static long? Resolve(MediaSnapshot track, long? playlistId, long? fmId = null)
+    private static long? Resolve(MediaSnapshot track, long? playlistId, long? fmId = null, string? album = null)
     {
         var dir = Directory.CreateTempSubdirectory("melos-favorite-");
         string playlist = Path.Combine(dir.FullName, "playingList"), fm = Path.Combine(dir.FullName, "fmPlay");
-        object Song(long id) => new { id = id.ToString(), name = "Same", artists = new[] { new { name = "Singer" } } };
+        object Song(long id) => new { id = id.ToString(), name = "Same", album = new { name = album }, artists = new[] { new { name = "Singer" } } };
         try
         {
             if (playlistId is long id)

@@ -27,6 +27,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private readonly MediaSnapshotBuilder _snapshotBuilder;
     private readonly IReadOnlyList<IMediaSourceProvider> _sourceProviders;
     private readonly KugouMusicMediaProvider? _kugouProvider;
+    private readonly ITunesMediaProvider? _itunesProvider;
     private readonly MediaSourceActivationService _sourceActivator;
     private readonly PlayerPresenceProbe<RunningPlayerDiagnosticService.Presence>? _diagnosticProbe;
     private readonly BrowserPlaybackProbe? _browserProbe;
@@ -225,6 +226,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _qqPlayback.NativeStateChanged += OnQQNativeStateChanged;
         _sourceProviders = sourceProviders.ToArray();
         _kugouProvider = _sourceProviders.OfType<KugouMusicMediaProvider>().FirstOrDefault();
+        _itunesProvider = _sourceProviders.OfType<ITunesMediaProvider>().FirstOrDefault();
         _sourceActivator = sourceActivator;
         _dispatcher = Application.Current.Dispatcher;
         if (_sourceProviders.OfType<YouTubeMusicWebProvider>().Any())
@@ -619,13 +621,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     if (nativeReadback && expectedPlaying is { } desired && intent == _playbackIntent)
                         ArmPlaybackExpectation(displayed, desired);
                     route = $"provider:{directProvider.PrimarySourceId}";
-                    if (directProvider is SodaMusicMediaProvider or KugouMusicMediaProvider or NetEaseMediaProvider)
+                    if (directProvider is SodaMusicMediaProvider or KugouMusicMediaProvider or NetEaseMediaProvider or ITunesMediaProvider)
                     {
                         // Only read versions on the MSAA thread. Full selection checks stay on the dispatcher.
                         bool CanSend() => CanSendTransport(command, sourceVersion, intent);
                         if (!StillSelected()) return false;
                         if (directProvider is NetEaseMediaProvider netEaseProvider)
                             return await netEaseProvider.TryExecuteCommandAsync(command, CanSend).ConfigureAwait(false);
+                        if (directProvider is ITunesMediaProvider itunes)
+                            return await itunes.TryExecuteCommandAsync(command, CanSend).ConfigureAwait(false);
                         if (directProvider is KugouMusicMediaProvider kugou)
                             return await kugou.TryExecuteCommandAsync(command, CanSend).ConfigureAwait(false);
                         var soda = (SodaMusicMediaProvider)directProvider;
@@ -897,6 +901,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             FinalizePublishDisplay(kugouPublish);
             return SeekDispatchResult.Verified;
         }
+        if (standaloneProvider is ITunesMediaProvider itunes)
+        {
+            int version = _transportSourceVersion;
+            bool CanSend() => !_isDisposed && version == _transportSourceVersion && isCurrentRequest();
+            // A successful automation property write still needs a fresh player clock to confirm the seek.
+            return StillSelected() && await itunes.TrySeekAsync(displayed, positionSeconds, CanSend) && StillSelected()
+                ? SeekDispatchResult.PendingAsync : SeekDispatchResult.Failed;
+        }
         if (standaloneProvider is NetEaseMediaProvider standaloneNetEase)
         {
             return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected, allowNetEaseWindow, dismissNetEasePromotion);
@@ -1141,6 +1153,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             return null;
         }
 
+        // A title-less system bridge may own the source key while the desktop client supplies the whole song.
+        if (displayed.ITunesRecordingId is not null && _itunesProvider is not null &&
+            _sourceSnapshots.GetValueOrDefault(_itunesProvider)?.ITunesRecordingId == displayed.ITunesRecordingId)
+            return _itunesProvider;
+
         if (_selectedProviderKey is not null)
         {
             var manual = _sourceProviders
@@ -1283,13 +1300,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     }
 
     internal static bool NeedsAppleArtworkCheck(MediaSnapshot previous, MediaSnapshot current) =>
-        IsAppleMusic(previous.SourceId) && IsAppleMusic(current.SourceId) &&
+        IsAppleMusic(previous.SourceId) && IsAppleMusic(current.SourceId) && current.IsConnected &&
         !string.IsNullOrWhiteSpace(current.Title) &&
-        (previous.Title != current.Title || previous.Artist != current.Artist);
+        (previous.Title != current.Title || previous.Artist != current.Artist || previous.LyricsAlbum != current.LyricsAlbum);
 
-    internal static bool MatchesAppleArtworkReadback(MediaSnapshot current, string? title, string? artist) =>
-        IsAppleMusic(current.SourceId) && !string.IsNullOrWhiteSpace(title) &&
-        current.Title == title && current.Artist == (artist ?? string.Empty);
+    internal static bool MatchesAppleArtworkReadback(MediaSnapshot current, string? title, string? artist, string? album = null) =>
+        IsAppleMusic(current.SourceId) && current.IsConnected && !string.IsNullOrWhiteSpace(title) &&
+        current.Title == title && current.Artist == (artist ?? string.Empty) &&
+        (string.IsNullOrWhiteSpace(current.LyricsAlbum) || current.LyricsAlbum == album);
 
     internal static bool NeedsNetEaseArtworkCheck(MediaSnapshot previous, MediaSnapshot current) =>
         NetEaseTransport.IsSource(current.SourceId) && previous.SourceId == current.SourceId &&
@@ -2067,7 +2085,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 !ReferenceEquals(_snapshotSession, selected) ||
                 (netEaseArtwork
                     ? !MatchesNetEaseArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist, properties.AlbumTitle)
-                    : !MatchesAppleArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist))))
+                    : !MatchesAppleArtworkReadback(_sessionSnapshot, properties.Title, properties.Artist, properties.AlbumTitle))))
             {
                 AppLogService.Current?.Info("Artwork", netEaseArtwork ? "netease.verify.stale" : "apple.verify.stale");
                 return;
@@ -2077,7 +2095,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             if (properties is not null)
             {
                 var readAt = DateTimeOffset.UtcNow;
-                if (netEaseArtwork && properties.Thumbnail is null) return;
+                if (verifyArtwork && properties.Thumbnail is null) return;
                 if (!metadata.SeedFromExternalRead(properties, readAt, revision, thumbnailOnly: netEaseArtwork)) return;
                 if (IsAppleMusic(selected.Id))
                     _lastAppleNativeEventAt = readAt;
@@ -2775,15 +2793,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             return null;
         }
 
+        // Validate the recording even when two editions share the exact title and artist.
+        if (NetEaseTransport.IsSource(providerSnapshot.SourceId) && NetEaseTransport.IsSource(smtcSnapshot.SourceId))
+            return NetEaseMediaProvider.MatchesSystemRecording(smtcSnapshot, providerSnapshot) ? smtcSnapshot.Artwork : null;
+
         if (string.Equals(providerTitle, smtcTitle, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(providerSnapshot.Artist, smtcSnapshot.Artist, StringComparison.OrdinalIgnoreCase))
         {
             return smtcSnapshot.Artwork;
         }
-
-        // The memory source permits a bracketed translation and a partial artist list.
-        if (NetEaseTransport.IsSource(providerSnapshot.SourceId) && NetEaseTransport.IsSource(smtcSnapshot.SourceId))
-            return NetEaseMediaProvider.MatchesSystemRecording(smtcSnapshot, providerSnapshot) ? smtcSnapshot.Artwork : null;
 
         var normalizedProvider = TrackMetadataNormalizer.NormalizeForEnrichment(
             providerTitle,
@@ -3061,6 +3079,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (_kugouProvider is not null)
             snapshot = _kugouProvider.EnrichSelected(snapshot);
+        if (_itunesProvider is not null)
+            snapshot = _itunesProvider.EnrichSelected(snapshot);
         if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
             snapshot = snapshot with
             {

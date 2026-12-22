@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.18
+
+- Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.
+- Classic iTunes for Windows can now supply song details and artwork for lyrics matching, playback controls, skipping and seeking. Repeat and shuffle depend on the active playlist.
+- Improved responsiveness after idle periods and reduced brief interruptions when the taskbar covers the capsule after repeated clicks.
+- Smoother lyric scrolling on high-refresh displays. Bilingual lines no longer get clipped as they move into focus.
+- QQ Music is less likely to report a failed seek after a successful jump. Old volume changes no longer overwrite newer adjustments after switching players or output devices.
+- Improved artwork updates in Apple Music and NetEase Cloud Music. NetEase favorites now distinguish same-name recordings on different albums. A slow Soda Music response no longer holds up controls for other players.
+
 ## V2.0.17
 
 - Opening a card after a period of inactivity no longer waits for background memory cleanup. Cards can finish opening and closing during continuous input.

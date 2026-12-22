@@ -346,6 +346,7 @@ public partial class TaskbarWindow : Window
 
         // Shell 展开期间 Background 优先级可能被布局与合成工作饿住，表现成任务栏已经出现而媒体栏迟到近一秒。
         // Input priority keeps the bounded stability probe responsive without running it at re-entrant Send priority.
+        _dockPressRecheck.Tick += RecheckAfterTaskbarPress;
         _taskbarMotionSettleTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TaskbarMotionSampleInterval };
         _taskbarMotionSettleTimer.Tick += (_, _) => ObserveTaskbarMotion(fromSettleTimer: true);
         _taskbarPostRevealVerifyTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TaskbarPostRevealVerifyDelay };
@@ -591,9 +592,20 @@ public partial class TaskbarWindow : Window
             return;
 
         UnregisterTaskbarLocationHook();
-        _taskbarLocationCallback ??= (_, eventType, hwnd, objectId, _, _, _) =>
+        _taskbarLocationCallback ??= (hook, eventType, hwnd, objectId, childId, eventThread, _) =>
         {
             if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled) return;
+            // BUG-686: the shell changed Z order, not the taskbar rectangle or its buttons.
+            if (TaskbarHostMessagePolicy.IsDesktopReorder(eventType, hwnd, objectId, childId))
+            {
+                if (hook == _taskbarLocationHook && _independentDock is { } current &&
+                    current.ThreadId == eventThread && current.Tray == _hookedTaskbarHandle)
+                {
+                    if (_pressedDock == current) _remainingDockPressChecks = 1;
+                    QueueDockOrderRepair(current);
+                }
+                return;
+            }
             if (_independentDock is { } dock && hwnd != IntPtr.Zero &&
                 TaskbarHostMessagePolicy.IsDockOrderEvent(eventType, hwnd == dock.Tray,
                     eventType == EVENT_OBJECT_FOCUS && hwnd != dock.Tray && GetAncestor(hwnd, GA_ROOT) == dock.Tray))
@@ -656,7 +668,10 @@ public partial class TaskbarWindow : Window
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     }
 
-    private bool _dockPressPending;
+    private readonly DispatcherTimer _dockPressRecheck = new(DispatcherPriority.Input)
+        { Interval = TimeSpan.FromMilliseconds(48) };
+    private TaskbarDockService.DockBinding? _pressedDock;
+    private int _remainingDockPressChecks;
 
     internal void ObserveTaskbarPress(int x, int y)
     {
@@ -666,22 +681,29 @@ public partial class TaskbarWindow : Window
             return;
 
         QueueDockOrderRepair(dock);
-        if (!_dockPressPending) _ = RecheckAfterTaskbarPressAsync(dock);
+        // A second press just before the deadline needs its own settling time.
+        _pressedDock = dock;
+        // Keep one trailing check after a desktop reorder. Without a notification,
+        // cover late shell work for up to six ticks, never poll while idle.
+        _remainingDockPressChecks = 6;
+        _dockPressRecheck.Stop();
+        _dockPressRecheck.Start();
     }
 
-    // The shell may raise a blank stretch of taskbar *after* the press, without
-    // sending a new focus or layout event. Bound this to one trailing check.
-    private async Task RecheckAfterTaskbarPressAsync(TaskbarDockService.DockBinding dock)
+    private void RecheckAfterTaskbarPress(object? sender, EventArgs e)
     {
-        _dockPressPending = true;
-        await Task.Delay(48);
-        _dockPressPending = false;
-        if (_independentDock == dock && !HostUnavailable)
+        if (_pressedDock is { } dock && _independentDock == dock && !HostUnavailable &&
+            !IsTaskbarPresentationSuspended && !_isDragging && IsVisible)
+        {
             QueueDockOrderRepair(dock);
+            if (--_remainingDockPressChecks > 0) return;
+        }
+        _dockPressRecheck.Stop();
+        _pressedDock = null;
     }
 
     // Activating Explorer can raise the taskbar without changing its rectangle.
-    // Recheck once after the shell event, never inside the hook or on a faster timer.
+    // Coalesce callbacks and never reposition inside the hook.
     private void QueueDockOrderRepair(TaskbarDockService.DockBinding dock)
     {
         if (Interlocked.Exchange(ref _dockOrderQueued, 1) != 0) return;
@@ -720,6 +742,8 @@ public partial class TaskbarWindow : Window
 
     private void UnregisterTaskbarLocationHook()
     {
+        _dockPressRecheck.Stop();
+        _pressedDock = null;
         _taskbarButtonsSettleTimer.Stop();
         if (_taskbarForegroundHook != IntPtr.Zero)
         {
@@ -2138,7 +2162,7 @@ public partial class TaskbarWindow : Window
         Dispatcher.BeginInvoke(UpdatePosition, DispatcherPriority.Background);
     }
 
-    private bool _visibilityProbePending;
+    private TaskbarRecoveryPolicy.VisibilityProbe _visibilityProbe;
 
     private async Task ProbeVisibilityAsync(TaskbarDockService.DockBinding binding)
     {
@@ -2147,7 +2171,7 @@ public partial class TaskbarWindow : Window
         if (Dispatcher.HasShutdownStarted) return;
         _ = Dispatcher.BeginInvoke(() =>
         {
-            _visibilityProbePending = false;
+            _visibilityProbe.Complete(response, Environment.TickCount64);
             if (!HostUnavailable && _independentDock == binding && binding.IsCurrent && TaskbarRecoveryPolicy.FreshReply(response, Environment.TickCount64))
                 ApplyMediaBarVisibility(verified: binding, verifyNative: true);
         }, DispatcherPriority.Normal);
@@ -2183,9 +2207,8 @@ public partial class TaskbarWindow : Window
                 return;
             if (verified != popup)
             {
-                if (!_visibilityProbePending)
+                if (_visibilityProbe.TryStart(popup, Environment.TickCount64))
                 {
-                    _visibilityProbePending = true;
                     _ = ProbeVisibilityAsync(popup);
                 }
                 return;
@@ -2536,6 +2559,7 @@ public partial class TaskbarWindow : Window
 
         bool isVolumeWheel = resolvedAction == WheelAction.CurrentApplicationVolume;
         int generation = isVolumeWheel ? ++_wheelVolumeGeneration : _wheelVolumeGeneration;
+        if (isVolumeWheel) _volume.CancelPending();
         int volumeEdit = _volume.EditVersion;
         bool optimisticStarted = false;
 
@@ -2956,7 +2980,8 @@ public partial class TaskbarWindow : Window
 
     private void QueueVolume(int value)
     {
-        _volume.Queue(value);
+        _wheelVolumeGeneration++;
+        _volume.Queue(value, _audioInteractionService.BeginMediaEdit());
         _volumeApplyTimer.Stop();
         _volumeApplyTimer.Start();
     }
@@ -2967,10 +2992,9 @@ public partial class TaskbarWindow : Window
         var presentation = _compactFlyout?.PresentationVersion;
         try
         {
-            var output = _volume.OutputVersion;
             success = await _volumeWrites.RunAsync(() => Task.Run(() =>
-                output == _audioMonitorService.DefaultOutputVersion &&
-                _audioInteractionService.SetApplicationVolume(write.ProcessName, write.Percent)),
+                _audioInteractionService.ApplyVolumeChange(write.Volume, write.Percent, false, write.MediaEdit,
+                    () => !_isClosing && _volume.IsCurrent(write))),
                 () => !_isClosing && _volume.IsCurrent(write), CancellationToken.None);
         }
         catch (Exception exception)
@@ -2994,7 +3018,12 @@ public partial class TaskbarWindow : Window
         else MediaControl.SetVolumePreview(actual.VolumePercent);
         if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
             presentation == _compactFlyout.PresentationVersion)
-            _compactFlyout.ShowVolumeWriteFailure(actual?.VolumePercent);
+        {
+            if (!_audioInteractionService.IsLatestEdit(write.MediaEdit) && actual is not null)
+                _compactFlyout.SetVolumePreview(actual.VolumePercent);
+            else
+                _compactFlyout.ShowVolumeWriteFailure(actual?.VolumePercent);
+        }
     }
 
     private async void MediaControl_QuickLaunchRequested(QuickLaunchEntry entry)

@@ -1328,7 +1328,7 @@ internal static class StringsEn
         table.Add("Service.MediaSource.SaltPlayer", "Salt Player");
         table.Add("Service.MediaSource.NeriPlayer", "NeriPlayer");
         table.Add("Service.MediaSource.HuaweiMusic", "HUAWEI Music");
-        table.Add("Media.Diagnostic.Guide.ITunes", "Older iTunes versions may not share track information with Windows. Check whether the current track appears in the Windows media controls.");
+        table.Add("Media.Diagnostic.Guide.ITunes", "Play a song in iTunes for Windows. If iTunes only shows podcasts and audiobooks, play music in Apple Music instead.");
         table.Add("Service.MediaSource.SodaMusic", "Soda Music");
         table.Add("Service.MediaSource.Unknown", "Unknown source");
         table.Add("Service.Startup.ExecutablePathUnavailable", "The program path could not be determined, so the startup entry cannot be written");

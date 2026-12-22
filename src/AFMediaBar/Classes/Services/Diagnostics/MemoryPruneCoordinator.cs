@@ -54,6 +54,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private readonly record struct LevelChange(MemoryPruneLevel Level, string Reason, int Generation);
     private LevelChange? _pendingLevel;
     private int _levelGeneration;
+    private int _panelInputVersion;
 
     /// <summary>
     /// 启动后的那一次回收是否还在等待时机，以及负责判定的短周期计时器。
@@ -135,6 +136,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
     // the UI dispatcher without querying SMTC or treating input as media playback.
     internal void ResumeOnPanelInput()
     {
+        // Even while playing (level None), a pending automatic trim can evict
+        // the pages a reopening card is about to touch.
+        Interlocked.Increment(ref _panelInputVersion);
         if (_disposed || _level != MemoryPruneLevel.Idle ||
             _power.IsSuspended || _power.IsSessionLocked || _power.IsDisplayOff)
             return;
@@ -223,6 +227,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
         var now = DateTime.UtcNow;
         var strength = MemoryTrimPolicy.ResolveStrength(trigger);
+        int input = Volatile.Read(ref _panelInputVersion);
         lock (_trimGate)
         {
             if (_trimWorkerActive)
@@ -239,7 +244,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             _trimWorkerActive = true;
         }
 
-        _ = Task.Run(() => RunTrimWorker(initialTrim: (trigger, strength)));
+        _ = Task.Run(() => RunTrimWorker(initialTrim: (trigger, strength, input)));
         return true;
     }
 
@@ -417,7 +422,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _ = Task.Run(() => RunTrimWorker(initialTrim: null));
     }
 
-    private void RunTrimWorker((MemoryTrimTrigger Trigger, MemoryTrimStrength Strength)? initialTrim)
+    private void RunTrimWorker((MemoryTrimTrigger Trigger, MemoryTrimStrength Strength, int Input)? initialTrim)
     {
         var completed = false;
         try
@@ -426,8 +431,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
             {
                 try
                 {
-                    var result = _trimmer.TrimWorkingSet(trim.Strength);
-                    WriteTrimLog(trim.Trigger, result);
+                    bool Current() => !_disposed && (trim.Trigger == MemoryTrimTrigger.ManualRequest ||
+                        trim.Input == Volatile.Read(ref _panelInputVersion));
+                    if (_trimmer.TrimWorkingSetIfCurrent(trim.Strength, Current) is { } result)
+                        WriteTrimLog(trim.Trigger, result);
                 }
                 catch (Exception ex)
                 {
@@ -504,8 +511,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
                     trim = Current() && MemoryTrimPolicy.ShouldTrim(trigger, _lastTrimUtc, now);
                     if (trim) _lastTrimUtc = now;
                 }
-                if (trim)
-                    WriteTrimLog(trigger, _trimmer.TrimWorkingSet(MemoryTrimPolicy.ResolveStrength(trigger)));
+                if (trim && _trimmer.TrimWorkingSetIfCurrent(MemoryTrimPolicy.ResolveStrength(trigger), Current) is { } idle)
+                    WriteTrimLog(trigger, idle);
             }
         }
 

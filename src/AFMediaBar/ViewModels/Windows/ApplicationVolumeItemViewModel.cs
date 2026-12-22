@@ -10,6 +10,7 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
     private bool _applyImmediately;
 
     public string ProcessName { get; }
+    internal ApplicationVolumeSnapshot Snapshot { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Initial))]
     private string _displayName;
     [ObservableProperty] private bool _isCurrentMedia;
@@ -25,6 +26,7 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
         ApplicationVolumeSnapshot snapshot,
         Action<ApplicationVolumeItemViewModel, int, bool> volumeChanged)
     {
+        Snapshot = snapshot;
         ProcessName = snapshot.ProcessName;
         _displayName = snapshot.DisplayName;
         _isCurrentMedia = snapshot.IsCurrentMedia;
@@ -50,7 +52,11 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
         IsCurrentMedia = snapshot.IsCurrentMedia;
         if (!ReferenceEquals(IconData, snapshot.IconData) && !(IconData is not null && snapshot.IconData is not null &&
             IconData.AsSpan().SequenceEqual(snapshot.IconData))) IconData = snapshot.IconData;
-        if (refreshVolume && !_applyImmediately) SynchronizeVolume(snapshot.VolumePercent);
+        if (refreshVolume && !_applyImmediately)
+        {
+            Snapshot = snapshot;
+            SynchronizeVolume(snapshot.VolumePercent);
+        }
     }
 
     public void SynchronizeVolume(int value)

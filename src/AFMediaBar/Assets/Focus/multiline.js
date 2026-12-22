@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
   function makeRow(line, index, seek) {
     const row = document.createElement('button');
     row.type = 'button';
@@ -9,24 +11,30 @@
     original.dir = 'auto';
     original.className = 'verse-original';
     original.dataset.script = window.focusCatalog.classifyBilingualScript(line.text);
+    if (kana.test(line.text)) original.lang = 'ja';
+    if (original.dataset.script === 'cjk') {
+      // Prefer a sung pause only if it can make two comparable lines. Otherwise
+      // let the browser balance them, rather than stranding e.g. "从前，".
+      const edge = Math.ceil(line.text.length / 3);
+      if (/[，。！？、；]/u.test(line.text.slice(edge - 1, -edge))) original.style.wordBreak = 'keep-all';
+    }
+    const brief = line.text.trim().length <= (original.dataset.script === 'cjk' ? 5 : 9);
+    if (brief) original.dataset.brief = '';
     row.append(original);
     const cues = [];
     if (line.partStarts) {
+      // Only an actual word end can identify a sustained syllable. The gap
+      // before the next word may instead be a breath.
+      const ends = new Map();
+      for (const cue of line.wordCues || []) ends.set(cue.start, cue.end);
       line.parts.forEach((part, i) => {
         const span = document.createElement('span');
         span.textContent = part;
         original.append(span);
-        cues.push({ span, start: line.partStarts[i] });
+        const start = line.partStarts[i];
+        const end = Math.min(ends.get(start) ?? start, line.partStarts[i + 1] ?? Infinity);
+        cues.push({ span, start, end });
       });
-    } else if (original.dataset.script === 'cjk' && line.text.length > 16 && /[，。！？、；]/u.test(line.text)) {
-      // Prefer the singer's pause to cutting the last character off a clause.
-      for (const part of line.text.split(/(?<=[，。！？、；])/u)) {
-        if (!part) continue;
-        const clause = document.createElement('span');
-        clause.className = 'verse-clause';
-        clause.textContent = part;
-        original.append(clause);
-      }
     } else {
       original.textContent = line.text;
     }
@@ -35,6 +43,7 @@
       translation.className = 'verse-translation';
       translation.dir = 'auto';
       translation.dataset.script = window.focusCatalog.classifyBilingualScript(line.translation);
+      if (kana.test(line.translation)) translation.lang = 'ja';
       translation.textContent = line.translation;
       row.append(translation);
     }
@@ -42,7 +51,7 @@
       event.stopPropagation();
       seek(line, index);
     });
-    return { row, cues };
+    return { row, cues, brief };
   }
 
   // Reuse the stage's keyword exclusions and artwork. Draw once per cue, with
@@ -97,11 +106,41 @@
 
   window.createFocusVerses = (stack, seek) => {
     const rows = new Map();
-    let source, previous, currentCues;
+    let source, previous, currentCues, held;
+    let playing = true;
     let lit = 0;
     let hasTranslations = false;
 
+    function endSustain() {
+      if (!held) return;
+      held.motion.cancel();
+      held.cue.span.classList.remove('is-held');
+      held = null;
+    }
+
+    // Keep the baseline still. A soft edge fills the held word once, following
+    // its timestamps. On a quiet video scene the compositor can finish it
+    // without waking the page for every frame.
+    function sustain(cue, age, rate) {
+      if (held && (held.cue !== cue || age >= held.cue.end)) endSustain();
+      if (!cue || cue.end - cue.start < .56 || age >= cue.end) return;
+      const elapsed = (age - cue.start) * 1000;
+      if (!held) {
+        cue.span.classList.add('is-held');
+        const motion = cue.span.animate([
+          { maskPosition: '100% 0' }, { maskPosition: '0% 0' },
+        ], { duration: (cue.end - cue.start) * 1000, fill: 'both' });
+        held = { cue, motion };
+      }
+      const { motion } = held;
+      if (motion.playbackRate !== rate) motion.playbackRate = rate;
+      if (playing && motion.playState === 'paused') motion.play();
+      if (!playing && motion.playState !== 'paused') motion.pause();
+      if (!playing || Math.abs(motion.currentTime - elapsed) > 50) motion.currentTime = elapsed;
+    }
+
     function clear() {
+      endSustain();
       stack.hidden = true;
       stack.replaceChildren();
       rows.clear();
@@ -145,12 +184,17 @@
         entry.row.remove();
         rows.delete(index);
       }
-      const slot = Math.max(42, Math.min(radius === 1 ? 215 : 190,
-        (height - (height <= 490 ? 136 : 164)) / (2 * radius + 1)));
-      const size = Math.max(17, Math.min(width * .057, slot * (paired ? .414 : .52), 66) * type.scale);
-      if (!stable || delta) stack.style.setProperty('--verse-slot', slot + 'px');
-      const short = height <= 490;
-      const limit = short ? Math.min(slot * 1.78, size * (paired ? 4.45 : 3.7)) : slot * 1.17;
+      // Compact windows have a shorter dock. Keep the center available for
+      // two wrapped lines and their translation, even at 420 × 280.
+      const reserved = height <= 490 ? Math.min(136, height * .36) : 164;
+      const slot = Math.max(42, Math.min(radius === 1 ? 215 : 190, (height - reserved) / (2 * radius + 1)));
+      const size = Math.max(17, Math.min(width * .056, slot * (paired ? .414 : .475), 72) * type.scale);
+      // The nearest cue needs more air than the two outer previews. Keep these
+      // positions fixed through long lines, translations and changes of focus.
+      if (!stable) stack.style.setProperty('--verse-slot', slot * 1.07 + 'px');
+      // In a short window only the current translation is visible. Its
+      // neighbors give some of their vertical space back to the center.
+      const limit = slot * (paired && height <= 490 ? 1.25 : 1.16);
       const fitting = [];
       for (let i = last; i >= first; i--) {
         const added = !rows.has(i);
@@ -159,7 +203,7 @@
           stack.insertBefore(entry.row, rows.get(i + 1)?.row || null);
           rows.set(i, entry);
         }
-        const { row } = rows.get(i);
+        const { row, brief } = rows.get(i);
         // The rest occupies the active slot. Keep the next verse in its real row
         // so glide() can bring that same element forward at the vocal boundary.
         const slotIndex = rest ? i - restNext + (i >= restNext ? 1 : 0) : i - center;
@@ -168,7 +212,8 @@
         row.disabled = !canSeek || !context;
         row.setAttribute('aria-current', String(i === active));
         row.dataset.depth = row.inert ? 'off' : String(distance);
-        row.style.setProperty('--step', rest ? slotIndex - Math.sign(slotIndex) * .15 : slotIndex);
+        const step = distance <= 1 ? distance : 1 + (distance - 1) * .76;
+        row.style.setProperty('--step', Math.sign(slotIndex) * (step - (rest ? .15 : 0)));
         row.style.removeProperty('--scale');
         const updateSticker = added || (stickerChanged && (i === active || row.querySelector('.verse-sticker')));
         if (updateSticker) {
@@ -176,9 +221,10 @@
           if (i === active && semanticMode === 'cute') addSticker(row, lines[i], stage, reduced);
         }
         if (!stable || updateSticker) {
-          row.style.fontSize = Math.round(size * 2) / 2 + 'px';
+          const lineSize = brief ? size * (paired ? 1.06 : 1.12) : size;
+          row.style.fontSize = Math.round(lineSize * 2) / 2 + 'px';
           row.classList.remove('has-overflow');
-          fitting.push({ row, low: 14, high: size });
+          fitting.push({ row, low: 14, high: lineSize });
         }
       }
       // Fit each line once per viewport. scrollHeight includes the out-of-flow
@@ -199,11 +245,6 @@
         const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
         for (const { row } of overflow) row.classList.add('has-overflow');
       }
-      // Reserve half of each line at its final scale, plus a little clear space.
-      const centerHeight = rows.get(center).row.offsetHeight;
-      const sideHeight = Math.max(rows.get(center - 1)?.row.offsetHeight || 0, rows.get(center + 1)?.row.offsetHeight || 0);
-      const spacing = Math.max(slot, centerHeight / 2 + sideHeight * .38 + 5);
-      stack.style.setProperty('--verse-slot', spacing + 'px');
       if (before.size) glide(rows, before, duration);
       else if (stable && Math.abs(delta) > 1 && !reduced) {
         // A scrub goes straight to its destination. Never scroll through skipped lines.
@@ -213,6 +254,7 @@
       }
       currentCues?.forEach(({ span }) => span.classList.remove('is-ahead'));
       currentCues = timed ? rows.get(active)?.cues : null;
+      if (!currentCues?.length || reduced) endSustain();
       lit = currentCues?.length || 0;
     }
 
@@ -236,13 +278,14 @@
         const lift = t * t * (3 - 2 * t);
         const row = rows.get(restNext).row;
         row.style.setProperty('--step', (.85 * (1 - lift)).toFixed(3));
-        row.style.setProperty('--scale', (.755 + .245 * lift).toFixed(3));
+        row.style.setProperty('--scale', (.68 + .32 * lift).toFixed(3));
       }
       if (!currentCues?.length) return;
       while (lit && currentCues[lit - 1].start > phrase.age) currentCues[--lit].span.classList.add('is-ahead');
       while (lit < currentCues.length && currentCues[lit].start <= phrase.age) currentCues[lit++].span.classList.remove('is-ahead');
+      if (!reduced) sustain(currentCues[lit - 1], phrase.age, rate);
     }
 
-    return { render, clear, get visible() { return !stack.hidden; } };
+    return { render, clear, setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
   };
 })();

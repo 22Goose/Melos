@@ -7,7 +7,8 @@
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261221-studio">
+  <link rel="stylesheet" href="stage.css?v=20261223-palette">
+  <link rel="stylesheet" href="verse-art.css?v=20261223-palette">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -34,22 +35,38 @@
     <div class="stage-bg-wrap" aria-hidden="true">
       <canvas id="bg-canvas"></canvas>
     </div>
-    <canvas id="lyric-canvas" aria-hidden="true"></canvas>
-    <div id="focus-now" hidden><strong></strong><span></span></div>
-    <div id="verse-stack" role="group" aria-label="多句歌词" data-i18n-aria-label="verses" hidden></div>
-    <div class="focus-bilingual" id="focus-bilingual" aria-hidden="true" hidden>
-      <span class="focus-bilingual__text" id="focus-bilingual-text"></span>
-    </div>
-    <div id="rest-dots" aria-hidden="true" hidden><i></i><i></i><i></i></div>
-    <div class="focus-empty" id="focus-empty" aria-hidden="true" hidden>
-      <div class="listening-art"><img id="focus-art" alt="" hidden>
-        <div class="listening-grooves"><i></i></div>
+    <div class="lyric-page">
+      <canvas id="lyric-canvas" aria-hidden="true"></canvas>
+      <div id="focus-now" hidden><strong></strong><span></span></div>
+      <div id="verse-stack" role="group" aria-label="多句歌词" data-i18n-aria-label="verses" hidden></div>
+      <div class="focus-bilingual" id="focus-bilingual" aria-hidden="true" hidden>
+        <span class="focus-bilingual__text" id="focus-bilingual-text"></span>
       </div>
-      <strong id="focus-title"></strong>
-      <span id="focus-detail"></span>
+      <div id="rest-dots" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+      <div class="focus-empty" id="focus-empty" aria-hidden="true" hidden>
+        <div class="listening-art"><img id="focus-art" alt="" hidden>
+          <div class="listening-grooves"><i></i></div>
+        </div>
+        <strong id="focus-title"></strong>
+        <span id="focus-detail"></span>
+      </div>
+      <p class="sr-only" id="lyric" aria-live="polite" aria-atomic="true"></p>
     </div>
-    <p class="sr-only" id="lyric" aria-live="polite" aria-atomic="true"></p>
   </main>
+
+  <dialog id="photo" aria-labelledby="photo-title" aria-describedby="photo-help">
+    <canvas aria-hidden="true"></canvas>
+    <div class="photo-composition">
+      <div class="photo-words" aria-live="polite">
+        <div id="photo-line" dir="auto"></div>
+        <div id="photo-translation" dir="auto"></div>
+      </div>
+      <div class="photo-credit">
+        <div><strong id="photo-title" dir="auto"></strong><span id="photo-artist" dir="auto"></span></div>
+      </div>
+    </div>
+    <span id="photo-help" class="sr-only" data-i18n="photoKey">定格拍照 (P) · 左右键换句，轻点返回，音乐继续</span>
+  </dialog>
 
   <section id="stage-gallery" class="stage-popover" popover="auto" aria-label="选择背景" data-i18n-aria-label="chooseScene">
     <div class="gallery-banner">
@@ -84,6 +101,10 @@
       <label><input type="radio" id="gallery-tab-assistant" name="gallery-library" aria-controls="gallery-assistant"><span data-i18n="assistant">动态光影</span><small id="assistant-count">21 款</small></label>
     </fieldset>
     <div class="personal-scene">
+        <button type="button" id="album-light" aria-pressed="true" data-i18n-title="albumHint">
+          <span class="album-swatch" aria-hidden="true"></span>
+          <span data-i18n="albumLight">专辑配色</span>
+        </button>
         <input type="file" id="picture-file" accept="image/jpeg,image/png,image/webp" hidden>
         <button type="button" id="picture-use" aria-pressed="false" hidden>
           <span data-i18n="personalScene">我的背景</span>
@@ -190,6 +211,7 @@
           <span data-i18n="ink">字形笔触</span>
           <span id="studio-ink-hint">随场景自动匹配 · 织绸流韵</span>
         </div>
+        <button type="button" id="ink-single" class="mini-link" hidden data-i18n="switchSingle">切到单句</button>
         <div class="ink-pills" id="ink-pills" role="group" aria-label="字形笔触材质" data-i18n-aria-label="inkType"></div>
       </div>
     </div>
@@ -265,6 +287,9 @@
           <button id="studio-trigger" class="is-icon" popovertarget="studio-popover" title="切换视觉氛围 (A)" aria-label="切换视觉氛围" data-i18n-title="styleKey" data-i18n-aria-label="style">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
           </button>
+          <button id="photo-trigger" type="button" class="is-icon" hidden aria-keyshortcuts="P" aria-haspopup="dialog" aria-controls="photo" data-i18n-title="photoKey" data-i18n-aria-label="photo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5 9.5 4h5L16 6.5h3A2.5 2.5 0 0 1 21.5 9v8a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V9A2.5 2.5 0 0 1 5 6.5Z"/><circle cx="12" cy="12.7" r="4"/></svg>
+          </button>
           <button id="switch-monitor" class="is-icon" title="切换主/副屏" aria-label="切换主/副屏" hidden data-i18n-title="monitor" data-i18n-aria-label="monitor">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M15 6.5V5a1.5 1.5 0 0 0-1.5-1.5h-9A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H7"/>
@@ -300,6 +325,7 @@
         'atmosphere/preset.js',
         'atmosphere/shader.js',
         'stage-catalog.js',
+        'scene-colors.js',
         'gradflow-engine.js',
         'album-background.js',
         'cover-fields.js',
@@ -317,6 +343,8 @@
         'media-timeline.js',
         'multiline.js',
         'song-scene.js',
+        'album-reveal.js',
+        'photo.js',
         'viewer.js',
       ];
       let viewerReady = false;
@@ -326,7 +354,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261221-studio';
+          script.src = name + '?v=20261223-palette';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

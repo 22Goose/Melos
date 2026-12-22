@@ -1,0 +1,33 @@
+/* Keep one measure for preview and playback, so a line can move into focus
+   without changing its breaks. Brief lines have room for a little more air. */
+#verse-stack .verse-original[data-brief][data-script="cjk"] { --tracking: .12em; }
+#verse-stack .verse-original[data-brief][data-script="latin"] { --tracking: .015em; }
+.verse-original:lang(ja), .verse-translation:lang(ja) {
+  word-break: auto-phrase;
+}
+.verse > .verse-translation {
+  margin-top: .36em;
+  opacity: .9;
+}
+@media (min-height: 535px) and (min-width: 920px) {
+  .verse[data-depth="2"] { --scale: .50; }
+  .verse[data-depth="off"] { --scale: .47; }
+}
+/* Two steps away, translated previews can shrink below 10px on a laptop.
+   Keep their space for the glide, and show them on hover or keyboard focus. */
+@media (min-height: 535px) and (max-height: 780px) {
+  .verse > .verse-translation { transition: opacity var(--verse-fade, 180ms) ease-out; }
+  .verse[data-depth="off"] > .verse-translation,
+  .verse[data-depth="2"]:not(:focus-visible) > .verse-translation { opacity: 0; }
+  body:not(.is-quiet) .verse[data-depth="2"]:hover > .verse-translation { opacity: 1; }
+}
+/* A real long note travels across the printed word. The unsung side keeps
+   the same contrast as the rest of the phrase. No movement of the glyphs. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .verse .verse-original .is-held {
+    transition: none;
+    mask-image: linear-gradient(to right, #000 42%, rgb(0 0 0 / .63) 58%);
+    mask-size: 240% 100%;
+    mask-repeat: no-repeat;
+  }
+}

@@ -165,9 +165,14 @@ public sealed class ProcessMemoryTrimmer : IDisposable
     /// </summary>
     /// <param name="strength">回收强度。/ The reclaim strength.</param>
     /// <returns>本次回收的结果与前后读数。/ The result of this reclaim with the readings before and after.</returns>
-    public WorkingSetTrimResult TrimWorkingSet(MemoryTrimStrength strength)
+    public WorkingSetTrimResult TrimWorkingSet(MemoryTrimStrength strength) =>
+        TrimWorkingSetIfCurrent(strength, static () => true)!.Value;
+
+    internal WorkingSetTrimResult? TrimWorkingSetIfCurrent(MemoryTrimStrength strength, Func<bool> current)
     {
+        if (!current()) return null;
         var before = Capture();
+        if (!current()) return null;
         if (strength == MemoryTrimStrength.Gentle)
         {
             // 温和路径刻意不交还工作集：它用在"刚关掉一个窗口、用户随时可能再打开"的场合，
@@ -179,6 +184,7 @@ public sealed class ProcessMemoryTrimmer : IDisposable
         }
 
         ForceCompactingCollection();
+        if (!current()) return null;
         var returned = ReturnWorkingSet();
         return new WorkingSetTrimResult(strength, before, Capture(), returned);
     }

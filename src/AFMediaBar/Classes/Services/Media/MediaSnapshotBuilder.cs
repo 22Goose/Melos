@@ -267,6 +267,11 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         var smtcAlbumTitle = effectiveAlbumTitle;
         var sameArtworkIdentity = string.Equals(_lastSmtcArtworkIdentity, smtcArtworkIdentity, StringComparison.Ordinal);
         var albumTitleChanged = !string.Equals(_lastSmtcAlbumTitle, smtcAlbumTitle, StringComparison.Ordinal);
+        // A missing album can fill in late. Two known, incompatible editions must not
+        // share a retained thumbnail, even when the song and artist are identical.
+        if (albumTitleChanged && (NativeMediaTransport.IsAppleMusic(sourceId) || NetEaseTransport.IsSource(sourceId)) &&
+            RecordingAlbum.Conflicts(_lastSmtcAlbumTitle, smtcAlbumTitle))
+            sameArtworkIdentity = false;
         if (!sameArtworkIdentity || albumTitleChanged)
         {
             CancelOnlineArtworkLookup();
@@ -522,15 +527,15 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
     internal MediaSnapshot EnrichStandaloneTrack(MediaSnapshot track)
     {
-        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, track.SourceId, null);
+        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, track.SourceId, track.LyricsAlbum);
         if (track.Artwork is not null)
             CancelOnlineArtworkLookup();
         return track with
         {
-            Artwork = track.Artwork ?? GetOnlineArtwork(track.SourceId, metadata.Title, metadata.Artist, null),
+            Artwork = track.Artwork ?? GetOnlineArtwork(track.SourceId, metadata.Title, metadata.Artist, track.LyricsAlbum),
             NormalizeLyricsMetadata = true,
             Lyrics = track.Lyrics ?? GetLyrics(track.SourceId, track.SourceId, metadata.Title, metadata.Artist,
-                string.Empty, track.Position, track.Duration, waitingForTrack: false)
+                track.LyricsAlbum ?? string.Empty, track.Position, track.Duration, waitingForTrack: false)
         };
     }
 

@@ -76,6 +76,28 @@ public sealed class MemoryPrunePolicyTests
     }
 
     [TestMethod]
+    [DataRow(MemoryTrimStrength.Gentle)]
+    [DataRow(MemoryTrimStrength.Deep)]
+    public void Bug683_StaleAutomaticReclaimStopsBeforeGcEvenIfThePlayerWasAlreadyActive(MemoryTrimStrength strength)
+    {
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        var input = typeof(MemoryPruneCoordinator).GetField("_panelInputVersion", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        int version = (int)input.GetValue(coordinator)!;
+        int checks = 0;
+        var result = trimmer.TrimWorkingSetIfCurrent(strength, () =>
+        {
+            if (++checks == 2) coordinator.ResumeOnPanelInput();
+            return version == (int)input.GetValue(coordinator)!;
+        });
+        Assert.IsNull(result);
+        Assert.AreEqual(2, checks);
+        Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+    }
+
+    [TestMethod]
     public void Bug671_WakeDuringCounterReadCancelsDeepReclaimBeforeCompacting()
     {
         using var trimmer = new ProcessMemoryTrimmer();
