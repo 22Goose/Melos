@@ -2,7 +2,10 @@
 
 <div align="center">
 
-  <img src="docs/assets/melos.png" alt="Melos" width="132" height="132">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
+    <img src="docs/assets/icon_dark.png" alt="Melos 唱片与唱片套标识" width="132" height="132">
+  </picture>
 
   <h3>把桌面的空白，留给一直陪着你的歌。</h3>
 

@@ -2,7 +2,10 @@
 
 <div align="center">
 
-  <img src="docs/assets/melos.png" alt="Melos" width="132" height="132">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
+    <img src="docs/assets/icon_dark.png" alt="Melos record and sleeve mark" width="132" height="132">
+  </picture>
 
   <h3>Leave desktop space for the songs that stay.</h3>
 

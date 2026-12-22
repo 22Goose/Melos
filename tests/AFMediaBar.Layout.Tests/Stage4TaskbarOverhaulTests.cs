@@ -150,6 +150,72 @@ public sealed class Stage4TaskbarOverhaulTests
             RectOf(0, 1020, 4, 1080), taskbarRect, LayoutOrientation.Horizontal, isVisible: true, out _));
     }
 
+    private static int DockAt(int length, int size, TaskbarPrimaryRange slot, TaskbarBarPosition anchor,
+        double dpi, TaskbarBarPosition configured = TaskbarBarPosition.Auto, int manual = 0, bool corner = false)
+    {
+        int offset = TaskbarWindow.ResolvePlacementOffset(configured, anchor, manual, slot, length, dpi, corner);
+        return TaskbarBarPlacementCalculator.Calculate(length, size, 84, 63, slot, anchor, offset, 0,
+            dpi, TaskbarWindow.ResolveEdgePaddingPixels(dpi)).Primary;
+    }
+
+    [TestMethod]
+    public void Bug664_AutoClearsTheRimAtBothScreenEdgesAcrossMonitorScales()
+    {
+        const int length = 3840, size = 510;
+        foreach (var (dpi, inset) in new[] { (1d, 12), (1.25, 15), (1.5, 18), (1.75, 21), (2d, 24), (1d, 12) })
+        {
+            var full = TaskbarWindow.ResolveFullUsableRange(length, dpi);
+            int left = DockAt(length, size, full, TaskbarBarPosition.Start, dpi);
+            int right = DockAt(length, size, full, TaskbarBarPosition.End, dpi);
+            Assert.AreEqual(inset, left);
+            Assert.AreEqual(inset, length - right - size);
+            Assert.IsTrue(left >= Math.Ceiling(CapsuleRimLight.Extent * dpi));
+            Assert.AreEqual(inset, DockAt(length, size, new(full.Start, 740), TaskbarBarPosition.Start, dpi));
+        }
+    }
+
+    [TestMethod]
+    public void Bug664_CrowdingConsumesOnlyTheSpareInsetAndKeepsThePaintEnvelope()
+    {
+        const int width = 510, length = 3840, edge = 10;
+        for (int spare = 0; spare <= 14; spare++)
+        {
+            TaskbarPrimaryRange left = new(edge, edge + width + spare);
+            TaskbarPrimaryRange right = new(length - left.End, length - edge);
+            TaskbarPrimaryRange[] slots = [left, new(2100, 3000)];
+            var anchor = TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto,
+                TaskbarEdge.Bottom, true, slots, width, length);
+            Assert.AreEqual(left, TaskbarFreeRangeCalculator.Select(slots, anchor, width));
+            var x = DockAt(length, width, left, anchor, 1.75);
+            var end = DockAt(length, width, right, TaskbarBarPosition.End, 1.75);
+            Assert.AreEqual(edge + Math.Min(11, spare), x);
+            Assert.AreEqual(length - x - width, end);
+            int paint = DockAt(length, left.Length, left, anchor, 1.75);
+            Assert.IsTrue(paint <= x && paint + left.Length >= x + width);
+        }
+    }
+
+    [TestMethod]
+    public void Bug664_NoExtraGapAtIconsOrOnManualAndCornerPlacements()
+    {
+        const int length = 1920, size = 320;
+        TaskbarPrimaryRange widgetSlot = new(165, 675);
+        Assert.AreEqual(165, DockAt(length, size, widgetSlot, TaskbarBarPosition.Start, 1));
+        Assert.AreEqual(355, DockAt(length, size, widgetSlot, TaskbarBarPosition.End, 1));
+        var full = TaskbarWindow.ResolveFullUsableRange(length, 1);
+        foreach (int x in new[] { 6, 7, 12, 188, 1593, 1594 })
+        {
+            var saved = TaskbarBarPlacementCalculator.ResolveDragPlacement(x, [full], size, length, 6);
+            Assert.AreEqual(x, DockAt(length, size, full, saved.Position, 1, saved.Position, saved.ManualPadding));
+        }
+        Assert.AreEqual(9, DockAt(length, size, full, TaskbarBarPosition.Start, 1, manual: 3));
+        Assert.AreEqual(800, DockAt(length, size, full, TaskbarBarPosition.Center, 1, TaskbarBarPosition.Center));
+        Assert.IsTrue(TaskbarWindow.FreeCorner(full, 1, size));
+        Assert.AreEqual(0, TaskbarWindow.ResolvePlacementOffset(TaskbarBarPosition.Auto,
+            TaskbarBarPosition.Start, 0, full, length, 1, corner: true));
+        Assert.AreEqual(0, DockAt(length, size, new(0, full.End), TaskbarBarPosition.Start, 1, corner: true));
+    }
+
     [TestMethod]
     public void AvoidIconsOffUnlocksFullUsableTaskbarWidth()
     {

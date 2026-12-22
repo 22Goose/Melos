@@ -455,15 +455,15 @@
 .brand-symbol {
   flex: none;
   width: 32px;
-  height: 32px;
-  background: url("/assets/touch-icon.png") center / contain no-repeat;
+  height: 19px;
+  background: url("/assets/melos-mark.svg") center / contain no-repeat;
 }
 
 @media (forced-colors: active) {
   .brand-mark .brand-symbol {
     forced-color-adjust: none;
     background: LinkText;
-    mask: url("/assets/touch-icon.png") center / contain no-repeat;
+    mask: url("/assets/melos-mark.svg") center / contain no-repeat;
   }
 }
 

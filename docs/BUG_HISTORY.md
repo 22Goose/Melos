@@ -1960,3 +1960,10 @@
 - **根因**　官网回归新增了三个文件依赖，源码打包脚本仍只收录两份网站构建脚本。完整检出包含这些文件，未暴露缺口。
 - **修复**　将官网模板、下载校验实现和操作组件逐个列入必需输入。打包前确认文件存在，继续只收录测试所需的网页文件。已发布的 V2.0.15 附件保持原样，复现该版完整测试请取相同标签的完整仓库。
 - **回归锚点**　DeliveryBoundaryTests.Bug377_SourceArchiveCarriesTestInputsWithoutPrivateDirectories、InstallerPrerequisiteTests.Bug642_ReleaseSiteUsesTheVerifiedInstallerForCrawlersAndBothDirectFallbacks。解压新生成的源码包后在独立目录构建并运行全量测试。
+
+### BUG-664｜任务栏自动停靠时胶囊的边缘光被屏幕裁切
+
+- **复现**　Windows 11 居中任务栏，175% 缩放，开启边缘光，普通胶囊自动停靠。启动后主体左侧只有 10 像素，18 像素的边缘光向屏幕外伸出 8 像素。
+- **根因**　图标避让使用的 6 DIP 最小间距也作为自动停靠的最终间距。即使任务栏有充足空间，胶囊仍紧贴可用区边界。
+- **修复**　自动停靠在屏幕端点时优先留出 12 DIP。先按原规则选空位和确定宽度，再用剩余空间补足间距。动画裁剪使用相同定位规则。保留图标间隙、拖动位置和左下角模式，不改存档。
+- **回归锚点**　Stage4TaskbarOverhaulTests.Bug664_AutoClearsTheRimAtBothScreenEdgesAcrossMonitorScales、Bug664_CrowdingConsumesOnlyTheSpareInsetAndKeepsThePaintEnvelope、Bug664_NoExtraGapAtIconsOrOnManualAndCornerPlacements。175% 下自动停靠距边 21 像素，空位仅余 4 像素时距边 14 像素，贴角模式仍从 0 开始。

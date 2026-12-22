@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.16
+
+- Restored the original record and sleeve icon. Window icons follow the app theme, and the tray icon follows the taskbar theme.
+- The capsule now leaves more room at the screen edge when docked automatically. As taskbar icons fill the space, the gap narrows first to preserve room for lyrics. Manual positions and the bottom-left corner mode are unchanged.
+
 ## V2.0.15
 
 - Melos has a new blue and white music note icon. Player cards now draw more of their color from the album cover. Full screen and Settings stay visible while you hover over the card. Switch between original and translated lyrics right on the card when a translation is available.

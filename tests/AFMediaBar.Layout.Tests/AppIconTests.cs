@@ -23,31 +23,41 @@ public sealed class AppIconTests
     }
 
     [TestMethod]
-    public void DesktopAndShellUseTheApprovedRecordAtTheirOwnSizes()
+    public void WindowAndTrayFollowTheirOwnSurfaceWhenThemesDisagree()
     {
         foreach (var theme in new[] { ApplicationTheme.Dark, ApplicationTheme.Light })
         {
-            Assert.AreEqual(AppIconPolicy.ArtworkUri, AppIconPolicy.ResolveArtworkUri(theme, Colors.White));
+            Assert.AreEqual(theme == ApplicationTheme.Dark ? AppIconPolicy.LightArtworkUri : AppIconPolicy.DarkArtworkUri,
+                AppIconPolicy.ResolveArtworkUri(theme, Colors.White));
             foreach (var system in new[] { WindowsThemeDetector.ThemeMode.Light, WindowsThemeDetector.ThemeMode.Dark })
-                Assert.AreEqual(AppIconPolicy.ArtworkUri, AppIconPolicy.ResolveTrayArtworkUri(system, theme, Colors.Black));
+            {
+                Assert.AreEqual(system == WindowsThemeDetector.ThemeMode.Dark ? AppIconPolicy.LightTrayArtworkUri : AppIconPolicy.DarkTrayArtworkUri,
+                    AppIconPolicy.ResolveTrayArtworkUri(system, theme, Colors.Black));
+            }
         }
+    }
+
+    [TestMethod]
+    public void UpgradeRefreshesTheExistingDesktopShortcutWithTheExecutableArtwork()
+    {
         var root = FindRepositoryRoot();
         var project = Path.Combine(root, "src", "AFMediaBar");
         var installer = File.ReadAllText(Path.Combine(root, "installer", "AFMediaBar.iss"));
         var build = File.ReadAllText(Path.Combine(project, "AFMediaBar.csproj"));
-        StringAssert.Contains(build, @"<ApplicationIcon>Assets\Melos.ico</ApplicationIcon>");
-        StringAssert.Contains(installer, @"SetupIconFile=..\src\AFMediaBar\Assets\Melos.ico");
+        StringAssert.Contains(build, @"<ApplicationIcon>Assets\icon_dark.ico</ApplicationIcon>");
+        StringAssert.Contains(build, @"Include=""Assets\icon_dark.ico"" TargetPath=""Assets\Melos-Shortcut.ico""");
+        StringAssert.Contains(installer, @"SetupIconFile=..\src\AFMediaBar\Assets\icon_dark.ico");
         StringAssert.Contains(installer, @"IconFilename: ""{app}\Assets\Melos-Shortcut.ico""");
         StringAssert.Contains(File.ReadAllText(Path.Combine(root, "tools", "relaunch-app.ps1")), @"Assets\Melos-Shortcut.ico");
-        var full = File.ReadAllBytes(Path.Combine(project, "Assets", "Melos.ico"));
-        var link = File.ReadAllBytes(Path.Combine(project, "Assets", "Melos-Shortcut.ico"));
-        Assert.IsFalse(full.SequenceEqual(link), "The desktop mark needs a clear lower-left corner for Explorer.");
-        foreach (var bytes in new[] { full, link })
+        foreach (var name in new[] { "icon_dark", "icon_white", "tray_dark", "tray_white" })
         {
+            var bytes = File.ReadAllBytes(Path.Combine(project, "Assets", name + ".ico"));
             var frames = new System.Windows.Media.Imaging.IconBitmapDecoder(new MemoryStream(bytes),
                 System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames;
-            CollectionAssert.IsSubsetOf(new[] { 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 84, 96, 128, 256 },
-                frames.Where(f => f.PixelHeight == f.PixelWidth).Select(f => f.PixelWidth).ToArray());
+            var sizes = name.StartsWith("tray_", StringComparison.Ordinal)
+                ? new[] { 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80 }
+                : new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 };
+            CollectionAssert.IsSubsetOf(sizes, frames.Where(f => f.PixelHeight == f.PixelWidth).Select(f => f.PixelWidth).ToArray());
         }
     }
 

@@ -34,11 +34,32 @@ namespace AFMediaBar.Views.Windows;
 /// </summary>
 public partial class TaskbarWindow : Window
 {
-    // Crisp collision-safe edge breathing margin (6 DIP, scaled by taskbar DPI)
+    // The hard limit also governs icon probes, dragging and corner eligibility.
     internal const double EdgePaddingDip = 6.0;
+    private const double AutoEdgeInsetDip = 12.0;
 
-    internal static int ResolveEdgePaddingPixels(double dpiScale) =>
-        Math.Max(6, (int)Math.Round(EdgePaddingDip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0)));
+    private static int ScaleInset(double dip, double dpiScale) =>
+        (int)Math.Round(dip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0));
+
+    internal static int ResolveEdgePaddingPixels(double dpiScale) => ScaleInset(EdgePaddingDip, dpiScale);
+
+    // BUG-664: only borrow spare space at a physical edge. Calculate clamps this offset
+    // for each size, including the animation's larger paint envelope. Never save it.
+    internal static int ResolvePlacementOffset(
+        TaskbarBarPosition configured, TaskbarBarPosition anchor, int manualPadding,
+        TaskbarPrimaryRange slot, int primaryLength, double dpiScale, bool corner)
+    {
+        if (corner || configured != TaskbarBarPosition.Auto || manualPadding != 0)
+            return manualPadding;
+
+        int edge = ResolveEdgePaddingPixels(dpiScale);
+        return anchor switch
+        {
+            TaskbarBarPosition.Start when slot.Start == edge => ScaleInset(AutoEdgeInsetDip, dpiScale) - edge,
+            TaskbarBarPosition.End when primaryLength - slot.End == edge => edge - ScaleInset(AutoEdgeInsetDip, dpiScale),
+            _ => 0
+        };
+    }
 
     /// <summary>
     /// 关闭图标避让时解锁整条任务栏的可用主轴区间（仅保留 6 DIP 边缘呼吸留白）。
@@ -1576,9 +1597,10 @@ public partial class TaskbarWindow : Window
         int crossSize = isVertical ? physicalWidth : physicalHeight;
 
         var edgePadding = ResolveEdgePaddingPixels(dpiScale);
-        var manualPadding = _isDragging && _dragPreview is { } drag
+        var placementOffset = _isDragging && _dragPreview is { } drag
             ? drag.ManualPadding
-            : SettingsManager.Current.TaskbarBarManualPadding;
+            : ResolvePlacementOffset(SettingsManager.Current.Position, _resolvedPosition,
+                SettingsManager.Current.TaskbarBarManualPadding, preferredRange, primaryLength, dpiScale, corner);
         var placement = TaskbarBarPlacementCalculator.Calculate(
             primaryLength,
             primarySize,
@@ -1586,7 +1608,7 @@ public partial class TaskbarWindow : Window
             crossSize,
             preferredRange,
             _resolvedPosition,
-            manualPadding,
+            placementOffset,
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip,
             dpiScale,
             edgePadding);
@@ -1635,7 +1657,7 @@ public partial class TaskbarWindow : Window
             {
                 primaryPos = TaskbarBarPlacementCalculator.Calculate(
                     primaryLength, extent, crossLength, crossSize, preferredRange, _resolvedPosition,
-                    manualPadding, SettingsManager.Current.TaskbarBarCrossAxisOffsetDip, dpiScale, edgePadding).Primary;
+                    placementOffset, SettingsManager.Current.TaskbarBarCrossAxisOffsetDip, dpiScale, edgePadding).Primary;
                 if (isVertical) physicalHeight = extent;
                 else physicalWidth = extent;
             }

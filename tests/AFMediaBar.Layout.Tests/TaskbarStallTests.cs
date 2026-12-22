@@ -26,10 +26,16 @@ public sealed class TaskbarStallTests
         theme(ApplicationTheme.Light, Colors.Green);
         Assert.AreEqual(0, changes);
         theme(ApplicationTheme.Dark, Colors.Green);
-        Assert.AreEqual(0, changes, "Switching between surfaces that share the same record must not touch Explorer.");
+        Assert.AreEqual(1, changes, "The dark window needs the light icon.");
+        theme(ApplicationTheme.Dark, Colors.Blue);
+        Assert.AreEqual(1, changes, "An accent change must not republish the icon.");
+
+        // High contrast may share either monochrome icon, depending on the desktop palette.
+        int expected = AppIconPolicy.IsDark(System.Windows.SystemColors.WindowColor) ? 1 : 2;
         theme(ApplicationTheme.HighContrast, Colors.Green);
+        Assert.AreEqual(expected, changes);
         theme(ApplicationTheme.HighContrast, Colors.Red);
-        Assert.AreEqual(1, changes, "Changing to a contrasting silhouette must publish exactly once.");
+        Assert.AreEqual(expected, changes, "High-contrast accent changes must also be ignored.");
         theme(ApplicationTheme.Light, Colors.Red);
         Assert.AreEqual(2, changes);
     }

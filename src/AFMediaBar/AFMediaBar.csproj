@@ -9,7 +9,7 @@
     -->
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Assets\Melos.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\icon_dark.ico</ApplicationIcon>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -23,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
-    <Version>2.0.15</Version>
-    <ReleaseDisplayVersion>V2.0.15</ReleaseDisplayVersion>
+    <Version>2.0.16</Version>
+    <ReleaseDisplayVersion>V2.0.16</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Yourkaikai</Authors>
@@ -90,11 +90,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- V4B 原画用于窗口、托盘和安装器，桌面快捷方式另外给系统箭头留白。
-         Use the full mark in the app and tray, and reserve the shortcut overlay in the desktop file.
-         Monochrome window/tray variants remain available for Windows high contrast. -->
-    <Resource Include="Assets\Melos.ico" />
-    <None Update="Assets\Melos-Shortcut.ico" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- V2.0.15 的桌面快捷方式引用这个固定路径，升级时也要替换它。
+         Publish the executable artwork at the path used by existing V2.0.15 shortcuts. -->
+    <Content Include="Assets\icon_dark.ico" TargetPath="Assets\Melos-Shortcut.ico"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="Assets\icon_dark.ico" />
     <Resource Include="Assets\icon_white.ico" />
     <Resource Include="Assets\tray_dark.ico" />
