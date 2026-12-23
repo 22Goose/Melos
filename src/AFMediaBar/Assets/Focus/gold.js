@@ -152,7 +152,7 @@ window.focusGold = (() => {
       angle: (i % 2) * Math.PI + (random() + random() + random() - 1.5) * (i % 3 ? .49 : 1.2),
       heat: random(),
     }));
-    return { w, h, low, clouds, ember, stars, back, front, current, travel: 0, boost: 0, time: null };
+    return { w, h, low, clouds, ember, stars, back, front, current, travel: 0, drift: 0, boost: 0, time: null };
   }
 
   // Recolour the existing alpha footprints. Never resample the cover, the
@@ -236,7 +236,7 @@ window.focusGold = (() => {
       this.z = random();
     }
 
-    draw(ctx, w, h, travel, shutter, scale) {
+    draw(ctx, w, h, travel, shutter, scale, drive, spark) {
       // Evaluate both ends of the exposure at the same depth cycle. A new
       // star never connects back across the screen to the old one.
       const z = 1 - (this.z + travel * this.v) % 1;
@@ -246,23 +246,23 @@ window.focusGold = (() => {
       if (Math.abs(lastX) > w * .58 || Math.abs(lastY) > h * .62) return;
       const radius = (.24 + (1 - z) * this.radius) * scale;
       const clearance = Math.abs(newX) / w + 2.1 * Math.abs(newY) / h;
-      const opacity = (1 - z) * smooth((clearance - .14) * 3.4) * (.29 + .25 * this.radius);
+      const opacity = (1 - z) * smooth((clearance - .14 - .046 * drive) * 3.4) * (.29 + .25 * this.radius);
       if (opacity < .012) return;
       const hot = this.radius > 2.55;
       if (shutter > 0) {
         ctx.lineWidth = radius;
         ctx.strokeStyle = hot ? sky.paint.crest : sky.paint.dust;
-        ctx.globalAlpha = opacity * .49;
+        ctx.globalAlpha = opacity * (.49 + .15 * drive);
         ctx.beginPath();
         ctx.moveTo(newX, newY);
         ctx.lineTo(lastX, lastY);
         ctx.stroke();
         if (hot) {
-          ctx.globalAlpha = opacity * shutter * .46;
-          ctx.lineWidth = radius * 3.6;
+          ctx.globalAlpha = opacity * shutter * (.46 - .17 * drive);
+          ctx.lineWidth = radius * (3.6 - .75 * drive);
           ctx.stroke();
           ctx.lineWidth = radius * .63;
-          ctx.globalAlpha = opacity * .66;
+          ctx.globalAlpha = Math.min(1, opacity * (.66 + .32 * spark));
           ctx.beginPath();
           ctx.moveTo(newX, newY);
           ctx.lineTo(newX * .63 + lastX * .37, newY * .63 + lastY * .37);
@@ -271,7 +271,7 @@ window.focusGold = (() => {
       }
       ctx.globalAlpha = opacity;
       if (hot) {
-        const r = radius * 4.3;
+        const r = radius * (4.3 + 1.9 * spark);
         ctx.drawImage(sky.ember, newX - r, newY - r, 2 * r, 2 * r);
       } else {
         ctx.fillStyle = sky.paint.glint;
@@ -300,17 +300,23 @@ window.focusGold = (() => {
     const push = relay ? pulse : text && duration > 1.2
       ? smooth(1 - Math.min(age / Math.min(.49, duration * .29), (duration - age) / Math.min(.54, duration * .33))) : 0;
     sky.boost += (push - sky.boost) * (1 - Math.exp(-dt * 10));
-    sky.travel += dt * (1 + 1.85 * sky.boost);
+    const { kick = 0, spark = 0, drive = 0 } = frame.music || {};
+    // Integrate velocity, never multiply elapsed song time by the latest
+    // beat. Near stars surge past the slower dust without jumping backwards.
+    const cruise = 1 + 1.85 * sky.boost;
+    const thrust = kick * (1.6 + 1.05 * drive) + 2.45 * drive;
+    sky.travel += dt * (cruise + thrust);
+    sky.drift += dt * (cruise + .38 * thrust);
     const travel = reduced ? 0 : sky.travel;
-    const shutter = reduced ? 0 : .059 + .186 * sky.boost;
-    const depth = (.46 + travel * .174) % 1;
+    const shutter = reduced ? 0 : .059 + .186 * sky.boost + .105 * thrust;
+    const depth = (.46 + (reduced ? 0 : sky.drift) * .174) % 1;
     passThrough(ctx, sky.back, w, h, depth, .96);
     passThrough(ctx, sky.front, w, h, (depth + .5) % 1, 1);
     const scale = Math.max(.65, Math.min(w, h) / 975);
     // Lift the distant arms with the moving letters. Ease the camera back
     // onto its original path at both ends, including across a short breath.
     const hand = relay ? pulse * (relay.index % 2 ? -1 : 1) : 0;
-    const bank = .27 * Math.sin(t * .36) + .29 * hand;
+    const bank = .27 * Math.sin(t * .36) + .29 * hand + .21 * drive * Math.sin(t * .97);
     ctx.translate(w * (.50 + .023 * Math.sin(t * .44) + .024 * hand),
       h * (.48 + .026 * Math.sin(t * .32) - .021 * hand));
     ctx.lineCap = 'round';
@@ -323,11 +329,12 @@ window.focusGold = (() => {
       const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
       const a = smooth((Math.abs(x) + 1.65 * Math.abs(y) - .09) * 6);
       if (a <= 0 || Math.abs(x) > .56 || Math.abs(y) > .58) continue;
-      const size = scale * (.68 + m.heat * .92 + 1.6 * r);
-      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat) * (1 - .34 * pulse);
+      const size = scale * (.68 + m.heat * (.92 + .55 * spark) + 1.6 * r);
+      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat) * (1 - .34 * pulse) * (1 + .12 * drive);
       ctx.fillRect(x * w, y * h, size, size);
     }
-    for (const star of sky.stars) star.draw(ctx, w, h, travel, shutter, scale * (1 - .18 * pulse));
+    const width = scale * (1 - .18 * pulse) * (1 - .12 * drive);
+    for (const star of sky.stars) star.draw(ctx, w, h, travel, shutter, width, drive, spark);
   }
 
   function drawBackground(ctx, frame) {
@@ -414,6 +421,7 @@ window.focusGold = (() => {
     const low = inexpensive();
     const paint = sky?.paint || gold;
     const { t, age, duration } = frame;
+    const { kick = 0, spark = 0, drive = 0 } = frame.music || {};
     const timed = mode === 'letters' && frame.wordCues?.length;
     // A short wash passes over an untimed line once. With real cues its
     // leading edge travels across the entire sung word, including long notes.
@@ -464,16 +472,19 @@ window.focusGold = (() => {
           const incoming = enter === 1 || frame.relay?.incoming ? 0 : 1 - smooth((enter - m.delay) / (1 - m.delay));
           const lift = Math.max(incoming, peel + (1 - peel) * away);
           const roll = Math.sin(m.phase + 3.5 * lift + t * .82);
-          const drift = reach * (lift + .06 * flash) * m.scale;
+          // Light flecks lift to the beat while the solid glyph never scales.
+          const beat = m.hot && m.drift > .06 ? kick * (.09 + .14 * drive) * (1 - lift) : 0;
+          const drift = reach * (lift + .06 * flash + beat) * m.scale;
           // Grains start behind their strokes and pass the camera on exit.
           // Only loose flecks move in depth. The readable mask stays put.
           const x0 = glyph.left + m.x, y0 = glyph.top + m.y;
           const depth = (incoming > 0 ? -.54 : 1.15) * lift * lift * m.scale;
           const x = x0 + depth * (x0 - frame.w * .5) + drift * (m.drift * .95 + .46 * roll);
           const y = y0 + depth * (y0 - frame.h * .48) + drift * (.79 * Math.cos(m.phase + 2.9 * lift) - .21 * roll);
-          const r = Math.max(.73, size * .016) * (.55 + .6 * m.scale) * (1 + .69 * lift + .32 * flash);
+          const r = Math.max(.73, size * .016) * (.55 + .6 * m.scale) * (1 + .69 * lift + .32 * flash + beat);
           const sparkle = k % glintStep === i % glintStep ? 1 : Math.max(flash, smooth(lift / .16));
-          const alpha = visible * sparkle * Math.sqrt(1 - lift) * (.24 + .23 * roll + .72 * lift + .57 * flash);
+          const alpha = visible * sparkle * Math.sqrt(1 - lift) *
+            (.24 + .23 * roll + .72 * lift + .57 * flash + (m.hot ? .36 * spark : 0));
           if (alpha < .015) continue;
           ctx.globalAlpha = Math.min(1, alpha);
           ctx.fillStyle = m.hot || flash > .4 ? paint.glint : paint.body;
@@ -508,6 +519,7 @@ window.focusGold = (() => {
   }
 
   function deactivate() {
+    window.focusGoldMusic?.reset();
     window.focusGoldMorph?.clear();
     sky = null;
     inks = new WeakMap();

@@ -22,6 +22,7 @@ using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace AFMediaBar.Views.Windows;
@@ -136,6 +137,8 @@ public sealed class FocusLyricsWindow : Window
     }
 
     private readonly MediaSessionService _media;
+    private readonly AudioMonitorService _audio = App.Services.GetRequiredService<AudioMonitorService>();
+    private readonly FocusMusicMeter _focusMeter = new();
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
     private readonly DispatcherTimer _occlusionTimer;
@@ -756,6 +759,16 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
+                // A visible stardust frame pulls the latest shared measurement.
+                // Keep these replies out of the lyrics/clock acknowledgement path.
+                case "focusPulse":
+                    if (snapshot is { IsConnected: true, IsPlaying: true } && !ShouldSuspendBrowser &&
+                        !_suspendInFlight && _core is { IsSuspended: false } && MatchesDisplayedTrack(message, snapshot))
+                    {
+                        var pulse = _focusMeter.Read(_audio, _trackId);
+                        _core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "focusPulse", trackId = _trackId, pulse }, JsonOptions));
+                    }
+                    break;
                 case "initializationFailed" when !IsPageReady:
                     var reason = message.TryGetProperty("reason", out var detail) && detail.ValueKind == JsonValueKind.String
                         ? detail.GetString() : null;

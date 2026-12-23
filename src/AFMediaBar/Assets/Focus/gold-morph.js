@@ -197,7 +197,8 @@ window.focusGoldMorph = (() => {
     if (!cache.paths.length) return false;
 
     const paint = window.focusGold.paint;
-    const span = Math.min(h * .175, cache.size * (verses ? 1.04 : 1.53));
+    const { kick = 0, spark = 0, drive = 0 } = frame.music || {};
+    const span = Math.min(h * .21, cache.size * (verses ? 1.04 : 1.53)) * (1 + .14 * drive + .08 * kick);
     const scale = Math.max(.83, Math.min(2, cache.size / 58));
     const energy = smooth(progress * 5) * smooth((1 - progress) * 5);
     const turn = relay.index % 2 ? -1 : 1;
@@ -229,7 +230,7 @@ window.focusGoldMorph = (() => {
       const ink = p.weight > .90 ? paint.glint : echo && p.weight > .42 ? paint.crest : paint.body;
       if (!low && swell > .14 && p.weight > .67) {
         // The short shutter follows the tangent, including the curling part.
-        const shutter = .027 * swell;
+        const shutter = (.027 + .011 * drive + .009 * kick) * swell;
         const tangent = (6 - 12 * t) * Math.sqrt(arc);
         const vx = (goal.x - start.x) * (1 - swell) + tangent * dx
           + swell * reach * .532 * lane * Math.cos(2.6 * along + 2.8 * t);
@@ -245,7 +246,7 @@ window.focusGoldMorph = (() => {
         ctx.stroke();
       }
       ctx.fillStyle = ink;
-      ctx.globalAlpha = a;
+      ctx.globalAlpha = Math.min(1, a * (1 + .26 * spark));
       ctx.fillRect(x - size / 2, y - size / 2, size, size);
     }
     ctx.restore();

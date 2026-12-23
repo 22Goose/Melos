@@ -90,6 +90,18 @@ test('Stardust flies out through sustained lyrics, stretches across the cut and 
   assert.deepEqual(flight(.7, 0, { reduced: true }), []);
 });
 
+test('bass and sustained sections extend the same star trails independently of a lyric change', () => {
+  const { flight } = openStage();
+  const length = music => {
+    const rays = flight(0, 2, { music });
+    assert.ok(rays.every(([head, tail]) => head > tail && tail > 0));
+    return rays.map(([head, tail]) => head - tail).sort((a, b) => a - b)[rays.length >> 1];
+  };
+  const rest = length({}), beat = length({ kick: .85 }), chorus = length({ kick: .85, drive: .95 });
+  assert.ok(beat > rest * 2 && chorus > beat * 1.6);
+  assert.deepEqual(flight(0, 2, { reduced: true, music: { kick: 1, drive: 1 } }), []);
+});
+
 test('Stardust tints both particle planes and the ink together, including interrupted fades', () => {
   const { album, stages, advance, dust, textures } = openStage();
   const original = dust();

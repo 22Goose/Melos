@@ -1357,6 +1357,11 @@
 
     const position = timeline.positionAt(media, lastStamp);
     const rest = phrase?.rest;
+    if (activeStage.engine === 'gold' && media.isConnected && !previewLine && !staticMode && !forcedColors.matches) {
+      const tier = document.body.dataset.perfTier;
+      frame.music = window.focusGoldMusic.frame(host, media, lyrics, phrase?.index, lastStamp,
+        tier === 'minimal' || tier === 'efficiency');
+    }
     if (line || (rest?.hasNext && rest.end - position < .32 * media.playbackRate)) trackFade.clear();
     const cover = timeline.showRestCover(rest, position, restStyle);
     const restMotion = rest && !staticMode && !forcedColors.matches ? timeline.restMotion(rest, position) : null;
@@ -1985,6 +1990,10 @@
   }
 
   function receiveMediaState({ data: state }) {
+    if (state?.type === 'focusPulse') {
+      window.focusGoldMusic.accept(state, performance.now());
+      return;
+    }
     if (state?.type === 'setAppearance') {
       if (applyFocusFontFamily(state.fontFamilyCss ?? state.fontFamily, state.latinFont, state.cjkFont)) tick();
       return;
@@ -2003,6 +2012,7 @@
     const { title = '', artist = '', trackId, isConnected = false, isPlaying = false } = state;
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
     const changedSong = changedTrack || isConnected !== media.isConnected;
+    if (changedSong) window.focusGoldMusic.reset();
     const fullscreenChanged = Boolean(state.isFullScreen) !== Boolean(media.isFullScreen);
     const maximizedChanged = Boolean(state.isMaximized) !== Boolean(media.isMaximized);
     const monitorsChanged = Boolean(state.hasMultipleMonitors) !== Boolean(media.hasMultipleMonitors);
