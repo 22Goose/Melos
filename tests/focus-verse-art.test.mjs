@@ -55,6 +55,14 @@ test('unsung words stay readable and a whole held word follows one edge through 
   assert.equal(readCanvas(.5, { wordCues: null }).guide, '');
 });
 
+test('a stacked line keeps its neutral preview through particle arrival and departure', () => {
+  const multi = { verse: {}, wordCues: null };
+  assert.equal(readCanvas(0, multi).guide, vocal.text);
+  assert.equal(readCanvas(1.5, multi).guide, '');
+  assert.equal(readCanvas(2.98, multi).guide, vocal.text);
+  assert.equal(readCanvas(2.98, { verse: {} }).guide, vocal.text);
+});
+
 test('BUG-687: the reading guide never repaints a finished lyric during exit', () => {
   for (const age of [2.96, 2.99, 3]) {
     assert.equal(readCanvas(age).guide, '');
@@ -77,7 +85,7 @@ test('very short lines and late final syllables get a readable hold before their
   assert.ok(leaves[0] > 0 && leaves.every(amount => amount === leaves[0]));
 });
 
-test('multiline only fills timed sustains and stops the fill on pause, seek or teardown', () => {
+function makeVerses() {
   const window = timeline();
   const motions = [];
   function createElement() {
@@ -86,7 +94,11 @@ test('multiline only fills timed sustains and stops the fill on pause, seek or t
       style: { setProperty() {}, removeProperty() {} }, scrollHeight: 32,
       replaceChildren() { this.children = []; },
       insertBefore(child) { this.children.push(child); },
-      append(child) { this.children.push(child); },
+      append(child) {
+        this.children.push(child);
+        child.remove = () => this.children.splice(this.children.indexOf(child), 1);
+      },
+      getContext: () => ({ setTransform() {}, clearRect() {}, save() {}, restore() {} }),
       addEventListener() {}, querySelector() {}, setAttribute() {},
       animate(_frames, { duration }) {
         const motion = {
@@ -104,6 +116,62 @@ test('multiline only fills timed sustains and stops the fill on pause, seek or t
   load('multiline.js', window, { createElement });
   const stack = createElement();
   const verses = window.createFocusVerses(stack, () => {});
+  return { window, motions, verses };
+}
+
+test('multiline reuses the singing row surface, preserving captions and resting native text', () => {
+  const { window, verses } = makeVerses();
+  const lines = window.focusMediaTimeline.prepareLyrics([vocal, { start: 3, end: 6, text: '下一句' }]);
+  lines[0].translation = 'Dawn';
+  const stage = { id: 'gold' };
+  const render = (index, w = 960) =>
+    verses.render(lines, { index, age: .5 }, index * 3 + .5, w, 540, true, true, true, stage, { scale: 1 }, false, 1);
+  const frame = { w: 960, h: 540, text: vocal.text };
+  let measures = 0;
+  const draws = [];
+  window.focusStageType = {
+    clear() {},
+    measureVerse(row) {
+      measures++;
+      return { glyphs: [1, 2, 3], size: 30, width: 260, height: 68 };
+    },
+  };
+  window.focusKineticStage = { draw(ctx, view, theme, mode, brush, stickers) {
+    draws.push([view.verse.size, theme.id, mode, brush, stickers]);
+    return {};
+  } };
+  render(0);
+  const paint = (brush = 'auto') => verses.paintInk(frame, stage, 'letters', brush, 2);
+  const first = verses.rowAt(0);
+  paint();
+  paint('stardust');
+  assert.equal(measures, 1);
+  const [text, caption, surface] = first.children;
+  assert.equal(caption.textContent, 'Dawn');
+  assert.equal(surface.className, 'verse-ink');
+  assert.equal(surface.width, 760);
+  assert.deepEqual(draws, [[30, 'gold', 'letters', 'auto', 'off'], [30, 'gold', 'letters', 'stardust', 'off']]);
+  assert.equal(verses.rowAt(1).children.length, 1);
+  // A resize and cue change transfer only the canvas, never the source words.
+  frame.w = 880;
+  frame.text = lines[1].text;
+  render(1, frame.w);
+  paint();
+  assert.deepEqual(first.children, [text, caption]);
+  assert.equal(verses.rowAt(1).children.at(-1), surface);
+  verses.paintInk({ ...frame, reduced: true }, stage, 'letters', 'auto', 2);
+  assert.equal(verses.hasInk, false);
+  assert.equal(verses.rowAt(1).children.length, 1);
+  window.focusStageType.measureVerse = () => { measures++; return null; };
+  paint();
+  paint();
+  assert.equal(measures, 3, 'overflow keeps native text without repeated DOM work');
+  assert.equal(verses.hasInk, false);
+  verses.clear();
+});
+
+test('multiline only fills timed sustains and stops the fill on pause, seek or teardown', () => {
+  const { window, motions, verses } = makeVerses();
   const lines = window.focusMediaTimeline.prepareLyrics([vocal]);
   const stage = {};
   const render = (age, rate = 1, reduced = false) => {

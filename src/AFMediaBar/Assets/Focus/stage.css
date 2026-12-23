@@ -1296,6 +1296,7 @@ body[data-polarity="light"] .mini-curl {
   font-weight: 600;
 }
 
+.studio-ink { margin-top: 15px; }
 .studio-ink__head {
   display: flex;
   align-items: baseline;
@@ -1309,10 +1310,15 @@ body[data-polarity="light"] .mini-curl {
   color: var(--dock-muted);
 }
 
+.studio-ink__head > span:first-child {
+  font-size: 13px;
+  color: var(--dock-fg);
+  font-weight: 600;
+}
 .ink-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .ink-pill {
@@ -1321,11 +1327,11 @@ body[data-polarity="light"] .mini-curl {
   background: var(--tile-bg);
   color: var(--dock-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  height: 25px;
-  padding: 0 8px;
-  border-radius: 999px;
+  min-height: 31px;
+  padding: 4px;
+  border-radius: 9px;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
@@ -1880,13 +1886,14 @@ body[data-polarity="light"] .mini-curl {
   .gallery-head { margin-bottom: 4px; }
   .mood-card { padding: 4px 4px 6px; gap: 3px; }
   .mood-card__preview { height: clamp(42px, 17dvh, 66px); }
-  .stage-popover--studio:has(#advanced-toggle[aria-expanded="true"]) .mood-cards { display: none; }
+  .stage-popover--studio:has(#advanced-toggle[aria-expanded="true"]) :is(.mood-cards, .studio-ink) { display: none; }
   .studio-advanced { margin: 0; padding-top: 3px; }
   .stage-popover--studio .gallery-head { margin: 0; }
   .studio-rows { margin-bottom: 3px; gap: 3px; }
+  .studio-ink { margin-top: 6px; }
   .studio-ink__head { margin-bottom: 4px; }
+  .ink-pill { min-height: 25px; padding: 2px 4px; }
   .ink-pills { gap: 3px; }
-  .ink-pill { padding-inline: 4px; }
 
   #lyric-lab:is(:popover-open, .\:popover-open) {
     display: grid;
@@ -1905,6 +1912,15 @@ body[data-polarity="light"] .mini-curl {
   .lab-chip { padding-block: 5px; }
   .lab-chip__text { font-size: 12px; }
   .lab-chip__label { display: none; }
+}
+
+/* On short windows prioritize the nine choices over mood artwork. */
+@media (max-height: 355px) {
+  .mood-card__preview { display: none; }
+  .mood-card { padding-block: 5px; }
+}
+@media (max-height: 300px) {
+  .mood-card__hint { display: none; }
 }
 
 @media (max-height: 410px) and (max-width: 520px) {
@@ -2402,7 +2418,7 @@ body:has(.focus-empty:not([hidden])) #focus-now { display: none; }
   border-left: 1.6px solid;
   border-bottom: 1.6px solid;
 }
-#album-light[hidden], #photo-trigger[hidden], #ink-pills[hidden], #ink-single[hidden] { display: none; }
+#album-light[hidden], #photo-trigger[hidden] { display: none; }
 #ink-single { padding-inline: 0; }
 .lyric-page {
   position: absolute;

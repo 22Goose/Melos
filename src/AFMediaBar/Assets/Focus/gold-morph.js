@@ -68,32 +68,10 @@ window.focusGoldMorph = (() => {
     return { glyphs, font: plan.font, size: plan.size };
   }
 
-  // DOM verses already have live transforms. Measure each glyph once in its
-  // row's local space, independent of the neighbouring row's scale and glide.
   function multi(row, frame) {
-    const text = row?.firstElementChild;
-    if (!text) return null;
-    const box = row.getBoundingClientRect();
-    const scale = new DOMMatrix(getComputedStyle(row).transform).a;
-    if (!box.width || !scale) return null;
-    const style = getComputedStyle(text), size = parseFloat(style.fontSize);
-    const font = style.fontWeight + ' ' + size + 'px ' + style.fontFamily;
-    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-    const range = document.createRange(), glyphs = [];
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      let index = 0;
-      for (const char of window.focusEmojiCatalog.splitGraphemes(node.data)) {
-        range.setStart(node, index);
-        index += char.length;
-        if (!char.trim()) continue;
-        range.setEnd(node, index);
-        const r = range.getBoundingClientRect();
-        glyphs.push({ char, x: frame.w / 2 + (r.left + r.width / 2 - box.left - box.width / 2) / scale,
-          baseline: frame.h / 2 + (r.top + r.height / 2 - box.top - box.height / 2) / scale + size * .36 });
-      }
-    }
-    return { glyphs, font, size };
+    const plan = window.focusStageType.measureVerse(row, frame);
+    if (!plan) return null;
+    return { ...plan, glyphs: plan.glyphs.filter(g => g.char.trim()) };
   }
 
   // One small alpha atlas per sentence. Group the points by grapheme so a
@@ -180,7 +158,7 @@ window.focusGoldMorph = (() => {
     const a = plan(from, index), b = plan(to, index + 1);
     let seed = 7181 + index;
     const random = () => { seed = Math.imul(seed, 1664525) + 1013904223 | 0; return (seed >>> 0) / 4294967296; };
-    const count = verses ? (low ? 360 : 1100) : (low ? 900 : 2850);
+    const count = verses ? (low ? 500 : 1470) : (low ? 900 : 2850);
     const paths = pair(sample(a, low), sample(b, low), count, random);
     return { from, to, verses, stickers, bilingual, low, paths, w: frame.w, h: frame.h, type: frame.lyricType,
       size: Math.min(frame.h * .125, Math.max(a?.size || 0, b?.size || 0)) };
@@ -196,7 +174,9 @@ window.focusGoldMorph = (() => {
       cache = build(ctx, frame, stage, verses, stickers, bilingual, low);
     if (!cache.paths.length) return false;
 
-    const paint = window.focusGold.paint;
+    const stops = stage?.ink?.stops;
+    const paint = !stops || stage.id === 'gold' ? window.focusGold.paint
+      : { glint: stops[0], crest: stops[1] || stops[0], body: stops[2] || stops[0] };
     const { kick = 0, spark = 0, drive = 0 } = frame.music || {};
     const span = Math.min(h * .21, cache.size * (verses ? 1.04 : 1.53)) * (1 + .14 * drive + .08 * kick);
     const scale = Math.max(.83, Math.min(2, cache.size / 58));
@@ -226,7 +206,7 @@ window.focusGoldMorph = (() => {
       const x = x0 + swell * dx, y = y0 + swell * dy;
       const heat = echo ? .86 : .45 + .40 * p.weight;
       const size = scale * (.46 + .92 * p.weight) * (1 + .25 * Math.cos(phase) * swell) * (echo ? 1.18 : 1);
-      const a = energy * heat * (verses ? .55 : 1) * (.52 + .48 * swell);
+      const a = energy * heat * (verses ? .76 : 1) * (.52 + .48 * swell);
       const ink = p.weight > .90 ? paint.glint : echo && p.weight > .42 ? paint.crest : paint.body;
       if (!low && swell > .14 && p.weight > .67) {
         // The short shutter follows the tangent, including the curling part.

@@ -34,6 +34,21 @@
     }
   }
 }
+/* Keep the lyric in the accessibility tree and preserve its inline metrics.
+   Only its painted strokes move onto the row canvas. */
+.verse-ink {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+#verse-stack .has-verse-ink .verse-original,
+#verse-stack .has-verse-ink .verse-original > span {
+  color: transparent;
+  text-shadow: none;
+  background: none;
+}
 .verse-original:lang(ja), .verse-translation:lang(ja) {
   word-break: auto-phrase;
 }
