@@ -286,6 +286,7 @@
       if (!reduced) sustain(currentCues[lit - 1], phrase.age, rate);
     }
 
-    return { render, clear, setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
+    return { render, clear, rowAt: index => rows.get(index)?.row,
+      setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
   };
 })();

@@ -203,7 +203,7 @@
     return two && two.size > single.size * 1.04 ? two : single;
   }
 
-  function layout(ctx, frame, stage, inkStyle, reserveStickers = false) {
+  function layout(ctx, frame, stage, inkStyle, reserveStickers = false, measureOnly = false) {
     const { w, h, text, parts } = frame;
     const hasTranslation = reserveStickers && Boolean(frame.hasTranslation);
     const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
@@ -221,8 +221,11 @@
       }
     }
 
-    recyclePlanGlyphs(cached);
-    cached = null;
+    // Measuring the neighbouring cue must not evict the live glyph masks.
+    if (!measureOnly) {
+      recyclePlanGlyphs(cached);
+      cached = null;
+    }
 
     const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
     const typo = resolveTypography(stageObj, styleKey);
@@ -331,13 +334,18 @@
         const originY = Math.max(size * 1.04, m.actualBoundingBoxAscent + pad);
         const box = Math.ceil(Math.max(1, size * 1.56, 2 * (Math.max(m.actualBoundingBoxLeft, m.actualBoundingBoxRight) + pad), originY + m.actualBoundingBoxDescent + pad));
         const isEmoji = Boolean(faces[index]);
-        const { mask, g } = acquireMaskCanvas(Math.ceil(box * density), isEmoji);
-        g.scale(mask.width / box, mask.height / box);
-        g.font = glyphFont(size, faces[index]);
-        g.textAlign = 'center';
-        g.textBaseline = 'alphabetic';
-        g.fillStyle = '#ffffff';
-        g.fillText(char, box * 0.5, originY);
+        let mask;
+        if (!measureOnly) {
+          const stamp = acquireMaskCanvas(Math.ceil(box * density), isEmoji);
+          mask = stamp.mask;
+          const g = stamp.g;
+          g.scale(mask.width / box, mask.height / box);
+          g.font = glyphFont(size, faces[index]);
+          g.textAlign = 'center';
+          g.textBaseline = 'alphabetic';
+          g.fillStyle = '#ffffff';
+          g.fillText(char, box * 0.5, originY);
+        }
 
         const glyph = {
           char,
@@ -365,6 +373,7 @@
     });
 
     ctx.restore();
+    if (measureOnly) return { glyphs, font, size };
     cached = {
       parts, text, stageId, styleKey, density, flagFontReady, reserveStickers, hasTranslation,
       w, h,

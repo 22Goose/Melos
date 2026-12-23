@@ -1379,6 +1379,10 @@
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
+    if (activeStage.engine === 'gold' && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
+        !trackFade.active && !rest && (multi || inkOverride === 'auto' || inkOverride === 'stardust')) {
+      frame.relay = window.focusGoldMorph.at(lyrics, position, phrase?.index, isPaused);
+    }
     if (!line || multi) {
       couplingTelemetry = restMotion
         ? { ...neutralCoupling, ...restMotion, activity: .6 - .46 * restMotion.open }
@@ -1483,6 +1487,8 @@
         lyricCtx.restore();
       }
     }
+    if (frame.relay && window.focusGoldMorph.draw(lyricCtx, frame, readingStage, multi ? verses : null,
+      semanticMode === 'cute', bilingualEnabled)) lyricCanvasHasInk = true;
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
     if (!multi) updateBilingualOverlay(line ? phrase : null, frame, activePlan);
 

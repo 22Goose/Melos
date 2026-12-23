@@ -295,33 +295,39 @@ window.focusGold = (() => {
     sky.time = t;
     // Hold the cruise through rests. The two halves of the acceleration
     // meet across the line break, even when no word cues are available.
-    const push = text && duration > 1.2
-      ? smooth(1 - Math.min(age / .86, (duration - age) / .52)) : 0;
+    const relay = frame.relay;
+    const pulse = relay ? Math.sin(Math.PI * relay.progress) ** 2 : 0;
+    const push = relay ? pulse : text && duration > 1.2
+      ? smooth(1 - Math.min(age / Math.min(.49, duration * .29), (duration - age) / Math.min(.54, duration * .33))) : 0;
     sky.boost += (push - sky.boost) * (1 - Math.exp(-dt * 10));
     sky.travel += dt * (1 + 1.85 * sky.boost);
     const travel = reduced ? 0 : sky.travel;
-    const shutter = reduced ? 0 : .067 + .205 * sky.boost;
+    const shutter = reduced ? 0 : .059 + .186 * sky.boost;
     const depth = (.46 + travel * .174) % 1;
     passThrough(ctx, sky.back, w, h, depth, .96);
     passThrough(ctx, sky.front, w, h, (depth + .5) % 1, 1);
     const scale = Math.max(.65, Math.min(w, h) / 975);
-    const bank = .27 * Math.sin(t * .36);
-    ctx.translate(w * (.50 + .023 * Math.sin(t * .44)), h * (.48 + .026 * Math.sin(t * .32)));
+    // Lift the distant arms with the moving letters. Ease the camera back
+    // onto its original path at both ends, including across a short breath.
+    const hand = relay ? pulse * (relay.index % 2 ? -1 : 1) : 0;
+    const bank = .27 * Math.sin(t * .36) + .29 * hand;
+    ctx.translate(w * (.50 + .023 * Math.sin(t * .44) + .024 * hand),
+      h * (.48 + .026 * Math.sin(t * .32) - .021 * hand));
     ctx.lineCap = 'round';
     ctx.fillStyle = sky.paint.body;
     for (const m of sky.current) {
       const z = 1 - (m.z + travel * m.speed) % 1;
       const r = m.radius / z;
       if (r > .86) continue;
-      const angle = m.angle - .94 + 2.25 * z + bank + .18 * Math.sin(9 * z + .38 * t);
+      const angle = m.angle - .94 + 2.25 * z + bank + .18 * Math.sin(9 * z + .38 * t) + hand * (.65 - z);
       const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
       const a = smooth((Math.abs(x) + 1.65 * Math.abs(y) - .09) * 6);
       if (a <= 0 || Math.abs(x) > .56 || Math.abs(y) > .58) continue;
       const size = scale * (.68 + m.heat * .92 + 1.6 * r);
-      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat);
+      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat) * (1 - .34 * pulse);
       ctx.fillRect(x * w, y * h, size, size);
     }
-    for (const star of sky.stars) star.draw(ctx, w, h, travel, shutter, scale);
+    for (const star of sky.stars) star.draw(ctx, w, h, travel, shutter, scale * (1 - .18 * pulse));
   }
 
   function drawBackground(ctx, frame) {
@@ -412,7 +418,7 @@ window.focusGold = (() => {
     // A short wash passes over an untimed line once. With real cues its
     // leading edge travels across the entire sung word, including long notes.
     const sweep = (age - .18) / Math.min(2.25, duration * .65);
-    const liftOff = !frame.reduced && duration > 1.15
+    const liftOff = !frame.reduced && !frame.relay?.outgoing && duration > 1.15
       ? smooth(1 - (duration - age) / .56) : 0;
     let ink = inks.get(plan);
     if (!ink || ink.low !== low) {
@@ -448,13 +454,14 @@ window.focusGold = (() => {
         // The stroke remains legible as the first flakes peel off. The
         // central mass only disperses inside the lyric engine's release.
         const reach = size * (timed ? .68 : 1.12);
+        const visible = frame.relay ? smooth(enter) * (1 - smooth(exit)) : 1;
         for (let k = i % stride; k < mat.marks.length; k += stride) {
           const m = mat.marks[k];
           const local = (m.x / glyph.box - .5) * 1.56 + .5;
           const flash = catching ? smooth(1 - Math.abs(wave - local) * 2.65) : 0;
           const peel = m.drift > .22 ? liftOff * (m.drift - .22) * 2.3 : 0;
-          const away = smooth((exit - m.delay) / (1 - m.delay));
-          const incoming = enter === 1 ? 0 : 1 - smooth((enter - m.delay) / (1 - m.delay));
+          const away = frame.relay?.outgoing ? 0 : smooth((exit - m.delay) / (1 - m.delay));
+          const incoming = enter === 1 || frame.relay?.incoming ? 0 : 1 - smooth((enter - m.delay) / (1 - m.delay));
           const lift = Math.max(incoming, peel + (1 - peel) * away);
           const roll = Math.sin(m.phase + 3.5 * lift + t * .82);
           const drift = reach * (lift + .06 * flash) * m.scale;
@@ -466,7 +473,7 @@ window.focusGold = (() => {
           const y = y0 + depth * (y0 - frame.h * .48) + drift * (.79 * Math.cos(m.phase + 2.9 * lift) - .21 * roll);
           const r = Math.max(.73, size * .016) * (.55 + .6 * m.scale) * (1 + .69 * lift + .32 * flash);
           const sparkle = k % glintStep === i % glintStep ? 1 : Math.max(flash, smooth(lift / .16));
-          const alpha = sparkle * Math.sqrt(1 - lift) * (.24 + .23 * roll + .72 * lift + .57 * flash);
+          const alpha = visible * sparkle * Math.sqrt(1 - lift) * (.24 + .23 * roll + .72 * lift + .57 * flash);
           if (alpha < .015) continue;
           ctx.globalAlpha = Math.min(1, alpha);
           ctx.fillStyle = m.hot || flash > .4 ? paint.glint : paint.body;
@@ -501,9 +508,11 @@ window.focusGold = (() => {
   }
 
   function deactivate() {
+    window.focusGoldMorph?.clear();
     sky = null;
     inks = new WeakMap();
   }
 
-  return { drawBackground, drawInk, leafTexture, deactivate, get guide() { return (sky?.paint || gold).crest; } };
+  return { drawBackground, drawInk, leafTexture, deactivate,
+    get paint() { return sky?.paint || gold; }, get guide() { return this.paint.crest; } };
 })();
