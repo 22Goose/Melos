@@ -1681,6 +1681,11 @@
                                         <TextBlock VerticalAlignment="Center" Text="{Binding ViewModel.DesktopSolidHex}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
                                     </WrapPanel>
                                     <ui:ToggleSwitch Margin="3,8,0,0" Style="{StaticResource AfSettingsToggleStyle}"
+                                        Content="{DynamicResource Loc.DesktopCard.Material.Motion}"
+                                        AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Material.Motion}"
+                                        Visibility="{Binding ViewModel.DesktopFollowsPanel, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                        IsChecked="{Binding ViewModel.DesktopFollowPanelMotion, Mode=TwoWay}" />
+                                    <ui:ToggleSwitch Margin="3,8,0,0" Style="{StaticResource AfSettingsToggleStyle}"
                                         Content="{DynamicResource Loc.DesktopCard.Material.DarkText}"
                                         AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Material.DarkText}"
                                         Visibility="{Binding ViewModel.DesktopClear, Converter={StaticResource BooleanToVisibilityConverter}}"

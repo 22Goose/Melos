@@ -61,12 +61,12 @@ Melos-Setup-V1.1.1.exe /SILENT /NORESTART /CLOSEAPPLICATIONS /AUTORELAUNCH=1 /CU
 
 ## 可选的国内下载（CNB）
 
-GitHub 仍然提供版本、原文件和 SHA-256。客户端只从原有官方地址检查更新。CNB 只分发同一版的附件，不推送源码分支，不提供更新清单。不开启这一项也能正常发版。
+GitHub 提供版本、原文件和 SHA-256。CNB 分发核对通过的同版附件，也可单独配置备用清单。客户端仅在三个 GitHub 地址都读取失败时使用备用清单。未配置国内镜像时仍可正常发版。
 
 1. 在受维护者控制的 CNB 组织下准备一个已初始化 `main` 的公开仓库，专用于分发。确认[存储和用量规则](https://docs.cnb.cool/zh/pricing.html)，不要把同名的陌生仓库当作镜像。
 2. 在 GitHub 仓库的 Actions Variables 中设置 `MELOS_CNB_REPOSITORY`，值为组织和仓库路径（项目使用 `Yourkaikai/Melos`，不含域名或 `.git`）。在 Actions Secrets 保存 `MELOS_CNB_TOKEN`。使用[仅限该仓库的令牌](https://docs.cnb.cool/zh/guide/access-token.html)，授予 `repo-basic-info:r` 和 `repo-release:rw`，不要把令牌写入文件、日志或聊天。到期前在同一个密钥名下更换令牌，确认新令牌可用后撤销旧令牌。
 3. 带此工作流的正式标签先完成原 GitHub 发布。随后 `mirror-cnb` 从 GitHub 取源代码包、校验表、便携包、安装包，逐一核对后补齐缺失附件。已有同名附件不覆盖，其他人创建的草稿不接管。CNB 步骤失败时，原 GitHub 更新仍可用。
-4. 单独的校验步骤不使用 CNB 令牌。它从公开地址重新下载四个附件，核对大小和 SHA-256，再校验 GitHub 安装器的版本信息。只对已经发布的同一版本更新两份清单。确认工作流中两个 CNB 步骤的实际结果，不能只看发版是否成功。
+4. 单独的校验步骤不使用 CNB 令牌。它从公开地址重新下载四个附件，核对大小和 SHA-256，再校验 GitHub 安装器的版本信息。只对已经发布的同一版本更新两份清单。确认工作流中三个 CNB 步骤的实际结果，不能只看发版是否成功。
 5. 更新官网前先同步最新 `main`，按原流程从已核验的同版附件构建和发布网站。官网只在两个下载地址与构建输入一致时显示 CNB。中文页使用浏览器原生直连，多线下载仍在浏览器内校验。英文页保留独立的 China mirror。分别实际下载一次安装版和便携版并对照 GitHub SHA-256。
 
 只读复核可在仓库根目录使用 Node.js 22 或更高版本运行下列命令。将示例标签和仓库路径换成实际值。第一条只读取公开附件，第二条输出本地验收清单，不推送分支。
@@ -77,3 +77,9 @@ node installer/cnb-release.mjs verify V2.0.13 Yourkaikai/Melos
 ```
 
 需要停用时，移除 Actions 变量，等待正在进行的镜像步骤结束。用同一正式版本的发布脚本按上文方式执行 `-Publish`，省略 `-CnbRepository`，并按无镜像清单重建官网。已下载的安装包仍按原始 SHA-256 校验。不要手改链接或降低校验要求。
+
+### CNB 备用更新清单
+
+备用清单需要单独发布。正式发布任务负责附件和 GitHub 清单，不会自动更新 CNB 的 melos-updates 分支。分支只放 latest.json。GitHub 的正式清单、Pages 和两份安装包均核对成功后，在可信的发布环境中同步 origin/main 与 origin/gh-pages，设置 `GITHUB_REPOSITORY`、`MELOS_CNB_REPOSITORY` 为 `Yourkaikai/Melos`，`GITHUB_REF_NAME` 为正式标签。通过密钥管理工具单独注入仅限该仓库的 `MELOS_CNB_MANIFEST_TOKEN`，权限为 `repo-code:rw`。运行 `node installer/cnb-manifest.mjs`。附件令牌保持原权限。首次上线前应核对分支保护，只允许发布账号写入。参考 [CNB Git 认证说明](https://docs.cnb.cool/zh/guide/git-access.html)。
+
+脚本对比主仓和 Pages 两份清单，只在内容一致时推送。确认匿名直读 [备用清单](https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json) 与 GitHub 清单逐字节一致。相同内容重跑不会创建提交，拒绝降版或更换同版安装包。备用步骤失败时，原 GitHub 发布仍有效。尚未包含备用地址的旧客户端仍需要先手动升级一次。

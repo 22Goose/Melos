@@ -73,8 +73,9 @@
     };
   }
 
-  // Only actual timed rests replace the verse. A brief breath holds the previous line.
-  function presentationAt(lines, position, duration) {
+  // Keep the context rows in place across short gaps. A single line has no
+  // neighbours to anchor, so release it at its own end without starting a rest.
+  function presentationAt(lines, position, duration, keepContext = false) {
     if (!lines.length) return null;
     const index = precedingLine(lines, position);
     const line = lines[index];
@@ -84,7 +85,7 @@
     const minimum = !line ? 2.6 : next ? 3.8 : 3.2;
     if (position >= start && position < end && end - start >= minimum)
       return { rest: { start, end, nextIndex: index + 1, hasNext: Boolean(next) } };
-    if (!line) return null;
+    if (!line || (!keepContext && position >= line.end)) return null;
     return { index, line, age: Math.min(position, line.end) - line.start };
   }
 
@@ -158,5 +159,10 @@
     return 0;
   }
 
-  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, restMotion, dotPose };
+  // Entry moves six pixels, exit only three. Both ends must be transparent.
+  function translationOpacity(offset) {
+    return Math.max(0, 1 - Math.abs(offset) / (offset < 0 ? 3 : 6));
+  }
+
+  window.focusMediaTimeline = { verseMotionMs, translationOffset, translationOpacity, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, restMotion, dotPose };
 })();

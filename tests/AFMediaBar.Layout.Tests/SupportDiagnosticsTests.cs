@@ -11,6 +11,25 @@ public sealed class SupportDiagnosticsTests
     private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
 
     [TestMethod]
+    public void Bug688_ExportsOnlyKnownITunesBridgeStates()
+    {
+        var events = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:00:00.000 [INF] [iTunes] itunes.notRegistered",
+            "2026-12-19 11:00:01.000 [INF] [iTunes] itunes.accessDenied",
+            "2026-12-19 11:00:02.000 [INF] [iTunes] itunes.connected title=Private",
+            "2026-12-19 11:00:03.000 [INF] [iTunes] itunes.unknown",
+            "2026-12-19 11:00:04.000 [INF] [iTunes] itunes.connected",
+            "2026-12-19 11:00:05.000 [INF] [iTunes] itunes.typeLibraryMissing"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:00  itunes.notRegistered",
+            "12-19 11:00:01  itunes.accessDenied",
+            "12-19 11:00:04  itunes.connected",
+            "12-19 11:00:05  itunes.typeLibraryMissing"
+        }, events);
+    }
+
+    [TestMethod]
     public void ReportRebuildsKnownFieldsWithoutLeakingLogContents()
     {
         var events = SupportDiagnostics.RecentEvents([
@@ -51,6 +70,30 @@ public sealed class SupportDiagnosticsTests
         Assert.AreEqual(5, events.Length);
         Assert.AreEqual("12-18 12:00:00  idle.resume", events[0]);
         StringAssert.Contains(events[1], "11:20:06  spotify.control  completed=True route=smtc");
+    }
+
+    [TestMethod]
+    public void Bug692_AudioReportsDistinguishTheFailedReadWithoutExposingDeviceNames()
+    {
+        var report = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:20:06.123 [WRN] [Audio] read.Devices.defaultOnly",
+            "2026-12-19 11:20:07.123 [WRN] [Audio] read.Volume.timeout",
+            "2026-12-19 11:20:08.123 [WRN] [Audio] read.Devices.timeout device=private"
+        ], Now);
+        Assert.AreEqual(2, report.Length);
+        StringAssert.Contains(report[0], "read.Devices.defaultOnly");
+        StringAssert.Contains(report[1], "read.Volume.timeout");
+    }
+
+    [TestMethod]
+    public void Bug689_SpotifyFallbackKeepsTheRouteAndExcludesTrackAndAccountDetails()
+    {
+        var report = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:20:06.123 [INF] [Transport] play completed=True source=Spotify.exe route=spotify-smtc title=private token=private"
+        ], Now);
+        Assert.AreEqual(1, report.Length);
+        StringAssert.Contains(report[0], "spotify.control  completed=True route=spotify-smtc");
+        Assert.IsFalse(report[0].Contains("private", StringComparison.Ordinal));
     }
 
     [TestMethod]

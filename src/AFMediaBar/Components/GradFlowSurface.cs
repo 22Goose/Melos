@@ -197,6 +197,23 @@ public sealed partial class GradFlowSurface : Decorator
         HardwareSupported &&
         !SystemParameters.HighContrast;
 
+    // The desktop already owns a power-aware frame clock. Never subscribe a second time.
+    internal bool CanAdvanceFromHost(double strength) =>
+        !IsRunning && strength >= .4 && _material.Speed > 0 && CanAnimate;
+
+    internal void AdvanceFromHost(double elapsed, double strength)
+    {
+        if (_shader is null || !CanAdvanceFromHost(strength)) return;
+        _shader.Strength = Math.Clamp(strength, 0, 1);
+        AdvanceTime(elapsed);
+    }
+
+    private void AdvanceTime(double elapsed)
+    {
+        if (_shader is not null)
+            _shader.Time += Math.Clamp(elapsed, 0, .12) * _material.Speed * (_capsule ? .64 : .90);
+    }
+
     private void UpdateClock()
     {
         bool want = ((_requestedPlayback && _material.Speed > 0) || PointerNeedsFrame) && CanAnimate;
@@ -214,7 +231,7 @@ public sealed partial class GradFlowSurface : Decorator
         _lastFrame = now;
         if (_shader is not null)
         {
-            if (_requestedPlayback && !_material.Paused) _shader.Time += Math.Min(elapsed,.12) * _material.Speed * (_capsule ? .64 : .90);
+            if (_requestedPlayback && !_material.Paused) AdvanceTime(elapsed);
             AdvancePointer(Math.Min(elapsed,.12));
         }
         UpdateClock();

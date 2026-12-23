@@ -471,7 +471,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             activeTitledIds,
             discoveredIds,
             SettingsManager.Current.SmtcSourceFilter,
-            emptyTitleIds) ?? [];
+            emptyTitleIds,
+            _itunesProvider?.BridgeStatus) ?? [];
     }
 
     /// <summary>
@@ -654,12 +655,18 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                         route = "spotify-ambiguous";
                         return false;
                     }
-                    if (await SpotifyTransport.TrySendAsync(displayed, name,
-                        () => StillSelected() && IsDisplayedRecording(displayed), _spotifyTrack) is { } spotify)
+                    bool SpotifyCurrent() => StillSelected() && IsDisplayedRecording(displayed) &&
+                        CanSendTransport(command, sourceVersion, intent);
+                    if (await SpotifyTransport.TrySendAsync(displayed, name, SpotifyCurrent, _spotifyTrack) is { } spotify)
                     {
                         route = "spotify-connect";
                         return spotify;
                     }
+
+                    // Recheck the exact native session after Connect's asynchronous preflight.
+                    route = "spotify-smtc";
+                    if (!SpotifyCurrent() || !HasUniqueSpotifySession || !TryGetSelectedControlSession(out var current) ||
+                        !ReferenceEquals(current, controlSession)) return false;
                 }
                 if (!StillSelected()) return false;
                 if (nativeReadback)
@@ -2721,6 +2728,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (providerSnapshot is not { IsConnected: true })
             return NetEaseTransport.IsSource(snapshot.SourceId) && snapshot.CanSeek ? snapshot with { CanSeek = false } : snapshot;
         _resolvedUsedSourceProvider = true;
+        // An untitled bridge has no recording to match. Keep the verified desktop
+        // song, clock and capabilities together even if multiple bridges are open.
+        if (provider is ITunesMediaProvider) return providerSnapshot;
         var supportsDirectTransport = NetEaseTransport.IsSource(snapshot.SourceId) || provider is IControllableMediaSourceProvider;
         var useSystemClock = snapshot.Duration > 0 && !useProviderClock;
         var useProviderRepeat = supportsDirectTransport && providerSnapshot.CanChangeRepeat && !snapshot.CanChangeRepeat;
@@ -2753,6 +2763,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     {
         if (provider is null || candidate is not { IsConnected: true })
             return null;
+
+        if (provider is ITunesMediaProvider)
+            return provider.CanHandle(baseline.SourceId) && string.IsNullOrWhiteSpace(baseline.Title) &&
+                candidate.ITunesRecordingId is not null && !string.IsNullOrWhiteSpace(candidate.Title)
+                ? candidate : null;
 
         if (provider is NetEaseMediaProvider)
         {

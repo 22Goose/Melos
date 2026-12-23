@@ -157,6 +157,148 @@ public sealed class PanelColorFieldPolicyTests
     }
 
     [TestMethod]
+    public void Bug693_NeutralPhotographsStaySilverWithoutOverridingColoredStock()
+    {
+        PanelColorFieldPolicy.ColorFieldPalette Card(BitmapSource cover)
+        {
+            var raw = PanelColorFieldPolicy.ResolveCardStage(cover, Colors.Gray, null, PlayerVisualTheme.Default, false);
+            return PanelColorFieldPolicy.FinishAlbumSurface(raw);
+        }
+
+        var portrait = CreateArtwork((x, y) => x + y < 36 ? Rgb(0x39383F) : Rgb(0xCAC9CC));
+        var dark = Card(portrait);
+        var light = Card(CreateArtwork(0xF4F4F6));
+        Assert.IsTrue(dark.UsesSilverLight && !dark.IsLightSurface);
+        Assert.IsTrue(light.UsesSilverLight && light.IsLightSurface);
+        Assert.IsTrue(dark.FieldEnd.G < dark.FieldMid.G && dark.FieldMid.G < dark.Orb1Core.G);
+        Assert.IsTrue(Card(CreateArtwork(0x252525)).Orb1Core.G < dark.Orb1Core.G);
+        CheckPaperContrast(dark);
+        CheckPaperContrast(light);
+        foreach (int rgb in new[] { 0xFCB7CD, 0xFFE087, 0x41301A, 0x334578 })
+            Assert.IsFalse(Card(CreateArtwork(rgb)).UsesSilverLight);
+        Assert.IsFalse(Card(CreateArtwork((x, y) => y < 10 ? Rgb(0xEB1141) : Rgb(0x888888))).UsesSilverLight);
+        Assert.IsFalse(PanelColorFieldPolicy.ResolveCardStage(portrait, Colors.Gray, null, PlayerVisualTheme.Default, true).UsesSilverLight);
+        Assert.IsFalse(PanelColorFieldPolicy.ResolveCardStage(portrait, Colors.Gray, null, PlayerVisualTheme.SolidColor, false).UsesSilverLight);
+    }
+
+    [STATestMethod]
+    public void Bug693_OnePassLightKeepsItsGradientAndReleasesTheVeilOnThemeChange()
+    {
+        _ = Application.ResourceAssembly;
+        var raw = PanelColorFieldPolicy.ResolveCardStage(CreateArtwork(0x787878), Colors.Gray, null, PlayerVisualTheme.Default, false);
+        var field = PanelColorFieldPolicy.FinishAlbumSurface(raw);
+        var tile = new System.Windows.Shapes.Rectangle();
+        var orbs = new Canvas();
+        Assert.IsTrue(SilverLightEffect.Sync(tile, orbs, field, true, true));
+        Assert.AreEqual(0d, orbs.Opacity);
+        Assert.AreEqual(1d, tile.Opacity);
+        var effect = (SilverLightEffect)tile.Effect;
+        var size = new Size(360, 160);
+        tile.Measure(size);
+        tile.Arrange(new Rect(size));
+        tile.UpdateLayout();
+        foreach (int scale in new[] { 1, 2 })
+        {
+            int w = 360 * scale, h = 160 * scale;
+            var target = new RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            int[] Draw(double x, double y)
+            {
+                effect.Move(x, y);
+                var pixels = new int[w * h];
+                target.Clear();
+                target.Render(tile);
+                target.CopyPixels(pixels, w * 4, 0);
+                return pixels;
+            }
+            var first = Draw(0, 0);
+            var next = Draw(.8, .6);
+            int x = w * 9 / 10;
+            int top = first[h / 8 * w + x] >> 8 & 255;
+            int bottom = first[h * 7 / 8 * w + x] >> 8 & 255;
+            Assert.IsTrue(top > bottom + 24 && bottom >= 5, $"top={top}, bottom={bottom}");
+            Assert.IsFalse(first.SequenceEqual(next));
+            CollectionAssert.AreEqual(first, Draw(0, 0));
+            // Broad regions must not collapse into visible, constant 8-bit stripes.
+            int mixed = 0;
+            for (int y = h / 4; y < h / 2; y++)
+            {
+                int i = y * w + w / 2;
+                if (first.AsSpan(i, 12).ContainsAnyExcept(first[i])) mixed++;
+            }
+            Assert.IsTrue(mixed > h / 8, $"mixed={mixed}");
+        }
+
+        Assert.IsFalse(SilverLightEffect.Sync(tile, orbs, field, true, false));
+        Assert.IsNull(tile.Effect);
+        Assert.AreEqual(0d, orbs.Opacity);
+        Assert.IsTrue(SilverLightEffect.Sync(tile, orbs, field, true, true));
+        Assert.IsFalse(SilverLightEffect.Sync(tile, orbs, field, false, true));
+        Assert.IsNull(tile.Effect);
+        Assert.AreEqual(0d, tile.Opacity);
+        Assert.AreEqual(1d, orbs.Opacity);
+    }
+
+    [STATestMethod]
+    public void Bug694_AlbumSmoothingSoftensStepsWithoutRecoloringOrDoublePainting()
+    {
+        _ = Application.ResourceAssembly;
+        var ink = new SolidColorBrush(Color.FromRgb(32, 64, 128));
+        var layer = new Grid { IsHitTestVisible = false };
+        var surface = new Border { Background = ink, Child = layer };
+        // An exaggerated quantization step behind the lyrics. Only red changes.
+        layer.Children.Add(new Border
+        {
+            Width = 80,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Background = new SolidColorBrush(Color.FromRgb(44, 64, 128))
+        });
+        AlbumLightEffect.Sync(surface, layer, true);
+        var effect = layer.Effect;
+        AlbumLightEffect.Sync(surface, layer, true);
+        Assert.IsInstanceOfType<AlbumLightEffect>(effect);
+        Assert.AreSame(effect, layer.Effect);
+        Assert.AreSame(ink, layer.Background);
+        Assert.AreSame(Brushes.Transparent, surface.Background);
+
+        var size = new Size(160, 80);
+        surface.Measure(size);
+        surface.Arrange(new Rect(size));
+        surface.UpdateLayout();
+        foreach (int scale in new[] { 1, 2 })
+        {
+            int w = 160 * scale, h = 80 * scale;
+            var target = new RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            var pixels = new int[w * h];
+            target.Render(surface);
+            target.CopyPixels(pixels, w * 4, 0);
+            int center = h / 2 * w + w / 2;
+            int Red(int index) => (pixels[index] >> 16) & 255;
+            Assert.AreEqual(32, Red(0), 1);
+            Assert.AreEqual(44, Red(pixels.Length - 1), 1);
+            Assert.IsTrue(Red(center - 1) > 33 && Red(center) < 43);
+            for (int i = center - 16; i < center + 16; i++)
+            {
+                Assert.IsTrue(Math.Abs(Red(i + 1) - Red(i)) <= 4);
+                Assert.AreEqual(64, (pixels[i] >> 8) & 255, 1);
+                Assert.AreEqual(128, pixels[i] & 255, 1);
+            }
+
+            ink.Opacity = .5;
+            target.Clear();
+            target.Render(surface);
+            target.CopyPixels(pixels, w * 4, 0);
+            Assert.AreEqual(128, pixels[center - 40] >>> 24, 1);
+            Assert.AreEqual(16, Red(center - 40), 1);
+            ink.Opacity = 1;
+        }
+
+        AlbumLightEffect.Sync(surface, layer, false);
+        Assert.IsNull(layer.Effect);
+        Assert.IsNull(layer.Background);
+        Assert.AreSame(ink, surface.Background);
+    }
+
+    [TestMethod]
     public void Bug653_ReflectionStaysInCornerAndReturnsWithoutAJump()
     {
         var rest = TaskbarFullPanelWindow.AlbumReflection(0, 0);

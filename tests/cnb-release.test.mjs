@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { publishBranch, verifyPublicManifest } from '../installer/cnb-manifest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -183,5 +188,40 @@ test('site enables domestic direct links only for both verified files in the exa
     const fallback = pair();
     applyVerifiedMirrors(tag, fallback, manifest);
     assert.deepEqual(fallback, pair());
+  }
+});
+
+test('BUG-690: mirror only verified installers to an isolated, fast-forward-only branch', async () => {
+  const remote = mkdtempSync(join(tmpdir(), 'melos-local-cnb-'));
+  const payload = (version, sha256 = 'a'.repeat(64)) => {
+    const suffix = '/download/V' + version + '/Melos-Setup-V' + version + '.exe';
+    const packages = ['https://cnb.cool/Yourkaikai/Melos/-/releases', github]
+      .map(base => ({ url: base + suffix, size: 42, sha256 }));
+    return Buffer.from(JSON.stringify({ product: 'melos', schemaVersion: 1, version, packages,
+      releasePageUrl: github + '/tag/V' + version }));
+  };
+  const git = (...args) => execFileSync('git', args, { cwd: remote, windowsHide: true });
+  try {
+    git('init', '--bare', '--quiet');
+    const first = payload('2.0.9'), next = payload('2.0.10');
+    assert.throws(() => publishBranch(Buffer.from('{}'), remote));
+    assert.throws(() => publishBranch(first, remote, 'test-token'));
+    assert.equal(publishBranch(first, remote), true);
+    assert.equal(publishBranch(first, remote), false);
+    assert.equal(publishBranch(next, remote), true);
+    assert.throws(() => publishBranch(first, remote));
+    assert.throws(() => publishBranch(payload('2.0.10', 'b'.repeat(64)), remote));
+    assert.equal(git('for-each-ref', '--format=%(refname)').toString().trim(), 'refs/heads/melos-updates');
+    const fromGit = git('show', 'melos-updates:latest.json');
+    assert.deepEqual(fromGit, next);
+    await verifyPublicManifest(next, async (url, options) => {
+      assert.equal(url, 'https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers, undefined);
+      return new Response(fromGit);
+    });
+    await assert.rejects(verifyPublicManifest(next, async () => new Response(first)));
+  } finally {
+    rmSync(remote, { recursive: true, force: true });
   }
 });

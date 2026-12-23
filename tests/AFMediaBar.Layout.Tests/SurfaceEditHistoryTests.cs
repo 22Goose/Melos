@@ -20,6 +20,27 @@ public sealed class SurfaceEditHistoryTests
     private const SettingsResetScope Desktop = SettingsResetScope.DesktopCard;
 
     [STATestMethod]
+    public void DesktopMotionIsOptInIndependentAndReversible()
+    {
+        var panel = FullPanelPresentationSettings.Default with { VisualTheme = PlayerVisualTheme.Aurora };
+        SettingsManager.SetFullPanelPresentationSettings(panel);
+        var vm = new DisplayModesViewModel(new DisplayMonitorService(), new TaskbarLengthConstraintsService(), new LocalizationService());
+        vm.SwitchToDesktopCardModeCommand.Execute(null);
+        Assert.IsTrue(vm.DesktopFollowsPanel);
+        Assert.IsFalse(vm.DesktopFollowPanelMotion);
+        vm.DesktopFollowPanelMotion = true;
+        Assert.IsTrue(SettingsManager.Current.DesktopCard.FollowPanelMotion);
+        vm.Edits.Undo(Desktop);
+        Assert.IsFalse(vm.DesktopFollowPanelMotion);
+        vm.DesktopFollowPanelMotion = true;
+        vm.DesktopMaterial = DesktopCardMaterial.Transparent;
+        Assert.IsFalse(vm.DesktopFollowsPanel);
+        vm.DesktopMaterial = DesktopCardMaterial.FollowPanel;
+        Assert.IsTrue(vm.DesktopFollowPanelMotion);
+        Assert.AreEqual(panel, SettingsManager.Current.FullPanelPresentation);
+    }
+
+    [STATestMethod]
     public void DesktopMaterialIsIndependentReversibleAndSurvivesSaving()
     {
         var panel = FullPanelPresentationSettings.Default with { VisualTheme = PlayerVisualTheme.Aurora, UseFocusPalette = true };

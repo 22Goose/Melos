@@ -27,6 +27,8 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
     private volatile int _generation;
     private bool _polling;
     private int _misses;
+    private volatile string? _bridgeStatus;
+    internal string? BridgeStatus => _bridgeStatus;
     private long? _coverRetryAt;
 
     public ITunesMediaProvider(LyricsService lyrics, OnlineArtworkService artwork)
@@ -72,6 +74,7 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
     private void Reset()
     {
         _generation++;
+        _bridgeStatus = null;
         _timer.Stop();
         Clear();
         if (Active) ForceRefreshNow();
@@ -135,6 +138,29 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
         }
     }
 
+    // Report state changes only, without exposing the track, account, process ID or COM error text.
+    private void ReportBridge(string? status)
+    {
+        if (status == BridgeStatus) return;
+        _bridgeStatus = status;
+        if (status is not null) AppLogService.Current?.Info("iTunes", status);
+    }
+
+    internal static string ClassifyFailure(Exception error, bool connected)
+    {
+        var cause = error.GetBaseException();
+        if (cause is System.ComponentModel.Win32Exception { NativeErrorCode: 5 or 740 })
+            return "itunes.accessDenied";
+        return (uint)cause.HResult switch
+        {
+            0x80070005 or 0x800702E4 => "itunes.accessDenied",
+            0x80040154 or 0x80040155 => "itunes.notRegistered",
+            0x8002801D => "itunes.typeLibraryMissing",
+            0x80010001 or 0x8001010A => "itunes.busy",
+            _ => connected ? "itunes.readFailed" : "itunes.connectFailed"
+        };
+    }
+
     // A hung out-of-process COM call cannot be cancelled. Only its waiter times out.
     // Keep the slot until the call actually exits, so another poll cannot start another blocked worker.
     private async Task<bool> RunAsync(Func<object, string, Func<bool>, bool> operation, bool command, CancellationToken token)
@@ -149,22 +175,35 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
             if (!await _access.WaitAsync(command ? 400 : 0, token).ConfigureAwait(false)) return false;
             var worker = Task.Run(() =>
             {
+                bool connected = false;
                 try
                 {
-                    return Valid() && _connect((app, instance) => Valid() && operation(app, instance, Valid)) && Valid();
+                    var ok = Valid() && _connect((app, instance) =>
+                    {
+                        connected = true;
+                        return Valid() && operation(app, instance, Valid);
+                    }) && Valid();
+                    return (ok, status: ok ? "itunes.connected" : connected ? "itunes.noTrack" : null);
                 }
                 catch (Exception ex)
                 {
-                    if (Valid()) AppLogService.Current?.Info("iTunes", $"Automation unavailable: {ex.GetType().Name}");
-                    return false;
+                    return (ok: false, status: (string?)ClassifyFailure(ex, connected));
                 }
                 finally { _access.Release(); }
             });
             var remaining = _timeout - Stopwatch.GetElapsedTime(start);
-            return remaining > TimeSpan.Zero && await worker.WaitAsync(remaining, token).ConfigureAwait(false);
+            if (remaining <= TimeSpan.Zero) throw new TimeoutException();
+            var result = await worker.WaitAsync(remaining, token).ConfigureAwait(false);
+            if (!command && generation == _generation && Active)
+                ReportBridge(Valid() ? result.status : "itunes.timeout");
+            return result.ok;
         }
         catch (OperationCanceledException) { return false; }
-        catch (TimeoutException) { return false; }
+        catch (TimeoutException)
+        {
+            if (!command && generation == _generation && Active) ReportBridge("itunes.timeout");
+            return false;
+        }
     }
 
     public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default) =>

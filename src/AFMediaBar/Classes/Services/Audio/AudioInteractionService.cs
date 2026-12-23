@@ -53,16 +53,20 @@ public sealed class AudioInteractionService
     public Task<IReadOnlyList<AudioDeviceOption>> GetOutputDevicesAsync() =>
         _deviceService.GetRenderDevicesAsync();
 
+    internal Task<IReadOnlyList<AudioDeviceOption>> GetDisplayDevicesAsync() =>
+        _deviceService.GetDisplayDevicesAsync();
+
     public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications() =>
         _volumeService.GetApplications(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
 
     public ApplicationVolumeSnapshot? GetCurrentMediaVolume() =>
         GetMediaVolume(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
 
-    internal ApplicationVolumeSnapshot? GetMediaVolume(string? sourceId, string? sourceName)
+    internal ApplicationVolumeSnapshot? GetMediaVolume(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default)
     {
         var context = CurrentVolumeContext;
-        var volume = _volumeService.GetCurrentMediaVolume(sourceId, sourceName);
+        var volume = _volumeService.GetCurrentMediaVolume(sourceId, sourceName, cancellation);
         if (volume is null || context != CurrentVolumeContext ||
             _mediaSessionService.CurrentSnapshot is not { IsConnected: true } selected ||
             !string.Equals(selected.SourceId, sourceId, StringComparison.OrdinalIgnoreCase)) return null;

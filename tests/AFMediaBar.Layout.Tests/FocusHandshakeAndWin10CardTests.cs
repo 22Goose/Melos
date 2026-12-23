@@ -333,6 +333,17 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug687_FocusSingleLineReleasesTheCanvasAndTranslationDuringShortGaps()
+    {
+        var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string viewer = File.ReadAllText(Path.Combine(folder, "viewer.js"));
+        StringAssert.Contains(viewer, "timeline.presentationAt(lyrics, position, media.duration, multiEnabled && lyrics.length > 1)");
+        StringAssert.Contains(viewer, "if (!line) lyricDissolve = null;");
+        StringAssert.Contains(viewer, "timeline.translationOpacity(offset)");
+        StringAssert.Contains(viewer, "updateBilingualOverlay(line ? phrase : null, frame, activePlan)");
+    }
+
+    [TestMethod]
     public void Bug541_FocusArtistWidthDependsOnTheViewportNotShortTitleLength()
     {
         var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");

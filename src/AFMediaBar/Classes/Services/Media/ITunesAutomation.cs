@@ -7,7 +7,6 @@ using System.Windows.Media;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Utils;
-using Microsoft.Win32;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -24,34 +23,50 @@ internal static class ITunesAutomation
     private static extern int GetActiveObject(in Guid clsid, IntPtr reserved,
         [MarshalAs(UnmanagedType.IUnknown)] out object? instance);
 
+    // The iTunes.Application ProgID is not a prerequisite for reaching the running
+    // object or a registered local class factory. Never activate an in-process DLL.
+    internal static readonly Guid ApplicationClass = new("DC0C2640-1415-4644-875C-6F4D769839BA");
+    private static readonly Guid DispatchInterface = new("00020400-0000-0000-C000-000000000046");
+    private const uint LocalServer = 4;
+    private const int ObjectUnavailable = unchecked((int)0x800401E3);
+
+    [DllImport("ole32.dll", ExactSpelling = true)]
+    private static extern int CoCreateInstance(in Guid clsid, IntPtr outer, uint context, in Guid iid,
+        [MarshalAs(UnmanagedType.IDispatch)] out object? instance);
+
     internal static bool WithRunningPlayer(Func<object, string, bool> action)
     {
-        // Do not activate iTunes merely to discover whether the user installed it.
-        using var registration = Registry.ClassesRoot.OpenSubKey(@"iTunes.Application\CLSID");
-        if (!Guid.TryParse(registration?.GetValue(null) as string, out var clsid)) return false;
-
         using var current = Process.GetCurrentProcess();
         var processes = Process.GetProcessesByName("iTunes");
-        object? app = null;
         try
         {
             var process = processes.SingleOrDefault(p => p.SessionId == current.SessionId && !p.HasExited);
-            if (process is null) return false;
-            var instance = $"{process.Id}/{process.StartTime.ToFileTimeUtc()}";
-            if (GetActiveObject(in clsid, IntPtr.Zero, out app) < 0 || app is null)
-            {
-                // Some editions expose a single-use automation endpoint without a running-object entry.
-                var type = Type.GetTypeFromCLSID(clsid, throwOnError: false);
-                if (type is null || !process.WaitForInputIdle(0) || process.HasExited) return false;
-                app = Activator.CreateInstance(type);
-            }
-            return app is not null && !process.HasExited && action(app, instance);
+            return process is not null && WithPlayer(process, ApplicationClass, action);
         }
         finally
         {
             foreach (var process in processes) process.Dispose();
-            Release(app);
         }
+    }
+
+    internal static bool WithPlayer(Process process, Guid clsid, Func<object, string, bool> action)
+    {
+        if (process.HasExited) return false;
+        object? app = null;
+        try
+        {
+            var instance = $"{process.Id}/{process.StartTime.ToFileTimeUtc()}";
+            int hr = GetActiveObject(in clsid, IntPtr.Zero, out app);
+            if (hr == ObjectUnavailable)
+            {
+                // Some editions only expose a class factory. Do not start a player during discovery.
+                if (!process.WaitForInputIdle(0) || process.HasExited) return false;
+                hr = CoCreateInstance(in clsid, IntPtr.Zero, LocalServer, in DispatchInterface, out app);
+            }
+            Marshal.ThrowExceptionForHR(hr);
+            return app is not null && !process.HasExited && action(app, instance);
+        }
+        finally { Release(app); }
     }
 
     private static void Release(object? value)
@@ -59,7 +74,8 @@ internal static class ITunesAutomation
         if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
     }
 
-    // Keep IDispatch late-bound. Melos does not require the Apple interop assembly or an installed type library.
+    // Late binding avoids a client-side Apple interop assembly. The player itself
+    // can still require its registered type library to serve IDispatch requests.
     private static object? Invoke(object owner, string member, BindingFlags flags, params object[] args) =>
         owner.GetType().InvokeMember(member, flags | BindingFlags.Instance | BindingFlags.Public,
             null, owner, args, CultureInfo.InvariantCulture);
@@ -67,7 +83,7 @@ internal static class ITunesAutomation
     private static object? Get(object owner, string name) => Invoke(owner, name, BindingFlags.GetProperty);
     private static object? Optional(object owner, string name)
     {
-        try { return Get(owner, name); }
+        try { return Get(owner, name) is { } value && value is not DBNull ? value : null; }
         catch (Exception ex) when (MemberUnavailable(ex)) { return null; }
     }
 
@@ -110,7 +126,7 @@ internal static class ITunesAutomation
             if (track is null || !valid()) return null;
             var song = Identify(track, instance);
             if (song.Title.Length == 0) return null;
-            var playing = Number(Get(app, "PlayerState")) is 1 or 2 or 3;
+            var playing = Number(Optional(app, "PlayerState")) is 1 or 2 or 3;
             var mode = PlaylistMode(app, null);
             var ms = Optional(app, "PlayerPositionMS");
             var seconds = ms is null ? Optional(app, "PlayerPosition") : null;

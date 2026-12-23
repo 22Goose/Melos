@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Abstractions;
@@ -12,6 +14,89 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass, DoNotParallelize]
 public sealed class ITunesMediaProviderTests
 {
+    [DllImport("oleaut32.dll", ExactSpelling = true)]
+    private static extern int RegisterActiveObject([MarshalAs(UnmanagedType.IUnknown)] object instance, in Guid clsid,
+        uint flags, out uint cookie);
+
+    [DllImport("oleaut32.dll", ExactSpelling = true)]
+    private static extern int RevokeActiveObject(uint cookie, IntPtr reserved);
+
+    [STATestMethod]
+    public void Bug688_RegisteredRunningObjectWorksWithoutAProgIdOrClassRegistryEntry()
+    {
+        var clsid = Guid.NewGuid();
+        using var process = Process.GetCurrentProcess();
+        var player = new Player();
+        Marshal.ThrowExceptionForHR(RegisterActiveObject(player, in clsid, 0, out var cookie));
+        try
+        {
+            Assert.IsTrue(ITunesAutomation.WithPlayer(process, clsid, (app, instance) =>
+            {
+                var song = ITunesAutomation.Read(app, instance, null, () => true);
+                Assert.AreEqual("Song", song?.Title);
+                StringAssert.StartsWith(song!.ITunesRecordingId!, $"{process.Id}/{process.StartTime.ToFileTimeUtc()}/");
+                return true;
+            }));
+        }
+        finally { Marshal.ThrowExceptionForHR(RevokeActiveObject(cookie, IntPtr.Zero)); }
+    }
+
+    [STATestMethod]
+    public void Bug688_EmptySystemBridgesCannotHideTheDesktopSongOrReplaceNativeMetadata()
+    {
+        using var provider = new ITunesMediaProvider(_ => false, TimeSpan.FromSeconds(1));
+        var empty = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "iTunes.SMTC.exe" };
+        var song = Read(new Player());
+        foreach (var unique in new[] { true, false })
+        {
+            MediaSnapshot? Match(MediaSnapshot baseline, MediaSnapshot candidate) =>
+                MediaSessionService.ResolveMatchedProviderSnapshot(baseline, provider, unique, candidate);
+            Assert.AreSame(song, Match(empty, song));
+            Assert.IsNull(Match(empty with { Title = "Native" }, song));
+            Assert.IsNull(Match(empty with { SourceId = "AppleMusic.exe" }, song));
+            Assert.IsNull(Match(empty, song with { ITunesRecordingId = null }));
+        }
+    }
+
+    [STATestMethod]
+    public async Task Bug688_DiagnosticsDistinguishMissingRegistrationPermissionsAndAnEmptyTrack()
+    {
+        var player = new Player { CurrentTrack = null };
+        Exception? error = new COMException("private", unchecked((int)0x80040154));
+        using var provider = new ITunesMediaProvider(action =>
+            error is not null ? throw error : action(player, "test"), TimeSpan.FromSeconds(2));
+        await provider.PollAsync();
+        Assert.AreEqual("itunes.notRegistered", provider.BridgeStatus);
+        error = new System.Reflection.TargetInvocationException(
+            new COMException("private", unchecked((int)0x8002801D)));
+        await provider.PollAsync();
+        Assert.AreEqual("itunes.typeLibraryMissing", provider.BridgeStatus);
+        error = new UnauthorizedAccessException("private");
+        await provider.PollAsync();
+        Assert.AreEqual("itunes.accessDenied", provider.BridgeStatus);
+        error = null;
+        await provider.PollAsync();
+        Assert.AreEqual("itunes.noTrack", provider.BridgeStatus);
+        player.CurrentTrack = new();
+        await provider.PollAsync();
+        Assert.AreEqual("itunes.connected", provider.BridgeStatus);
+    }
+
+    [TestMethod]
+    public void Bug688_MissingOptionalFieldsKeepTheTitleAndUseTheSecondsClock()
+    {
+        var app = new
+        {
+            CurrentTrack = new { Name = "Song", TrackID = DBNull.Value, Duration = 200 },
+            PlayerPositionMS = DBNull.Value, PlayerPosition = 17
+        };
+        var song = ITunesAutomation.Read(app, "test", null, () => true);
+        Assert.AreEqual("Song", song?.Title);
+        Assert.AreEqual(17d, song!.Position);
+        Assert.IsTrue(song.CanSeek);
+        Assert.IsFalse(song.IsPlaying);
+    }
+
     private sealed class Art
     {
         public int Format => 2;

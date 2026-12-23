@@ -364,6 +364,8 @@ internal static class StringsEn
         table.Add("Audio.Spatial.Unsupported", "Not supported by this device");
         table.Add("Audio.Status.AdjustApplicationVolumeFailed", "Adjusting the volume of {0} failed: {1}");
         table.Add("Audio.Device.NoneAvailable", "No output devices available");
+        table.Add("Audio.Device.ReadFailed", "Audio outputs unavailable");
+        table.Add("Audio.Device.SystemDefault", "System default output");
         table.Add("Audio.Status.NoSessions", "No application audio sessions");
         table.Add("Audio.Status.OpenSoundSettingsFailed", "Opening the Windows sound settings failed: {0}");
         table.Add("Audio.Status.ReadFailed", "Reading the audio state failed: {0}");
@@ -1329,6 +1331,8 @@ internal static class StringsEn
         table.Add("Service.MediaSource.NeriPlayer", "NeriPlayer");
         table.Add("Service.MediaSource.HuaweiMusic", "HUAWEI Music");
         table.Add("Media.Diagnostic.Guide.ITunes", "Play a song in iTunes for Windows. If iTunes only shows podcasts and audiobooks, play music in Apple Music instead.");
+        table.Add("Media.Diagnostic.Guide.ITunesRepair", "Melos can’t reach the iTunes connection components. Restart iTunes. If the title is still missing, repair the iTunes installation.");
+        table.Add("Media.Diagnostic.Guide.ITunesPermissions", "Windows blocked the connection. Close both apps, then reopen iTunes and Melos without running either as administrator.");
         table.Add("Service.MediaSource.SodaMusic", "Soda Music");
         table.Add("Service.MediaSource.Unknown", "Unknown source");
         table.Add("Service.Startup.ExecutablePathUnavailable", "The program path could not be determined, so the startup entry cannot be written");
@@ -1373,7 +1377,7 @@ internal static class StringsEn
         table.Add("Interaction.Preview.Hint", "Choose a cell to edit. This won't affect playback, volume or devices.");
         table.Add("Interaction.Preview.Normal", "Scroll");
         table.Add("Interaction.Preview.Chord", "+ Scroll");
-        table.Add("Settings.Panel.Shared", "The desktop card shares this theme.");
+        table.Add("Settings.Panel.Shared", "Choose Match on the desktop card to share these colors. You can enable animation there for Caustics and Aurora.");
         table.Add("Settings.Capsule.SpectrumLink", "Edit spectrum");
         table.Add("Settings.Capsule.TextLink", "Text size");
         table.Add("Settings.Save.Failed", "Changes aren’t saved and may be lost when Melos closes. Check disk space or file permissions.");
@@ -1725,6 +1729,7 @@ internal static class StringsEn
         table.Add("DesktopCard.Material.Title", "Desktop card material");
         table.Add("DesktopCard.Material.Description", "Match uses the expanded player’s background. Other choices apply here only. Square sleeve keeps its cover.");
         table.Add("DesktopCard.Material.Follow", "Match");
+        table.Add("DesktopCard.Material.Motion", "Animate Caustics and Aurora");
         table.Add("DesktopCard.Material.DarkText", "Dark text on clear");
         table.Add("DesktopCard.Settings.Topmost.Title", "Always on top");
         table.Add("DesktopCard.Settings.Topmost.Description", "Keep the desktop card floating above ordinary windows while you work.");

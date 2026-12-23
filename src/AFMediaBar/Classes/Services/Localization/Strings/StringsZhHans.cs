@@ -364,6 +364,8 @@ internal static class StringsZhHans
         table.Add("Audio.Spatial.Unsupported", "此设备不支持");
         table.Add("Audio.Status.AdjustApplicationVolumeFailed", "调节 {0} 音量失败：{1}");
         table.Add("Audio.Device.NoneAvailable", "没有可用的输出设备");
+        table.Add("Audio.Device.ReadFailed", "暂时无法读取输出设备");
+        table.Add("Audio.Device.SystemDefault", "系统默认输出");
         table.Add("Audio.Status.NoSessions", "当前没有应用音频会话");
         table.Add("Audio.Status.OpenSoundSettingsFailed", "无法打开系统声音设置：{0}");
         table.Add("Audio.Status.ReadFailed", "读取音频状态失败：{0}");
@@ -1329,6 +1331,8 @@ internal static class StringsZhHans
         table.Add("Service.MediaSource.NeriPlayer", "音理音理");
         table.Add("Service.MediaSource.HuaweiMusic", "华为音乐");
         table.Add("Media.Diagnostic.Guide.ITunes", "请在 Windows 版 iTunes 里播放音乐。如果 iTunes 只显示播客和有声书，请改用 Apple Music 播放音乐。");
+        table.Add("Media.Diagnostic.Guide.ITunesRepair", "iTunes 的连接组件不可用。请重启 iTunes，若仍读不到歌名，请修复 iTunes 安装。");
+        table.Add("Media.Diagnostic.Guide.ITunesPermissions", "Windows 阻止了连接。请退出两个应用，再以普通用户身份打开 iTunes 和 Melos。");
         table.Add("Service.MediaSource.SodaMusic", "汽水音乐");
         table.Add("Service.MediaSource.Unknown", "未知来源");
         table.Add("Service.Startup.ExecutablePathUnavailable", "无法确定程序路径，无法写入启动项");
@@ -1373,7 +1377,7 @@ internal static class StringsZhHans
         table.Add("Interaction.Preview.Hint", "点表格里的操作即可修改。预览不会切歌、调音量或切换设备。");
         table.Add("Interaction.Preview.Normal", "滚动");
         table.Add("Interaction.Preview.Chord", "＋ 滚动");
-        table.Add("Settings.Panel.Shared", "此配色也用于桌面卡片。");
+        table.Add("Settings.Panel.Shared", "桌面卡片选择「跟随」时沿用此配色。水纹和极光动效可在桌面卡片中单独开启。");
         table.Add("Settings.Capsule.SpectrumLink", "调整频谱");
         table.Add("Settings.Capsule.TextLink", "调整字号");
         table.Add("Settings.Save.Failed", "更改尚未保存。当前仍然有效，退出后可能丢失。请检查磁盘空间或文件权限。");
@@ -1725,6 +1729,7 @@ internal static class StringsZhHans
         table.Add("DesktopCard.Material.Title", "桌面卡片材质");
         table.Add("DesktopCard.Material.Description", "默认跟随展开卡片，选其他材质可单独设置。方形黑胶优先显示封面。");
         table.Add("DesktopCard.Material.Follow", "跟随");
+        table.Add("DesktopCard.Material.Motion", "跟随水纹和极光动效");
         table.Add("DesktopCard.Material.DarkText", "透明时使用深色文字");
         table.Add("DesktopCard.Settings.Topmost.Title", "始终置顶显示");
         table.Add("DesktopCard.Settings.Topmost.Description", "让桌面卡片保持在其他普通窗口上方，边看文档边看歌词。");

@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.19
+
+- Focus adds a Stardust animation. All 28 backgrounds now react to the selected player instead of other apps. Single-line lyrics and translations clear fully between lines.
+- Expanded and desktop cards keep their album colors with smoother gradients and less banding in dark areas.
+- Desktop cards can follow the expanded card’s water and aurora effects. Choose Match under Desktop card materials to see the switch. It is off by default. Animation stops when playback pauses or the display turns off.
+- Improved playback controls and favorites for Chinese tracks with Spotify Connect, along with playback after long pauses.
+- Improved track detection in classic iTunes for Windows. Messages distinguish a busy player, missing permissions and missing installation components.
+- Volume and audio outputs now load independently. If one is slow to respond, you can still use the other.
+
 ## V2.0.18
 
 - Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.

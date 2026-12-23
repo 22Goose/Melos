@@ -26,7 +26,8 @@ public sealed class UpdateManifestClientTests
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, null);
             var endpoints = UpdateManifestClient.ResolveEndpoints();
 
-            Assert.AreEqual(3, endpoints.Count);
+            Assert.AreEqual(4, endpoints.Count);
+            Assert.AreEqual("https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json", endpoints[3]);
             Assert.AreEqual("https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main", endpoints[0]);
             Assert.AreEqual("https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json", endpoints[2]);
             Assert.AreEqual("https://yourkaikai.github.io/Melos/latest.json", endpoints[1]);
@@ -148,6 +149,51 @@ public sealed class UpdateManifestClientTests
         finally { Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous); }
     }
 
+    [TestMethod]
+    [DataRow("ok", true)]
+    [DataRow("redirect", false)]
+    [DataRow("missing", false)]
+    [DataRow("otherHost", false)]
+    [DataRow("hashMismatch", false)]
+    [DataRow("mandatory", false)]
+    [DataRow("invalid", false)]
+    public async Task Bug690_OnlyACompleteProjectMirrorCanSupplyAnUpdateAfterAllGitHubChecksFail(string scenario, bool expected)
+    {
+        int attempted = 0;
+        const string path = "/download/V2.0.18/Melos-Setup-V2.0.18.exe";
+        var digest = new string('a', 64);
+        using var http = new HttpClient(new ManifestResponses(host =>
+        {
+            if (host != "cnb.cool")
+            {
+                Interlocked.Increment(ref attempted);
+                throw new TaskCanceledException("network timeout");
+            }
+            Assert.AreEqual(3, attempted);
+            if (scenario == "redirect") return new HttpResponseMessage(HttpStatusCode.Redirect);
+            if (scenario == "missing") return new HttpResponseMessage(HttpStatusCode.NotFound);
+            var text = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1, product = "melos", version = "2.0.18", mandatory = scenario == "mandatory",
+                releasePageUrl = "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.18",
+                packages = new[]
+                {
+                    new { url = "https://" + (scenario == "otherHost" ? "cnb.cool.example.org" : "cnb.cool") +
+                        "/Yourkaikai/Melos/-/releases" + path, size = 180L, sha256 = digest },
+                    new { url = "https://github.com/Yourkaikai/Melos/releases" + path, size = 180L,
+                        sha256 = scenario == "hashMismatch" ? new string('b', 64) : digest }
+                }
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(scenario == "invalid" ? "{}" : text) };
+        }));
+        var result = await new UpdateManifestClient(http).FetchAsync("Melos/2.0.17", default);
+        Assert.AreEqual(expected, result.Succeeded);
+        if (!expected) return;
+        Assert.AreEqual(UpdateManifestClient.ResolveEndpoints()[3], result.Endpoint);
+        Assert.AreEqual(2, result.Manifest!.Packages.Count);
+        Assert.IsTrue(UpdateVersionPolicy.IsUpdateAvailable("2.0.17", result.Manifest.Version));
+    }
+
     private sealed class FallbackResponses : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -159,6 +205,7 @@ public sealed class UpdateManifestClientTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
             }
 
+            Assert.AreNotEqual("cnb.cool", host, "A working GitHub fallback must not contact the mirror.");
             var version = host == "yourkaikai.github.io" ? "1.1.2" : "1.1.3";
             var manifest = System.Text.Json.JsonSerializer.Serialize(new { product = "melos", version });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) });

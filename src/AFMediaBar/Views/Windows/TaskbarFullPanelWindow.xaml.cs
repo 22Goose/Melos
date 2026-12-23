@@ -1684,7 +1684,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 child.Fill = null;
             PanoramicBackdrop.Children.Clear();
         }
-        if (ColorFieldDitherGrain is not null) ColorFieldDitherGrain.Fill = null;
+        if (ColorFieldDitherGrain is not null)
+        {
+            ColorFieldDitherGrain.Effect = null;
+            ColorFieldDitherGrain.Fill = null;
+        }
         MelodyStage?.ReleaseResources();
         StandbySleeveVisual?.ReleaseResources();
         KineticLyricStage?.ReleaseResources();

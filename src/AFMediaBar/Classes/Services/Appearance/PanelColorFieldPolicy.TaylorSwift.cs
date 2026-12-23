@@ -22,7 +22,12 @@ public static partial class PanelColorFieldPolicy
         var edition = SwiftEdition.BySleeve(art) ?? SwiftEdition.ByTitle(album.Title);
         if (edition is null) return null;
         var field = edition.Palette;
-        return field with { IsEdition = true, PrintInk = field.PaperRailInk };
+        return field with
+        {
+            IsEdition = true, PrintInk = field.PaperRailInk,
+            UsesSilverLight = edition == SwiftEdition.Reputation || edition == SwiftEdition.Folklore ||
+                              edition == SwiftEdition.LongPond || edition == SwiftEdition.Paris
+        };
     }
 
     // Match a complete artist credit, including duets. A tribute band with a

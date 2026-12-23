@@ -11,10 +11,10 @@ namespace AFMediaBar.Classes.Services;
 internal static class SupportDiagnostics
 {
     private static readonly Regex Entry = new(
-        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune)\] (?<body>.+)$",
+        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio)\] (?<body>.+)$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Detail = new(
-        @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
+        @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|spotify-smtc|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // Export only known scopes, never the raw operation supplied by a caller.
@@ -49,7 +49,7 @@ internal static class SupportDiagnostics
         text.AppendLine($"{preference} → {budget.Tier} | target={DisplayRefreshRatePolicy.CurrentDesiredFrameRate} Hz | cap={budget.MaxAnimationFrameRateHz} Hz | prune={level}");
         using var process = Process.GetCurrentProcess();
         text.AppendLine($"Melos private={process.PrivateMemorySize64 / 1048576} MiB handles={process.HandleCount} threads={process.Threads.Count}");
-        foreach (var player in new[] { "QQMusic", "cloudmusic", "Spotify", "AppleMusic" })
+        foreach (var player in new[] { "QQMusic", "cloudmusic", "Spotify", "AppleMusic", "iTunes" })
         {
             var status = PlayerVersion(player);
             if (status is not null) text.AppendLine($"{player} {status}");
@@ -131,6 +131,11 @@ internal static class SupportDiagnostics
                 "Transport" when body.Contains(" completed=", StringComparison.Ordinal) =>
                     body.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "spotify.control" :
                     body.Contains("netease", StringComparison.OrdinalIgnoreCase) || body.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ? "netease.control" : "player.control",
+                "Audio" when body is "read.Devices.timeout" or "read.Devices.unavailable" or "read.Devices.defaultOnly" or
+                    "read.Volume.timeout" or "read.Volume.unavailable" => body,
+                "iTunes" when body is "itunes.connected" or "itunes.noTrack" or "itunes.accessDenied" or
+                    "itunes.notRegistered" or "itunes.typeLibraryMissing" or "itunes.busy" or "itunes.readFailed" or "itunes.connectFailed" or
+                    "itunes.timeout" => body,
                 "Artwork" when body == "apple.verify.requested" => "apple.verify.requested",
                 "Artwork" when body == "apple.verify.deferred" => "apple.verify.deferred",
                 "Artwork" when body == "apple.verify.matched" => "apple.verify.matched",

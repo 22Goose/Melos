@@ -78,6 +78,13 @@ public sealed record DesktopCardSettings(
     public string SolidColor { get; init; } = FullPanelPresentationSettings.DefaultSolidBackgroundColorHex;
     public bool DarkTextOnClear { get; init; }
 
+    /// <summary>跟随展开卡片的水纹或极光，旧配置保持关闭。 / Opt into the panel's water or aurora background.</summary>
+    public bool FollowPanelMotion { get; init; }
+
+    internal bool UsesPanelMotion(PlayerVisualTheme theme, bool highContrast, bool covered) =>
+        FollowPanelMotion && Material == DesktopCardMaterial.FollowPanel && !highContrast && !covered &&
+        theme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora;
+
     // The original desktop card inherited the expanded player's palette. Keep this
     // default for existing profiles, including users with custom album colour settings.
     internal FullPanelPresentationSettings ResolvePresentation(FullPanelPresentationSettings panel) => Material switch

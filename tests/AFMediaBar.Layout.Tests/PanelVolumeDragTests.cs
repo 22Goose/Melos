@@ -26,8 +26,11 @@ public sealed class PanelVolumeDragTests
     private static ApplicationVolumeSnapshot Volume(string owner, int percent) =>
         new(owner, owner, percent, false, true, null);
 
-    private static void Refresh(TaskbarFullPanelWindow panel, ApplicationVolumeSnapshot? volume, string device = "speaker") =>
-        Invoke(panel, "ApplyAudioRefreshResult", new[] { new AudioDeviceOption(device, device, device, true) }, volume, false, null);
+    private static void Refresh(TaskbarFullPanelWindow panel, ApplicationVolumeSnapshot? volume, string device = "speaker")
+    {
+        Invoke(panel, "ApplyDeviceOptions", (object)new[] { new AudioDeviceOption(device, device, device, true) });
+        Invoke(panel, "ApplyAudioVolumeResult", volume, false);
+    }
 
     private static TaskbarFullPanelWindow StartDrag(CancellationTokenSource lifetime)
     {

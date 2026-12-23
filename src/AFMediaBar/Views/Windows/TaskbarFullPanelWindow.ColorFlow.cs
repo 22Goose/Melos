@@ -13,6 +13,8 @@ public partial class TaskbarFullPanelWindow
     private void StopPanelGlowFlowForClose()
     {
         PanelGradFlow?.ReleaseResources();
+        if (PanelBackgroundLayer is not null)
+            Components.AlbumLightEffect.Sync(SleeveSurface, PanelBackgroundLayer, false);
     }
 
     /// <summary>
@@ -48,9 +50,12 @@ public partial class TaskbarFullPanelWindow
     {
         if (ColorFieldDitherGrain is null) return;
 
-        bool enableDither = !SystemParameters.HighContrast &&
-                            HardwarePerformanceTierPolicy.CurrentBudget.AllowBlueNoiseDither &&
-                            PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
+        bool defaultTheme = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast;
+        bool enableDither = defaultTheme && HardwarePerformanceTierPolicy.CurrentBudget.AllowBlueNoiseDither;
+        Components.AlbumLightEffect.Sync(SleeveSurface, PanelBackgroundLayer,
+            enableDither && _paletteArtwork is not null && !field.UsesSilverLight);
+        if (Components.SilverLightEffect.Sync(ColorFieldDitherGrain, ColorFieldOrbCanvas, field, defaultTheme, enableDither))
+            return;
         if (!enableDither)
         {
             if (ColorFieldDitherGrain.Opacity > 0.0005)

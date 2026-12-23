@@ -120,7 +120,7 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
-    public void Bug645_CnbDistributionRunsAfterPrimaryReleaseAndNeverSuppliesAnUpdateManifest()
+    public void Bug645_CnbDistributionRunsAfterPrimaryReleaseAndKeepsAssetCredentialsIsolated()
     {
         var workflow = Read(".github/workflows/release.yml");
         var job = workflow.IndexOf("  mirror-cnb:", StringComparison.Ordinal);
@@ -135,8 +135,24 @@ public sealed class DeliveryBoundaryTests
         var script = Read("installer/publish-update-manifest.ps1");
         Before(script, "'cnb-release.mjs') verify", "$stage['packages'] = @($installerCopy, $package)");
         Before(script, "Test-InstallerRecord $mirror.portable $portableCopy", "Publish-Manifest $manifestFile");
-        Assert.IsFalse(Read("src/AFMediaBar/Classes/Services/Updates/UpdateManifestClient.cs")
-            .Contains("cnb.cool", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public void Bug690_DomesticManifestUsesItsOwnCredentialOnlyAfterPublicVerification()
+    {
+        var publish = Read("installer/cnb-manifest.mjs");
+        Before(publish, "|| !MELOS_CNB_MANIFEST_TOKEN)", "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)");
+        Before(publish, "refs/remotes/origin/gh-pages:latest.json", "if (!bytes.equals(pages))");
+        Before(publish, "if (!bytes.equals(pages))", "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)");
+        Before(publish, "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)", "await verifyPublicManifest(bytes)");
+        StringAssert.Contains(publish, "refs/remotes/origin/main:docs/latest.json");
+        StringAssert.Contains(publish, "redirect: 'error'");
+        Assert.IsFalse(publish.Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var client = Read("src/AFMediaBar/Classes/Services/Updates/UpdateManifestClient.cs");
+        StringAssert.Contains(client, "https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json");
+        StringAssert.Contains(client, "AllowAutoRedirect = false");
+        StringAssert.Contains(client, "MaxManifestBytes = 256 * 1024");
+        Before(client, "if (best.Succeeded) return best", "FetchEndpointAsync(DomesticManifest,");
     }
 
     [TestMethod]

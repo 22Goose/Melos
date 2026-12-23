@@ -273,35 +273,40 @@ public partial class TaskbarFullPanelWindow
         double breath = Math.Sin(phase * 2) * strength;
         double lift = (.035 * energy * activity + .04 * _smoothedTrackSwell) * strength;
 
-        ColorOrb1Shift.X = width * .06 * y;
-        ColorOrb1Shift.Y = height * .045 * x;
-        ColorOrb1Scale.ScaleX = 1 + .035 * x + lift;
-        ColorOrb1Scale.ScaleY = 1 - .035 * x + lift;
-        ColorOrb1.Opacity = Math.Min(1, _colorOrb1BaseOpacity * (1 + .035 * y + lift));
-
-        ColorOrb2Shift.X = width * .075 * x;
-        ColorOrb2Shift.Y = -height * .06 * y;
-        ColorOrb2Scale.ScaleX = 1 + .04 * y + lift;
-        ColorOrb2Scale.ScaleY = 1 - .04 * y + lift;
-        ColorOrb2.Opacity = Math.Min(1, _colorOrb2BaseOpacity * (1 + .035 * x + lift));
-
-        var reflection = AlbumReflection(t, strength);
-        var rest = AlbumReflection(0, 0);
-        ColorOrb3Shift.X = width * (reflection.X - rest.X);
-        ColorOrb3Shift.Y = height * (reflection.Y - rest.Y);
-        ColorOrb3.Opacity = _colorOrb3BaseOpacity;
-
-        ColorOrbSilkShift.X = -width * .08 * x;
-        ColorOrbSilkShift.Y = height * .05 * breath;
-        if (_colorOrbSilkScale is not null)
+        if (ColorFieldDitherGrain.Effect is Components.SilverLightEffect silver)
+            silver.Move(x, y, lift);
+        else
         {
-            _colorOrbSilkScale.ScaleX = 1 + .03 * breath + lift;
-            _colorOrbSilkScale.ScaleY = 1 - .03 * breath + lift;
-        }
-        ColorOrbSilk.Opacity = Math.Min(1, _colorOrbSilkBaseOpacity * (1 + .04 * breath + lift));
+            ColorOrb1Shift.X = width * .06 * y;
+            ColorOrb1Shift.Y = height * .045 * x;
+            ColorOrb1Scale.ScaleX = 1 + .035 * x + lift;
+            ColorOrb1Scale.ScaleY = 1 - .035 * x + lift;
+            ColorOrb1.Opacity = Math.Min(1, _colorOrb1BaseOpacity * (1 + .035 * y + lift));
 
-        if (_cardTopSheenHost is not null)
-            _cardTopSheenHost.Opacity = Math.Min(1, 1 - .025 * (strength - y) + lift);
+            ColorOrb2Shift.X = width * .075 * x;
+            ColorOrb2Shift.Y = -height * .06 * y;
+            ColorOrb2Scale.ScaleX = 1 + .04 * y + lift;
+            ColorOrb2Scale.ScaleY = 1 - .04 * y + lift;
+            ColorOrb2.Opacity = Math.Min(1, _colorOrb2BaseOpacity * (1 + .035 * x + lift));
+
+            var reflection = AlbumReflection(t, strength);
+            var rest = AlbumReflection(0, 0);
+            ColorOrb3Shift.X = width * (reflection.X - rest.X);
+            ColorOrb3Shift.Y = height * (reflection.Y - rest.Y);
+            ColorOrb3.Opacity = _colorOrb3BaseOpacity;
+
+            ColorOrbSilkShift.X = -width * .08 * x;
+            ColorOrbSilkShift.Y = height * .05 * breath;
+            if (_colorOrbSilkScale is not null)
+            {
+                _colorOrbSilkScale.ScaleX = 1 + .03 * breath + lift;
+                _colorOrbSilkScale.ScaleY = 1 - .03 * breath + lift;
+            }
+            ColorOrbSilk.Opacity = Math.Min(1, _colorOrbSilkBaseOpacity * (1 + .04 * breath + lift));
+
+            if (_cardTopSheenHost is not null)
+                _cardTopSheenHost.Opacity = Math.Min(1, 1 - .025 * (strength - y) + lift);
+        }
         if (CardContourGlow is not null)
             CardContourGlow.Opacity = Math.Min(1, _cardContourCurrentOpacity * (1 + .04 * x * activity + lift));
 

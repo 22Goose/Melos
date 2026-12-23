@@ -376,7 +376,7 @@ public partial class TaskbarFullPanelWindow
             var reflectedShade = field.Orb3Core;
             var silkColor = field.IsLightSurface ? Colors.White : Mix(field.Orb1Core, field.LyricPeak, focus ? 0.16 : tonal ? 0.22 : 0.24);
             var reflectedLight = Mix(field.AccentHighlight ?? field.Orb1Core, field.CardTopSheen, 0.42);
-            bool richAlbumLight = (tonal || paperCaptions) && !focus && _snapshot.Artwork is not null && !SystemParameters.HighContrast;
+            bool richAlbumLight = !field.UsesSilverLight && (tonal || paperCaptions) && !focus && _snapshot.Artwork is not null && !SystemParameters.HighContrast;
 
             double orb1BaseOpacity = field.IsLightSurface ? 0.86 : (tonal && !focus ? 0.78 : 0.74);
             double orb2BaseOpacity = field.IsLightSurface ? 0.78 : (tonal && !focus ? 0.84 : 0.76);
@@ -387,7 +387,7 @@ public partial class TaskbarFullPanelWindow
             byte colorLightAlpha = field.IsLightSurface ? (byte)0x8A : (byte)0xDE;
             byte shadeAlpha = field.IsLightSurface ? (byte)0x8E : (tonal && !focus ? (byte)0xDE : (byte)0xC4);
             byte silkAlpha = field.IsLightSurface ? (byte)0x8C : (tonal && !focus ? (byte)0x84 : (byte)0x68);
-            byte sheenAlpha = tonal ? (byte)0x26 : (byte)0x76;
+            byte sheenAlpha = field.UsesSilverLight ? (byte)0 : tonal ? (byte)0x26 : (byte)0x76;
             // Opposite colors cancel to gray when two broad translucent lights overlap.
             // Keep the smaller pigment as a local reflection over a dominant sleeve.
             if (richAlbumLight)

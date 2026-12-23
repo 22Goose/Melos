@@ -50,6 +50,7 @@ public sealed class UpdateManifestClient
     public const string ManifestUrlOverrideVariable = "AFMEDIABAR_UPDATE_MANIFEST_URL";
 
     private const string RepositoryApi = "https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main";
+    private const string DomesticManifest = "https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json";
     // This small JSON document supplies the trusted digest. A redirect is a failed endpoint,
     // not permission to accept an unrelated site's manifest. Installer downloads use a separate client.
     private const int MaxManifestBytes = 256 * 1024;
@@ -79,8 +80,8 @@ public sealed class UpdateManifestClient
             return primary;
         }
 
-        var alternatives = await Task.WhenAll(endpoints.Skip(1).Select(endpoint =>
-            FetchEndpointAsync(endpoint, userAgent, cancellationToken))).ConfigureAwait(false);
+        var alternatives = await Task.WhenAll(endpoints.Skip(1).Where(endpoint => endpoint != DomesticManifest)
+            .Select(endpoint => FetchEndpointAsync(endpoint, userAgent, cancellationToken))).ConfigureAwait(false);
         var best = primary;
         foreach (var candidate in alternatives)
         {
@@ -91,7 +92,25 @@ public sealed class UpdateManifestClient
             }
         }
 
-        return best;
+        // Keep checks on GitHub whenever a valid first-party copy is available.
+        if (best.Succeeded) return best;
+        return await FetchEndpointAsync(DomesticManifest, userAgent, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsDomesticRelease(UpdateManifest manifest)
+    {
+        // A mirror may only advertise a normal, matched pair of Melos installers.
+        // Never accept extra destinations, proxy templates or forced updates here.
+        if (!Version.TryParse(manifest.Version, out var version) || version.ToString() != manifest.Version ||
+            manifest.Mandatory || manifest.MinimumSupportedVersion is not null ||
+            manifest.Accelerators is not null || manifest.PortableDownloadUrl is not null ||
+            manifest.ReleaseNotesUrl is not null || manifest.Packages is not [var domestic, var original]) return false;
+        var tag = "V" + version;
+        var path = $"/download/{tag}/Melos-Setup-{tag}.exe";
+        const string github = "https://github.com/Yourkaikai/Melos/releases";
+        return manifest.ReleasePageUrl == $"{github}/tag/{tag}" &&
+            domestic.Url == "https://cnb.cool/Yourkaikai/Melos/-/releases" + path && original.Url == github + path &&
+            domestic.Size is > 0 && domestic.Size == original.Size && domestic.Sha256 == original.Sha256;
     }
 
     private async Task<UpdateManifestFetchResult> FetchEndpointAsync(
@@ -107,6 +126,8 @@ public sealed class UpdateManifestClient
             }
 
             var parsed = UpdateManifestParser.Parse(content, ProductId);
+            if (endpoint == DomesticManifest && parsed.Manifest is { } manifest && !IsDomesticRelease(manifest))
+                return new(null, Translations.Get("Update.Reason.ManifestInvalidJson"), null);
             return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint);
         }
         catch (InvalidOperationException)
@@ -117,7 +138,7 @@ public sealed class UpdateManifestClient
         }
     }
 
-    /// <summary>All production manifest sources belong to the project's GitHub repository.</summary>
+    /// <summary>Only project-owned repositories may supply the expected installer digest.</summary>
     public static IReadOnlyList<string> ResolveEndpoints()
     {
         var overridden = Environment.GetEnvironmentVariable(ManifestUrlOverrideVariable);
@@ -130,7 +151,8 @@ public sealed class UpdateManifestClient
         [
             RepositoryApi,
             "https://yourkaikai.github.io/Melos/latest.json",
-            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json"
+            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json",
+            DomesticManifest
         ];
     }
 

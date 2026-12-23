@@ -45,15 +45,17 @@ public sealed partial class ApplicationVolumeService
     /// 枚举当前渲染端点的应用音频会话，并标记与媒体来源匹配的项。
     /// Enumerates application audio sessions on the current render endpoint and marks entries matching the media source.
     /// </summary>
-    public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications(string? sourceId, string? sourceName) =>
-        GetApplicationsCore(sourceId, sourceName, includeIcons: true);
+    public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default) =>
+        GetApplicationsCore(sourceId, sourceName, includeIcons: true, cancellation);
 
     /// <summary>
     /// 返回当前媒体来源对应的应用音量快照，无法匹配时返回空值。
     /// Returns the application-volume snapshot matching the current media source, or null when no session matches.
     /// </summary>
-    public ApplicationVolumeSnapshot? GetCurrentMediaVolume(string? sourceId, string? sourceName) =>
-        GetApplicationsCore(sourceId, sourceName, includeIcons: false)
+    public ApplicationVolumeSnapshot? GetCurrentMediaVolume(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default) =>
+        GetApplicationsCore(sourceId, sourceName, includeIcons: false, cancellation)
             .FirstOrDefault(value => value.IsCurrentMedia);
 
     /// <summary>
@@ -113,10 +115,16 @@ public sealed partial class ApplicationVolumeService
     private IReadOnlyList<ApplicationVolumeSnapshot> GetApplicationsCore(
         string? sourceId,
         string? sourceName,
-        bool includeIcons)
+        bool includeIcons,
+        CancellationToken cancellation = default)
     {
-        lock (_gate)
+        // A timeout at the UI cannot interrupt a native call. Bound subsequent waiters
+        // and abandon the expired scan as soon as its current COM call returns.
+        cancellation.ThrowIfCancellationRequested();
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) throw new TimeoutException();
+        try
         {
+            cancellation.ThrowIfCancellationRequested();
             var aggregates = new Dictionary<string, Aggregate>(StringComparer.OrdinalIgnoreCase);
             ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, control) =>
             {
@@ -134,7 +142,8 @@ public sealed partial class ApplicationVolumeService
                     muted,
                     includeIcons ? _iconService.GetIconData(processId, iconPath) : null,
                     SessionId(control));
-            });
+            }, cancellation);
+            cancellation.ThrowIfCancellationRequested();
 
             var currentAggregate = aggregates.Values
                 .Where(value => _processResolver.Matches(sourceId, sourceName, value.ProcessName, value.DisplayName))
@@ -156,6 +165,7 @@ public sealed partial class ApplicationVolumeService
 
             return snapshots;
         }
+        finally { Monitor.Exit(_gate); }
     }
 
     /// <summary>调整当前会话组的音量。 / Sets the level for the current session group.</summary>
@@ -222,7 +232,8 @@ public sealed partial class ApplicationVolumeService
         }
     }
 
-    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
+        CancellationToken cancellation = default)
     {
         object? enumeratorObject = null;
         IMMDeviceCollection? devices = null;
@@ -237,11 +248,13 @@ public sealed partial class ApplicationVolumeService
 
             for (var deviceIndex = 0; deviceIndex < deviceCount; deviceIndex++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 IMMDevice? device = null;
                 try
                 {
                     Marshal.ThrowExceptionForHR(devices.Item(deviceIndex, out device));
-                    ForEachSessionOnDevice(device, visitor);
+                    cancellation.ThrowIfCancellationRequested();
+                    ForEachSessionOnDevice(device, visitor, cancellation);
                 }
                 catch (COMException)
                 {
@@ -262,7 +275,8 @@ public sealed partial class ApplicationVolumeService
 
     private void ForEachSessionOnDevice(
         IMMDevice device,
-        Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+        Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
+        CancellationToken cancellation)
     {
         object? managerObject = null;
         IAudioSessionEnumerator? sessions = null;
@@ -276,6 +290,7 @@ public sealed partial class ApplicationVolumeService
 
             for (var index = 0; index < count; index++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 IAudioSessionControl? control = null;
                 try
                 {
@@ -311,6 +326,7 @@ public sealed partial class ApplicationVolumeService
                     var volume = (ISimpleAudioVolume)control;
                     Marshal.ThrowExceptionForHR(volume.GetMasterVolume(out var level));
                     Marshal.ThrowExceptionForHR(volume.GetMute(out var muted));
+                    cancellation.ThrowIfCancellationRequested();
                     visitor(processId, processName, executablePath, displayName, iconPath, state, level, muted, volume);
                 }
                 catch (COMException)

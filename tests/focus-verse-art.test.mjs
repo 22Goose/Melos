@@ -52,8 +52,17 @@ test('unsung words stay readable and a whole held word follows one edge through 
   assert.ok(beginning.edges[0] < ending.edges[0]);
   assert.deepEqual(readCanvas(1.4, { paused: true }), beginning);
   assert.deepEqual(readCanvas(1.4, { reduced: true }).edges, []);
-  assert.equal(readCanvas(3).guide, vocal.text);
   assert.equal(readCanvas(.5, { wordCues: null }).guide, '');
+});
+
+test('BUG-687: the reading guide never repaints a finished lyric during exit', () => {
+  for (const age of [2.96, 2.99, 3]) {
+    assert.equal(readCanvas(age).guide, '');
+    assert.equal(readCanvas(age, { paused: true }).guide, '');
+    assert.equal(readCanvas(age, { wordCues: null }).guide, '');
+  }
+  assert.deepEqual(readCanvas(3).leaves, [1, 1, 1]);
+  assert.equal(readCanvas(.5, { paused: true }).guide, '天明');
 });
 
 test('very short lines and late final syllables get a readable hold before their shared exit', () => {

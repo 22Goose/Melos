@@ -334,8 +334,8 @@
 
   // A readable copy stays under the arriving ink. Reuse the layout's exact
   // baselines, including on a wrapped line. Never synthesize word timing.
-  function drawReadingGuide(ctx, frame, plan, stage, timing, hasWords) {
-    if (!frame.isLive || frame.reduced || !plan.font || (!hasWords && !timing.leaves[0])) return;
+  function drawReadingGuide(ctx, frame, plan, stage, timing) {
+    if (!plan.font) return;
     const arrival = smooth(frame.age / Math.min(.11, frame.duration * .15));
     // A fresh silhouette would cover the grains as the line breaks apart.
     if (stage.id === 'gold' && timing.leaves[0] > 0) return;
@@ -347,10 +347,10 @@
     if (stage.id === 'gold') ctx.fillStyle = window.focusGold.guide;
     for (const glyph of plan.glyphs) {
       if (!glyph.inkBounds || glyph.isColorEmoji) continue;
-      const ahead = hasWords ? arrival * .51 * (1 - smooth(timing.enters[glyph.index])) : 0;
-      const tail = .48 * smooth((timing.leaves[glyph.index] - .45) / .55);
-      if (ahead + tail < .005) continue;
-      ctx.globalAlpha = ahead + tail;
+      // The guide is only for words still to come. Never reprint a departing glyph.
+      const ahead = arrival * .51 * (1 - smooth(timing.enters[glyph.index]));
+      if (ahead < .005) continue;
+      ctx.globalAlpha = ahead;
       ctx.fillText(glyph.char, glyph.cx, glyph.top + glyph.originY);
     }
     ctx.restore();
@@ -1654,7 +1654,7 @@
 
     // 2. Kinetic Ink Engine with Per-Glyph Semantic Motion (tilt/sway/float/heartbeat/flash scale)
     let telemetry = timing.telemetry;
-    drawReadingGuide(ctx, frame, plan, effectiveStage, timing, hasWords);
+    if (hasWords) drawReadingGuide(ctx, frame, plan, effectiveStage, timing);
     if (airTheme) {
       window.focusAirStage.draw(ctx, frame, airTheme, plan, timing);
     } else {

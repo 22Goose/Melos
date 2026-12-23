@@ -1169,7 +1169,7 @@
     const offset = timeline.translationOffset(frame);
     if (offset !== lastTranslationOffset) {
       lastTranslationOffset = offset;
-      const opacity = 1 - Math.abs(offset) / 6;
+      const opacity = timeline.translationOpacity(offset);
       bilingualTextEl.style.opacity = 'calc(var(--bilingual-target-opacity) * ' + opacity + ')';
       bilingualTextEl.style.transform = 'translateY(' + offset + 'px)';
     }
@@ -1183,7 +1183,7 @@
     }
 
     const position = timeline.positionAt(media, stamp);
-    return timeline.presentationAt(lyrics, position, media.duration);
+    return timeline.presentationAt(lyrics, position, media.duration, multiEnabled && lyrics.length > 1);
   }
 
   function paintRest(rest, position, reduced) {
@@ -1469,6 +1469,7 @@
     }
     // Keep the outgoing text and translation together while the scene moves on.
     if (trackFade.active) return;
+    if (!line) lyricDissolve = null;
     if (lyricCanvasHasInk) {
       lyricCtx.clearRect(0, 0, width, height);
       if (!line || multi) window.focusStageType.clear();

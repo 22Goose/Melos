@@ -66,6 +66,8 @@ public static partial class PanelColorFieldPolicy
         internal Color? SleeveBand { get; init; }
         // Use the same corrected hue for the small progress line on pastel sleeves.
         internal bool UsesCloudPink { get; init; }
+        internal bool UsesSilverLight { get; init; }
+        internal byte? MonochromeExposure { get; init; }
         // An edition already has a coordinated lyric, rail and surface palette.
         internal bool IsEdition { get; init; }
         internal Color? PaperRailInk { get; init; }
@@ -120,10 +122,47 @@ public static partial class PanelColorFieldPolicy
         return ProjectAlbumSample(sample);
     }
 
-    private static ColorFieldPalette ProjectAlbumSample(CoverSample sample) =>
-        sample.PaperTint is { } tint
+    // The photo controls the silver highlight. Keep the lower edge dark on
+    // portraits, and only switch to ink on white for genuinely high-key sleeves.
+    private static ColorFieldPalette ProjectSilverPhoto(byte exposure, bool paper)
+    {
+        Color Silver(int value) => Color.FromRgb((byte)value, (byte)value, (byte)(value + 2));
+        int lift = (int)Math.Round(15 * exposure / 255d);
+        var mid = paper ? Silver(234) : Silver(20 + lift);
+        var end = paper ? Silver(212) : Silver(8 + lift / 3);
+        var light = paper ? Colors.White : Silver(59 + 2 * lift);
+        var ink = paper ? Silver(22) : Color.FromRgb(250, 250, 252);
+        var peak = paper ? Colors.Black : Colors.White;
+        var baseField = BuildFromColor(mid, null, paper, isChromatic: false);
+        return baseField with
+        {
+            UsesSilverLight = true,
+            FieldStart = paper ? Silver(247) : Silver(39 + lift),
+            FieldMid = mid, FieldEnd = end, SeamColor = mid,
+            Orb1Core = light, Orb2Core = mid, Orb3Core = end,
+            CardBorder = Alpha(peak, paper ? (byte)0x24 : (byte)0x30),
+            CardTopSheen = Alpha(Colors.White, 0x22), OuterAura = Alpha(Silver(75), 0x30),
+            LyricSung = ink, LyricPeak = peak, LyricUnsung = Alpha(ink, 0xCB),
+            LyricContext = Alpha(ink, 0xEA), LyricHalo = Alpha(ink, 0x2A),
+            DockInk = Alpha(ink, 0xED), DockInkStrong = ink,
+            OrbButtonStart = peak, OrbButtonEnd = paper ? Silver(36) : Silver(228),
+            OrbButtonInk = paper ? Colors.White : Silver(15),
+            PaperRailInk = ink, ProgressTip = peak, ProgressTail = Alpha(ink, 0xCE),
+            ProgressGlow = Alpha(ink, 0x55)
+        };
+    }
+
+    private static ColorFieldPalette ProjectAlbumSample(CoverSample sample)
+    {
+        var field = sample.PaperTint is { } tint
             ? ProjectPaperArtwork(tint, sample.Secondary) with { PrintInk = sample.PrintInk, SleeveBand = sample.SleeveBand }
             : ProjectAlbumStage(sample.Pigments!, sample.Dominant, sample.RightEdge, sample.PrintInk);
+        // Only the finished album card uses this value. Keep the raw palette
+        // shared with the capsule and the player's other visual themes.
+        if (!sample.IsMonochrome || sample.PrintInk.HasValue) return field;
+        var exposure = (byte)Math.Round(sample.Dominant.G * .7 + sample.RightEdge.G * .3);
+        return field with { MonochromeExposure = exposure };
+    }
 
     private static ColorFieldPalette ProjectSunlitPaper(OklchColor pigment)
     {
@@ -878,7 +917,8 @@ public static partial class PanelColorFieldPolicy
         IReadOnlyList<Pigment>? Pigments = null,
         Color RightEdge = default,
         Color? PrintInk = null,
-        Color? SleeveBand = null);
+        Color? SleeveBand = null,
+        bool IsMonochrome = false);
 
     private sealed class CachedCoverAnalysis
     {
@@ -949,6 +989,7 @@ public static partial class PanelColorFieldPolicy
             var sleeveBand = new Bucket();
             int visible = 0;
             int brightNeutralPixels = 0;
+            int coloredPixels = 0;
             int airyLightPixels = 0;
             int darkPixels = 0;
             int topVisible = 0;
@@ -1001,6 +1042,7 @@ public static partial class PanelColorFieldPolicy
                     int max = Math.Max(r, Math.Max(g, b));
                     int min = Math.Min(r, Math.Min(g, b));
                     int spread = max - min;
+                    if (spread > 13) coloredPixels++;
                     ToHsl(color, out double hue, out double sat, out double light);
 
                     // Bright neutral / overcast daylight sky / pastel paper backdrop pixels
@@ -1115,7 +1157,8 @@ public static partial class PanelColorFieldPolicy
                 }
                 result = new CoverSample(overall.Average, paperAccent, isLightGallery, pigments.Length > 0,
                     PaperTint: paper, Pigments: pigments, RightEdge: rightColor, PrintInk: printInk,
-                    SleeveBand: sleeveBand.Count > 0 ? sleeveBand.Average : null);
+                    SleeveBand: sleeveBand.Count > 0 ? sleeveBand.Average : null,
+                    IsMonochrome: coloredPixels * 100 <= visible * 2);
                 CacheResult(cacheEntry, useAlbumLights: true, valid: true, result);
                 return true;
             }
@@ -1323,7 +1366,9 @@ public static partial class PanelColorFieldPolicy
 
     internal static ColorFieldPalette FinishAlbumSurface(ColorFieldPalette field, Color? artworkAccent = null)
     {
-        if (field.IsEdition) return field;
+        if (field.IsEdition || field.UsesSilverLight) return field;
+        if (field.MonochromeExposure is byte exposure)
+            return ProjectSilverPhoto(exposure, field.IsLightSurface || exposure >= 202);
         bool paper = field.IsLightSurface;
         var baseInk = paper ? Color.FromRgb(35, 32, 29) : Color.FromRgb(246, 246, 244);
         var ground = paper ? Color.FromRgb(255, 254, 251) : Color.FromRgb(22, 22, 24);

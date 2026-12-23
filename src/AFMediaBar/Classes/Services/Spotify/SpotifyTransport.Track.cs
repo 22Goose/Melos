@@ -159,9 +159,8 @@ internal sealed partial class SpotifyTransport
         _trackCacheKey = key;
         _cachedTrack = null;
         _trackCacheUntil = DateTimeOffset.UtcNow.AddSeconds(5);
-        if (await AccessTokenAsync(default).ConfigureAwait(false) is not { } token) return null;
-        var playback = await ReadLocalPlayerAsync(token, pinned).ConfigureAwait(false);
-        return _cachedTrack = playback is null ? null : MatchTrack(snapshot, playback);
+        var read = await ReadPlayerLockedAsync(pinned, snapshot).ConfigureAwait(false);
+        return _cachedTrack = read.Idle ? null : read.Track;
     }
 
     private async Task<T> WithTrackLockAsync<T>(Func<Task<T>> operation, T failure = default!)
@@ -173,15 +172,34 @@ internal sealed partial class SpotifyTransport
         finally { _gate.Release(); }
     }
 
+    private static bool IsTrackCandidate(MediaSnapshot snapshot, Playback state) =>
+        snapshot.IsConnected && IsDesktopSource(snapshot.SourceId) && state.Device?.Id is { Length: > 0 } &&
+        state.CurrentlyPlayingType == "track" && state.Item is { Type: "track", Uri: { } uri } item &&
+        item.IsLocal != true && uri.StartsWith("spotify:track:", StringComparison.Ordinal) &&
+        uri.Length == "spotify:track:".Length + 22 && uri["spotify:track:".Length..].All(char.IsAsciiLetterOrDigit) &&
+        (item.DurationMs is not > 0 || snapshot.Duration <= 0 || Math.Abs(snapshot.Duration - item.DurationMs.Value / 1000d) <= 2);
+
+    // A script difference justifies one alternate read, never a weaker artist match.
+    private static string? AlternateLanguage(MediaSnapshot snapshot, TrackItem item, string language)
+    {
+        static bool HasHan(string? text) => text?.Any(c => c is >= '\u3400' and <= '\u9fff') == true;
+        if (string.IsNullOrWhiteSpace(item.Name) || string.IsNullOrWhiteSpace(snapshot.Title) ||
+            string.IsNullOrWhiteSpace(snapshot.Artist) || item.Artists is not { Length: > 0 } artists ||
+            artists.Any(a => string.IsNullOrWhiteSpace(a?.Name))) return null;
+        bool title = !SameText(item.Name, snapshot.Title);
+        bool artist = !MatchArtists(artists, snapshot.Artist);
+        if (title && HasHan(snapshot.Title) || artist && HasHan(snapshot.Artist))
+            return language.Equals("zh-CN", StringComparison.OrdinalIgnoreCase) ? null : "zh-CN";
+        if (title && HasHan(item.Name) || artist && artists.Any(a => HasHan(a.Name)))
+            return language.Length == 0 ? null : string.Empty;
+        return null;
+    }
+
     private SpotifyTrackState? MatchTrack(MediaSnapshot snapshot, Playback state)
     {
-        if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || state.Device?.Id is not { Length: > 0 } id ||
-            state.CurrentlyPlayingType != "track" || state.Item is not { Type: "track", Uri: { } uri } item ||
-            item.IsLocal == true || !uri.StartsWith("spotify:track:", StringComparison.Ordinal) ||
-            uri.Length != "spotify:track:".Length + 22 || !uri["spotify:track:".Length..].All(char.IsAsciiLetterOrDigit) ||
-            !SameText(item.Name, snapshot.Title) || !MatchArtists(item.Artists, snapshot.Artist) ||
-            item.DurationMs is > 0 && snapshot.Duration > 0 && Math.Abs(snapshot.Duration - item.DurationMs.Value / 1000d) > 2)
-            return null;
+        if (!IsTrackCandidate(snapshot, state) || state.Item is not { Uri: { } uri } item ||
+            state.Device?.Id is not { } id || !SameText(item.Name, snapshot.Title) ||
+            !MatchArtists(item.Artists, snapshot.Artist)) return null;
 
         var repeat = state.RepeatState switch
         {
@@ -192,10 +210,13 @@ internal sealed partial class SpotifyTransport
             : MediaRepeatMode.Unavailable;
         var next = NextMode(state, mode);
         bool writable = state.Device.IsRestricted == false;
+        bool system = state.Device.IsRestricted == true;
         return new(uri, id, _connectionGeneration, mode, writable && mode != next,
             writable && item.DurationMs > 0 && !state.Blocks("seeking"),
-            writable && state.IsPlaying.HasValue && !state.Blocks(state.IsPlaying.Value ? "pausing" : "resuming"),
-            writable && !state.Blocks("skipping_next"), writable && !state.Blocks("skipping_prev"),
+            (writable || system && snapshot.CanPlayPause) && state.IsPlaying.HasValue &&
+                !state.Blocks(state.IsPlaying.Value ? "pausing" : "resuming"),
+            (writable || system && snapshot.CanSkipNext) && !state.Blocks("skipping_next"),
+            (writable || system && snapshot.CanSkipPrevious) && !state.Blocks("skipping_prev"),
             state.IsPlaying == true, state.ProgressMs / 1000d, (item.DurationMs ?? 0) / 1000d) { NextMode = next };
     }
 

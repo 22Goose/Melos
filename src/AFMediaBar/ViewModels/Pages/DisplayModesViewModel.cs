@@ -114,6 +114,16 @@ public partial class DisplayModesViewModel : ObservableObject
                 EditDesktop(SettingsManager.Current.DesktopCard with { Material = value });
         }
     }
+    public bool DesktopFollowsPanel => DesktopMaterial == DesktopCardMaterial.FollowPanel;
+    public bool DesktopFollowPanelMotion
+    {
+        get => SettingsManager.Current.DesktopCard.FollowPanelMotion;
+        set
+        {
+            if (value != DesktopFollowPanelMotion && DesktopFollowsPanel)
+                EditDesktop(SettingsManager.Current.DesktopCard with { FollowPanelMotion = value });
+        }
+    }
     public bool DesktopClear => DesktopMaterial == DesktopCardMaterial.Transparent;
     public bool DesktopSolid => DesktopMaterial == DesktopCardMaterial.SolidColor;
     public bool DesktopDarkText
@@ -139,6 +149,8 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(DesktopMaterial));
         OnPropertyChanged(nameof(DesktopClear));
+        OnPropertyChanged(nameof(DesktopFollowsPanel));
+        OnPropertyChanged(nameof(DesktopFollowPanelMotion));
         OnPropertyChanged(nameof(DesktopSolid));
         OnPropertyChanged(nameof(DesktopDarkText));
         OnPropertyChanged(nameof(DesktopSolidHex));
