@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.20
+
+- Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.
+- Press A in Focus to choose a lyric style straight from the atmosphere menu. Your choice stays in place when you switch backgrounds. Choose Auto to use the style recommended for each scene.
+- Stardust now gathers closer to the lyrics, leaving more space around the edges. The other 27 backgrounds respond more strongly to the music, especially during the chorus.
+
 ## V2.0.19
 
 - Focus adds a Stardust animation. All 28 backgrounds now react to the selected player instead of other apps. Single-line lyrics and translations clear fully between lines.

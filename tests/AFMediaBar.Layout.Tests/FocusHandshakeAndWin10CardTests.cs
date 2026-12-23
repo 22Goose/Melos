@@ -391,7 +391,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261223-orbit";
+        const string revision = "?v=20261223-verses";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
     }

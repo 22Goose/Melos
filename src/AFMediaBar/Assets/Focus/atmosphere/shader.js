@@ -146,8 +146,11 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
     // Low notes displace the near air, treble lights only its ridges.
     float outside = smoothstep(0.12, 0.52, length(point * vec2(0.75, 1.5)));
     vec2 warp = (vec2(warpA, warpB) - 0.5) * u_warp_strength;
-    vec2 gust = outside * (u_music.z * 0.19 + u_music.x * 0.026) *
-      vec2(warp.y - 0.24, 0.42 + warp.x);
+    // A pressure front rolls through the near cloud. The back bank
+    // moves in counterpoint so a low note opens depth at the sides.
+    float roll = sin(point.x * 4.8 - point.y * 1.3 - u_time * 0.56 + warpA);
+    vec2 gust = outside * (u_music.z * 0.34 + u_music.x * 0.057) *
+      vec2(warp.y - 0.28 + 0.4 * roll, 0.55 + warp.x + 0.36 * roll);
 
     vec2 lightStep = u_light_step;
     float samples = clamp(floor(u_volume_samples + 0.5), 1.0, 6.0);
@@ -186,8 +189,8 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
     color += u_color_front * frontMass * (0.4 + heightFade * 0.6);
     color -= u_color_shadow * shadow * heightFade * u_shadow_weight;
     color += u_color_rim * highlight * heightFade * u_front_highlight_weight;
-    color += u_color_rim * outside * (highlight * (0.58 * u_music.y + 0.85 * u_music.z)
-      + backHighlight * (0.27 * u_music.x + 0.64 * u_music.z));
+    color += u_color_rim * outside * (highlight * (0.94 * u_music.y + (1.31 + 0.58 * roll) * u_music.z)
+      + backHighlight * (0.56 * u_music.x + 1.02 * u_music.z));
     color += u_color_dense * highlight * frontDense * heightFade * u_dense_highlight_weight;
     color += u_color_violet * violetSide * frontMass * u_violet_weight;
     color += u_color_pointer * pointerGlow;

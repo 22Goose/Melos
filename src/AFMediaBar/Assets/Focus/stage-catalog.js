@@ -75,7 +75,7 @@
 
   const INK_ENGINES = [
     { id: 'auto',     label: '景字共鸣', desc: '随场景选择字材与笔画进退场动效' },
-    { id: 'stardust', label: '星尘细粒', desc: '丝绒星沙沿流线聚散，保留细腻微粒' },
+    { id: 'stardust', label: '星尘粒子', desc: '粒子散开，再聚成下一句' },
     { id: 'silk',     label: '织绸流韵', desc: '丝缎微纹随绸浪收束并映出实时流光' },
     { id: 'mist',     label: '雾凝烟散', desc: '多层气韵原位凝实，退场化作柔雾远去' },
     { id: 'prism',    label: '折光玻璃', desc: '长虹棱柱、折面与水纹焦散实时嵌字' },

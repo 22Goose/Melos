@@ -35,8 +35,7 @@
   const focusNow = document.querySelector('#focus-now');
   const photoTrigger = document.querySelector('#photo-trigger');
   const albumLight = document.querySelector('#album-light');
-  const inkSingle = document.querySelector('#ink-single');
-  const inkPills = document.querySelector('#ink-pills');
+
   let clockTimer = 0;
   const phraseFill = document.querySelector('#phrase-fill');
   const dockEl = document.querySelector('#dock');
@@ -186,9 +185,9 @@
 
   // 3 visual-first mood presets (1-tap coordinated feel)
   const STUDIO_PRESETS = {
-    vivid:   { mode: 'letters', fx: 'cute',   blur: 'smart', ink: 'auto' },
-    poetic:  { mode: 'letters', fx: 'poetic', blur: 'smart', ink: 'auto' },
-    minimal: { mode: 'line',    fx: 'off',    blur: 'soft',  ink: 'auto' },
+    vivid:   { mode: 'letters', fx: 'cute',   blur: 'smart' },
+    poetic:  { mode: 'letters', fx: 'poetic', blur: 'smart' },
+    minimal: { mode: 'line',    fx: 'off',    blur: 'soft' },
   };
 
   // Runtime state
@@ -452,7 +451,7 @@
     for (const engine of catalog.INK_ENGINES) {
       const btn = inkButtons.get(engine.id);
       const ink = ui.ink(engine);
-      btn.textContent = ink.short;
+      btn.textContent = engine.id === 'auto' ? ink.short : ink.label;
       btn.title = ink.desc;
     }
     for (const radio of labCollections.querySelectorAll('input')) {
@@ -607,10 +606,7 @@
     const activeInkId = inkOverride === 'auto' ? activeStage.inkStyle : inkOverride;
     const inkMeta = catalog.INK_ENGINES.find((e) => e.id === activeInkId);
     const inkName = ui.ink(inkMeta || catalog.INK_ENGINES[0]).label;
-    const multi = multiEnabled && !previewLine && lyrics.length > 1;
-    studioInkHint.textContent = multi ? t('singleInk') : t(inkOverride === 'auto' ? 'autoInk' : 'manualInk', inkName);
-    inkPills.hidden = multi;
-    inkSingle.hidden = !multi;
+    studioInkHint.textContent = t(inkOverride === 'auto' ? 'autoInk' : 'manualInk', inkName);
 
     tileButtons.forEach((btn, id) => btn.setAttribute('aria-pressed', String(id === activeStage.id)));
     inkButtons.forEach((btn, id) => btn.setAttribute('aria-pressed', String(id === inkOverride)));
@@ -638,7 +634,7 @@
     mode = cfg.mode;
     semanticChoice = semanticMode = cfg.fx;
     blurMode = cfg.blur;
-    inkOverride = cfg.ink;
+    // Mood controls pacing and ornaments. Keep the chosen brush.
     saveStudio();
     syncChrome();
     jumpLine(0);
@@ -1365,7 +1361,7 @@
       // Carry the materials forward, never accelerate the song or glyph clock.
       if (!isPaused) {
         const { energy, drive, kick } = frame.music;
-        currentTravel += Math.min(.08, dt) * (.34 * (energy || 0) + 1.4 * drive + .81 * kick);
+        currentTravel += Math.min(.08, dt) * (.45 * (energy || 0) + 2.55 * drive + (1.23 + .95 * drive) * kick);
       }
     }
     frame.current = staticMode ? 0 : frame.t + currentTravel;
@@ -1391,8 +1387,9 @@
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
-    if (activeStage.engine === 'gold' && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
-        !trackFade.active && !rest && (multi || inkOverride === 'auto' || inkOverride === 'stardust')) {
+    const particleInk = inkOverride === 'stardust' || (inkOverride === 'auto' && activeStage.engine === 'gold');
+    if (particleInk && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
+        !trackFade.active && !rest) {
       frame.relay = window.focusGoldMorph.at(lyrics, position, phrase?.index, isPaused);
     }
     if (!line || multi) {
@@ -1472,7 +1469,7 @@
     if (!line) lyricDissolve = null;
     if (lyricCanvasHasInk) {
       lyricCtx.clearRect(0, 0, width, height);
-      if (!line || multi) window.focusStageType.clear();
+      if (!line) window.focusStageType.clear();
     }
     if (multi) {
       lyricDissolve = null;
@@ -1482,6 +1479,9 @@
       verses.setPlaying(!isPaused && media.playbackRate > 0 && position < (media.positionLimit ?? Infinity));
       verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
         mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context, semanticMode);
+      if (line && !rest && !staticMode && !forcedColors.matches) {
+        verses.paintInk(frame, readingStage, mode, inkOverride, lyricCanvas.width / width);
+      } else verses.detachInk();
     } else if (verses.visible) {
       verses.clear();
     }
@@ -1604,7 +1604,7 @@
       window.focusAlbum.isTransitioning());
     // Sea's video still runs independently. Update only the light and
     // the verse clock at a lower cadence when the ink canvas is asleep.
-    const quietVerses = verses.visible && (dockEl.inert || !trackStrip.hidden);
+    const quietVerses = verses.visible && !verses.hasInk && (dockEl.inert || !trackStrip.hidden);
     const rest = phrase?.rest;
     const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
     const playhead = timeline.positionAt(media, stamp);
@@ -2544,10 +2544,7 @@
     syncAlbum();
     tick();
   });
-  inkSingle.addEventListener('click', () => {
-    if (multiEnabled) toggleVerses();
-    inkPills.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-  });
+
 
   // Event wiring
   document.querySelector('#prev-stage').addEventListener('click', () => stepStage(-1));
@@ -2752,6 +2749,7 @@
   });
   forcedColors.addEventListener('change', () => {
     if (forcedColors.matches) trackFade.clear();
+    tick();
   });
   motionQuery.addEventListener('change', () => {
     bgNeedsRepaint = true;

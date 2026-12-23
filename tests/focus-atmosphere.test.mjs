@@ -67,9 +67,9 @@ function openStage() {
   const dust = () => window.focusGold.drawBackground(ctx, { w: 96, h: 54, t: time / 1000, text: '' });
   function flight(t, age, options) {
     const rays = [];
-    let head;
-    ctx.moveTo = (x, y) => { head = Math.hypot(x, y); };
-    ctx.lineTo = (x, y) => rays.push([head, Math.hypot(x, y)]);
+    let head, side;
+    ctx.moveTo = (x, y) => { head = Math.hypot(x, y); side = Math.abs(x) / 320; };
+    ctx.lineTo = (x, y) => rays.push([head, Math.hypot(x, y), side, ctx.globalAlpha]);
     window.focusGold.drawBackground(ctx, { w: 320, h: 180, t, age, duration: 4, text: '星尘', ...options });
     return rays;
   }
@@ -120,6 +120,19 @@ test('bass and sustained sections extend the same star trails independently of a
   const rest = length({}), beat = length({ kick: .85 }), chorus = length({ kick: .85, drive: .95 });
   assert.ok(beat > rest * 2 && chorus > beat * 1.6);
   assert.deepEqual(flight(0, 2, { reduced: true, music: { kick: 1, drive: 1 } }), []);
+});
+
+test('Stardust concentrates the flight near the words and tapers long exposures at the sides', () => {
+  const { flight } = openStage();
+  for (const music of [{}, { kick: .93, drive: .97, spark: .9 }]) {
+    const rays = flight(0, 2, { music });
+    const centre = rays.filter(([, , x]) => x < .21);
+    const sides = rays.filter(([, , x]) => x > .38);
+    const exposure = group => group.reduce((sum, [a, b, , alpha]) => sum + (a - b) * alpha, 0);
+    assert.ok(centre.length > 125 && rays.length < 840);
+    assert.ok(exposure(sides) < exposure(centre) * .09);
+    assert.ok(sides.every(([, , , alpha]) => alpha < .17));
+  }
 });
 
 test('Stardust tints both particle planes and the ink together, including interrupted fades', () => {

@@ -7,8 +7,8 @@
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261223-orbit">
-  <link rel="stylesheet" href="verse-art.css?v=20261223-orbit">
+  <link rel="stylesheet" href="stage.css?v=20261223-verses">
+  <link rel="stylesheet" href="verse-art.css?v=20261223-verses">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -162,7 +162,13 @@
       </button>
     </div>
 
-
+    <div class="studio-ink">
+      <div class="studio-ink__head">
+        <span data-i18n="ink">歌词笔触</span>
+        <span id="studio-ink-hint" aria-live="polite"></span>
+      </div>
+      <div class="ink-pills" id="ink-pills" role="group" aria-label="歌词笔触" data-i18n-aria-label="inkType"></div>
+    </div>
 
     <div id="studio-advanced" class="studio-advanced" hidden>
       <div class="studio-rows">
@@ -205,14 +211,6 @@
             <button type="button" data-blur="crisp" aria-pressed="false" data-i18n="crisp">原生清晰</button>
           </div>
         </div>
-      </div>
-      <div class="studio-ink">
-        <div class="studio-ink__head">
-          <span data-i18n="ink">字形笔触</span>
-          <span id="studio-ink-hint">随场景自动匹配 · 织绸流韵</span>
-        </div>
-        <button type="button" id="ink-single" class="mini-link" hidden data-i18n="switchSingle">切到单句</button>
-        <div class="ink-pills" id="ink-pills" role="group" aria-label="字形笔触材质" data-i18n-aria-label="inkType"></div>
       </div>
     </div>
   </section>
@@ -356,7 +354,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261223-orbit';
+          script.src = name + '?v=20261223-verses';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

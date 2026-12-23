@@ -111,6 +111,72 @@
     let lit = 0;
     let hasTranslations = false;
 
+    // Keep one compact transparent surface on the singing row. Its native
+    // button owns the glide, text wrapping, accessibility, stickers and seek.
+    let inkCanvas, inkCtx, inkRow, geometry, skippedRow;
+
+    function detachInk() {
+      skippedRow = null;
+      if (!inkRow) return;
+      inkRow.classList.remove('has-verse-ink');
+      inkCanvas.remove();
+      inkRow = geometry = null;
+      window.focusStageType.clear();
+    }
+
+    function paintInk(frame, stage, mode, ink, density) {
+      const row = rows.get(previous?.active)?.row;
+      if (!row || !frame.text || frame.reduced) {
+        detachInk();
+        return;
+      }
+      if (row === skippedRow) return;
+      if (row !== inkRow || !geometry || geometry.density !== density) {
+        detachInk();
+        const verse = window.focusStageType.measureVerse(row, frame);
+        // Keep native shaping for overflow, missing layout or split graphemes.
+        // Retry when layout changes, not on every animation frame.
+        if (!verse?.glyphs.length || verse.glyphs.length !== window.focusEmojiCatalog.splitGraphemes(frame.text).length) {
+          skippedRow = row;
+          return;
+        }
+        if (!inkCanvas) {
+          inkCanvas = document.createElement('canvas');
+          inkCanvas.className = 'verse-ink';
+          inkCanvas.setAttribute('aria-hidden', 'true');
+          inkCtx = inkCanvas.getContext('2d');
+        }
+        if (!inkCtx) {
+          skippedRow = row;
+          return;
+        }
+        const w = Math.ceil(verse.width + verse.size * 4);
+        const h = Math.ceil(verse.height + verse.size * 2.5);
+        inkCanvas.width = Math.ceil(w * density);
+        inkCanvas.height = Math.ceil(h * density);
+        inkCanvas.style.width = w + 'px';
+        inkCanvas.style.height = h + 'px';
+        inkCtx.setTransform(density, 0, 0, density,
+          (w - frame.w) * .5 * density, (h - frame.h) * .5 * density);
+        inkRow = row;
+        geometry = { ...verse, density, w, h };
+        row.append(inkCanvas);
+      }
+      const { w, h } = geometry;
+      inkCtx.save();
+      try {
+        inkCtx.clearRect((frame.w - w) / 2 - 1, (frame.h - h) / 2 - 1, w + 2, h + 2);
+        // The row already carries its own emoji. Do not draw a second set.
+        const painted = window.focusKineticStage.draw(inkCtx, { ...frame, verse: geometry }, stage, mode, ink, 'off');
+        inkRow.classList.toggle('has-verse-ink', Boolean(painted));
+      } catch (error) {
+        detachInk();
+        throw error;
+      } finally {
+        inkCtx.restore();
+      }
+    }
+
     function endSustain() {
       if (!held) return;
       held.motion.cancel();
@@ -140,6 +206,8 @@
     }
 
     function clear() {
+      detachInk();
+      inkCanvas = inkCtx = null;
       endSustain();
       stack.hidden = true;
       stack.replaceChildren();
@@ -153,6 +221,7 @@
         clear();
         hasTranslations = lines.some(line => line.translation);
       }
+      detachInk();
       const radius = height >= 535 && lines.length > 3 ? 2 : 1;
       const { first, last } = window.focusMediaTimeline.verseRange(lines.length, center, radius);
       const delta = previous ? center - previous.center : 0;
@@ -286,7 +355,8 @@
       if (!reduced) sustain(currentCues[lit - 1], phrase.age, rate);
     }
 
-    return { render, clear, rowAt: index => rows.get(index)?.row,
+    return { render, clear, paintInk, detachInk, get hasInk() { return Boolean(inkRow); },
+      rowAt: index => rows.get(index)?.row,
       setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
   };
 })();

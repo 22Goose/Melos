@@ -336,9 +336,11 @@
   // baselines, including on a wrapped line. Never synthesize word timing.
   function drawReadingGuide(ctx, frame, plan, stage, timing) {
     if (!plan.font) return;
-    const arrival = smooth(frame.age / Math.min(.11, frame.duration * .15));
-    // A fresh silhouette would cover the grains as the line breaks apart.
-    if (stage.id === 'gold' && timing.leaves[0] > 0) return;
+    // In a stack the neighboring text is already visible. Crossfade that
+    // neutral type into the ink and back as the same button slides past.
+    const stacked = Boolean(frame.verse);
+    const arrival = stacked ? 1 : smooth(frame.age / Math.min(.11, frame.duration * .15));
+    if (!stacked && stage.id === 'gold' && timing.leaves[0] > 0) return;
     ctx.save();
     ctx.font = plan.font;
     ctx.textAlign = 'center';
@@ -347,10 +349,11 @@
     if (stage.id === 'gold') ctx.fillStyle = window.focusGold.guide;
     for (const glyph of plan.glyphs) {
       if (!glyph.inkBounds || glyph.isColorEmoji) continue;
-      // The guide is only for words still to come. Never reprint a departing glyph.
       const ahead = arrival * .51 * (1 - smooth(timing.enters[glyph.index]));
-      if (ahead < .005) continue;
-      ctx.globalAlpha = ahead;
+      // A solo line has no previous row. Never reprint it during exit.
+      const context = stacked ? .54 * smooth(timing.leaves[glyph.index]) : 0;
+      if (ahead + context < .005) continue;
+      ctx.globalAlpha = Math.max(ahead, context);
       ctx.fillText(glyph.char, glyph.cx, glyph.top + glyph.originY);
     }
     ctx.restore();
@@ -642,8 +645,7 @@
   // ═══════════════════════════════════════════════════════════════════════════
   // 2. VELVET STARDUST ENGINE (丝绒星尘细粒) — gold, andromeda, sahara + mix-in
   // ═══════════════════════════════════════════════════════════════════════════
-  function buildDustGlyph(glyph, size, idx, stage) {
-    const dustColors = stage.ink?.dust || ['#bfb6a7', '#d2cabd', '#e3ddd2', '#efe9df', '#f7f3eb', '#dbc69e'];
+  function buildDustGlyph(glyph, size, idx, stage, dustColors) {
     const { mask, box } = glyph;
     const pixels = mask.getContext('2d').getImageData(0, 0, mask.width, mask.height).data;
     const scale = mask.width / box;
@@ -704,9 +706,14 @@
 
   function drawStardust(ctx, frame, plan, stage, mode, timing, mods) {
     if (stage.id === 'gold') return window.focusGold.drawInk(ctx, frame, plan, mode, timing, mods, withGlyphMod);
-    const dustColors = stage.ink?.dust || ['#bfb6a7', '#d2cabd', '#e3ddd2', '#efe9df', '#f7f3eb', '#dbc69e'];
+    // Album-tinted scenes carry reading ink without a separate dust palette.
+    // Match that contrast for both the still strokes and the airborne grains.
+    const stops = stage.ink?.stops;
+    const dustColors = stage.ink?.dust || (stops?.length >= 3
+      ? [stops[2], stops[2], stops[1], stops[1], stops[0], stops[0]]
+      : ['#bfb6a7', '#d2cabd', '#e3ddd2', '#efe9df', '#f7f3eb', '#dbc69e']);
     const baked = ensureCache(plan, () =>
-      bakeInkGlyphs(plan, (g, i) => buildDustGlyph(g, plan.size, i, stage))
+      bakeInkGlyphs(plan, (g, i) => buildDustGlyph(g, plan.size, i, stage, dustColors))
     );
 
     const { enters, leaves, telemetry } = timing;
@@ -1654,7 +1661,7 @@
 
     // 2. Kinetic Ink Engine with Per-Glyph Semantic Motion (tilt/sway/float/heartbeat/flash scale)
     let telemetry = timing.telemetry;
-    if (hasWords) drawReadingGuide(ctx, frame, plan, effectiveStage, timing);
+    if (hasWords || frame.verse) drawReadingGuide(ctx, frame, plan, effectiveStage, timing);
     if (airTheme) {
       window.focusAirStage.draw(ctx, frame, airTheme, plan, timing);
     } else {

@@ -134,7 +134,7 @@ window.focusGold = (() => {
       g.restore();
     }
     const ember = surface(32, 32);
-    const stars = Array.from({ length: low ? 630 : 1850 }, () => new Star(random));
+    const stars = Array.from({ length: low ? 390 : 1000 }, () => new Star(random));
     const back = veil(silver, w, h, false), front = veil(amber, w, h, true);
     const dusk = clearings();
     g.globalCompositeOperation = 'destination-out';
@@ -146,7 +146,7 @@ window.focusGold = (() => {
     }
     // The two arms are denser than the travelling foreground. Their fine
     // grains stay below one pixel in the distance and resolve as we pass.
-    const current = Array.from({ length: low ? 950 : 4100 }, (_, i) => ({
+    const current = Array.from({ length: low ? 590 : 2100 }, (_, i) => ({
       z: random(), speed: .13 + random() * .15,
       radius: .052 + random() * .071,
       angle: (i % 2) * Math.PI + (random() + random() + random() - 1.5) * (i % 3 ? .49 : 1.2),
@@ -227,10 +227,17 @@ window.focusGold = (() => {
    * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    * SOFTWARE.
    */
+  // In projection, the fastest stars used to grow brightest at the edge.
+  // Keep the vanishing point open for letters, then taper both exposure
+  // and apparent size over an ellipse around the two spiral arms.
+  function aperture(x, y) {
+    return 1 - .975 * smooth((x*x + .72*y*y - .021) / .198);
+  }
+
   class Star {
     constructor(random) {
-      this.x = (random() - .5) * .59;
-      this.y = (random() - .5) * .59;
+      this.x = (random() - .5) * .405;
+      this.y = (random() - .5) * .45;
       this.v = .12 + random() * .31;
       this.radius = random() * 2 + 1;
       this.z = random();
@@ -240,15 +247,18 @@ window.focusGold = (() => {
       // Evaluate both ends of the exposure at the same depth cycle. A new
       // star never connects back across the screen to the old one.
       const z = 1 - (this.z + travel * this.v) % 1;
-      const newX = w * (this.x / z), newY = h * (this.y / z);
-      const lastZ = Math.min(1, z + this.v * shutter);
-      const lastX = w * (this.x / lastZ), lastY = h * (this.y / lastZ);
-      if (Math.abs(lastX) > w * .58 || Math.abs(lastY) > h * .62) return;
-      const radius = (.24 + (1 - z) * this.radius) * scale;
-      const clearance = Math.abs(newX) / w + 2.1 * Math.abs(newY) / h;
-      const opacity = (1 - z) * smooth((clearance - .14 - .046 * drive) * 3.4) * (.29 + .25 * this.radius);
+      const x = this.x / z, y = this.y / z;
+      if (Math.abs(x) > .56 || Math.abs(y) > .59) return;
+      const focus = aperture(x, y);
+      const clearance = Math.abs(x) + 2.25 * Math.abs(y);
+      const opacity = (1 - z) * smooth((clearance - .10 - .022 * drive) * 5.8)
+        * (.34 + .24 * this.radius) * focus;
       if (opacity < .012) return;
-      const hot = this.radius > 2.55;
+      const newX = w * x, newY = h * y;
+      const lastZ = Math.min(1, z + this.v * shutter * (.12 + .88 * focus));
+      const lastX = w * (this.x / lastZ), lastY = h * (this.y / lastZ);
+      const radius = (.24 + (1 - z) * this.radius) * scale * (.48 + .52 * focus);
+      const hot = this.radius > 2.72;
       if (shutter > 0) {
         ctx.lineWidth = radius;
         ctx.strokeStyle = hot ? sky.paint.crest : sky.paint.dust;
@@ -271,7 +281,7 @@ window.focusGold = (() => {
       }
       ctx.globalAlpha = opacity;
       if (hot) {
-        const r = radius * (4.3 + 1.9 * spark);
+        const r = radius * (3.55 + 1.3 * spark);
         ctx.drawImage(sky.ember, newX - r, newY - r, 2 * r, 2 * r);
       } else {
         ctx.fillStyle = sky.paint.glint;
@@ -308,7 +318,7 @@ window.focusGold = (() => {
     sky.travel += dt * (cruise + thrust);
     sky.drift += dt * (cruise + .38 * thrust);
     const travel = reduced ? 0 : sky.travel;
-    const shutter = reduced ? 0 : .059 + .186 * sky.boost + .105 * thrust;
+    const shutter = reduced ? 0 : .05 + .15 * sky.boost + .091 * thrust;
     const depth = (.46 + (reduced ? 0 : sky.drift) * .174) % 1;
     passThrough(ctx, sky.back, w, h, depth, .96);
     passThrough(ctx, sky.front, w, h, (depth + .5) % 1, 1);
@@ -329,8 +339,8 @@ window.focusGold = (() => {
       const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
       const a = smooth((Math.abs(x) + 1.65 * Math.abs(y) - .09) * 6);
       if (a <= 0 || Math.abs(x) > .56 || Math.abs(y) > .58) continue;
-      const size = scale * (.68 + m.heat * (.92 + .55 * spark) + 1.6 * r);
-      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat) * (1 - .34 * pulse) * (1 + .12 * drive);
+      const size = scale * (.66 + m.heat * (.9 + .42 * spark) + .84 * r);
+      ctx.globalAlpha = a * (1 - z) * (.18 + .62 * m.heat) * (1 - .34 * pulse) * (1 + .12 * drive) * aperture(x, y);
       ctx.fillRect(x * w, y * h, size, size);
     }
     const width = scale * (1 - .18 * pulse) * (1 - .12 * drive);

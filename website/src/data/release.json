@@ -1,23 +1,23 @@
 {
-  "version": "V2.0.18",
-  "title": "Melos V2.0.18",
-  "installerFilename": "Melos-Setup-V2.0.18.exe",
-  "portableFilename": "Melos-V2.0.18-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.18-source.zip",
+  "version": "V2.0.19",
+  "title": "Melos V2.0.19",
+  "installerFilename": "Melos-Setup-V2.0.19.exe",
+  "portableFilename": "Melos-V2.0.19-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.19-source.zip",
   "changelog": [
-    "专注模式的背景会随专辑封面变色。换歌时歌词自然过渡，画面不会被放大的封面挡住。",
-    "新增对 Windows 经典版 iTunes 的支持。播放音乐后可查看歌名、封面和歌词，控制播放、切歌和拖动进度。循环和随机播放取决于当前播放列表。",
-    "改善长时间静置后点击胶囊的响应，减少连续点击任务栏时胶囊被遮住的情况。",
-    "优化高刷新率屏幕上的歌词滚动，修复双语歌词换行时文字被裁切的问题。",
-    "改进 QQ 音乐拖动进度后的判断，减少跳转成功却提示失败的情况。切换播放器或输出设备后，旧的音量操作不再覆盖新设置。",
-    "改善 Apple Music 和网易云音乐切歌后的封面显示，修复网易云同名歌曲的收藏状态可能沿用上一首的问题。汽水音乐响应慢时，其他播放器也能继续操作。"
+    "专注模式新增星尘动效。28 款背景跟随当前播放器的节奏变化，其他应用的声音不再带动画面。修复单行歌词退场后留下灰字的问题。",
+    "展开卡片和桌面卡片的背景过渡更平滑，保留专辑原有的配色，减少深色区域的弧形纹路。",
+    "桌面卡片可单独开启水纹和极光动效。在「设置 → 桌面卡片」中将材质设为「跟随」即可找到开关。默认关闭，暂停播放或息屏时停止动画。",
+    "改善绑定 Spotify Connect 后部分中文歌曲无法切歌、暂停或收藏的问题，也改善了长时间暂停后恢复播放的体验。",
+    "改进 Windows 经典版 iTunes 的歌曲识别。读取失败时，提示会说明是播放器忙、权限不足还是安装组件缺失。",
+    "音量和输出设备分开读取。其中一项响应慢时，另一项仍可使用。"
   ],
   "englishChangelog": [
-    "Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.",
-    "Classic iTunes for Windows can now supply song details and artwork for lyrics matching, playback controls, skipping and seeking. Repeat and shuffle depend on the active playlist.",
-    "Improved responsiveness after idle periods and reduced brief interruptions when the taskbar covers the capsule after repeated clicks.",
-    "Smoother lyric scrolling on high-refresh displays. Bilingual lines no longer get clipped as they move into focus.",
-    "QQ Music is less likely to report a failed seek after a successful jump. Old volume changes no longer overwrite newer adjustments after switching players or output devices.",
-    "Improved artwork updates in Apple Music and NetEase Cloud Music. NetEase favorites now distinguish same-name recordings on different albums. A slow Soda Music response no longer holds up controls for other players."
+    "Focus adds a Stardust animation. All 28 backgrounds now react to the selected player instead of other apps. Single-line lyrics and translations clear fully between lines.",
+    "Expanded and desktop cards keep their album colors with smoother gradients and less banding in dark areas.",
+    "Desktop cards can follow the expanded card’s water and aurora effects. Choose Match under Desktop card materials to see the switch. It is off by default. Animation stops when playback pauses or the display turns off.",
+    "Improved playback controls and favorites for Chinese tracks with Spotify Connect, along with playback after long pauses.",
+    "Improved track detection in classic iTunes for Windows. Messages distinguish a busy player, missing permissions and missing installation components.",
+    "Volume and audio outputs now load independently. If one is slow to respond, you can still use the other."
   ]
 }

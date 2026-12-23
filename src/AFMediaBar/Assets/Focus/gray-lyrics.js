@@ -203,13 +203,46 @@
     return two && two.size > single.size * 1.04 ? two : single;
   }
 
+  // Sample live line breaks once per layout. Coordinates are relative to
+  // the resting row, even mid-glide when the whole button is moving/scaling.
+  function measureVerse(row, frame) {
+    const text = row?.firstElementChild;
+    if (!text || row.classList.contains('has-overflow')) return null;
+    const box = row.getBoundingClientRect();
+    const scale = new DOMMatrix(getComputedStyle(row).transform).a;
+    if (!box.width || !scale) return null;
+    const style = getComputedStyle(text), size = parseFloat(style.fontSize);
+    const font = style.fontWeight + ' ' + size + 'px ' + style.fontFamily;
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    const range = document.createRange(), glyphs = [];
+    let rows = 0, previousY;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      let index = 0;
+      for (const char of splitGraphemes(node.data)) {
+        if (glyphs.length >= 180) return null;
+        range.setStart(node, index);
+        index += char.length;
+        range.setEnd(node, index);
+        const r = range.getBoundingClientRect();
+        const x = frame.w / 2 + (r.left + r.width / 2 - box.left - box.width / 2) / scale;
+        const y = frame.h / 2 + (r.top + r.height / 2 - box.top - box.height / 2) / scale;
+        if (!rows || Math.abs(previousY - y) > size * .65) rows++;
+        previousY = y;
+        glyphs.push({ char, x, y, baseline: y + size * .36, row: rows - 1, advance: r.width / scale });
+      }
+    }
+    return { glyphs, rows, font, size, width: box.width / scale, height: box.height / scale };
+  }
+
   function layout(ctx, frame, stage, inkStyle, reserveStickers = false, measureOnly = false) {
+    const verse = frame.verse;
     const { w, h, text, parts } = frame;
     const hasTranslation = reserveStickers && Boolean(frame.hasTranslation);
     const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
     const stageId = typeof stage === 'string' ? stage : (stage?.id || 'cyber');
     const styleKey = inkStyle || (typeof stage === 'object' ? stage?.inkStyle : null) || 'silk';
-    if (cached && cached.w === w && cached.h === h && cached.text === text &&
+    if (cached && cached.verse === verse && cached.w === w && cached.h === h && cached.text === text &&
         cached.stageId === stageId && cached.styleKey === styleKey && cached.density === density &&
         cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers &&
         cached.hasTranslation === hasTranslation) {
@@ -250,7 +283,7 @@
     });
 
     ctx.save();
-    const textFont = size => `${typo.weight} ${size}px ${typo.family}`;
+    const textFont = size => verse?.font || `${typo.weight} ${size}px ${typo.family}`;
     const glyphFont = (size, face) => face ? `400 ${size}px ${face}` : textFont(size);
 
     const spaces = chars.map(ch => whitespace.test(ch));
@@ -287,7 +320,9 @@
     const safeWidth = Math.min(w * 0.82, h * 1.70);
     const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.14 : 1;
     const preferredSize = Math.min(140, Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145) * (type?.scale || 1));
-    const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
+    const { rows: rowData, size } = verse
+      ? { rows: [measureRow(0, chars.length)], size: verse.size }
+      : chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
     const font = textFont(size);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -303,8 +338,8 @@
     const needsGap = hits?.some(hit => hit.focusIndex >= middle.start && hit.focusIndex < middle.end);
     const lineStep = needsGap ? Math.min(size * 1.98, (h * 0.48 - size) / 2) : size * 1.50;
     const centerX = w * 0.5;
-    const centerY = h * typo.centerFrac;
-    const maxLineWidth = Math.max(...rowData.map(row => row.emWidth)) * size;
+    const centerY = verse ? h * .5 : h * typo.centerFrac;
+    const maxLineWidth = verse?.width ?? Math.max(...rowData.map(row => row.emWidth)) * size;
 
     const glyphs = [];
     const colorGlyphs = [];
@@ -316,8 +351,7 @@
         : [ctx.measureText(chars.slice(row.textStart, row.textEnd).join(''))];
       const ascent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxAscent));
       const descent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxDescent));
-      const rowCenterY = centerY + (rowIdx - (rowData.length - 1) * 0.5) * lineStep;
-      const baselineY = rowCenterY + (ascent - descent) * 0.5;
+      const y = centerY + (rowIdx - (rowData.length - 1) * 0.5) * lineStep;
       const rowWidth = row.emWidth * size;
       let x = centerX - rowWidth * 0.5;
 
@@ -325,8 +359,11 @@
         const char = chars[index];
         // Edge spaces keep their source index so per-glyph motion and motifs stay aligned.
         const visibleAdvance = index >= row.textStart && index < row.textEnd;
-        const advance = visibleAdvance ? widths[index] * size : 0;
-        const cx = x + advance * 0.5;
+        const pos = verse?.glyphs[index];
+        const advance = pos ? pos.advance : visibleAdvance ? widths[index] * size : 0;
+        const cx = pos?.x ?? x + advance * 0.5;
+        const rowCenterY = pos?.y ?? y;
+        const baselineY = pos?.baseline ?? y + (ascent - descent) * 0.5;
         x += advance + (visibleAdvance && index < row.textEnd - 1 ? gaps[index] * size : 0);
 
         const m = metrics[index];
@@ -351,7 +388,7 @@
           char,
           isColorEmoji: !!faces[index],
           index,
-          row: rowIdx,
+          row: pos?.row ?? rowIdx,
           cx,
           cy: rowCenterY,
           nx: cx / Math.max(w, 1),
@@ -379,7 +416,7 @@
       w, h,
       size,
       font,
-      rows: rowData.length,
+      verse, rows: verse?.rows ?? rowData.length,
       semanticHits: hits,
       centerX,
       centerY,
@@ -393,7 +430,7 @@
   }
 
   window.focusStageType = {
-    layout,
+    layout, measureVerse,
     clear() {
       recyclePlanGlyphs(cached);
       cached = null;
