@@ -305,7 +305,7 @@
       refractAlpha: 0,
       ink: { stops: ['#fff1d5', '#ffdb83', '#efa756'], dust: ['#e99c48', '#ffd995', '#ffe6ad', '#ffefd3', '#fff8de', '#ffc85a'], core: 'rgba(235,227,212,0.16)', shadow: 'rgba(18,14,12,.58)', rim: '#fff0bf' },
       type: ['star', 900, 0.018, 0.108, 0.482],
-      note: '星尘染上专辑的颜色，随歌声聚成一行字',
+      note: '星尘染上专辑的颜色，换句时从字间飞掠而过',
     },
     {
       id: 'photon',

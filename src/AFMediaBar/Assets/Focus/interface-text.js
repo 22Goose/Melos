@@ -177,7 +177,7 @@
     sahara: ['撒哈拉沙丘', '沙丘', '流沙沿沙脊聚成字，退場時隨風遠去', 'Sahara', 'Dunes', 'Fine sand gathers into words and blows away.'],
     twilight: ['暮色地平線', '地平線', '字跡自暮色地平線升起，下緣映出紫光', 'Twilight', 'Horizon', 'Letters rise above the horizon with a violet glow.'],
     mist: ['薄霧', '薄霧', '深藍霧團緩緩翻湧，灰白筆畫從霧中浮現', 'Mist', 'Mist', 'Pale strokes surface in rolling blue mist.'],
-    gold: ['星塵', '星塵', '星塵染上專輯的顏色，隨歌聲聚成一行字', 'Stardust', 'Stardust', 'Stardust takes on the album colours and gathers into each line.'],
+    gold: ['星塵', '星塵', '星塵染上專輯的顏色，換句時從字間飛掠而過', 'Stardust', 'Stardust', 'Stars take on the album colours and streak past as each line changes.'],
     photon: ['銀塵', '銀纖', '銀絲斜斜織成筆畫，換句時沿原路抽離', 'Silver', 'Threads', 'Fine silver threads weave and unravel with each line.'],
     dusk: ['餘暉', '流體', '紅橙流光疊出斜向光帶，暖灰字跡沿光邊浮現', 'Sunset', 'Fluid', 'Letters appear at the edge of orange and red light.'],
     tide: ['夜潮', '流體', '青藍水光從兩側漫入，分開的筆畫緩緩合攏', 'Night tide', 'Fluid', 'Teal light rolls in as split strokes come together.'],

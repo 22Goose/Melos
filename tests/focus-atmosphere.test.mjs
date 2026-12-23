@@ -64,8 +64,31 @@ function openStage() {
     return { colors: [...stops], modes: [...blends] };
   }
   const dust = () => window.focusGold.drawBackground(ctx, { w: 96, h: 54, t: time / 1000, text: '' });
-  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures, dust };
+  function flight(t, age, options) {
+    const rays = [];
+    let head;
+    ctx.moveTo = (x, y) => { head = Math.hypot(x, y); };
+    ctx.lineTo = (x, y) => rays.push([head, Math.hypot(x, y)]);
+    window.focusGold.drawBackground(ctx, { w: 320, h: 180, t, age, duration: 4, text: '星尘', ...options });
+    return rays;
+  }
+  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures, dust, flight };
 }
+
+test('Stardust flies out through sustained lyrics, stretches across the cut and stops on pause', () => {
+  const { flight } = openStage();
+  const cruise = flight(0, 2);
+  assert.ok(cruise.length > 200);
+  assert.notDeepEqual(flight(.05, 2.05), cruise);
+  const median = rays => rays.map(([head, tail]) => head - tail).sort((a, b) => a - b)[rays.length >> 1];
+  let cut;
+  for (let i = 0; i <= 12; i++) cut = flight(.1 + i / 30, 3.6 + i / 30);
+  assert.ok(cut.every(([head, tail]) => Number.isFinite(head) && head > tail && tail > 0));
+  assert.ok(median(cut) > 2 * median(cruise));
+  assert.deepEqual(flight(.5, 4, { paused: true }), cut);
+  assert.deepEqual(flight(.6, 4, { paused: true }), cut);
+  assert.deepEqual(flight(.7, 0, { reduced: true }), []);
+});
 
 test('Stardust tints both particle planes and the ink together, including interrupted fades', () => {
   const { album, stages, advance, dust, textures } = openStage();

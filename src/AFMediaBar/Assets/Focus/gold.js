@@ -1,4 +1,4 @@
-// Gold dust. All motion is sampled from the scene and cue clocks, including seeks.
+// Stardust. The flight uses the scene clock, the ink follows the current lyric.
 window.focusGold = (() => {
   'use strict';
 
@@ -103,7 +103,7 @@ window.focusGold = (() => {
         const dx = px % 1, dy = py % 1;
         const offset = ((py | 0) * w + (px | 0)) * 4 + 3;
         const falloff = smooth(Math.min(px / w, 1 - px / w) * 4.15 - .18)
-          * (.24 + .76 * smooth(Math.min(py / h, 1 - py / h) * 4.75));
+          * smooth(Math.min(py / h, 1 - py / h) * 5.2);
         // A quieter channel through the middle keeps the silhouettes clean.
         const a = (x - .5) * 5.5, b = (y - .48) * 4.2;
         const pocket = .38 + .62 * smooth(a * a + b * b);
@@ -134,10 +134,7 @@ window.focusGold = (() => {
       g.restore();
     }
     const ember = surface(32, 32);
-    const motes = Array.from({ length: low ? 78 : 246 }, (_, i) => ({
-      x: random(), y: random(), z: i < 24 ? .78 + random() * .22 : random() * .64,
-      phase: random() * tau,
-    }));
+    const stars = Array.from({ length: low ? 630 : 1850 }, () => new Star(random));
     const back = veil(silver, w, h, false), front = veil(amber, w, h, true);
     const dusk = clearings();
     g.globalCompositeOperation = 'destination-out';
@@ -147,12 +144,15 @@ window.focusGold = (() => {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.drawImage(dusk, 0, 0, w, h);
     }
-    const current = Array.from({ length: low ? 960 : 3800 }, (_, i) => ({
-      x: random(), spread: (random() + random() + random() - 1.5),
-      depth: random(), phase: tau * random(), bank: i % 3 ? 1 : -1,
-      filament: i % 5 < 2,
+    // The two arms are denser than the travelling foreground. Their fine
+    // grains stay below one pixel in the distance and resolve as we pass.
+    const current = Array.from({ length: low ? 950 : 4100 }, (_, i) => ({
+      z: random(), speed: .13 + random() * .15,
+      radius: .052 + random() * .071,
+      angle: (i % 2) * Math.PI + (random() + random() + random() - 1.5) * (i % 3 ? .49 : 1.2),
+      heat: random(),
     }));
-    return { w, h, low, clouds, ember, motes, back, front, current };
+    return { w, h, low, clouds, ember, stars, back, front, current, travel: 0, boost: 0, time: null };
   }
 
   // Recolour the existing alpha footprints. Never resample the cover, the
@@ -200,40 +200,128 @@ window.focusGold = (() => {
     ctx.restore();
   }
 
-  // Two banks of grains travel in opposite directions. Each grain has a
-  // different orbit and depth. Leave the centre quiet even on long lines.
-  function drawCurrent(ctx, frame, t) {
-    const { w, h, age, duration, wordCues } = frame;
-    const unit = Math.min(w, h);
-    const pulse = !frame.text || frame.reduced ? 0 :
-      Math.max(1 - age / .85, 1 - (duration - age) / .45, 0);
-    const latest = !frame.reduced && wordCues?.findLast(cue => cue && cue.start <= age);
-    const accent = latest ? Math.max(0, 1 - (age - latest.start) / .48) : 0;
-    const crest = .5 + .19 * Math.sin(t * .31);
-    const light = .34 + .25 * pulse + .14 * accent;
-    const left = .62 * Math.sin(.42 * t - 1), right = .62 * Math.sin(.42 * t + 1);
-    for (const m of sky.current) {
-      const side = m.bank;
-      const u = (m.x + (.023 + m.depth * .011) * t) % 1;
-      const x = (u - .5) * side;
-      const phase = 8.1 * x + (side > 0 ? right : left);
-      const bend = -.176 * Math.sin(phase) + .067 * Math.sin(15 * x - t * .47 + side);
-      const wave = Math.sin(m.phase + t * .51 + u * 13);
-      const spread = .028 + .093 * (.5 + .5 * Math.cos(phase * 1.8 - t * .4));
-      const y = .48 + bend + side * .055 + (m.spread + .24 * wave) * (m.filament ? .008 + spread * .17 : spread);
-      const a = smooth((.5 - Math.abs(x)) * 5) * smooth((Math.abs(x) + Math.abs(y - .48) - .12) * 4);
-      if (a <= 0) continue;
-      const focus = Math.max(0, 1 - Math.abs(u - crest) * 5);
-      const size = Math.max(.9, unit * .00265) * (.38 + m.depth * m.depth);
-      ctx.globalAlpha = a * (.24 + .76 * m.depth) * (light + .23 * focus + (m.filament ? .16 : 0)) * (.72 + .28 * wave);
-      ctx.fillStyle = m.depth > .8 ? sky.paint.glint : sky.paint.body;
-      const px = (x + .5) * w, py = y * h;
-      ctx.fillRect(px, py, size, size);
-      if (!sky.low && m.depth > .955 && m.filament) {
-        const r = size * (2.5 + 2 * wave);
-        ctx.drawImage(sky.ember, px - r, py - r, r * 2, r * 2);
+  /*
+   * Star adapted from tdous/star-field-canvas, src/Star.ts
+   * https://github.com/tdous/star-field-canvas/blob/28c139ebdbc538b85bcd01ea084aee0044ce303b/src/Star.ts
+   * Melos uses normalized world coordinates and a time-based shutter.
+   *
+   * MIT License
+   *
+   * Copyright (c) 2019 Tom
+   *
+   * Permission is hereby granted, free of charge, to any person obtaining a copy
+   * of this software and associated documentation files (the "Software"), to deal
+   * in the Software without restriction, including without limitation the rights
+   * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   * copies of the Software, and to permit persons to whom the Software is
+   * furnished to do so, subject to the following conditions:
+   *
+   * The above copyright notice and this permission notice shall be included in all
+   * copies or substantial portions of the Software.
+   *
+   * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   * SOFTWARE.
+   */
+  class Star {
+    constructor(random) {
+      this.x = (random() - .5) * .59;
+      this.y = (random() - .5) * .59;
+      this.v = .12 + random() * .31;
+      this.radius = random() * 2 + 1;
+      this.z = random();
+    }
+
+    draw(ctx, w, h, travel, shutter, scale) {
+      // Evaluate both ends of the exposure at the same depth cycle. A new
+      // star never connects back across the screen to the old one.
+      const z = 1 - (this.z + travel * this.v) % 1;
+      const newX = w * (this.x / z), newY = h * (this.y / z);
+      const lastZ = Math.min(1, z + this.v * shutter);
+      const lastX = w * (this.x / lastZ), lastY = h * (this.y / lastZ);
+      if (Math.abs(lastX) > w * .58 || Math.abs(lastY) > h * .62) return;
+      const radius = (.24 + (1 - z) * this.radius) * scale;
+      const clearance = Math.abs(newX) / w + 2.1 * Math.abs(newY) / h;
+      const opacity = (1 - z) * smooth((clearance - .14) * 3.4) * (.29 + .25 * this.radius);
+      if (opacity < .012) return;
+      const hot = this.radius > 2.55;
+      if (shutter > 0) {
+        ctx.lineWidth = radius;
+        ctx.strokeStyle = hot ? sky.paint.crest : sky.paint.dust;
+        ctx.globalAlpha = opacity * .49;
+        ctx.beginPath();
+        ctx.moveTo(newX, newY);
+        ctx.lineTo(lastX, lastY);
+        ctx.stroke();
+        if (hot) {
+          ctx.globalAlpha = opacity * shutter * .46;
+          ctx.lineWidth = radius * 3.6;
+          ctx.stroke();
+          ctx.lineWidth = radius * .63;
+          ctx.globalAlpha = opacity * .66;
+          ctx.beginPath();
+          ctx.moveTo(newX, newY);
+          ctx.lineTo(newX * .63 + lastX * .37, newY * .63 + lastY * .37);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = opacity;
+      if (hot) {
+        const r = radius * 4.3;
+        ctx.drawImage(sky.ember, newX - r, newY - r, 2 * r, 2 * r);
+      } else {
+        ctx.fillStyle = sky.paint.glint;
+        ctx.fillRect(newX - radius * .5, newY - radius * .5, radius, radius);
       }
     }
+  }
+
+  // Cross the two dust clouds half a cycle apart. Each is transparent when it
+  // wraps behind the far plane. A held frame always samples the same depth.
+  function passThrough(ctx, layer, w, h, depth, light) {
+    const zoom = .71 / (1 - .61 * depth);
+    const exposure = Math.sin(Math.PI * depth);
+    ctx.globalAlpha = exposure * exposure * light;
+    ctx.drawImage(layer, w * .5 * (1 - zoom), h * .48 * (1 - zoom), w * zoom, h * zoom);
+  }
+
+  function drawFlight(ctx, frame, t) {
+    const { w, h, age, duration, text, reduced } = frame;
+    const dt = sky.time === null || reduced || frame.paused ? 0 : Math.max(0, Math.min(.1, t - sky.time));
+    sky.time = t;
+    // Hold the cruise through rests. The two halves of the acceleration
+    // meet across the line break, even when no word cues are available.
+    const push = text && duration > 1.2
+      ? smooth(1 - Math.min(age / .86, (duration - age) / .52)) : 0;
+    sky.boost += (push - sky.boost) * (1 - Math.exp(-dt * 10));
+    sky.travel += dt * (1 + 1.85 * sky.boost);
+    const travel = reduced ? 0 : sky.travel;
+    const shutter = reduced ? 0 : .067 + .205 * sky.boost;
+    const depth = (.46 + travel * .174) % 1;
+    passThrough(ctx, sky.back, w, h, depth, .96);
+    passThrough(ctx, sky.front, w, h, (depth + .5) % 1, 1);
+    const scale = Math.max(.65, Math.min(w, h) / 975);
+    const bank = .27 * Math.sin(t * .36);
+    ctx.translate(w * (.50 + .023 * Math.sin(t * .44)), h * (.48 + .026 * Math.sin(t * .32)));
+    ctx.lineCap = 'round';
+    ctx.fillStyle = sky.paint.body;
+    for (const m of sky.current) {
+      const z = 1 - (m.z + travel * m.speed) % 1;
+      const r = m.radius / z;
+      if (r > .86) continue;
+      const angle = m.angle - .94 + 2.25 * z + bank + .18 * Math.sin(9 * z + .38 * t);
+      const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
+      const a = smooth((Math.abs(x) + 1.65 * Math.abs(y) - .09) * 6);
+      if (a <= 0 || Math.abs(x) > .56 || Math.abs(y) > .58) continue;
+      const size = scale * (.68 + m.heat * .92 + 1.6 * r);
+      ctx.globalAlpha = a * (1 - z) * (.19 + .68 * m.heat);
+      ctx.fillRect(x * w, y * h, size, size);
+    }
+    for (const star of sky.stars) star.draw(ctx, w, h, travel, shutter, scale);
   }
 
   function drawBackground(ctx, frame) {
@@ -247,24 +335,11 @@ window.focusGold = (() => {
     const t = frame.reduced ? 0 : frame.t;
     const light = window.focusAlbum?.material(frame.reduced);
     lightSky(light);
-    const span = Math.min(w, h);
     ctx.save();
     ctx.fillStyle = sky.paint.night;
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(light ? sky.tint : sky.clouds, 0, 0, w, h);
-    const dx = w * .012 * Math.sin(.13 * t), dy = h * .014 * Math.cos(.16 * t);
-    ctx.drawImage(sky.back, dx - w * .02, dy - h * .02, w * 1.04, h * 1.04);
-    ctx.drawImage(sky.front, -dx * 1.45 - w * .03, -dy - h * .03, w * 1.06, h * 1.06);
-    drawCurrent(ctx, frame, t);
-    for (const { x, y, z, phase } of sky.motes) {
-      const phaseT = phase + t * (.13 + .18 * z);
-      const px = x * w + span * (.004 + .015 * z) * Math.sin(phaseT);
-      const py = y * h + span * (.012 + .014 * z) * Math.cos(phaseT * .83 + x);
-      const size = Math.max(2, span * (.0025 + .017 * z ** 4));
-      const distance = Math.abs(x - .5) + Math.abs(y - .49);
-      ctx.globalAlpha = (.18 + .82 * z) * (.74 + .26 * Math.sin(phase + .6 * t)) * smooth(distance * 4.5);
-      ctx.drawImage(sky.ember, px - size / 2, py - size / 2, size, size);
-    }
+    drawFlight(ctx, frame, t);
     ctx.restore();
     return sky.paint;
   }
@@ -383,10 +458,12 @@ window.focusGold = (() => {
           const lift = Math.max(incoming, peel + (1 - peel) * away);
           const roll = Math.sin(m.phase + 3.5 * lift + t * .82);
           const drift = reach * (lift + .06 * flash) * m.scale;
-          const wind = incoming > 0 ? -1 : 1;
-          const dx = drift * (m.drift * .64 + .32 * roll + wind * .61);
-          const dy = drift * (-wind * .56 + .44 * Math.cos(m.phase + 2.9 * lift) - .13 * roll);
-          const x = glyph.left + m.x + dx, y = glyph.top + m.y + dy;
+          // Grains start behind their strokes and pass the camera on exit.
+          // Only loose flecks move in depth. The readable mask stays put.
+          const x0 = glyph.left + m.x, y0 = glyph.top + m.y;
+          const depth = (incoming > 0 ? -.54 : 1.15) * lift * lift * m.scale;
+          const x = x0 + depth * (x0 - frame.w * .5) + drift * (m.drift * .95 + .46 * roll);
+          const y = y0 + depth * (y0 - frame.h * .48) + drift * (.79 * Math.cos(m.phase + 2.9 * lift) - .21 * roll);
           const r = Math.max(.73, size * .016) * (.55 + .6 * m.scale) * (1 + .69 * lift + .32 * flash);
           const sparkle = k % glintStep === i % glintStep ? 1 : Math.max(flash, smooth(lift / .16));
           const alpha = sparkle * Math.sqrt(1 - lift) * (.24 + .23 * roll + .72 * lift + .57 * flash);
