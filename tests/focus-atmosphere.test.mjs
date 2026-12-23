@@ -53,16 +53,46 @@ function openStage() {
       frame.coverLight = album.material(true);
       window.focusCoverFields.drawBackground(ctx, frame, id);
     } else if (id === 'mist') window.focusMist.drawBackground(ctx, frame);
-    else if (id === 'gold') window.focusGold.drawBackground(ctx, frame);
-    else if (id === 'photon') window.focusPhoton.draw(ctx, frame);
+    else if (id === 'gold') {
+      const paint = window.focusGold.drawBackground(ctx, frame);
+      return { colors: Object.values(paint), modes: [...blends] };
+    } else if (id === 'photon') window.focusPhoton.draw(ctx, frame);
     else if (id === 'sea') {
       window.focusSea.drawBackground(ctx, frame);
       assert.ok(window.focusSea.drawSnapshot(ctx, frame.w, frame.h));
     }
     return { colors: [...stops], modes: [...blends] };
   }
-  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures };
+  const dust = () => window.focusGold.drawBackground(ctx, { w: 96, h: 54, t: time / 1000, text: '' });
+  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures, dust };
 }
+
+test('Stardust tints both particle planes and the ink together, including interrupted fades', () => {
+  const { album, stages, advance, dust, textures } = openStage();
+  const original = dust();
+  const n = textures.length;
+  album.setPalette(sky, '', stages.gold, true);
+  const blue = dust();
+  assert.equal(blue, dust());
+  album.setPalette(red, '', stages.gold, false);
+  assert.deepEqual(dust(), blue);
+  advance(700);
+  const halfway = dust();
+  album.setPalette(rose, '', stages.gold, false);
+  assert.deepEqual(dust(), halfway);
+  advance(1500);
+  const pink = dust();
+  for (const role of ['distance', 'dust', 'edge', 'body', 'crest', 'glint']) {
+    assert.notEqual(blue[role], pink[role], role);
+    assert.notEqual(blue[role], halfway[role], role);
+    assert.ok(blue[role].slice(1, 3) < blue[role].slice(5), role);
+    assert.ok(pink[role].slice(1, 3) > pink[role].slice(5), role);
+  }
+  album.setPalette(null, '', stages.gold, false);
+  advance(1500);
+  assert.deepEqual(dust(), original);
+  assert.equal(textures.length, n);
+});
 
 test('a complete card palette is read-only and clears with missing or disabled projection', () => {
   const { album, stages } = openStage();
@@ -142,6 +172,11 @@ test('six materials keep their native masks and restore the original paint when 
     album.setPalette(red, '', stages[id], true);
     assert.notDeepEqual(draw(id).colors, blue.colors, id);
     album.setPalette(null, '', stages[id], true);
+    if (id === 'gold') {
+      const reset = draw(id);
+      assert.deepEqual(reset.colors, original.colors);
+      assert.deepEqual(reset.modes, ['source-in', 'source-in'], 'retint both layers without rebuilding the grains');
+    }
     assert.deepEqual(draw(id), original, id);
     assert.equal(textures.length, count, id + ' rebuilt a texture during a color change');
   }

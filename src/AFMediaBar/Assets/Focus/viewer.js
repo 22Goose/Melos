@@ -254,6 +254,7 @@
   let displayedPaper = 0;
   let lyricDissolve = null;
   let lyricCanvasHasInk = false;
+  let dustPaint;
   let bgBlurPx = 0;
   let bgNeedsRepaint = true;
   let lastBgPaintStamp = 0;
@@ -1261,7 +1262,14 @@
       } else if (activeStage.engine === 'sea') {
         window.focusSea.drawBackground(bgCtx, frame);
       } else if (activeStage.engine === 'gold') {
-        window.focusGold.drawBackground(bgCtx, frame);
+        const paint = window.focusGold.drawBackground(bgCtx, frame);
+        if (dustPaint !== paint) {
+          dustPaint = paint;
+          const style = document.body.style;
+          style.setProperty('--dust-crest', paint.crest);
+          style.setProperty('--dust-body', paint.body);
+          style.setProperty('--dust-glint', paint.glint);
+        }
       } else if (activeStage.engine === 'photon') {
         window.focusPhoton.draw(bgCtx, { ...frame, text: '' });
       } else if (activeStage.engine === 'amll') {
@@ -1949,7 +1957,7 @@
     const cover = palette ? sleeve.getAttribute('src') : '';
     const silk = activeStage.shaderType === 'silk';
     const resumeDissolve = !initial && silk && backgroundDissolve && !motionQuery.matches && !document.hidden;
-    const instant = motionQuery.matches || (initial && silk) || resumeDissolve;
+    const instant = motionQuery.matches || (initial && (silk || activeStage.engine === 'gold')) || resumeDissolve;
     if (window.focusAlbum.setPalette(palette, cover, activeStage, instant)) {
       bgNeedsRepaint = true;
       if (silk) {

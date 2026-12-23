@@ -167,7 +167,8 @@ test('gold grains follow word cues, reuse each mask and disperse without repaint
       image.data.fill(255);
       return image;
     },
-    putImageData() {}, drawImage() {}, fillRect() {},
+    putImageData() {}, drawImage() {}, fillRect() {}, save() {}, restore() {},
+    createLinearGradient() { return { addColorStop() {} }; },
   };
   const document = { body: { dataset: {} }, createElement: () => ({ width: 32, getContext: () => material }) };
   const glyphs = [...line.text].map((char, index) => ({
@@ -181,9 +182,9 @@ test('gold grains follow word cues, reuse each mask and disperse without repaint
   load('gold.js', window, document);
   load('kinetic-stage.js', window, document);
   function draw(age, options = {}) {
-    const paint = { guide: '', letters: 0, grains: [] };
+    const paint = { guide: '', layers: 0, grains: [] };
     const ctx = {
-      save() {}, restore() {}, drawImage() { paint.letters++; },
+      save() {}, restore() {}, drawImage() { paint.layers++; },
       fillRect(x, y) { paint.grains.push([x, y]); }, fillText(char) { paint.guide += char; },
       createLinearGradient() { return { addColorStop() {} }; },
     };
@@ -192,15 +193,15 @@ test('gold grains follow word cues, reuse each mask and disperse without repaint
     return paint;
   }
   const held = draw(.5);
-  assert.equal(held.letters, 1);
+  assert.equal(held.layers, 2); // Light and grain share one mask.
   assert.equal(held.guide, '天明');
   assert.ok(held.grains.length > 0);
   assert.equal(reads, 1);
   assert.deepEqual(draw(.5, { paused: true }), held);
-  assert.deepEqual(draw(0, { reduced: true }), { guide: '', letters: 3, grains: [] });
-  assert.equal(draw(0, { paused: true }).letters, 3);
+  assert.deepEqual(draw(0, { reduced: true }), { guide: '', layers: 6, grains: [] });
+  assert.equal(draw(0, { paused: true }).layers, 6);
   assert.ok(draw(2.92).grains.length > held.grains.length * 3);
-  assert.deepEqual(draw(3), { guide: '', letters: 0, grains: [] });
+  assert.deepEqual(draw(3), { guide: '', layers: 0, grains: [] });
   assert.deepEqual(draw(.5), held);
   assert.equal(reads, 3);
   window.focusGold.deactivate();

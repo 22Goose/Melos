@@ -344,6 +344,7 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = stage.ink?.stops?.[0] || (stage.polarity === 'light' ? '#102e39' : '#fffaf4');
+    if (stage.id === 'gold') ctx.fillStyle = window.focusGold.guide;
     for (const glyph of plan.glyphs) {
       if (!glyph.inkBounds || glyph.isColorEmoji) continue;
       const ahead = hasWords ? arrival * .51 * (1 - smooth(timing.enters[glyph.index])) : 0;

@@ -2,10 +2,10 @@
    without changing its breaks. Brief lines have room for a little more air. */
 #verse-stack .verse-original[data-brief][data-script="cjk"] { --tracking: .12em; }
 #verse-stack .verse-original[data-brief][data-script="latin"] { --tracking: .015em; }
-/* Gold belongs to the sung line. Leave the translation and adjacent lines
+/* Album colour belongs to the sung line. Leave the translation and adjacent lines
    on a quieter, neutral ink. A timed word keeps its own progress mask. */
 .is-stardust #verse-stack {
-  color: #f4e8db;
+  color: color-mix(in srgb, var(--dust-crest) 38%, #f3f2f1);
   text-shadow: none;
   background: none;
 }
@@ -13,16 +13,24 @@
 .is-stardust #verse-stack .verse-original[data-script="cjk"],
 .is-stardust #photo-line[data-script="cjk"] { --tracking: .018em; letter-spacing: var(--tracking); }
 .is-stardust #photo-line,
-.is-stardust .verse[aria-current="true"] .verse-original { color: #ffdf90; text-shadow: none; }
+.is-stardust .verse[aria-current="true"] .verse-original { color: var(--dust-crest); text-shadow: none; }
 @media (forced-colors: none) {
   @supports (background-clip: text) {
     .is-stardust #photo-line,
     .is-stardust .verse[aria-current="true"] .verse-original:not(:has(> span)),
     .is-stardust .verse[aria-current="true"] .verse-original > span {
-      background-color: #d59247;
+      background-color: color-mix(in srgb, var(--dust-body) 72%, var(--dust-crest));
       background-image: var(--gold-leaf);
+      background-size: 54px 54px;
       background-clip: text;
       color: transparent;
+    }
+    .is-stardust .verse[aria-current="true"] .verse-original > .is-ahead {
+      background-color: var(--dust-crest);
+      opacity: .66;
+    }
+    .is-stardust .verse[aria-current="true"] .verse-original > :is(.is-held, span:not(.is-ahead):has(+ .is-ahead)) {
+      background-color: var(--dust-glint);
     }
   }
 }
