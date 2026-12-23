@@ -262,7 +262,7 @@
       const m = frame.music;
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = .12*m.drive + .044*m.kick + .041*m.spark;
+      ctx.globalAlpha = .20*m.drive + .076*m.kick + .058*m.spark;
       const rim = ctx.createLinearGradient(0,0,frame.w,frame.h);
       rim.addColorStop(0, settings.colorRim);
       rim.addColorStop(.5, 'transparent');

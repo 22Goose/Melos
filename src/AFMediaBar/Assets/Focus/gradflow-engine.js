@@ -237,15 +237,15 @@
           tuv.y *= ratio;
           float frequency = 5.0 * u_scale;
           // Neon: the two coloured banks compress towards their shared seam.
-          float amplitude = 30.0 / (1.0 + 0.36 * u_music.x + 0.7 * u_music.w);
+          float amplitude = 30.0 / (1.0 + 0.75 * u_music.x + 1.30 * u_music.w);
           float speed = u_time2 * 2.0 + u_travel * 0.45;
           tuv.x += sin(tuv.y * frequency + speed) / amplitude;
           tuv.y += sin(tuv.x * frequency * 1.5 + speed) / (amplitude * 0.5);
           vec3 layer1 = mix(u_color1, u_color2, S(-0.3, 0.2, (tuv * Rot(radians(-5.0))).x));
           vec3 layer2 = mix(u_color2, u_color3, S(-0.3, 0.2, (tuv * Rot(radians(-5.0))).x));
-          float seam = 1.0 - S(-0.2, 0.05, tuv.y + (0.012 * u_music.z + 0.034 * u_music.w) * sin(tuv.x * 8.0 + speed));
+          float seam = 1.0 - S(-0.2, 0.05, tuv.y + (0.022 * u_music.z + 0.087 * u_music.w) * sin(tuv.x * 8.0 + speed));
           vec3 field = mix(layer1, layer2, seam);
-          return field + (u_color1 + u_color3) * (0.13 * u_music.y * seam * (1.0 - seam));
+          return field + (u_color1 + u_color3) * ((0.31 * u_music.y + 0.24 * u_music.x) * seam * (1.0 - seam));
         }
       `,
     },
@@ -256,9 +256,9 @@
           float y = uv.y;
           // Inferno: set three tides in motion at different depths. The
           // uppermost crest catches the bright attack without whitening the sea.
-          float wave1 = sin(uv.x * PI * u_scale * 0.8 + u_time2 * 0.5 + u_travel * 0.10) * (0.1 + 0.026 * u_music.z);
-          float wave2 = sin(uv.x * PI * u_scale * 0.5 + u_time2 * 0.3 + u_travel * 0.06) * (0.15 + 0.05 * u_music.w);
-          float wave3 = sin(uv.x * PI * u_scale * 1.2 + u_time2 * 0.8 + u_travel * 0.27) * (0.2 + 0.025 * u_music.x);
+          float wave1 = sin(uv.x * PI * u_scale * 0.8 + u_time2 * 0.5 + u_travel * 0.10) * (0.1 + 0.043 * u_music.z);
+          float wave2 = sin(uv.x * PI * u_scale * 0.5 + u_time2 * 0.3 + u_travel * 0.06) * (0.15 + 0.096 * u_music.w);
+          float wave3 = sin(uv.x * PI * u_scale * 1.2 + u_time2 * 0.8 + u_travel * 0.27) * (0.2 + 0.042 * u_music.x);
           float pattern = smoothstep(0.0, 1.0, clamp(y + wave1 + wave2 + wave3, 0.0, 1.0));
           vec3 color;
           if (pattern < 0.33) {
@@ -269,7 +269,7 @@
             color = mix(u_color3, u_color1, smoothstep(0.66, 1.0, pattern));
           }
           color += sin(uv.x * PI * 2.0 + u_time2) * cos(uv.y * PI * 1.5 + u_time2 * 0.7) * 0.02;
-          color += u_color3 * u_music.y * (1.0 - smoothstep(0.0, 0.045, abs(pattern - 0.55))) * 0.07;
+          color += u_color3 * u_music.y * (1.0 - smoothstep(0.0, 0.085, abs(pattern - 0.55))) * 0.19;
           return clamp(color, 0.0, 1.0);
         }
       `,
@@ -297,13 +297,17 @@
           vec2 axis = vec2(u_weave.x + p.x * u_weave.y + 0.24 * u_weave.w,
                            u_weave.x * 0.5 + p.y * u_weave.y - u_weave.z - u_weave.w);
           float thread = dot(p, axis) * 4.0 - u_travel;
+          // The vertical threads run in columns. A plume opens from its foot.
+          thread += u_weave.z * sin(p.x * 13.0) + u_weave.w * (3.0 * p.x * p.x);
           float sweep = sin(thread);
           // Cyber flows diagonally, Cosmic opens outwards, Matrix tracks
           // vertical filaments and Plasma lifts folds in a rising plume.
           vec2 foldMotion = vec2(u_weave.x - p.y * u_weave.y + p.x * u_weave.z,
                                  u_weave.w + p.x * u_weave.y - u_weave.z);
-          centeredUv += foldMotion * (0.015 * u_music.z + 0.022 * u_music.x + 0.075 * u_music.w) * sweep;
-          d += (0.07 * u_music.z + 0.16 * u_music.w) * cos(thread);
+          centeredUv += foldMotion * (0.028 * u_music.z + 0.050 * u_music.x + 0.146 * u_music.w) * sweep;
+          float billow = 0.11 * u_music.x + 0.25 * u_music.w;
+          centeredUv += billow * vec2(p.x * u_weave.w, p.y * u_weave.y) * cos(thread * 0.5);
+          d += (0.12 * u_music.z + 0.29 * u_music.w) * cos(thread);
           vec3 patterns = vec3(
             cos(centeredUv.x * d + a) * 0.5 + 0.5,
             cos(centeredUv.y * a + d) * 0.5 + 0.5,
@@ -319,7 +323,7 @@
           float pearl = smoothstep(0.64, 0.98, u_pocket.r);
           float ridge = smoothstep(0.52, 0.98, patterns.x * patterns.z);
           vec3 sheen = mix(u_color3, u_color2, u_weave.y);
-          finalColor = mix(finalColor, sheen, (0.14 * u_music.y + 0.13 * u_music.w) * ridge * (0.6 + 0.4 * sweep));
+          finalColor = mix(finalColor, sheen, (0.30 * u_music.y + 0.26 * u_music.w + 0.16 * u_music.x) * (0.18 + 0.82 * ridge) * (0.5 + 0.5 * sweep));
           return mix(finalColor, originalPattern * finalColor, mix(0.30, 0.045, pearl));
         }
       `,
@@ -336,7 +340,7 @@
           // Purple vapour rolls upward. Ink spreads laterally and pools
           // at the edges. Integrate advection before adding small detail.
           float ink = u_weave.x;
-          float iTime = u_time2 + u_travel * mix(0.18, 0.09, ink);
+          float iTime = u_time2 + u_travel * mix(0.21, 0.125, ink);
           for (int i = 1; i < 10; i++) {
             vec2 newp = p;
             float fi = float(i);
@@ -345,11 +349,12 @@
             p = newp;
           }
           float curl = sin(p.x - p.y - u_travel);
-          p += vec2(ink, ink - 1.0) * (0.13 * u_music.x + 0.39 * u_music.w) * curl;
+          p += vec2(ink, ink - 1.0) * (0.245 * u_music.x + 0.67 * u_music.w) * curl;
+          p.y += ink * (0.19 * u_music.x + 0.41 * u_music.w) * sin(p.x + u_travel * 0.58);
           float greenPattern = clamp(1.0 - sin(p.y + 0.08 * u_music.z * curl), 0.0, 1.0);
           float bluePattern = sin(p.x + p.y) * 0.5 + 0.5;
           vec3 color12 = mix(u_color1, u_color2, greenPattern);
-          bluePattern += u_music.y * (0.3 - 0.56 * ink) * bluePattern * (1.0 - bluePattern);
+          bluePattern += u_music.y * (0.56 - 1.06 * ink) * bluePattern * (1.0 - bluePattern);
           return clamp(mix(color12, u_color3, bluePattern), 0.0, 1.0);
         }
       `,
@@ -382,11 +387,11 @@
           vec2 c3 = vec2((0.5 + 0.3 * sin(t * 0.6 + 2.0)) * ratio, 0.5 + 0.35 * cos(t * 0.9 + 4.0));
           // Separate pigment pools drift through one another on the page.
           vec2 tide = vec2(cos(u_travel * 0.44), sin(u_travel * 0.44));
-          c1 += tide * (0.032 * u_music.z + 0.19 * u_music.w);
-          c2 -= tide * (0.028 * u_music.x + 0.15 * u_music.w);
-          c3 += vec2(-tide.y, tide.x) * (0.022 * u_music.y + 0.13 * u_music.w);
-          float falloff = 1.5 + u_scale * 2.5 + 1.25 * u_music.w;
-          float w1 = exp(-falloff * dot(p - c1, p - c1)) * (1.0 + u_music.x * 0.29);
+          c1 += tide * (0.058 * u_music.z + 0.33 * u_music.w);
+          c2 -= tide * (0.082 * u_music.x + 0.29 * u_music.w);
+          c3 += vec2(-tide.y, tide.x) * (0.045 * u_music.y + 0.27 * u_music.w);
+          float falloff = 1.5 + u_scale * 2.5 + 2.5 * u_music.w;
+          float w1 = exp(-falloff * dot(p - c1, p - c1)) * (1.0 + u_music.x * 0.82);
           float w2 = exp(-falloff * dot(p - c2, p - c2));
           float w3 = exp(-falloff * dot(p - c3, p - c3));
           float wBase = 0.08;
@@ -421,19 +426,21 @@
           float front = 0.22 + 0.56 * auroraBloom(x + 0.06, 0.39) + 0.078 * sin(x * 18.0 - 0.7 - season * 0.45) * pocket + warp * 0.30;
           float back = 0.15 + 0.38 * auroraBloom(x - 1.08, 0.31) - warp * 0.28;
           // A ripple runs down the near hem before reaching the far curtain.
-          front += pocket * sin(10.0 * x - u_travel) * (0.019 * u_music.x + 0.065 * u_music.w);
-          back -= sin(7.0 * x - u_travel + 1.25) * (0.012 * u_music.z + 0.028 * u_music.w);
+          float roll = sin(10.0 * x - u_travel);
+          front += (0.26 + 0.74 * pocket) * (0.055 * u_music.x + 0.123 * u_music.w) * roll;
+          front += 0.095 * u_music.w * (1.0 - pocket);
+          back -= sin(7.0 * x - u_travel + 1.25) * (0.027 * u_music.z + 0.085 * u_music.w);
           float turb = advancedNoise(vec2(x * 9.2 + 1.6, t * 0.11)) * 14.0;
           float fibers = x * min(aspect, 2.5) * 86.0 + turb + t * 0.32;
           float fold = 0.5 + 0.5 * sin(fibers + sin(fibers * 0.41) * 1.3);
           float ribs = fold * fold * (0.42 + 0.52 * pocket) + 0.18 * sin(17.0 * x + warp * 30.0);
           float nearWeight = 0.08 + 0.62 * pocket + 0.24 * auroraBloom(x - 0.62, 0.20);
-          float mint = auroraSheet(front - y, 0.12 + 0.10 * pocket + 0.085 * u_music.w, ribs, turn) * nearWeight;
-          mint *= 1.0 + 0.37 * ribs * u_music.y;
+          float mint = auroraSheet(front - y, 0.12 + 0.10 * pocket + 0.155 * u_music.w, ribs, turn) * nearWeight;
+          mint *= 1.0 + 0.64 * ribs * u_music.y + 0.55 * u_music.w * (1.0 - roll);
           float returnHem = front + (0.064 + 0.080 * sin(16.5 * x + season * 0.58)) * pocket;
           mint += auroraSheet(returnHem - y, 0.095, 0.24 + 0.48 * ribs, turn) * pocket * 0.45;
           float right = auroraBloom(x - 0.92, 0.33);
-          float indigo = auroraSheet(back - y, 0.19, 0.36 + 0.25 * sin(fibers * 0.51 + 1.65), auroraBloom(x - 0.92, 0.08)) * right * 0.66;
+          float indigo = auroraSheet(back - y, 0.19, 0.36 + 0.25 * sin(fibers * 0.51 + 1.65), auroraBloom(x - 0.92, 0.08)) * right * (0.66 + 0.46 * u_music.w + 0.22 * u_music.x);
           // Carry the two curtains into the horizon and the diffuse airglow.
           vec3 horizon = mix(vec3(0.028, 0.040, 0.108), u_color3 * 0.098, u_album);
           vec3 airglow = mix(vec3(0.010, 0.064, 0.068), u_color1 * 0.078, u_album);
@@ -453,16 +460,18 @@
           float a = atan(p.y, p.x);
           float radius = 0.58 / sqrt(max(u_scale, 0.05));
           // The dark disc stays centred. Only its penumbra and hot edge move.
-          radius += 0.016 * u_music.x + 0.059 * u_music.w;
+          radius += 0.034 * u_music.x + 0.093 * u_music.w;
           float wobble = 0.007 * sin(a * 3.0 + t * 0.7) + 0.004 * sin(a * 5.0 - t * 0.5);
           float d = r - radius - wobble;
           float away = max(d, 0.0);
           float arc = 0.5 + 0.5 * cos(a - t * 0.35 - 1.2 - 0.31 * u_travel);
           arc *= arc;
           float outside = smoothstep(-0.05, 0.0, d);
-          float corona = exp(-away * (6.5 - 4.0 * arc)) * outside;
+          float plume = (0.5 + 0.5 * sin(7.0 * a - u_travel + 1.7 * sin(3.0 * a + t))) * arc;
+          float corona = exp(-away * (6.5 - 4.0 * arc)) * outside *
+            (1.0 + plume * (1.3 * u_music.w + 0.84 * u_music.x));
           float rim = exp(-abs(d) * (46.0 - 13.0 * u_music.y));
-          float flare = exp(-away * (2.2 - 0.7 * u_music.w)) * arc * outside * (1.0 + 0.29 * u_music.z);
+          float flare = exp(-away * (2.2 - 0.7 * u_music.w)) * arc * outside * (1.0 + 0.51 * u_music.z + 0.68 * u_music.x);
           vec3 color = u_color2 * (1.0 - 0.45 * smoothstep(0.0, 1.8, r));
           color *= mix(0.4, 1.0, smoothstep(-0.3, 0.02, d));
           color += u_color1 * (corona * (0.5 + 0.5 * arc) + flare * 0.35);
@@ -482,7 +491,8 @@
           vec2 coord = centered(uv);
           vec2 current = mix(coord, vec2(0.55, -0.21), amber);
           float wave = sin(mix(length(coord), coord.y, amber) * 14.0 - u_travel * 1.45);
-          coord += current * wave * (0.014 * u_music.x + 0.021 * u_music.w);
+          coord += current * wave * (0.029 * u_music.x + 0.048 * u_music.w);
+          coord.x += amber * (0.032 * u_music.x + 0.064 * u_music.w) * sin(5.0 * coord.y - 0.52 * u_travel);
           vec2 p = coord * TAU * 0.55 * u_scale - 250.0;
           vec2 i = p;
           float t = time * 0.6 + mix(0.11, 0.065, amber) * u_travel;
@@ -495,7 +505,7 @@
           }
           c /= 5.0;
           c = 1.17 - pow(c, 1.4);
-          float light = pow(abs(c), 8.0) * (1.0 + 0.34 * u_music.y + 0.17 * u_music.z);
+          float light = pow(abs(c), 8.0) * (1.0 + 0.53 * u_music.y + 0.24 * u_music.z + 0.40 * u_music.w * wave);
           vec3 color = mix(u_color2, u_color1, clamp(light * 1.4 + uv.y * 0.3, 0.0, 1.0));
           color = mix(color, u_color3, clamp(light * light * 1.3, 0.0, 1.0));
           return clamp(color, 0.0, 1.0);
@@ -536,13 +546,13 @@
           // A light front catches the dust, with nearer stars drifting
           // faster than the distant layer. Keep the gaseous structure fixed.
           float along = dot(p, vec2(0.89, -0.45));
-          float wave = smoothstep(0.35, 1.0, cos(4.0 * along - u_travel));
+          float wave = smoothstep(-0.36, 1.0, cos(4.0 * along - u_travel));
           filament *= 1.0 + wave * (0.43 * u_music.z + 0.91 * u_music.x);
           float glow = smoothstep(0.25, 0.7, gas) * cloud;
           float core = smoothstep(0.42, 0.74, gas) * cloud;
           vec3 light = mix(u_color1 * glow * 1.15, u_color3 * 1.15, core * core * 0.85)
                      + u_color3 * filament * glow * 0.4;
-          light *= (1.0 - 0.6 * dust) * (1.0 + 0.52 * wave * u_music.w);
+          light *= (1.0 - 0.6 * dust) * (1.0 + wave * (1.08 * u_music.w + 0.81 * u_music.x) - 0.3 * (1.0 - wave) * u_music.w);
           vec3 color = u_color2 * (0.3 + 0.5 * vfbm3(p * 0.7 + 7.0));
           vec2 drift = vec2(0.0025, -0.00125) * u_travel;
           float stars = starLayer(c + drift, 46.0, 0.1, time) + starLayer(c + 3.7 + drift * 4.0, 17.0, 0.05, time * 0.7) * 1.5;
@@ -563,12 +573,14 @@
           vec2 d = p - source;
           float angle = atan(d.x, -d.y);
           float dist = length(d);
-          float a = angle * (6.0 * u_scale);
+          // Narrow shafts fan apart from the same point high above the lyric.
+          float a = angle * (6.0 * u_scale) / (1.0 + 0.21 * u_music.w);
+          a += sin(angle * 5.0 - u_travel * 0.64) * (0.12 * u_music.x + 0.34 * u_music.w);
           float shaft = vnoise(vec2(a + t * 0.15, t * 0.1)) * 0.6
                       + vnoise(vec2(a * 2.3 - t * 0.22, 3.0 + t * 0.07)) * 0.4;
           shaft = pow(shaft, 1.6);
           float falloff = exp(-dist * 1.35) * smoothstep(1.45, 0.2, abs(angle));
-          float beam = shaft * falloff * (2.3 + 0.35 * u_music.x + 0.2 * u_music.z);
+          float beam = shaft * falloff * (2.3 + 0.88 * u_music.x + 0.41 * u_music.z + 0.94 * u_music.w);
           beam *= 1.0 + 0.16 * u_music.y * smoothstep(0.48, 0.84, shaft);
           vec3 color = mix(u_color2 * 0.55, u_color2, uv.y);
           color += u_color1 * beam;
@@ -605,8 +617,9 @@
           vec3 color = mix(u_color2, u_color1, smoothstep(0.25, 0.8, h));
           // Pass light from one contour to the next instead of shifting
           // the ten fine isolines back and forth on each drum transient.
-          float crest = smoothstep(0.42, 1.0, cos(v * 1.38 - u_travel * 1.74)) * margin;
-          float bank = exp(-distPx * 0.24) * crest * (0.29 * u_music.x + 0.38 * u_music.w);
+          float crest = smoothstep(0.42, 1.0, cos(v * 1.38 - u_travel * 1.14)) * margin;
+          float bank = exp(-distPx * (0.23 - 0.14 * u_music.w)) * crest * (0.40 * u_music.x + 0.53 * u_music.w);
+          color += (u_color1 - u_color2) * crest * (0.21 * u_music.x + 0.37 * u_music.w);
           color = mix(color, u_color3, bank);
           color = mix(color, u_color3, line * (0.85 + 0.14 * u_music.y * crest - 0.08 * u_music.z * (1.0 - crest)));
           return clamp(color, 0.0, 1.0);
@@ -631,13 +644,15 @@
           // Fixed glass ribs refract a passing light. Their edges never
           // slide relative to one another, even on a strong attack.
           float pass = 0.5 + 0.5 * sin(floor(x) * 0.41 - u_travel);
-          float lens = 1.7 + pass * (0.26 * u_music.x + 0.59 * u_music.w);
+          float lens = 1.7 + pass * (0.49 * u_music.x + 1.02 * u_music.w);
           float bent = (floor(x) + 0.5 + sin(f * PI) * lens) / ribs;
-          vec3 color = softField(vec2(bent, p.y + 0.11 * pass * u_music.z), time);
+          float caustic = pass * pass * (0.18 * u_music.x + 0.36 * u_music.w);
+          vec3 color = softField(vec2(bent + caustic, p.y + 0.19 * pass * u_music.z - caustic), time);
+          color = mix(color, u_color3, caustic * 0.68);
           float edge = smoothstep(0.38, 0.5, abs(f));
           float sheen = pow(1.0 - abs(f) * 2.0, 4.0);
           color *= 1.0 - edge * 0.22;
-          color += sheen * (0.07 + 0.10 * pass * u_music.y);
+          color += sheen * (0.07 + 0.19 * pass * u_music.y + 0.27 * caustic);
           return clamp(color, 0.0, 1.0);
         }
       `,
@@ -646,7 +661,7 @@
       helpers: ['rot'],
       code: `
         vec3 shade(vec2 uv, float time) {
-          vec2 q = Rot(0.6) * centered(uv) * 2.0 * u_scale;
+          vec2 q = Rot(0.6 + 0.13 * u_music.w * sin(0.32 * u_travel)) * centered(uv) * 2.0 * u_scale;
           float t = time * 0.6;
           float pixel = 2.0 * u_scale / max(u_resolution.y, 1.0);
           vec3 color = mix(u_color2, u_color2 * 0.45, clamp(length(centered(uv)) * 1.3, 0.0, 1.0));
@@ -656,8 +671,8 @@
             float crease = (fi - 2.5) * 0.4
                          + 0.26 * sin(q.x * (1.05 + 0.12 * fi) + fi * 1.9 + t * (0.25 + 0.05 * fi))
                          + 0.1 * bend * q.x * q.x;
-            float flex = sin(q.x * 1.8 + fi * 0.83 - u_travel * 0.82);
-            crease += flex * (0.022 * u_music.x + 0.067 * u_music.w);
+            float flex = sin(q.x * 1.8 + fi * 0.83 - u_travel * 0.53);
+            crease += flex * (0.03 * u_music.x + 0.087 * u_music.w);
             float s = q.y - crease;
             float pane = smoothstep(-pixel, pixel, s);
             float back = max(s, 0.0);
@@ -698,9 +713,9 @@
           // Modulate ink coverage at each dot centre, keeping the 30° screen
           // and the open paper behind the verse in exact registration.
           float pass = sin(cp.x * 9.0 + cp.y * 4.0 - u_travel * 1.35);
-          radius *= 1.0 + (1.0 - paper) * (0.12 * u_music.x + 0.22 * u_music.w) * pass;
-          radius += (1.0 - paper) * 0.094 * u_music.w * (0.5 + 0.5 * pass);
-          tint += (1.0 - paper) * (0.055 * u_music.y + 0.05 * u_music.z * pass);
+          radius *= 1.0 + (1.0 - paper) * (0.24 * u_music.x + 0.37 * u_music.w) * pass;
+          radius += (1.0 - paper) * (0.17 * u_music.w + 0.06 * u_music.x) * (0.5 + 0.5 * pass);
+          tint += (1.0 - paper) * (0.11 * u_music.y + 0.12 * u_music.z * pass);
           float pixel = cells / max(u_resolution.y, 1.0);
           float dotMask = 1.0 - smoothstep(radius - pixel, radius + pixel, length(f));
           vec3 ink = mix(u_color1, u_color3, smoothstep(0.4, 0.65, tint));
@@ -724,7 +739,7 @@
           q += 0.22 * vec2(sin(q.y * 3.1 - t * 0.4 + 1.3), cos(q.x * 2.7 + t * 0.3 + 2.1));
           float base = dot(q, vec2(0.75, 0.66)) * 0.85 + t * 0.06 + 0.023 * u_travel;
           float spread = 0.13 + 0.05 * sin(q.x * 1.1 - q.y * 0.7 + t * 0.3);
-          spread += 0.016 * u_music.x + 0.055 * u_music.w;
+          spread += 0.026 * u_music.x + 0.084 * u_music.w;
           vec3 beam = u_color1 * prismBand(base - spread)
                     + u_color2 * prismBand(base)
                     + u_color3 * prismBand(base + spread);
@@ -733,7 +748,7 @@
                      + u_color2 * prismBand(far)
                      + u_color1 * prismBand(far + spread * 1.6);
           vec3 color = (u_color1 + u_color2 + u_color3) * 0.035;
-          color += ghost * (0.22 + 0.16 * u_music.y);
+          color += ghost * (0.22 + 0.24 * u_music.y + 0.14 * u_music.w);
           color += beam * (1.0 + 0.075 * u_music.z);
           return 1.0 - exp(-color * 1.2);
         }
@@ -763,9 +778,12 @@
             float seed = fi * 3.3;
             float x = p.x * (0.95 + depth * 0.75) * u_scale + fi * 13.7 + t * (0.03 + depth * 0.09);
             // Wind passes over the foreground faster than distant crests.
-            x += u_travel * (0.006 + depth * depth * 0.063);
-            float amp = 0.1 + depth * (0.1 + 0.028 * u_music.w);
+            x += u_travel * (0.014 + depth * depth * 0.112);
+            float amp = 0.1 + depth * (0.1 + 0.085 * u_music.w);
+            float wind = sin(2.1 * x - u_travel * 0.79);
             float crest = 0.64 - depth * 0.6 + duneCrest(x, seed) * amp;
+            crest += (0.024 + 0.054 * depth) * u_music.w * (0.9 + wind);
+            crest += (0.010 + 0.024 * depth) * u_music.x * sin(2.6 * x - u_travel * 0.57);
             float d = crest - p.y;
             float below = smoothstep(-0.003, 0.003, d);
             float fall = max(d, 0.0);
@@ -775,7 +793,7 @@
             vec3 sunlit = mix(u_color1, u_color3, 0.12 + 0.3 * exp(-fall * 7.0));
             vec3 shadow = mix(u_color1 * 0.5, u_color2, depth * depth);
             vec3 layer = mix(shadow, sunlit, lit);
-            layer = mix(layer, u_color3, exp(-fall * (60.0 - 19.0 * u_music.x)) * (0.25 + 0.35 * lit + 0.25 * u_music.y));
+            layer = mix(layer, u_color3, exp(-fall * (60.0 - 18.0 * u_music.x - 24.0 * u_music.w)) * (0.25 + 0.35 * lit + 0.23 * u_music.y + 0.16 * u_music.w * wind));
             layer = mix(layer, haze, (1.0 - depth) * 0.45);
             color = mix(color, layer, below);
           }
@@ -789,11 +807,11 @@
         vec3 shade(vec2 uv, float time) {
           float x = uv.x - 0.5;
           float t = time * 0.5;
-          float rise = 0.42 * u_scale + 0.034 * u_music.z + 0.097 * u_music.w;
+          float rise = 0.42 * u_scale + 0.054 * u_music.z + 0.175 * u_music.w;
           float body = rise + 0.15 * sin(x * 2.6 + t * 0.5 + 0.7) + 0.04 * sin(x * 5.3 - t * 0.35);
           float hot = rise * 0.32 + 0.1 * sin(x * 2.1 - t * 0.4 + 2.2) + 0.03 * sin(x * 4.7 + t * 0.3);
           float reflection = 0.5 + 0.5 * sin(x * 9.0 - u_travel);
-          hot += (0.046 * u_music.x + 0.077 * u_music.w) * reflection;
+          hot += (0.069 * u_music.x + 0.136 * u_music.w) * reflection;
           float glow = smoothstep(0.34, -0.3, uv.y - body);
           float core = smoothstep(0.26, -0.2, uv.y - hot);
           glow *= glow;
@@ -1440,11 +1458,13 @@
     // Displace light quickly, but give large folds and cloud banks inertia.
     // Integrating distance means a beat can move a wave without rewinding
     // its crest when the drum falls silent.
-    m[0] = follow(m[0], music?.kick, dt, .064, .138);
+    m[0] = follow(m[0], music?.kick, dt, .045, .13);
     m[1] = follow(m[1], music?.spark, dt, .036, .103);
     m[2] = follow(m[2], music?.energy, dt, .28, .47);
     m[3] = follow(m[3], music?.drive, dt, .19, .37);
-    state.travel += dt * (m[0] * 1.9 + m[2] * .44 + m[3] * 1.65);
+    // Sustained lift carries the pattern further on each downbeat.
+    // The phase never runs backwards as the envelope releases.
+    state.travel += dt * (m[0] * (2.8 + 1.9 * m[3]) + m[2] * .52 + m[3] * 2.68);
   }
 
   function render(w, h, dt, stage, coupling, reduced, paused = false, targetMaxEdge = 0, music) {
@@ -1549,7 +1569,7 @@
     // render() has already integrated the pose, even if WebGL is unavailable.
     // Reuse it for the fallback and its short dissolve into the compiled scene.
     const [kick, spark, energy, drive] = state.music;
-    const sway = reduced ? 0 : Math.sin(state.time * 0.65 + state.travel * .22) * (0.18 + .08 * drive);
+    const sway = reduced ? 0 : Math.sin(state.time * 0.65 + state.travel * .22) * (0.18 + .16 * drive);
     // Keep the middle of the fallback on the same side of the ink as the
     // shader, including presets whose second stop is a bright highlight.
     const c1 = channels(cfg.color1);
@@ -1561,9 +1581,9 @@
     grad.addColorStop(1, 'rgb(' + c3 + ')');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
-    const x = w * (.28 + .09 * energy * Math.sin(state.travel));
-    const y = h * (.34 + .11 * drive * Math.cos(state.travel * .5));
-    const bloom = ctx.createRadialGradient(x, y, 0, x, y, Math.max(w, h) * (.65 + .11 * kick));
+    const x = w * (.28 + .14 * energy * Math.sin(state.travel));
+    const y = h * (.34 + .19 * drive * Math.cos(state.travel * .5));
+    const bloom = ctx.createRadialGradient(x, y, 0, x, y, Math.max(w, h) * (.65 + .19 * kick));
     bloom.addColorStop(0, 'rgba(' + c3 + ',' + (.34 + .09 * spark) + ')');
     bloom.addColorStop(1, 'rgba(' + c2 + ',0)');
     ctx.fillStyle = bloom;

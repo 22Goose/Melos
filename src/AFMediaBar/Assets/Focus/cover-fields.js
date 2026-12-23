@@ -5,7 +5,7 @@
   function filmEdge(y,t,music) {
     return .19 + y * .50 - .19 * Math.sin(y*3.1 + .25 + Math.sin(t*.060)*.4)
       + .033 * Math.sin(t*.083 + y*4.2)
-      + (music ? (.025*music.energy+.049*music.drive)*Math.sin(3.3*y-.32*t) : 0);
+      + (music ? (.046*music.energy+.098*music.drive)*Math.sin(3.3*y-.45*t)+.018*music.kick : 0);
   }
   function tideHeight(x,t) {
     return .48 - .21*x + .18*Math.sin(x*5.25+.68+t*.049)
@@ -52,19 +52,19 @@
     // taking the darker album pigment. The two edges travel together.
     g.fillStyle=paint(light,'#3e1729',1,.15,.68,.16);g.fillRect(0,0,1,1);
     const amount = light?.amount || 0;
-    const {energy=0,drive=0,spark=0}=music||{};
+    const {energy=0,drive=0,spark=0,kick=0}=music||{};
     pool(g,.08+.04*Math.sin(t*.081),.12,.62+.08*energy,.75+.14*drive,[
       [0,paint(light,'#ffc378',3,.81,.42,.58+.17*amount)],[.47,paint(light,'#f1774c',1,.59,.52,.23)],[1,'rgba(217,113,88,0)']]);
     pool(g,.90,.76,.62,.85,[
       [0,paint(light,'#38173e',0,.11,.72,.70)],[.60,paint(light,'#482242',1,.19,.75,.31)],[1,'rgba(62,30,51,0)']]);
-    const spread=.165+.022*energy+.04*drive;
+    const spread=.165+.034*energy+.074*drive+.03*kick;
     foldedEdge(g,t,.02,spread,paint(light,'#ffad6e',3,.76,.48),music);
     foldedEdge(g,t,spread+.014,.067,paint(light,'#622142',0,.21,.79),music);
     if (music) {
       // A warm exposure travels along the fold rather than across the text.
-      const y=.5-.44*Math.cos(.45*t);
-      pool(g,filmEdge(y,t,music)+spread*.6,y,.17,.31,[
-        [0,paint(light,'#fff3c4',3,.84,.5,.16*spark+.2*drive)], [1,'rgba(255,206,124,0)']]);
+      const y=.5-.44*Math.cos(.54*t);
+      pool(g,filmEdge(y,t,music)+spread*.54,y,.18+.072*drive,.32+.07*drive,[
+        [0,paint(light,'#fff3c4',3,.84,.5,.18*spark+.38*drive+.17*kick)], [1,'rgba(255,206,124,0)']]);
     }
     pool(g,.73+Math.sin(t*.049)*.10,-.27,.41,.83,[
       [0,paint(light,'#ffdeae',2,.84,.75,.36)],[.6,paint(light,'#de8d7f',1,.64,.78,.13)],[1,'rgba(222,141,127,0)']]);
@@ -123,9 +123,14 @@
     lastLight=light;
     return litGlass;
   }
+  // The shallows swell into view while the far bank recedes.
+  // Use the same moving water surface for the image and glyph refraction.
+  function tideLeft(t,music) {
+    return -.08+.027*Math.sin(t*.068) + (music ? .048*music.drive*Math.sin(t*.43) : 0);
+  }
   function tideOffset(t,music) {
-    return -.075+.028*Math.sin(t*.09+.6)
-      - (music ? .012*music.kick + .033*music.drive*Math.sin(t*.37) : 0);
+    return -.075+.022*Math.sin(t*.09+.6)
+      - (music ? .024*music.kick + .058*music.drive*Math.sin(t*.4) : 0);
   }
   function water(g,t,light,music) {
     if(!waterGlass)waterGlass=makeWaterGlass();
@@ -134,22 +139,22 @@
     pool(g,.80,-.12,.59,.78,[[0,paint(light,'#6284a5',2,.51,.78,.65)],
       [.47,paint(light,'#335e8e',3,.34,.66,.31)],[1,'rgba(45,76,124,0)']]);
     const surface=reflectedGlass(light);
-    const x=-.083+.033*Math.sin(t*.068), y=tideOffset(t,music);
-    g.drawImage(surface,x,y,1.16,1.15);
+    const x=tideLeft(t,music), y=tideOffset(t,music);
+    g.drawImage(surface,x,y,1.16,1.18);
     if (music && music.spark + music.drive > .02) {
       g.save();
       g.globalCompositeOperation='screen';
-      g.globalAlpha*=.22*music.spark+.34*music.drive;
-      g.drawImage(surface,x+.012*music.drive,y+.018*music.kick,1.16,1.15);
+      g.globalAlpha*=.3*music.spark+.5*music.drive+.14*music.kick;
+      g.drawImage(surface,x-.026*music.drive,y-.031*music.kick,1.2,1.22);
       g.restore();
     }
   }
   function waterline(screenX,t,music) {
-    const u=(screenX+.083-.033*Math.sin(t*.068))/1.16;
+    const u=(screenX-tideLeft(t,music))/1.16;
     const near=tideHeight(u,3)+.29-.17*Math.sin(u*3.1);
     let v=near;
     for(let i=0;i<2;i++)v=near-.045*Math.sin(u*10.4+v*5.2)-.026*Math.cos(v*12.7-u*9.3);
-    return v*1.15+tideOffset(t,music);
+    return v*1.18+tideOffset(t,music);
   }
   function drawBackground(g,frame,theme){
     const t=frame.reduced?0:(frame.current ?? frame.t);

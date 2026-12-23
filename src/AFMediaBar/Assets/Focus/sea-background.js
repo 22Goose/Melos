@@ -259,7 +259,7 @@
         image.data[i] = 208;
         image.data[i+1] = 251;
         image.data[i+2] = 255;
-        image.data[i+3] = 255*edge*edge / (1 + 64*ridge*ridge);
+        image.data[i+3] = 255*edge*edge / (1 + 32*ridge*ridge);
       }
     }
     g.putImageData(image, 0, 0);
@@ -270,15 +270,15 @@
 
   function sunlight(frame) {
     const m = !frame.reduced && frame.music;
-    gleam = m ? .12*m.energy + .19*m.spark + .09*m.kick + .32*m.drive : 0;
+    gleam = m ? .11*m.energy + .24*m.spark + .21*m.kick + .44*m.drive : 0;
     if (gleam < .004) {
       if (caustics) caustics.style.opacity = '0';
       return;
     }
     caustics ??= makeCaustics();
     const t = frame.current ?? frame.t;
-    driftX = .048*Math.sin(t*.21);
-    driftY = .042*Math.sin(t*.29 + 1.3) - .006*m.kick;
+    driftX = .048*Math.sin(t*.29) + .019*m.drive*Math.sin(t*.84);
+    driftY = .039*Math.sin(t*.37 + 1.3) - .012*m.kick + .019*m.drive*Math.cos(t*.84);
     caustics.style.opacity = gleam.toFixed(3);
     caustics.style.transform = 'translate(' + (driftX*100).toFixed(2) + '%, ' + (driftY*100).toFixed(2) + '%)';
   }

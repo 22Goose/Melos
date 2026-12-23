@@ -79,6 +79,20 @@ test('a refrain carries a wave forward even after a kick fades, without snapping
   assert.equal(draw(blue, null).u_travel, 0);
 });
 
+test('the same downbeat travels further in a refrain across all materials', () => {
+  const { stages, flow, draw } = openStage();
+  for (const stage of stages) {
+    function attack(drive) {
+      flow.deactivate();
+      flow.setStage(stage, true);
+      let held;
+      for (let i = 0; i < 45; i++) held = draw(stage, { energy: .65, drive });
+      return draw(stage, { energy: .65, drive, kick: .9 }).u_travel - held.u_travel;
+    }
+    assert.ok(attack(.88) > 2.2 * attack(0), stage.id);
+  }
+});
+
 test('without WebGL the 2D fallback shares the same rhythm and holds its position', () => {
   const { stages, draw, flow } = openStage('minimal', true);
   function read(music, paused) {

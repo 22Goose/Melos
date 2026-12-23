@@ -288,12 +288,12 @@
     // Send a single short reflection down each bank on the attack.
     // A held bass note cannot repeatedly restart the same reflection.
     if (kick < .21) atmosphere.armed = true;
-    if (!paused && atmosphere.armed && kick > .48 && time - atmosphere.crestStart > .32) {
+    if (!paused && atmosphere.armed && kick > .48 && time - atmosphere.crestStart > .51) {
       atmosphere.crestStart = time;
       atmosphere.armed = false;
     }
     const run = reduced ? 0 : (current ?? t);
-    const progress = (time - atmosphere.crestStart) / .82;
+    const progress = (time - atmosphere.crestStart) / .56;
     const sweep = !reduced && progress >= 0 && progress < 1 ? Math.sin(progress * Math.PI) : 0;
     ctx.save();
     const sway = Math.sin(time * .086);
@@ -310,27 +310,48 @@
       ctx.restore();
     }
     const glint=pigment?.tone('#d7dcda',3,.83,.90);
+    // Bend long strands away from the fixed weave. Counter-propagating
+    // crests cross the upper and lower banks without moving the lyric.
+    const lift = .028*kick + .063*drive;
+    if(lift > .0004) {
+      ctx.save();
+      ctx.globalCompositeOperation='screen';
+      ctx.strokeStyle=glint||'#c4ddeb';
+      for(let bank=0;bank<2;bank++){
+        const sign=bank ? -1 : 1;
+        const angle=run*.61*sign;
+        for(let i=0;i<14;i++){
+          const v=(i-6.5)/7;
+          const bend=lift*(1-.48*v*v);
+          ctx.lineWidth=(i%5===0?2.6:.87)*Math.max(.68,h/850);
+          ctx.globalAlpha=(.08*kick+.16*drive+.065*spark)*(1-.38*Math.abs(v));
+          fiberPath(ctx,w,h,0,1,v,bank,angle+v,sign*bend);
+        }
+      }
+      ctx.restore();
+    }
     for(const light of atmosphere.glints){
       const midpoint=((light.start + run*light.speed)%1.3)-.14;
-      const length=(.022+.017*(1+Math.sin(light.phase)))*(1+.75*drive+.32*kick);
+      const length=(.022+.017*(1+Math.sin(light.phase)))*(1+1.44*drive+.68*kick);
       const gradient=ctx.createLinearGradient((midpoint-length)*w,0,(midpoint+length)*w,0);
       gradient.addColorStop(0,'transparent');
-      const opacity = Math.min(.9, light.alpha*(1+.72*(pigment?.amount||0)+.72*spark+.46*drive));
+      const opacity = Math.min(.9, light.alpha*(1+.72*(pigment?.amount||0)+1.1*spark+.89*drive+.48*kick));
       gradient.addColorStop(.57,glint
         ? glint+Math.round(opacity*255).toString(16).padStart(2,'0')
         : 'rgba(215,220,218,'+opacity+')');
       gradient.addColorStop(1,'transparent');
-      ctx.strokeStyle=gradient;ctx.lineWidth=.63+.46*drive;
+      ctx.strokeStyle=gradient;ctx.lineWidth=.63+.8*drive+.27*kick;
       fiberPath(ctx,w,h,midpoint-length,midpoint+length,light.band,light.bank,light.phase,.002);
       if(sweep>0 && light.alpha>.15){
         const travel=1.28*progress-.14+.085*Math.sin(light.phase);
         const x=light.bank ? 1-travel : travel;
-        const width=.052+.063*drive;
+        const width=.097+.105*drive;
         const crest=ctx.createLinearGradient((x-width)*w,0,(x+width)*w,0);
         crest.addColorStop(0,'transparent');
         crest.addColorStop(light.bank ? .28 : .72,glint||'#d5e8f5');
         crest.addColorStop(1,'transparent');
-        ctx.globalAlpha=sweep*light.alpha*(.82+drive+.45*spark);
+        ctx.lineWidth=1.55+1.82*drive;
+        ctx.globalAlpha=Math.min(.85,sweep*light.alpha*(1.68+1.25*drive+.67*spark));
         ctx.strokeStyle=crest;
         fiberPath(ctx,w,h,x-width,x+width,light.band,light.bank,light.phase,.002);
         ctx.globalAlpha=1;

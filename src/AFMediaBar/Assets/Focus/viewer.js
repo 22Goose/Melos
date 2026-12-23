@@ -1365,7 +1365,7 @@
       // Carry the materials forward, never accelerate the song or glyph clock.
       if (!isPaused) {
         const { energy, drive, kick } = frame.music;
-        currentTravel += Math.min(.08, dt) * (.34 * (energy || 0) + 1.4 * drive + .81 * kick);
+        currentTravel += Math.min(.08, dt) * (.45 * (energy || 0) + 2.55 * drive + (1.23 + .95 * drive) * kick);
       }
     }
     frame.current = staticMode ? 0 : frame.t + currentTravel;

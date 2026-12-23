@@ -311,9 +311,9 @@
     // The source mesh has a bass input of its own. Film responds slowly to
     // the phrase; water rolls forward on the downbeat.
     const tide = theme === 'tide';
-    const flow = frozen ? 0 : (6 + (tide ? 4.2 : 2.7)*drive + (tide ? 2*kick : energy)) * (frame.flow ?? 1);
+    const flow = frozen ? 0 : (6 + (tide ? 7.8 : 5.9)*drive + (tide ? 3.8*kick : 1.8*energy)) * (frame.flow ?? 1);
     if (!frame.paused || frame.reduced)
-      mesh.setLowFreqVolume(frame.reduced ? .08 : .08 + (tide ? .51*kick : .22*energy) + .17*drive);
+      mesh.setLowFreqVolume(frame.reduced ? .08 : .08 + (tide ? .59*kick : .27*energy + .23*kick) + .3*drive);
     if (!active || flow !== lastFlow) {
       mesh.setFlowSpeed(flow);
       lastFlow = flow;
