@@ -247,6 +247,7 @@
   let nextPaintAt = 0;
   let phraseTimer = 0;
   let sceneTime = 0;
+  let currentTravel = 0;
   let hiddenTimer = 0;
   let revealTimer = 0;
   let backgroundDissolve = null;
@@ -1227,7 +1228,7 @@
       } else if (activeStage.engine === 'gradflow') {
         const targetMaxEdge = Math.max(bgCanvas.width, bgCanvas.height);
         const src = window.focusGradFlow.render(
-          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge
+          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge, frame.music
         );
         if (src) {
           if (gradflowUsedFallback && !frame.reduced) {
@@ -1357,11 +1358,17 @@
 
     const position = timeline.positionAt(media, lastStamp);
     const rest = phrase?.rest;
-    if (activeStage.engine === 'gold' && media.isConnected && !previewLine && !staticMode && !forcedColors.matches) {
+    if (activeStage !== pictureStage && media.isConnected && !previewLine && !staticMode && !forcedColors.matches) {
       const tier = document.body.dataset.perfTier;
       frame.music = window.focusGoldMusic.frame(host, media, lyrics, phrase?.index, lastStamp,
-        tier === 'minimal' || tier === 'efficiency');
+        tier === 'minimal' || tier === 'efficiency', position);
+      // Carry the materials forward, never accelerate the song or glyph clock.
+      if (!isPaused) {
+        const { energy, drive, kick } = frame.music;
+        currentTravel += Math.min(.08, dt) * (.34 * (energy || 0) + 1.4 * drive + .81 * kick);
+      }
     }
+    frame.current = staticMode ? 0 : frame.t + currentTravel;
     if (line || (rest?.hasNext && rest.end - position < .32 * media.playbackRate)) trackFade.clear();
     const cover = timeline.showRestCover(rest, position, restStyle);
     const restMotion = rest && !staticMode && !forcedColors.matches ? timeline.restMotion(rest, position) : null;
@@ -1518,7 +1525,7 @@
     lastStamp = stamp;
     // A palette dissolve or a fresh host state can repaint a paused frame.
     // Let the dissolve finish without moving the suspended grains.
-    if (!motionQuery.matches && !(activeStage.engine === 'gold' && playbackPaused())) {
+    if (!motionQuery.matches && !playbackPaused()) {
       const breath = 0.88 + 0.36 * (couplingTelemetry.enterImpulse || 0) + 0.22 * (couplingTelemetry.exitImpulse || 0);
       sceneTime += dt * breath * (couplingTelemetry.flow ?? 1);
     }
@@ -1550,6 +1557,7 @@
     window.focusMist?.deactivate?.();
     window.focusSea?.deactivate?.();
     window.focusGold?.deactivate?.();
+    window.focusGoldMusic.reset();
     window.focusPhoton?.deactivate?.();
     window.focusCoverFields?.deactivate?.();
     window.focusAlbum?.dispose?.();
@@ -1593,7 +1601,8 @@
     const gradflowTransitioning = activeStage.engine === 'gradflow' && Boolean(window.focusGradFlow?.isTransitioning?.());
     const hasActiveTransition = Boolean(trackFade.active || backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning ||
       window.focusAlbum.isTransitioning());
-    // Sea runs independently. With the dock asleep the DOM only needs the next cue boundary.
+    // Sea's video still runs independently. Update only the light and
+    // the verse clock at a lower cadence when the ink canvas is asleep.
     const quietVerses = verses.visible && (dockEl.inert || !trackStrip.hidden);
     const rest = phrase?.rest;
     const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
@@ -1602,6 +1611,9 @@
     const needsFrames = (activeStage.engine !== 'sea' && activeStage !== pictureStage) || animatingCue || (phrase && !rest && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
+    } else if (activeStage.engine === 'sea' && !previewLine && media.isPlaying &&
+               !motionQuery.matches && !forcedColors.matches) {
+      phraseTimer = setTimeout(tick, 40);
     } else if (previewLine && phrase) {
       if (previewPausedAge === null) phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
     } else if (media.isPlaying && media.playbackRate > 0) {

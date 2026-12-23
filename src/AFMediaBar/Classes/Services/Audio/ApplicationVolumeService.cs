@@ -15,7 +15,7 @@ namespace AFMediaBar.Classes.Services.Audio;
 /// Session display names and process names come from the system; only the system-sounds entry is named by this application
 /// and therefore follows the active interface language.
 /// </summary>
-public sealed class ApplicationVolumeService
+public sealed partial class ApplicationVolumeService
 {
     private const string SystemSoundsProcessName = "AFMediaBar.SystemSounds";
     private static readonly Guid DeviceEnumeratorClassId = new("BCDE0395-E52F-467C-8E3D-C4579291692E");

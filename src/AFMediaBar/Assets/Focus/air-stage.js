@@ -91,7 +91,7 @@
   function film(ctx,frame,glyph,atlas,size,p,retired) {
     const levels=atlas.layers.length;
     const x=glyph.cx/frame.w;
-    const edge=window.focusCoverFields.filmEdge(glyph.top/frame.h,frame.reduced?0:frame.t);
+    const edge=window.focusCoverFields.filmEdge(glyph.top/frame.h,frame.reduced?0:(frame.current ?? frame.t),frame.music);
     const lit=clamp(1-Math.abs(x-edge-.12)*2.1);
     if(p>=1&&retired===0){
       stamp(ctx,atlas.plate,glyph,0,0,.986);
@@ -114,10 +114,10 @@
     }
   }
   function water(ctx,frame,glyph,atlas,size,p,retired) {
-    const x=glyph.cx/frame.w,t=frame.reduced?0:frame.t;
+    const x=glyph.cx/frame.w,t=frame.reduced?0:(frame.current ?? frame.t);
     const levels=atlas.layers.length;
-    const field=window.focusCoverFields.waterline(x,t);
-    const slope=window.focusCoverFields.waterline(x+.014,t)-field;
+    const field=window.focusCoverFields.waterline(x,t,frame.music);
+    const slope=window.focusCoverFields.waterline(x+.014,t,frame.music)-field;
     const currentSign=slope>=0?1:-1;
     const held=p>=1&&retired===0;
     for(let k=0;k<levels;k++){

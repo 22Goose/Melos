@@ -39,6 +39,7 @@ function openStage() {
   const document = { body: element('body'), getElementById: noop, querySelector: noop,
     createElement: element, addEventListener: noop };
   const env = { document, window, performance: { now: () => time }, Image: class {},
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     Path2D: class { moveTo() {} lineTo() {} closePath() {} } };
   for (const name of ['stage-catalog', 'album-background', 'atmosphere/preset', 'mist', 'gold', 'photon',
     'cover-fields', 'sea-background']) {
@@ -46,9 +47,9 @@ function openStage() {
     runInNewContext(readFileSync(url, 'utf8'), env, { filename: name });
   }
   const ctx = context(), album = window.focusAlbum;
-  function draw(id) {
+  function draw(id, options) {
     stops.length = blends.length = 0;
-    const frame = { w: 96, h: 54, reduced: true, paused: true, text: '', t: 0 };
+    const frame = { w: 96, h: 54, reduced: true, paused: true, text: '', t: 0, ...options };
     if (id === 'dusk' || id === 'tide') {
       frame.coverLight = album.material(true);
       window.focusCoverFields.drawBackground(ctx, frame, id);
@@ -72,8 +73,27 @@ function openStage() {
     window.focusGold.drawBackground(ctx, { w: 320, h: 180, t, age, duration: 4, text: '星尘', ...options });
     return rays;
   }
-  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures, dust, flight };
+  return { album, stages: window.focusCatalog.STAGE_MAP, advance: ms => time += ms, draw, textures, dust, flight,
+    fields: window.focusCoverFields };
 }
+
+test('curated scenes follow the player through their own surfaces and respect reduced motion', () => {
+  const { draw, fields, textures } = openStage();
+  const music = { kick: .84, spark: .81, energy: .75, drive: .92 };
+  for (const id of ['photon', 'sea', 'dusk', 'tide', 'mist']) {
+    draw(id); // Build any cached textures before comparing per-frame paint.
+    const still = draw(id);
+    assert.deepEqual(draw(id, { music }), still, id + ' static');
+    const hot = draw(id, { reduced: false, music });
+    assert.notDeepEqual(hot, still, id + ' live');
+    const count = textures.length;
+    assert.deepEqual(draw(id, { reduced: false, music }), hot, id + ' held');
+    assert.equal(textures.length, count, id + ' reuses surfaces');
+    assert.deepEqual(draw(id), still, id + ' no motion after release');
+  }
+  assert.ok(fields.waterline(.4, 0, music) < fields.waterline(.4, 0));
+  assert.ok(fields.filmEdge(.5, 0, music) > fields.filmEdge(.5, 0));
+});
 
 test('Stardust flies out through sustained lyrics, stretches across the cut and stops on pause', () => {
   const { flight } = openStage();

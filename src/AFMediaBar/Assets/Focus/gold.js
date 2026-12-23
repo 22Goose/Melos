@@ -519,7 +519,6 @@ window.focusGold = (() => {
   }
 
   function deactivate() {
-    window.focusGoldMusic?.reset();
     window.focusGoldMorph?.clear();
     sky = null;
     inks = new WeakMap();

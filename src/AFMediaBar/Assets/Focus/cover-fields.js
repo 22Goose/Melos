@@ -2,9 +2,10 @@
   'use strict';
   // Large colored folds are drawn over the original animated cover. The same
   // two fields are sampled by the exposure and refraction in the lyric strokes.
-  function filmEdge(y,t) {
+  function filmEdge(y,t,music) {
     return .19 + y * .50 - .19 * Math.sin(y*3.1 + .25 + Math.sin(t*.060)*.4)
-      + .033 * Math.sin(t*.083 + y*4.2);
+      + .033 * Math.sin(t*.083 + y*4.2)
+      + (music ? (.025*music.energy+.049*music.drive)*Math.sin(3.3*y-.32*t) : 0);
   }
   function tideHeight(x,t) {
     return .48 - .21*x + .18*Math.sin(x*5.25+.68+t*.049)
@@ -16,18 +17,18 @@
     for(const [a,c] of colors)ramp.addColorStop(a,c);
     g.fillStyle=ramp;g.fillRect(-1,-1,2,2);g.restore();
   }
-  function foldedEdge(g,t,offset,width,colors) {
+  function foldedEdge(g,t,offset,width,colors,music) {
     // Adjacent strips share their vertices. A soft shoulder and a narrow
     // shoulder of light give the film a thickness without a hard ruled line.
     const steps=34;
     const strip = new Path2D();
     for (let j=0; j<=32; j++) {
-      const y=j/32, x=filmEdge(y,t);
+      const y=j/32, x=filmEdge(y,t,music);
       if (!j) strip.moveTo(x,y); else strip.lineTo(x,y);
     }
     for (let j=32; j>=0; j--) {
       const y=j/32;
-      strip.lineTo(filmEdge(y,t)+width/steps+.0006,y);
+      strip.lineTo(filmEdge(y,t,music)+width/steps+.0006,y);
     }
     strip.closePath();
     g.save();
@@ -46,17 +47,25 @@
     const channels = [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');
     return alpha == null ? channels : 'rgba('+channels+','+alpha+')';
   }
-  function film(g,t,light) {
+  function film(g,t,light,music) {
     // Let the hot side of the fold keep a little amber, with its reverse
     // taking the darker album pigment. The two edges travel together.
     g.fillStyle=paint(light,'#3e1729',1,.15,.68,.16);g.fillRect(0,0,1,1);
     const amount = light?.amount || 0;
-    pool(g,.08+.04*Math.sin(t*.081),.12,.62,.75,[
+    const {energy=0,drive=0,spark=0}=music||{};
+    pool(g,.08+.04*Math.sin(t*.081),.12,.62+.08*energy,.75+.14*drive,[
       [0,paint(light,'#ffc378',3,.81,.42,.58+.17*amount)],[.47,paint(light,'#f1774c',1,.59,.52,.23)],[1,'rgba(217,113,88,0)']]);
     pool(g,.90,.76,.62,.85,[
       [0,paint(light,'#38173e',0,.11,.72,.70)],[.60,paint(light,'#482242',1,.19,.75,.31)],[1,'rgba(62,30,51,0)']]);
-    foldedEdge(g,t,.02,.165,paint(light,'#ffad6e',3,.76,.48));
-    foldedEdge(g,t,.179,.067,paint(light,'#622142',0,.21,.79));
+    const spread=.165+.022*energy+.04*drive;
+    foldedEdge(g,t,.02,spread,paint(light,'#ffad6e',3,.76,.48),music);
+    foldedEdge(g,t,spread+.014,.067,paint(light,'#622142',0,.21,.79),music);
+    if (music) {
+      // A warm exposure travels along the fold rather than across the text.
+      const y=.5-.44*Math.cos(.45*t);
+      pool(g,filmEdge(y,t,music)+spread*.6,y,.17,.31,[
+        [0,paint(light,'#fff3c4',3,.84,.5,.16*spark+.2*drive)], [1,'rgba(255,206,124,0)']]);
+    }
     pool(g,.73+Math.sin(t*.049)*.10,-.27,.41,.83,[
       [0,paint(light,'#ffdeae',2,.84,.75,.36)],[.6,paint(light,'#de8d7f',1,.64,.78,.13)],[1,'rgba(222,141,127,0)']]);
   }
@@ -114,28 +123,42 @@
     lastLight=light;
     return litGlass;
   }
-  function water(g,t,light) {
+  function tideOffset(t,music) {
+    return -.075+.028*Math.sin(t*.09+.6)
+      - (music ? .012*music.kick + .033*music.drive*Math.sin(t*.37) : 0);
+  }
+  function water(g,t,light,music) {
     if(!waterGlass)waterGlass=makeWaterGlass();
     pool(g,.07,.87,.82,.79,[[0,paint(light,'#056666',1,.36,.29,.78)],
       [.53,paint(light,'#084356',0,.23,.39,.44)],[1,'rgba(8,58,77,0)']]);
     pool(g,.80,-.12,.59,.78,[[0,paint(light,'#6284a5',2,.51,.78,.65)],
       [.47,paint(light,'#335e8e',3,.34,.66,.31)],[1,'rgba(45,76,124,0)']]);
-    g.drawImage(reflectedGlass(light),-.083+.033*Math.sin(t*.068),-.075+.028*Math.sin(t*.09+.6),1.16,1.15);
+    const surface=reflectedGlass(light);
+    const x=-.083+.033*Math.sin(t*.068), y=tideOffset(t,music);
+    g.drawImage(surface,x,y,1.16,1.15);
+    if (music && music.spark + music.drive > .02) {
+      g.save();
+      g.globalCompositeOperation='screen';
+      g.globalAlpha*=.22*music.spark+.34*music.drive;
+      g.drawImage(surface,x+.012*music.drive,y+.018*music.kick,1.16,1.15);
+      g.restore();
+    }
   }
-  function waterline(screenX,t) {
+  function waterline(screenX,t,music) {
     const u=(screenX+.083-.033*Math.sin(t*.068))/1.16;
     const near=tideHeight(u,3)+.29-.17*Math.sin(u*3.1);
     let v=near;
     for(let i=0;i<2;i++)v=near-.045*Math.sin(u*10.4+v*5.2)-.026*Math.cos(v*12.7-u*9.3);
-    return v*1.15-.075+.028*Math.sin(t*.09+.6);
+    return v*1.15+tideOffset(t,music);
   }
   function drawBackground(g,frame,theme){
-    const t=frame.reduced?0:frame.t;
+    const t=frame.reduced?0:(frame.current ?? frame.t);
+    const music=frame.reduced?null:frame.music;
     g.save();g.scale(frame.w,frame.h);
     const warmth=frame.filmAmount ?? (theme==='dusk'?1:0);
     const alpha=g.globalAlpha;
-    if(warmth<1){g.globalAlpha=alpha*(1-warmth);water(g,t,frame.coverLight)}
-    if(warmth>0){g.globalAlpha=alpha*warmth;film(g,t,frame.coverLight)}
+    if(warmth<1){g.globalAlpha=alpha*(1-warmth);water(g,t,frame.coverLight,music)}
+    if(warmth>0){g.globalAlpha=alpha*warmth;film(g,t,frame.coverLight,music)}
     g.restore();
   }
   window.focusCoverFields={ filmEdge,waterline,drawBackground,deactivate() { waterGlass = litGlass = lastLight = undefined; } };

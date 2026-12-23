@@ -156,7 +156,7 @@
       const w=Math.max(1,Math.round(frame.w*scale)),h=Math.max(1,Math.round(frame.h*scale));
       const resized=canvas.width!==w||canvas.height!==h;
       if(resized){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}
-      const t=frame.reduced?0:frame.t;
+      const t=frame.reduced?0:(frame.current ?? frame.t);
       const moving=!frame.reduced&&!frame.paused;
       const now=performance.now();
       const due=!moving ? (!lastStatic || lastT!==t) : (lastStatic || now-lastDrawWallMs+0.5>=minFrameMs);
@@ -176,6 +176,8 @@
           pointer.presence+=(aim.presence-pointer.presence)*(1-Math.exp(-dt*(aim.presence?16:5)));
         }
         gl.uniform2f(uniforms.u_resolution,w,h);gl.uniform1f(uniforms.u_time,t);
+        const music = !frame.reduced && frame.music;
+        gl.uniform3f(uniforms.u_music, music?.kick || 0, music?.spark || 0, music?.drive || 0);
         gl.uniform2f(uniforms.u_pointer,pointer.x,pointer.y);
         gl.uniform1f(uniforms.u_pointer_presence,enabled?pointer.presence:0);
         gl.drawArrays(gl.TRIANGLES,0,6);
@@ -255,6 +257,20 @@
     if(state==='ready'){if(playRequested)pauseVideo();return}
     if(state==='pending')drawPosterFrame(ctx,frame);
     else drawRecording(ctx,frame);
+    // Keep the recorded fallback on the same lighting cue as the shader.
+    if (frame.music && !frame.reduced) {
+      const m = frame.music;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = .12*m.drive + .044*m.kick + .041*m.spark;
+      const rim = ctx.createLinearGradient(0,0,frame.w,frame.h);
+      rim.addColorStop(0, settings.colorRim);
+      rim.addColorStop(.5, 'transparent');
+      rim.addColorStop(1, settings.colorBackLit);
+      ctx.fillStyle = rim;
+      ctx.fillRect(0,0,frame.w,frame.h);
+      ctx.restore();
+    }
     // On the recorded fallback keep the luminance of the moving fog intact.
     if (light) {
       ctx.save();

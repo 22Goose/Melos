@@ -124,7 +124,7 @@
       }
     }
     g.putImageData(filmImg,0,0);
-    return {plate,w,h,glints,haze};
+    return {plate,w,h,glints,haze, crestStart:-10, armed:true};
   }
 
   // Reuse the exact fibre trajectories of the silver undercoat. Only the
@@ -280,10 +280,21 @@
     return { w, h, text, core, settled, grains, sparkles, logicalWidth, logicalHeight };
   }
 
-  function draw(ctx, { w, h, t, age, duration, text, reduced }) {
+  function draw(ctx, { w, h, t, current, age, duration, text, reduced, paused, music }) {
     if (w < 1 || h < 1) return;
     if (!atmosphere || atmosphere.w !== w || atmosphere.h !== h) atmosphere = makeAtmosphere(w, h);
     const time = reduced ? 0 : t;
+    const { kick = 0, spark = 0, drive = 0 } = (!reduced && music) || {};
+    // Send a single short reflection down each bank on the attack.
+    // A held bass note cannot repeatedly restart the same reflection.
+    if (kick < .21) atmosphere.armed = true;
+    if (!paused && atmosphere.armed && kick > .48 && time - atmosphere.crestStart > .32) {
+      atmosphere.crestStart = time;
+      atmosphere.armed = false;
+    }
+    const run = reduced ? 0 : (current ?? t);
+    const progress = (time - atmosphere.crestStart) / .82;
+    const sweep = !reduced && progress >= 0 && progress < 1 ? Math.sin(progress * Math.PI) : 0;
     ctx.save();
     const sway = Math.sin(time * .086);
     ctx.save();
@@ -300,16 +311,30 @@
     }
     const glint=pigment?.tone('#d7dcda',3,.83,.90);
     for(const light of atmosphere.glints){
-      const midpoint=((light.start + time*light.speed)%1.3)-.14;
-      const length=.022+.017*(1+Math.sin(light.phase));
+      const midpoint=((light.start + run*light.speed)%1.3)-.14;
+      const length=(.022+.017*(1+Math.sin(light.phase)))*(1+.75*drive+.32*kick);
       const gradient=ctx.createLinearGradient((midpoint-length)*w,0,(midpoint+length)*w,0);
       gradient.addColorStop(0,'transparent');
+      const opacity = Math.min(.9, light.alpha*(1+.72*(pigment?.amount||0)+.72*spark+.46*drive));
       gradient.addColorStop(.57,glint
-        ? glint+Math.round(light.alpha*(1+.72*pigment.amount)*255).toString(16).padStart(2,'0')
-        : 'rgba(215,220,218,'+light.alpha+')');
+        ? glint+Math.round(opacity*255).toString(16).padStart(2,'0')
+        : 'rgba(215,220,218,'+opacity+')');
       gradient.addColorStop(1,'transparent');
-      ctx.strokeStyle=gradient;ctx.lineWidth=.63;
+      ctx.strokeStyle=gradient;ctx.lineWidth=.63+.46*drive;
       fiberPath(ctx,w,h,midpoint-length,midpoint+length,light.band,light.bank,light.phase,.002);
+      if(sweep>0 && light.alpha>.15){
+        const travel=1.28*progress-.14+.085*Math.sin(light.phase);
+        const x=light.bank ? 1-travel : travel;
+        const width=.052+.063*drive;
+        const crest=ctx.createLinearGradient((x-width)*w,0,(x+width)*w,0);
+        crest.addColorStop(0,'transparent');
+        crest.addColorStop(light.bank ? .28 : .72,glint||'#d5e8f5');
+        crest.addColorStop(1,'transparent');
+        ctx.globalAlpha=sweep*light.alpha*(.82+drive+.45*spark);
+        ctx.strokeStyle=crest;
+        fiberPath(ctx,w,h,x-width,x+width,light.band,light.bank,light.phase,.002);
+        ctx.globalAlpha=1;
+      }
     }
     ctx.restore();
     if (!text || !text.trim()) {

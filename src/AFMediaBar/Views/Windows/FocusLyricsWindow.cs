@@ -15,6 +15,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -137,7 +138,8 @@ public sealed class FocusLyricsWindow : Window
     }
 
     private readonly MediaSessionService _media;
-    private readonly AudioMonitorService _audio = App.Services.GetRequiredService<AudioMonitorService>();
+    private readonly AudioMonitorService _audio = AudioMonitorService.CreatePlayerOnly(
+        App.Services.GetRequiredService<ApplicationVolumeService>());
     private readonly FocusMusicMeter _focusMeter = new();
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
@@ -724,6 +726,7 @@ public sealed class FocusLyricsWindow : Window
 
     private void DisposeBrowserHost()
     {
+        _audio.Dispose();
         _suspendVersion++;
         _suspendInFlight = false;
         _occlusionTimer.Stop();
@@ -759,13 +762,13 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
-                // A visible stardust frame pulls the latest shared measurement.
+                // A visible frame pulls the selected player's latest measurement.
                 // Keep these replies out of the lyrics/clock acknowledgement path.
                 case "focusPulse":
                     if (snapshot is { IsConnected: true, IsPlaying: true } && !ShouldSuspendBrowser &&
                         !_suspendInFlight && _core is { IsSuspended: false } && MatchesDisplayedTrack(message, snapshot))
                     {
-                        var pulse = _focusMeter.Read(_audio, _trackId);
+                        var pulse = _focusMeter.Read(_audio, _trackId, snapshot.SourceId);
                         _core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "focusPulse", trackId = _trackId, pulse }, JsonOptions));
                     }
                     break;
@@ -1204,6 +1207,7 @@ public sealed class FocusLyricsWindow : Window
         if (ShouldSuspendBrowser)
         {
             _delivery.OnSuspensionChanged(shouldSuspend: true);
+            _audio.StopPlayer();
             _stateAckRetryTimer.Stop();
             _browser.Visibility = Visibility.Hidden;
             if (_core is { IsSuspended: false } core && !_suspendInFlight)
@@ -1383,6 +1387,7 @@ public sealed class FocusLyricsWindow : Window
         SyncScreenWake();
         if (!IsPageReady || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
+        if (!snapshot.IsConnected || !snapshot.IsPlaying) _audio.StopPlayer();
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;

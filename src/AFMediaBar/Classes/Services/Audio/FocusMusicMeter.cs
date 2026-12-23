@@ -10,10 +10,14 @@ internal sealed class FocusMusicMeter
     private long _track = -1;
     private double _phrase, _baseline, _listened, _lift;
 
-    internal FocusPulse Read(AudioMonitorService monitor, long trackId)
+    internal FocusPulse Read(AudioMonitorService monitor, long trackId, string? sourceId)
     {
-        bool available = monitor.GetMusicBands(out var sample);
-        return Advance(trackId, Environment.TickCount64, available, sample);
+        if (!monitor.GetPlayerMusicBands(sourceId, out var sample))
+        {
+            _track = -1;
+            return default;
+        }
+        return Advance(trackId, Environment.TickCount64, true, sample);
     }
 
     internal FocusPulse Advance(long trackId, long now, bool available, MusicBandSample sample)

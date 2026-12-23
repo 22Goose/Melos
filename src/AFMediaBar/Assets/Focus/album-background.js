@@ -307,7 +307,13 @@
       lastSize = size;
       needsStill = frozen;
     }
-    const flow = frozen ? 0 : 6 * (frame.flow ?? 1);
+    const { kick = 0, drive = 0, energy = 0 } = frame.music || {};
+    // The source mesh has a bass input of its own. Film responds slowly to
+    // the phrase; water rolls forward on the downbeat.
+    const tide = theme === 'tide';
+    const flow = frozen ? 0 : (6 + (tide ? 4.2 : 2.7)*drive + (tide ? 2*kick : energy)) * (frame.flow ?? 1);
+    if (!frame.paused || frame.reduced)
+      mesh.setLowFreqVolume(frame.reduced ? .08 : .08 + (tide ? .51*kick : .22*energy) + .17*drive);
     if (!active || flow !== lastFlow) {
       mesh.setFlowSpeed(flow);
       lastFlow = flow;
