@@ -1320,12 +1320,16 @@
     return dissolve;
   }
 
+  function playbackPaused() {
+    return previewLine ? previewPausedAge !== null : !media.isPlaying;
+  }
+
   function paintFrame(phrase, dt) {
     const staticMode = motionQuery.matches;
     const line = phrase?.line;
     const parts = line?.parts || [];
     const duration = line?.duration || 4;
-    const isPaused = previewLine ? previewPausedAge !== null : !media.isPlaying;
+    const isPaused = playbackPaused();
     const frame = {
       w: width,
       h: height,
@@ -1493,7 +1497,9 @@
     const elapsed = lastStamp ? Math.max(0, (stamp - lastStamp) / 1000) : 0;
     const dt = Math.min(0.08, elapsed);
     lastStamp = stamp;
-    if (!motionQuery.matches) {
+    // A palette dissolve or a fresh host state can repaint a paused frame.
+    // Let the dissolve finish without moving the suspended grains.
+    if (!motionQuery.matches && !(activeStage.engine === 'gold' && playbackPaused())) {
       const breath = 0.88 + 0.36 * (couplingTelemetry.enterImpulse || 0) + 0.22 * (couplingTelemetry.exitImpulse || 0);
       sceneTime += dt * breath * (couplingTelemetry.flow ?? 1);
     }
@@ -1564,7 +1570,7 @@
     }
     // Pause continuous background/canvas animation when playback is paused and no dissolve is active,
     // eliminating needless 120 FPS WebGL/4K video GPU drain while idle.
-    const isActivelyPlaying = previewLine ? previewPausedAge === null : media.isPlaying;
+    const isActivelyPlaying = !playbackPaused();
     const gradflowTransitioning = activeStage.engine === 'gradflow' && Boolean(window.focusGradFlow?.isTransitioning?.());
     const hasActiveTransition = Boolean(trackFade.active || backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning ||
       window.focusAlbum.isTransitioning());
@@ -1746,6 +1752,10 @@
     readingChange = invert && !motionQuery.matches && !document.hidden && Boolean(lastStamp &&
       (sameGradflow || backgroundDissolve));
     activeStage = next;
+    document.body.classList.toggle('is-stardust', next.engine === 'gold');
+    if (next.engine === 'gold' && !document.body.style.getPropertyValue('--gold-leaf')) {
+      document.body.style.setProperty('--gold-leaf', window.focusGold.leafTexture());
+    }
     measure();
     if (next.engine === 'sea') {
       if (backgroundDissolve) {

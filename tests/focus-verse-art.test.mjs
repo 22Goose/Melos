@@ -154,3 +154,56 @@ test('character timestamps respect Japanese phrases and toggling translations in
   assert.notEqual(single, bilingual);
   assert.ok(place(bilingual) <= bottom);
 });
+
+test('gold grains follow word cues, reuse each mask and disperse without repainting the old line', () => {
+  const window = timeline();
+  const [line] = window.focusMediaTimeline.prepareLyrics([vocal]);
+  let reads = 0;
+  const material = {
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    getImageData(x, y, w, h) {
+      reads++;
+      const image = this.createImageData(w, h);
+      image.data.fill(255);
+      return image;
+    },
+    putImageData() {}, drawImage() {}, fillRect() {},
+  };
+  const document = { body: { dataset: {} }, createElement: () => ({ width: 32, getContext: () => material }) };
+  const glyphs = [...line.text].map((char, index) => ({
+    char, index, row: 0, cx: 20 + 20 * index, cy: 50, nx: .2, ny: .5, left: 4 + 20 * index,
+    top: 30, originY: 24, box: 32, mask: document.createElement('canvas'),
+    inkBounds: { left: 10 + 20 * index, right: 30 + 20 * index, top: 36, bottom: 56 },
+  }));
+  const plan = { glyphs, colorGlyphs: [], font: '900 20px sans-serif', size: 20, centerX: 50, centerY: 50, halfWidthNorm: .3 };
+  window.focusStageType = { layout: () => plan };
+  window.focusInkLayers = { stamp() {} };
+  load('gold.js', window, document);
+  load('kinetic-stage.js', window, document);
+  function draw(age, options = {}) {
+    const paint = { guide: '', letters: 0, grains: [] };
+    const ctx = {
+      save() {}, restore() {}, drawImage() { paint.letters++; },
+      fillRect(x, y) { paint.grains.push([x, y]); }, fillText(char) { paint.guide += char; },
+      createLinearGradient() { return { addColorStop() {} }; },
+    };
+    window.focusKineticStage.draw(ctx, { ...line, w: 100, h: 100, t: age, age, isLive: true, ...options },
+      { id: 'gold', inkStyle: 'stardust' }, 'letters', 'auto', 'off');
+    return paint;
+  }
+  const held = draw(.5);
+  assert.equal(held.letters, 1);
+  assert.equal(held.guide, '天明');
+  assert.ok(held.grains.length > 0);
+  assert.equal(reads, 1);
+  assert.deepEqual(draw(.5, { paused: true }), held);
+  assert.deepEqual(draw(0, { reduced: true }), { guide: '', letters: 3, grains: [] });
+  assert.equal(draw(0, { paused: true }).letters, 3);
+  assert.ok(draw(2.92).grains.length > held.grains.length * 3);
+  assert.deepEqual(draw(3), { guide: '', letters: 0, grains: [] });
+  assert.deepEqual(draw(.5), held);
+  assert.equal(reads, 3);
+  window.focusGold.deactivate();
+  assert.deepEqual(draw(.5), held);
+  assert.equal(reads, 4);
+});

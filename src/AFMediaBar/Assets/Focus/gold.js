@@ -1,200 +1,317 @@
-'use strict';
+// Gold dust. All motion is sampled from the scene and cue clocks, including seeks.
 window.focusGold = (() => {
-const families='"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
-const TAU=Math.PI*2;
-const clamp=t=>Math.max(0,Math.min(1,t));
-function smooth(t){t=clamp(t);return t*t*(3-2*t)}
-function rng(seed){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
-let ctx,w,h,fontSize,segment,index,text='',plates=[],stars=[],letters=[],sample;
-let litBank,bankLight;
-function surface(width,height){const c=document.createElement('canvas');c.width=Math.ceil(width);c.height=Math.ceil(height);return c}
-function glow(g,x,y,r,color){const grad=g.createRadialGradient(x,y,0,x,y,r);grad.addColorStop(0,color);grad.addColorStop(1,'transparent');g.fillStyle=grad;g.fillRect(x-r,y-r,r*2,r*2)}
-// Grain banks have a dense eroded lip, a fine veil and loose sand between the two.
-function dustPlates(){
- const scale=Math.min(1.05,1480/Math.max(w,h)),width=Math.ceil(w*scale),height=Math.ceil(h*scale);
- const random=rng(881),portrait=h>w, area=width*height;
- plates=[];stars=[];litBank=bankLight=undefined;
- const curves=[
-  u=>.12+.27*Math.sin(u*4.5+.04)+.037*Math.sin(u*9.1+.4),
-  u=>.79+.18*Math.sin(u*5.2+.63)-.049*Math.sin(u*9.3-.1),
-  u=>.30+.24*Math.sin(u*4.3+.44)+.040*Math.sin(u*7.9+1.4)
- ];
- const toneRgb=[
-  [[176,146,101],[230,197,144],[246,225,171],[136,113,90]],
-  [[149,112,82],[196,155,113],[232,205,178],[121,119,128]],
-  [[152,154,158],[185,172,146],[204,186,162],[116,119,125]]
- ];
- for(let layer=0;layer<3;layer++){
-  const c=surface(width,height),g=c.getContext('2d'),colors=toneRgb[layer];
-  const img=g.createImageData(width,height),data=img.data;
-  const count=Math.floor(area*[.097,.099,.042][layer]);
-  const layerScale=layer===2?.86:1;
-  for(let i=0;i<count;i++){
-   const u=random()*1.22-.11, lane=random(), r=random();
-   const spread=(random()+random()+random()-1.5);
-   const center=curves[layer](u);
+  'use strict';
 
-   const span=(portrait?.10:.135)*(.57+.57*(.5+.5*Math.sin(u*8.9+layer*2.7)));
-   let offset;
-   if(lane<.45){
-    const strand=Math.floor(random()*15)/14-.5;
-    offset=span*(strand*.82 + .11*Math.sin(u*8+layer+strand*4)) + spread*span*(.010+random()*.08);
-   }else if(lane<.88){
-    offset=span*(spread*.74+.15*Math.sin(u*8+spread*6));
-   }else{
-    offset=span*spread*2.1;
-   }
-   const y=center+offset;
-   // Shear the banks to form delicate irregular folds rather than a constant-width stripe.
-   const folded=u+.023*Math.sin(y*12+u*5+layer)+offset*.33;
-   const brightness=(.43+.57*(.5+.5*Math.sin(u*14+4*spread+layer)))*(.52+.48*Math.abs(u-.48)*1.8);
-   const centerFall=.30+.70*clamp(Math.abs(y-.49)*4.7+Math.abs(folded-.5)*.51);
-   const baseAlpha=(.21+.76*r*r)*brightness*centerFall*layerScale;
-   const rgb=colors[r>.984?2:r>.69?1:r>.22?0:3];
-   const grain=.45+random()*.70+(r>.992?.68:0);
-   const gh=grain*(.62+random()*.44);
-   const x0=folded*width, y0=y*height, x1=x0+grain, y1=y0+gh;
-   if(x1<=0||y1<=0||x0>=width||y0>=height||baseAlpha<=.002)continue;
-   const ix0=Math.max(0,x0|0), iy0=Math.max(0,y0|0);
-   const ix1=Math.min(width-1,x1|0), iy1=Math.min(height-1,y1|0);
-   const cr=rgb[0], cg=rgb[1], cb=rgb[2];
-   for(let py=iy0;py<=iy1;py++){
-    const covY=Math.min(y1,py+1)-Math.max(y0,py);
-    if(covY<=0)continue;
-    const rowOff=py*width;
-    for(let px=ix0;px<=ix1;px++){
-     const covX=Math.min(x1,px+1)-Math.max(x0,px);
-     if(covX<=0)continue;
-     const sa=(baseAlpha*covX*covY*255+.5)|0;
-     if(sa<=0)continue;
-     const o=(rowOff+px)*4;
-     const da=data[o+3];
-     if(da===0){
-      data[o]=cr;data[o+1]=cg;data[o+2]=cb;data[o+3]=sa;
-     }else{
-      const inv=255-sa;
-      const outA=sa+((da*inv+127)/255|0);
-      if(outA>0){
-       const denom=outA*255;
-       data[o]=((cr*sa*255+data[o]*da*inv)/denom+.5)|0;
-       data[o+1]=((cg*sa*255+data[o+1]*da*inv)/denom+.5)|0;
-       data[o+2]=((cb*sa*255+data[o+2]*da*inv)/denom+.5)|0;
-       data[o+3]=outA;
-      }
-     }
+  const tau = 2 * Math.PI;
+  const clamp = v => Math.max(0, Math.min(1, v));
+  const smooth = v => { const x = clamp(v); return x * x * (3 - 2 * x); };
+  function seeded(n) {
+    return () => { n = (Math.imul(n, 1664525) + 1013904223) | 0; return (n >>> 0) / 4294967296; };
+  }
+  function surface(w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(w));
+    canvas.height = Math.max(1, Math.ceil(h));
+    return canvas;
+  }
+  function inexpensive() {
+    const tier = document.body?.dataset?.perfTier;
+    return tier === 'minimal' || tier === 'efficiency';
+  }
+
+  // A broken veil of fine silver dust, partly behind a much warmer, thinner cloud.
+  // Columns are the centre, spread, shear, relative grain count and scattered light.
+  const silver = [
+    [.333, .250, .068, .123,  .09, 1.5, '#e4dbd554'],
+    [.622, .206, .054, .115,  .24, 1.1, '#d8d0d753'],
+    [.687, .640, .076, .143, -.32, 1.5, '#ddd2c951'],
+    [.285, .582, .090, .145, -.13, 1.0, '#cdb8b129'],
+    [.542, .843, .138, .075, -.36,  .8, '#d9c4b428'],
+    [.497, .105, .131, .061,  .15,  .5, '#c6aeaa13'],
+  ];
+  const amber = [
+    [.438, .407, .116, .163,  .08, 1.3, '#d4a27041'],
+    [.566, .350, .085, .092, -.21,  .7, '#b4383059'],
+    [.565, .666, .080, .155,  .21, 1.0, '#be473e50'],
+    [.374, .647, .076, .113,  .26,  .6, '#ac764330'],
+    [.487, .501, .182, .237,  .03, 2.1, '#ac7b6333'],
+  ];
+  let sky, inks = new WeakMap();
+
+  // Let the dark sky show through between the two banks of dust. This
+  // low-resolution mask only runs while the background is being prepared.
+  function clearings() {
+    const canvas = surface(400, 240), ctx = canvas.getContext('2d');
+    ctx.scale(canvas.width, canvas.height);
+    for (const [x, y, rx, ry, opacity] of [
+      [.484, .248, .071, .163, .63], [.558, .221, .061, .117, .72],
+      [.527, .377, .050, .079, .38], [.480, .632, .071, .197, .60],
+      [.356, .785, .080, .241, .62], [.589, .611, .072, .162, .36],
+    ]) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(rx, ry);
+      const cut = ctx.createRadialGradient(0, 0, .2, 0, 0, 1);
+      cut.addColorStop(0, '#000');
+      cut.addColorStop(1, 'transparent');
+      ctx.fillStyle = cut;
+      ctx.globalAlpha = opacity;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
     }
-   }
+    return canvas;
   }
-  g.putImageData(img,0,0);
-  plates.push(c);
- }
- for(let i=0;i<Math.max(46,Math.floor(area/5600));i++){
-  const u=random();
-  stars.push([u, i%3===0?random():curves[i%2](u)+(random()-.5)*.18, random(),random()*TAU]);
- }
-}
-function typeset(){
- const scale=1;
- fontSize=Math.max(16,Math.min(Math.min(w*.085,h*.114)*scale,w*.83/(text.length+.25)));
- const mask=surface(Math.ceil(fontSize*(text.length+.55)),Math.ceil(fontSize*1.65)),g=mask.getContext('2d',{willReadFrequently:true});
- const weight=850;
- g.font=weight+' '+fontSize+'px '+families; 
- g.fillStyle='white';g.textAlign='center';g.textBaseline='middle';g.fillText(text,mask.width/2,mask.height/2);
- sample=mask;letters=[];
- {
-  const pixels=g.getImageData(0,0,mask.width,mask.height),img=pixels.data,random=rng(1237+index);
-  const step=Math.max(2,Math.floor(fontSize/27));
-  for(let y=1;y<mask.height-1;y+=step)for(let x=1;x<mask.width-1;x+=step){
-   const at=(y*mask.width+x)*4+3;
-   if(img[at]<96)continue;
-   letters.push([x-mask.width/2,y-mask.height/2,(random()-.5)*fontSize*1.25,(-.8+random()*1.55)*fontSize,random(),random()*TAU]);
-  }
-  for(let n=0;n<img.length;n+=4){
-   if(!img[n+3])continue;
-   const grain=random(), fleck=grain>.86;
-   img[n]=fleck?255:224+grain*35;img[n+1]=fleck?246:174+grain*46;img[n+2]=fleck?186:94+grain*56;
-   img[n+3]*=grain<.16?.12+grain:.8+.2*grain;
-  }
-  g.putImageData(pixels,0,0);
- }
 
-}
-// Tint only the nearest bank of grit, leaving the distant gold and silver
-// grains intact. Reuse the original alpha mask, including its eroded edge.
-function frontBank(plate,light){
- if(!light)return plate;
- if(light===bankLight)return litBank;
- litBank??=surface(plate.width,plate.height);
- const g=litBank.getContext('2d');
- g.save();
- g.globalCompositeOperation='copy';
- g.drawImage(plate,0,0);
- g.globalCompositeOperation='source-atop';
- g.globalAlpha=.82*light.amount;
- const shine=g.createLinearGradient(0,0,plate.width,0);
- shine.addColorStop(0,light.tone('#b09265',3,.60));
- shine.addColorStop(.29,light.tone('#f6e1ab',2,.79,.72));
- shine.addColorStop(.68,light.tone('#b09265',1,.59));
- shine.addColorStop(1,light.tone('#e6c590',3,.72));
- g.fillStyle=shine;
- g.fillRect(0,0,plate.width,plate.height);
- g.restore();
- bankLight=light;
- return litBank;
-}
-function dust(t,light){
- const tone=light?.tone||((base)=>base);
- const g=ctx,base=g.createLinearGradient(w*.17,0,w*.76,h);
- base.addColorStop(0,tone('#1c1b1b',1,.125,.82));base.addColorStop(.33,tone('#17171b',0,.09,.69));
- base.addColorStop(.62,tone('#15161b',0,.077,.61));base.addColorStop(1,tone('#221e1b',1,.126,.71));
- g.fillStyle=base;g.fillRect(0,0,w,h);
- // Broad indirect light separates the planes without lighting the resting lyric area.
- glow(g,w*.14,h*.28,Math.max(h*.58,w*.30),tone('#a17c49',3,.50,.85)+'5b');
- glow(g,w*.85,h*.70,Math.max(h*.55,w*.28),tone('#957354',2,.46,.69)+'3d');
- glow(g,w*.57,h*.57,Math.max(h*.60,w*.29),'#12151a72');
- plates.forEach((v,i)=>{
-  const dx=Math.sin(t*.105+i*1.63)*w*(.008+i*.002),dy=Math.cos(t*.092+i)*h*.011;
-  g.drawImage(i===0?frontBank(v,light):v,-w*.025+dx,-h*.025+dy,w*1.05,h*1.05);
- });
- const bright=tone('#e4cb9c',2,.85,.62),dim=tone('#b2a89a',1,.68,.87),spark=tone('#dbc599',3,.77,.76)+'46';
- for(const [x,y,z,offset] of stars){
-  const px=x*w+Math.sin(t*.125+offset)*5, py=y*h+Math.cos(t*.09+offset)*5;
-  g.globalAlpha=.13+z*.42+.09*Math.sin(offset+t*.50);
-  g.fillStyle=z>.65?bright:dim;g.beginPath();g.arc(px,py,.35+z*z*.90,0,TAU);g.fill();
-  if(z>.955)glow(g,px,py,4.6,spark);
- }
- g.globalAlpha=1;
-}
-function starWords(a,t){
- const g=ctx,entry=smooth(a/.85),leave=smooth((a-(segment-.58))/.58),scatter=1-entry+leave;
- const alpha=smooth((a-.08)/.65)*(1-smooth((a-(segment-.58))/.43));
- g.save();g.translate(w/2,h/2);
- g.textAlign='center';g.textBaseline='middle';g.font='850 '+fontSize+'px '+families;
- g.globalAlpha=alpha;g.shadowBlur=fontSize*.16;g.shadowColor='#f3bb568c';g.drawImage(sample,-sample.width/2,-sample.height/2);g.shadowBlur=0;
- for(const [x,y,vx,vy,z,ph] of letters){
-  const displace=scatter*(.65+z*.7),lift=scatter*scatter*fontSize*.25;
-  const px=x+vx*displace+Math.sin(t*.7+ph)*(.5+2.7*scatter),py=y+vy*displace-lift;
-  g.globalAlpha=(.17+.59*z)*(scatter>.06?(.3+.7*Math.sin(Math.PI*(.1+.75*clamp(1-scatter)))):1);
-  g.fillStyle=z>.5?'#fff5b7':'#ce9e54';g.fillRect(px,py,.7+1.4*z,.7+1.2*z);
- }
- g.restore();
-}
+  function veil(clouds, w, h, warm) {
+    const canvas = surface(w, h), ctx = canvas.getContext('2d');
+    const random = seeded(warm ? 1403 : 717);
+    const sample = () => random() + random() + random() - 1.5;
+    const image = ctx.createImageData(w, h), data = image.data;
+    const stride = w * 4;
+    // Subpixel footprints accumulate on the alpha plane. No full-screen readback.
+    for (const [cx, cy, sx, sy, skew, weight] of clouds) {
+      const count = Math.round(w * h * weight * .009);
+      for (let i = 0; i < count; i++) {
+        const u = 2 * sample(), v = 2 * sample();
+        const x = cx + (u + v * skew) * sx;
+        const y = cy + v * sy;
+        const px = (x + .019 * Math.sin(17 * y + 9 * x) + .008 * Math.sin(33 * y - 9 * x)) * w;
+        const py = (y + .031 * Math.cos(17 * x - 4 * y) + .011 * Math.sin(37 * x + 18 * y)) * h;
+        if (px < 0 || py < 0 || px >= w - 1 || py >= h - 1) continue;
+        const dx = px % 1, dy = py % 1;
+        const offset = ((py | 0) * w + (px | 0)) * 4 + 3;
+        const falloff = smooth(Math.min(px / w, 1 - px / w) * 4.15 - .18)
+          * (.24 + .76 * smooth(Math.min(py / h, 1 - py / h) * 4.75));
+        // A quieter channel through the middle keeps the silhouettes clean.
+        const a = (x - .5) * 5.5, b = (y - .48) * 4.2;
+        const pocket = .38 + .62 * smooth(a * a + b * b);
+        const light = (20 + random() ** 2 * 128) * (warm ? .60 : 1) * falloff * pocket;
+        data[offset] += (1 - dx) * (1 - dy) * light;
+        data[offset + 4] += dx * (1 - dy) * light;
+        data[offset + stride] += (1 - dx) * dy * light;
+        data[offset + stride + 4] += dx * dy * light;
+      }
+    }
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      data[i] = warm ? 253 : 221;
+      data[i + 1] = warm ? 184 : 212;
+      data[i + 2] = warm ? 130 : 209;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas;
+  }
 
-function drawBackground(context,frame){
- ctx=context;
- const resized=w!==frame.w || h!==frame.h;
- w=frame.w;h=frame.h;segment=frame.duration;index=frame.index;
- if(resized)dustPlates();
- dust(frame.reduced ? 0 : frame.t,window.focusAlbum.material(frame.reduced));
- return resized;
-}
-return {drawBackground,deactivate(){
- w=h=0;plates=[];stars=[];letters=[];sample=litBank=bankLight=undefined;text='';
-},draw(context,frame){
- const resized=drawBackground(context,frame);
- if(resized||text!==frame.text){text=frame.text;typeset()}
- starWords(frame.age,frame.t);
-}};
+  function buildSky(w, h, low) {
+    const random = seeded(1387);
+    const clouds = surface(400, 240), g = clouds.getContext('2d');
+    g.scale(clouds.width, clouds.height);
+    for (const [x, y, sx, sy, , , color] of [...amber, ...silver]) {
+      g.save();
+      g.translate(x, y);
+      g.scale(sx * 3.18, sy * 3.18);
+      const pool = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+      pool.addColorStop(0, color);
+      pool.addColorStop(1, 'transparent');
+      g.fillStyle = pool;
+      g.fillRect(-1, -1, 2, 2);
+      g.restore();
+    }
+    const ember = surface(32, 32), b = ember.getContext('2d');
+    const spark = b.createRadialGradient(16, 16, 0, 16, 16, 16);
+    spark.addColorStop(0, '#fff6cd');
+    spark.addColorStop(.22, '#ffd09bea');
+    spark.addColorStop(.38, '#ffaf6766');
+    spark.addColorStop(1, '#ffad5600');
+    b.fillStyle = spark;
+    b.fillRect(0, 0, 32, 32);
+    const motes = Array.from({ length: low ? 78 : 246 }, (_, i) => ({
+      x: random(), y: random(), z: i < 24 ? .78 + random() * .22 : random() * .64,
+      phase: random() * tau,
+    }));
+    const back = veil(silver, w, h, false), front = veil(amber, w, h, true);
+    const dusk = clearings();
+    g.globalCompositeOperation = 'destination-out';
+    g.drawImage(dusk, 0, 0, 1, 1);
+    for (const layer of [back, front]) {
+      const ctx = layer.getContext('2d');
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.drawImage(dusk, 0, 0, w, h);
+    }
+    return { w, h, low, clouds, ember, motes, back, front };
+  }
+
+  function backgroundColor(light) {
+    if (!light) return sky.clouds;
+    if (sky.light === light) return sky.tint;
+    sky.light = light;
+    sky.tint ??= surface(sky.clouds.width, sky.clouds.height);
+    const ctx = sky.tint.getContext('2d');
+    ctx.save();
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(sky.clouds, 0, 0);
+    ctx.globalCompositeOperation = 'source-atop';
+    const tint = ctx.createLinearGradient(0, 0, sky.tint.width, sky.tint.height);
+    tint.addColorStop(0, light.tone('#211a17', 0, .09, .8));
+    tint.addColorStop(.37, light.tone('#c7a899', 2, .66, .84));
+    tint.addColorStop(.65, light.tone('#914833', 3, .38, .8));
+    tint.addColorStop(1, light.tone('#35201b', 1, .2, .9));
+    ctx.globalAlpha = .52 * light.amount;
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, sky.tint.width, sky.tint.height);
+    ctx.restore();
+    return sky.tint;
+  }
+
+  function drawBackground(ctx, frame) {
+    const { w, h } = frame;
+    const low = inexpensive();
+    const scale = Math.min((low ? 920 : 1760) / Math.max(w, h), (ctx.canvas?.width || w) / w);
+    const pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
+    // Reuse the same grains through small changes during a window drag.
+    if (!sky || Math.abs(pw - sky.w) > sky.w * .1 || Math.abs(ph - sky.h) > sky.h * .1 || sky.low !== low)
+      sky = buildSky(pw, ph, low);
+    const t = frame.reduced ? 0 : frame.t;
+    const light = window.focusAlbum?.material(frame.reduced);
+    const span = Math.min(w, h);
+    ctx.save();
+    ctx.fillStyle = '#0c0909';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(backgroundColor(light), 0, 0, w, h);
+    const dx = w * .012 * Math.sin(.13 * t), dy = h * .014 * Math.cos(.16 * t);
+    ctx.drawImage(sky.back, dx - w * .02, dy - h * .02, w * 1.04, h * 1.04);
+    ctx.drawImage(sky.front, -dx * 1.45 - w * .03, -dy - h * .03, w * 1.06, h * 1.06);
+    for (const { x, y, z, phase } of sky.motes) {
+      const phaseT = phase + t * (.13 + .18 * z);
+      const px = x * w + span * (.004 + .015 * z) * Math.sin(phaseT);
+      const py = y * h + span * (.012 + .014 * z) * Math.cos(phaseT * .83 + x);
+      const size = Math.max(2, span * (.0025 + .017 * z ** 4));
+      const distance = Math.abs(x - .5) + Math.abs(y - .49);
+      ctx.globalAlpha = (.18 + .82 * z) * (.74 + .26 * Math.sin(phase + .6 * t)) * smooth(distance * 4.5);
+      ctx.drawImage(sky.ember, px - size / 2, py - size / 2, size, size);
+    }
+    ctx.restore();
+  }
+
+  // Sample the exact shaped glyph once. Bright flakes, pores and ragged edges
+  // remain registered to the strokes even at fractional DPI and on long holds.
+  function bakeGlyph(glyph, size, low) {
+    const { mask, box, inkBounds } = glyph, side = mask.width;
+    const random = seeded(glyph.char.codePointAt(0) + 721 * glyph.index);
+    const m = mask.getContext('2d').getImageData(0, 0, side, side).data;
+    const paper = surface(side, side), g = paper.getContext('2d');
+    const image = g.createImageData(side, side), data = image.data;
+    const ratio = box / side;
+    const marks = [];
+    const step = Math.max(1, Math.round(size / ratio / (low ? 24 : 38)));
+    const left = Math.max(3, Math.floor((inkBounds.left - glyph.left) / ratio) - 3);
+    const right = Math.min(side - 3, Math.ceil((inkBounds.right - glyph.left) / ratio) + 3);
+    const top = Math.max(3, Math.floor((inkBounds.top - glyph.top) / ratio) - 3);
+    const bottom = Math.min(side - 3, Math.ceil((inkBounds.bottom - glyph.top) / ratio) + 3);
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * side + x) * 4;
+        const near = i + ((random() * 7 | 0) - 3 + side * ((random() * 7 | 0) - 3)) * 4;
+        const opacity = m[i + 3] * .54 + m[near + 3] * .46;
+        if (opacity < 1) continue;
+        const fleck = random(), fire = random();
+        data[i] = 255;
+        data[i + 1] = 196 + fire * 80;
+        data[i + 2] = 57 + fire * 110;
+        data[i + 3] = opacity * (fleck < .14 ? fleck * 3 : .94 + .06 * fleck);
+        if (x % step === 0 && y % step === 0 && opacity > 65) {
+          marks.push({
+            x: (x + (random() - .5) * step) * ratio,
+            y: (y + (random() - .5) * step) * ratio,
+            phase: random() * tau, drift: random() - .5, delay: random() * .32,
+            scale: .3 + .8 * random(), hot: fire > .5,
+          });
+        }
+      }
+    }
+    g.putImageData(image, 0, 0);
+    // Scatter light at two short radii behind the grain, never blur the ink.
+    const plate = surface(side, side), p = plate.getContext('2d');
+    p.drawImage(mask, 0, 0);
+    p.globalCompositeOperation = 'source-in';
+    p.fillStyle = '#ff981e';
+    p.fillRect(0, 0, side, side);
+    g.globalCompositeOperation = 'destination-over';
+    for (const [radius, strength] of [[.036, .8], [.13, .78]]) {
+      g.filter = 'blur(' + radius * size / ratio + 'px)';
+      g.globalAlpha = strength;
+      g.drawImage(plate, 0, 0);
+    }
+    return { paper, marks };
+  }
+
+  function drawInk(ctx, frame, plan, mode, timing, mods, withGlyphMod) {
+    const low = inexpensive();
+    let ink = inks.get(plan);
+    if (!ink || ink.low !== low) {
+      ink = { low, glyphs: [] };
+      inks.set(plan, ink);
+    }
+    ctx.save();
+    for (let i = 0; i < plan.glyphs.length; i++) {
+      const enter = timing.enters[i], exit = timing.leaves[i];
+      const glyph = plan.glyphs[i], size = plan.size;
+      if (glyph.isColorEmoji || !glyph.inkBounds || enter <= 0 || exit >= 1) continue;
+      // Spread the raster cost over the actual sung onsets of a long line.
+      const mat = ink.glyphs[i] ??= bakeGlyph(glyph, size, low);
+      const stamp = () => {
+        ctx.globalAlpha = smooth(enter / .68) * (1 - smooth((exit - .04) / .86));
+        ctx.drawImage(mat.paper, glyph.left, glyph.top, glyph.box, glyph.box);
+        if (frame.reduced) return;
+        const holding = enter === 1 && exit === 0;
+        const glintStep = low ? 17 : 6;
+        const stride = holding ? glintStep : 1;
+        // A shallow upward eddy carries the departing grains; arrivals decelerate
+        // toward their own stroke instead of crossing the rest of the line.
+        const reach = size * (frame.isLive && mode === 'letters' ? .48 : 1);
+        for (let k = i % stride; k < mat.marks.length; k += stride) {
+          const m = mat.marks[k];
+          const lift = exit > 0 ? smooth((exit - m.delay) / (1 - m.delay))
+            : 1 - smooth((enter - m.delay) / (1 - m.delay));
+          const roll = Math.sin(m.phase + 2.4 * lift + frame.t * .56);
+          const drift = (reach * lift + size * .044 * (1 + roll)) * m.scale;
+          const dx = drift * (m.drift * .44 + .19 * roll + (exit > 0 ? .25 : -.21));
+          const dy = drift * ((exit > 0 ? -.62 : .38) + .28 * roll);
+          const r = Math.max(.75, size * .017) * (.52 + .58 * m.scale) * (1 + .84 * lift);
+          const sparkle = k % glintStep === i % glintStep ? 1 : smooth(lift / .16);
+          ctx.globalAlpha = sparkle * Math.sqrt(1 - lift) * (.29 + .27 * roll + .72 * lift);
+          ctx.fillStyle = m.hot ? '#fffcca' : '#ffb425';
+          ctx.fillRect(glyph.left + m.x + dx, glyph.top + m.y + dy, r, r * .88);
+        }
+      };
+      if (mods?.[i]) withGlyphMod(ctx, glyph, mods[i], stamp);
+      else stamp();
+    }
+    ctx.restore();
+    return timing.telemetry;
+  }
+
+  // DOM lyrics retain their native line wrapping and word masks. Bake a
+  // single small tile for those glyphs and for the still photo caption.
+  function leafTexture() {
+    const tile = surface(80, 80), ctx = tile.getContext('2d');
+    const random = seeded(2026);
+    const image = ctx.createImageData(tile.width, tile.height);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const heat = random();
+      image.data[i] = 255;
+      image.data[i + 1] = 175 + heat * 94;
+      image.data[i + 2] = 65 + heat * 123;
+      image.data[i + 3] = random() < .1 ? 130 : 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return 'url(' + tile.toDataURL() + ')';
+  }
+
+  function deactivate() {
+    sky = null;
+    inks = new WeakMap();
+  }
+
+  return { drawBackground, drawInk, leafTexture, deactivate };
 })();
-
-

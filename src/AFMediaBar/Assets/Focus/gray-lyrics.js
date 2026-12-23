@@ -237,7 +237,7 @@
     }
     const chars = splitGraphemes(text);
     const brief = chars.length <= 5;
-    if (brief) typo.tracking = Math.max(.11, typo.tracking);
+    if (brief && !(stageObj?.id === 'gold' && styleKey === 'stardust')) typo.tracking = Math.max(.11, typo.tracking);
     else if (chars.length > 15) typo.tracking = Math.min(.055, typo.tracking);
     const faces = chars.map(ch => {
       if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;

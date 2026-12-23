@@ -337,6 +337,8 @@
   function drawReadingGuide(ctx, frame, plan, stage, timing, hasWords) {
     if (!frame.isLive || frame.reduced || !plan.font || (!hasWords && !timing.leaves[0])) return;
     const arrival = smooth(frame.age / Math.min(.11, frame.duration * .15));
+    // A fresh silhouette would cover the grains as the line breaks apart.
+    if (stage.id === 'gold' && timing.leaves[0] > 0) return;
     ctx.save();
     ctx.font = plan.font;
     ctx.textAlign = 'center';
@@ -700,6 +702,7 @@
   }
 
   function drawStardust(ctx, frame, plan, stage, mode, timing, mods) {
+    if (stage.id === 'gold') return window.focusGold.drawInk(ctx, frame, plan, mode, timing, mods, withGlyphMod);
     const dustColors = stage.ink?.dust || ['#bfb6a7', '#d2cabd', '#e3ddd2', '#efe9df', '#f7f3eb', '#dbc69e'];
     const baked = ensureCache(plan, () =>
       bakeInkGlyphs(plan, (g, i) => buildDustGlyph(g, plan.size, i, stage))

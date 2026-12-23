@@ -2,6 +2,30 @@
    without changing its breaks. Brief lines have room for a little more air. */
 #verse-stack .verse-original[data-brief][data-script="cjk"] { --tracking: .12em; }
 #verse-stack .verse-original[data-brief][data-script="latin"] { --tracking: .015em; }
+/* Gold belongs to the sung line. Leave the translation and adjacent lines
+   on a quieter, neutral ink. A timed word keeps its own progress mask. */
+.is-stardust #verse-stack {
+  color: #f4e8db;
+  text-shadow: none;
+  background: none;
+}
+.is-stardust #verse-stack[data-tone="sans"] .verse-original { font-weight: 750; }
+.is-stardust #verse-stack .verse-original[data-script="cjk"],
+.is-stardust #photo-line[data-script="cjk"] { --tracking: .018em; letter-spacing: var(--tracking); }
+.is-stardust #photo-line,
+.is-stardust .verse[aria-current="true"] .verse-original { color: #ffdf90; text-shadow: none; }
+@media (forced-colors: none) {
+  @supports (background-clip: text) {
+    .is-stardust #photo-line,
+    .is-stardust .verse[aria-current="true"] .verse-original:not(:has(> span)),
+    .is-stardust .verse[aria-current="true"] .verse-original > span {
+      background-color: #d59247;
+      background-image: var(--gold-leaf);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+}
 .verse-original:lang(ja), .verse-translation:lang(ja) {
   word-break: auto-phrase;
 }
