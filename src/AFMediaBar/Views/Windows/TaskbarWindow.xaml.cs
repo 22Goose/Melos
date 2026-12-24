@@ -238,6 +238,7 @@ public partial class TaskbarWindow : Window
     private MediaBarSizeRequest? _pendingSizeRequest;
     private MediaBarSizeRequest? _lastDesiredSizeRequest;
     private readonly AudioMonitorService _audioMonitorService;
+    private readonly AudioMonitorService _taskbarSpectrum;
     private readonly NativeMouseInputMonitor _mouseInputMonitor;
     private readonly AdaptiveForegroundSamplingSession _foregroundSamplingSession;
     private readonly float[] _spectrumBands = new float[SpectrumComponentSettings.MaximumBandCount];
@@ -284,6 +285,7 @@ public partial class TaskbarWindow : Window
         GlobalInteractionRouter interactionRouter,
         AudioInteractionService audioInteractionService,
         AudioMonitorService audioMonitorService,
+        AudioMonitorService taskbarSpectrum,
         MediaSourceActivationService sourceActivationService,
         SystemMetricsMonitorService metricsMonitor,
         ScreenBackgroundSampler screenBackgroundSampler,
@@ -341,6 +343,7 @@ public partial class TaskbarWindow : Window
         _interactionRouter = interactionRouter;
         _audioInteractionService = audioInteractionService;
         _audioMonitorService = audioMonitorService;
+        _taskbarSpectrum = taskbarSpectrum;
         _sourceActivationService = sourceActivationService;
         _metricsMonitor = metricsMonitor;
         _memoryPruneCoordinator = memoryPruneCoordinator;
@@ -3247,6 +3250,8 @@ public partial class TaskbarWindow : Window
         return TimeSpan.FromMilliseconds(Math.Max(16, (int)Math.Round(1000d / hz)));
     }
 
+    private bool SpectrumPaused => _mediaSessions.CurrentSnapshot is not { IsConnected: true, IsPlaying: true };
+
     private void UpdateAudioSampling()
     {
         bool presentLight = ShouldSampleMusicLight();
@@ -3262,7 +3267,7 @@ public partial class TaskbarWindow : Window
 
         // 使用稳态周期并在实际变化时才改写 Interval，避免每次 Tick 销毁/重建 Win32 计时器。
         // Keep a steady timer interval and only mutate Interval when the target period actually changes.
-        var desired = presentSpectrum && !presentLight && _audioMonitorService.IsStreamSilent
+        var desired = presentSpectrum && !presentLight && SpectrumPaused
             ? ResolveAudioSilenceBackoffInterval(HardwarePerformanceTierPolicy.CurrentTier)
             : ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
         if (_spectrumTimer.Interval != desired)
@@ -3283,7 +3288,6 @@ public partial class TaskbarWindow : Window
 
         long now = Stopwatch.GetTimestamp();
         bool presentLight = ShouldSampleMusicLight();
-        // Loopback includes games, browsers and players without media sessions.
         bool presentSpectrum = _appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented;
         long lightPeriod = Stopwatch.Frequency / ResolveEffectiveMusicLightHz();
         if (!presentLight)
@@ -3306,7 +3310,7 @@ public partial class TaskbarWindow : Window
         {
             int bandCount = MediaControl.EffectiveSpectrumBandCount;
             // Capture failures clear the requested bands so the visible spectrum can settle.
-            _audioMonitorService.GetSpectrum(_spectrumBands, bandCount);
+            _taskbarSpectrum.GetPlayerSpectrum(_mediaSessions.CurrentSnapshot, _spectrumBands.AsSpan(0, bandCount));
             MediaControl.ApplySpectrum(_spectrumBands.AsSpan(0, bandCount));
         }
 
@@ -3317,7 +3321,7 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var desired = presentSpectrum && !presentLight && _audioMonitorService.IsStreamSilent
+        var desired = presentSpectrum && !presentLight && SpectrumPaused
             ? ResolveAudioSilenceBackoffInterval(HardwarePerformanceTierPolicy.CurrentTier)
             : ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
         if (_spectrumTimer.Interval != desired)

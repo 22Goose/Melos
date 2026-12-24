@@ -718,7 +718,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "待機唱片");
         table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "沒有媒體時，點擊工作列上的唱片可開啟待機卡片。");
         table.Add("DisplayModes.Rest.Component.Spectrum", "頻譜");
-        table.Add("DisplayModes.Rest.Component.Spectrum.Description", "目前輸出裝置的即時頻譜；有聲音就動，與前台播放器無關");
+        table.Add("DisplayModes.Rest.Component.Spectrum.Description", "只跟隨目前的音樂播放器，暫停或無法單獨取得聲音時保持靜止");
         table.Add("DisplayModes.Rest.Component.Volume", "音量按鈕");
         table.Add("DisplayModes.Rest.Component.Volume.Description", "點選開啟音量選單，滾輪調整目前來源的音量");
         table.Add("DisplayModes.Rest.ContentLayout.AdaptiveStack", "自適應堆疊");
@@ -731,7 +731,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "沒有媒體來源時媒體列上還留哪些元件；一個都不勾選時整條媒體列隱藏");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "沒有媒體時顯示");
         table.Add("DisplayModes.Rest.Idle.Notice", "暫停仍顯示歌曲。播放器中斷連線後才進入待機。全部關閉會隱藏膠囊。");
-        table.Add("DisplayModes.Rest.Notice", "頻譜的開關和參數在「媒體與通知 → 工作列即時頻譜」；媒體文字大小在「外觀 → 媒體列文字」。頻譜採集的是目前輸出裝置的全部聲音。");
+        table.Add("DisplayModes.Rest.Notice", "頻譜的開關和參數在「媒體與通知 → 工作列即時頻譜」；媒體文字大小在「外觀 → 媒體列文字」。頻譜只顯示目前播放器的聲音。");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "順序即媒體列裡由左至右的排列；封面與媒體文字固定在最前面，其餘四個可以上下移動");
         table.Add("DisplayModes.Rest.Order.Expander.Title", "膠囊元件順序");
         table.Add("DisplayModes.Rest.Order.Notice", "播放時封面和文字排在最前方。其餘部件隱藏時也能排序，點選狀態可查看對應設定。");
@@ -1428,7 +1428,7 @@ internal static class StringsZhHant
         table.Add("Settings.Preview.VerticalIdle", "縱向待機時只能顯示唱片。");
         table.Add("Settings.Preview.VerticalEmpty", "縱向待機時膠囊會隱藏。點這裡設定待機唱片。");
         table.Add("Settings.Preview.VerticalIdleOptions", "縱向只顯示唱片，其他開關只影響橫向工作列。");
-        table.Add("Settings.Preview.VerticalIdleSpectrum", "僅橫向顯示，隨輸出裝置的聲音變化。");
+        table.Add("Settings.Preview.VerticalIdleSpectrum", "僅橫向顯示，隨目前播放器的聲音變化。");
         table.Add("Settings.Preview.IdleControlsHint", "僅橫向顯示。待機時播放和切歌按鈕無法使用。");
         table.Add("Settings.Preview.VerticalIdleNotice", "暫停時仍顯示歌曲。若關閉待機唱片，播放器中斷連線後縱向膠囊會隱藏。");
         table.Add("Settings.Preview.IdleHint", "選擇待機時保留的部件。");

@@ -2554,10 +2554,7 @@ namespace AFMediaBar.Components
             new(
                 _isConnected,
                 experience.IdleComponents,
-                // 频谱只看它自己的开关：它采的是"当前输出设备的全部声音"（WASAPI 回环），与前台 SMTC 会话是否在播无关，
-                // 因此断开连接时它照样可以按保留列表显示出来。
-                // The spectrum follows its own switch alone: it samples everything the current output device plays (WASAPI loopback), independent of
-                // whether the foreground SMTC session is playing, so it can just as well be shown while disconnected when the kept list says so.
+                // Keep the idle slot stable. Without a playing source it displays a quiet baseline.
                 experience.SpectrumVisible,
                 experience.PerformanceVisible,
                 experience.OutputDeviceVisible,

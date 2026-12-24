@@ -718,7 +718,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "Standby record");
         table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "When no player is connected, click the taskbar record to open the standby card.");
         table.Add("DisplayModes.Rest.Component.Spectrum", "Spectrum");
-        table.Add("DisplayModes.Rest.Component.Spectrum.Description", "The live spectrum of the current output device; it moves with any sound, regardless of the foreground player");
+        table.Add("DisplayModes.Rest.Component.Spectrum.Description", "Follows only the current music player. Stays still when paused or when the player audio cannot be isolated.");
         table.Add("DisplayModes.Rest.Component.Volume", "Volume button");
         table.Add("DisplayModes.Rest.Component.Volume.Description", "Click to open the volume menu. Scroll to adjust this source's volume.");
         table.Add("DisplayModes.Rest.ContentLayout.AdaptiveStack", "Adaptive stack");
@@ -731,7 +731,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "Which components stay on the media bar while no media source exists; with nothing checked the whole bar is hidden");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "Shown without media");
         table.Add("DisplayModes.Rest.Idle.Notice", "Paused tracks stay visible. This layout appears when the player disconnects. Turn everything off to hide the capsule.");
-        table.Add("DisplayModes.Rest.Notice", "The spectrum is switched and tuned under \"Media and notifications → Taskbar live spectrum\"; the media text size is under \"Appearance → Media bar text\". The spectrum captures everything the current output device plays.");
+        table.Add("DisplayModes.Rest.Notice", "The spectrum is switched and tuned under \"Media and notifications → Taskbar live spectrum\"; the media text size is under \"Appearance → Media bar text\". The spectrum follows only the current player.");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "The order is the left-to-right arrangement inside the bar; the artwork and the media text are pinned to the front and the other four can move up and down");
         table.Add("DisplayModes.Rest.Order.Expander.Title", "Capsule component order");
         table.Add("DisplayModes.Rest.Order.Notice", "Art and text come first during playback. You can reorder other parts even when hidden. Select a status to open its setting.");
@@ -1428,7 +1428,7 @@ internal static class StringsEn
         table.Add("Settings.Preview.VerticalIdle", "Only the record can stay visible on an idle vertical bar.");
         table.Add("Settings.Preview.VerticalEmpty", "The vertical bar hides when idle. Select to edit the standby record.");
         table.Add("Settings.Preview.VerticalIdleOptions", "Vertical bars show only the record. Other switches affect horizontal bars.");
-        table.Add("Settings.Preview.VerticalIdleSpectrum", "Horizontal only. Follows sound from the output device.");
+        table.Add("Settings.Preview.VerticalIdleSpectrum", "Horizontal only. Follows the current player.");
         table.Add("Settings.Preview.IdleControlsHint", "Horizontal only. Playback buttons are disabled while idle.");
         table.Add("Settings.Preview.VerticalIdleNotice", "Paused tracks stay visible. With the record off, the vertical bar hides when the player disconnects.");
         table.Add("Settings.Preview.IdleHint", "Choose what stays visible when idle.");
