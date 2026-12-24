@@ -184,6 +184,7 @@ public class SettingsSearchQueryTests
             [SettingsPageKey.Application] = "Application",
             [SettingsPageKey.About] = "About",
             [SettingsPageKey.Sponsor] = "Sponsor",
+            [SettingsPageKey.Thanks] = "Thanks",
         };
         var entries = SettingsSearchIndex.Entries;
         var pages = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Pages"));

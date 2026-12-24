@@ -91,6 +91,7 @@ namespace AFMediaBar.Views.Windows
                 [SettingsPageKey.Application] = typeof(ApplicationPage),
                 [SettingsPageKey.About] = typeof(AboutPage),
                 [SettingsPageKey.Sponsor] = typeof(SponsorPage),
+                [SettingsPageKey.Thanks] = typeof(ThanksPage),
             };
 
         internal static ContentDialogHost? FindDialogHost(FrameworkElement owner) =>
@@ -220,6 +221,12 @@ namespace AFMediaBar.Views.Windows
         /// Navigates to the "Tip Jar" sponsor page, or sets it as the landing page when the window is not visible yet.
         /// </summary>
         public void NavigateToSponsorPage() => OpenPage(typeof(SponsorPage));
+
+        /// <summary>
+        /// 导航到「感谢名单」页面；若窗口尚未显示，则将其设为本次打开的落地页。
+        /// Navigates to the "Supporters" thank-you page, or sets it as the landing page when the window is not visible yet.
+        /// </summary>
+        public void NavigateToThanksPage() => OpenPage(typeof(ThanksPage));
 
         /// <summary>
         /// 请求设置窗口导航到指定页面；若窗口尚未显现则作为本次落地页，避免与默认落地页竞态。

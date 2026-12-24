@@ -33,11 +33,17 @@ test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults',
   assert.equal(open().read(), 'cute/letters/smart/auto');
   open().chooseBlur('crisp');
   const automatic = open();
+  automatic.scene({ semanticMode: 'off' }); // Stardust
+  assert.equal(automatic.read(), 'off/letters/crisp/auto');
+  automatic.scene({}); // Ordinary scenes should not inherit stickers or stardust's override.
+  assert.equal(automatic.read(), 'poetic/letters/crisp/auto');
   automatic.scene({ semanticMode: 'poetic' });
   assert.equal(automatic.read(), 'poetic/letters/crisp/auto');
   for (const [preset, state] of [['minimal','off/line/soft/auto'], ['poetic','poetic/letters/smart/auto'], ['vivid','cute/letters/smart/auto']]) {
     open().applyStudioPreset(preset);
     const reopened = open();
+    reopened.scene({});
+    assert.equal(reopened.read(), state);
     reopened.scene({ semanticMode: 'poetic' });
     assert.equal(reopened.read(), state);
   }
@@ -125,16 +131,82 @@ test('BUG-150 switching languages updates control text and accessible names only
   }
 });
 
-test('background picker is a labelled first-level action shared by both dock faces', () => {
+test('lyrics, background and photo remain directly reachable beside playback and tools', () => {
   const html = read('focus.html');
   const dock = html.slice(html.indexOf('<nav class="dock'), html.indexOf('</nav>'));
-  assert.equal(dock.match(/popovertarget="stage-gallery"/g)?.length, 1);
-  assert.match(dock, /<\/div>\s*<\/div>\s*<\/div>\s*<button id="stage-trigger"[^>]*popovertarget="stage-gallery"[^>]*>[\s\S]*?data-i18n="backgroundButton"[\s\S]*?<\/button>\s*<button [^>]*id="dock-more"/);
-  const { focusText: ui } = loadViewerText();
-  for (const [locale, label] of [['zh-CN', '换背景'], ['zh-Hant', '換背景'], ['en', 'Background']]) {
-    ui.setLanguage(locale);
-    assert.equal(ui.t('backgroundButton'), label);
+  const shared = dock.slice(dock.indexOf('id="studio-trigger"'));
+  assert.match(dock, /<\/div>\s*<\/div>\s*<\/div>\s*<button id="studio-trigger"/);
+  for (const id of ['studio-trigger', 'stage-trigger', 'photo-trigger', 'dock-more']) {
+    assert.equal(dock.split('id="' + id + '"').length, 2);
+    assert.ok(shared.includes('id="' + id + '"'));
   }
+  assert.match(shared, /id="studio-trigger"[^>]*popovertarget="studio-popover" data-studio="lyrics"[^>]*>[\s\S]*?data-i18n="lyricsButton"/);
+  assert.match(shared, /id="stage-trigger"[^>]*popovertarget="studio-popover" data-studio="scene"[^>]*>[\s\S]*?data-i18n="backgroundButton"/);
+  assert.equal(dock.match(/popovertarget="studio-popover"/g)?.length, 2);
+  const tabs = Array.from(html.matchAll(/role="tab" id="([^"]+)" [^>]*aria-controls="([^"]+)" data-page="([^"]+)"/g));
+  assert.deepEqual(tabs.map(tab => tab[3]), ['lyrics', 'type', 'scene']);
+  for (const [, id, panel] of tabs) {
+    const target = html.match(new RegExp('<div [^>]*id="' + panel + '"[^>]*>'))?.[0] || '';
+    assert.ok(target.includes('role="tabpanel"') && target.includes('aria-labelledby="' + id + '"'));
+  }
+  const { focusText: ui } = loadViewerText();
+  for (const [locale, scene, style] of [['zh-CN', '换背景', '歌词'], ['zh-Hant', '換背景', '歌詞'], ['en', 'Background', 'Lyrics']]) {
+    ui.setLanguage(locale);
+    assert.equal(ui.t('backgroundButton'), scene);
+    assert.equal(ui.t('lyricsButton'), style);
+  }
+});
+
+test('brush samples paint on palette changes and only animate the requested stroke', () => {
+  const { focusCatalog } = loadViewerText();
+  let accent = '#a9d7fe', next = 0;
+  const frames = new Map();
+  const window = {};
+  runInNewContext(read('brush-swatches.js'), {
+    window,
+    getComputedStyle: () => ({ color: accent }),
+    performance: { now: () => 0 },
+    requestAnimationFrame(fn) { frames.set(++next, fn); return next; },
+    cancelAnimationFrame(handle) { frames.delete(handle); }
+  });
+  const brushes = focusCatalog.INK_ENGINES.filter(ink => ink.id !== 'auto').map(({ id }) => {
+    let paints = 0;
+    const noop = () => {};
+    const ctx = {
+      save: noop, restore: noop, scale: noop, translate: noop, beginPath: noop, closePath: noop,
+      fill: noop, stroke: noop, lineTo: noop, moveTo: noop, arc: noop, ellipse: noop, fillRect: noop,
+      quadraticCurveTo: noop, bezierCurveTo: noop, clearRect() { paints++; },
+      createLinearGradient: () => ({ addColorStop: noop }), createRadialGradient: () => ({ addColorStop: noop }),
+    };
+    const button = { dataset: { inkId: id }, querySelector: () => canvas };
+    const canvas = { parentElement: button, getContext: () => ctx, paints: () => paints };
+    return canvas;
+  });
+  const api = window.focusBrushSwatches;
+  const host = { querySelectorAll: () => brushes };
+  function step(now) {
+    assert.equal(frames.size, 1);
+    const [id, callback] = frames.entries().next().value;
+    frames.delete(id);
+    callback(now);
+  }
+  api.paint(host, false);
+  api.paint(host, false);
+  assert.ok(brushes.every(c => c.paints() === 1));
+  assert.equal(frames.size, 0);
+  api.play(brushes[0].parentElement);
+  step(300);
+  assert.equal(brushes[0].paints(), 2);
+  assert.equal(brushes[1].paints(), 1);
+  api.play(brushes[1].parentElement);
+  step(900);
+  assert.equal(frames.size, 0);
+  assert.equal(brushes[0].paints(), 3);
+  api.play(brushes[2].parentElement);
+  accent = '#f4adc8';
+  api.paint(host, true);
+  assert.equal(frames.size, 0);
+  assert.ok(brushes.every(c => c.paints() >= 2));
 });
 
 test('BUG-150 all scenes, menus and pens are localized without changing the renderer catalog', () => {
@@ -337,11 +409,13 @@ function mountVerses() {
 test('BUG-521 live verses show the catalog sticker only on the active lyric in vivid mode', () => {
   const { drawn, stage, stack, verses } = mountVerses();
   const lines = ['咖啡 再续杯', '咖啡色', '晚安'].map((text, i) => ({ text, start: i * 5, end: i * 5 + 5 }));
-  const show = (index, mode = stage.semanticMode) => {
+  const show = (index, mode = 'cute') => {
     verses.render(lines, { index, age: 1 }, 5 * index + 1, 960, 540, false, true,
       false, stage, { scale: 1 }, true, 1, true, mode);
     return Boolean(stack.querySelector('.verse-sticker'));
   };
+  assert.equal(stage.semanticMode, 'poetic');
+  assert.equal(show(0, stage.semanticMode), false, 'sea leaves the lyric clear until vivid is selected');
   assert.equal(show(0), true);
   assert.equal(show(0), true);
   assert.deepEqual(drawn, ['coffee']);

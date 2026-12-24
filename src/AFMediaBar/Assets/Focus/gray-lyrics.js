@@ -209,8 +209,10 @@
     const text = row?.firstElementChild;
     if (!text || row.classList.contains('has-overflow')) return null;
     const box = row.getBoundingClientRect();
-    const scale = new DOMMatrix(getComputedStyle(row).transform).a;
-    if (!box.width || !scale) return null;
+    // Range bounds include the studio's animated parent scale as well as
+    // the row glide. Convert back to the original CSS border box exactly once.
+    const scale = box.width / parseFloat(getComputedStyle(row).width);
+    if (!Number.isFinite(scale) || scale <= 0) return null;
     const style = getComputedStyle(text), size = parseFloat(style.fontSize);
     const font = style.fontWeight + ' ' + size + 'px ' + style.fontFamily;
     const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);

@@ -26,12 +26,14 @@
   }
 
   function fiberY(u, band, bank) {
+    // Bow the upper and lower strands around the neighbouring verses.
+    const room = smooth(1 - Math.abs(u - (bank ? .64 : .36)) * 3.3);
     if (bank === 0) {
-      const curve = .32 - .46*u + .105*Math.sin(u*5.3+.10);
+      const curve = .32 - .46*u + .105*Math.sin(u*5.3+.10) - .074*room;
       const width = .11 + .105*Math.cos(u*6.0-.48);
       return curve + band*width + .048*Math.sin(u*8.6+band*2.7+.3);
     }
-    const curve = .91 - .21*u + .105*Math.sin(u*5.5-.64);
+    const curve = .91 - .21*u + .105*Math.sin(u*5.5-.64) + .062*room;
     const width = .095 + .083*Math.sin(u*6.2+1.3);
     return curve + band*width + .075*Math.sin(u*8.0+band*2.7+.85);
   }
@@ -141,11 +143,11 @@
     g.drawImage(haze,0,0);
     g.globalCompositeOperation='source-in';
     const strip=g.createLinearGradient(0,0,haze.width*.27,haze.height);
-    strip.addColorStop(0,light.tone('#aec9db',3,.50));
-    strip.addColorStop(.32,light.tone('#c5d0dc',3,.46));
+    strip.addColorStop(0,light.tone('#aec9db',3,.50,.58));
+    strip.addColorStop(.32,light.tone('#c5d0dc',3,.46,.42));
     strip.addColorStop(.51,'#00000000');
-    strip.addColorStop(.78,light.tone('#879fb0',3,.45));
-    strip.addColorStop(1,light.tone('#d2e7f2',2,.55));
+    strip.addColorStop(.78,light.tone('#879fb0',3,.45,.48));
+    strip.addColorStop(1,light.tone('#d2e7f2',2,.55,.65));
     g.fillStyle=strip;
     g.fillRect(0,0,haze.width,haze.height);
     g.restore();
@@ -309,7 +311,7 @@
       ctx.drawImage(reflect(atmosphere,pigment),0,0,w,h);
       ctx.restore();
     }
-    const glint=pigment?.tone('#d7dcda',3,.83,.90);
+    const glint=pigment?.tone('#d7dcda',3,.83,.62);
     // Bend long strands away from the fixed weave. Counter-propagating
     // crests cross the upper and lower banks without moving the lyric.
     const lift = .028*kick + .063*drive;

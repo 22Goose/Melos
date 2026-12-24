@@ -504,6 +504,9 @@ public enum CapsuleMotionMode
     KineticStage = 1
 }
 
+/// <summary>自动全屏胶囊在可拖动区域内的相对位置。 / Relative position in the fullscreen overlay's available travel.</summary>
+public readonly record struct FullscreenCapsulePosition(double X, double Y);
+
 /// <summary>任务栏三层体验设置。 / Settings for the three-layer taskbar experience.</summary>
 [method: JsonConstructor]
 public readonly record struct TaskbarExperienceSettings(
@@ -578,6 +581,9 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>在前台全屏应用上保留歌词胶囊。 / Mirror the capsule over a fullscreen app.</summary>
     public bool FullscreenCapsuleEnabled { get; init; }
+
+    /// <summary>首次拖动前使用底部居中位置。 / Use bottom center until the first successful fullscreen drag.</summary>
+    public FullscreenCapsulePosition? FullscreenPosition { get; init; }
 
     /// <summary>拖到桌面后的独立宽度。 / Preferred width of the detached capsule in DIPs.</summary>
     public int FloatingCapsuleWidth { get; init; } = DefaultFloatingCapsuleWidth;
@@ -751,6 +757,7 @@ public readonly record struct TaskbarExperienceSettings(
                 ? Math.Clamp(ComponentSpacingDip, MinimumComponentSpacingDip, MaximumComponentSpacingDip)
                 : defaults.ComponentSpacingDip,
             PerformanceVisible = false,
+            FullscreenPosition = FullscreenPosition is { X: >= 0 and <= 1, Y: >= 0 and <= 1 } ? FullscreenPosition : null,
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it
             // falls back to the default instead of being clamped to the minimum.

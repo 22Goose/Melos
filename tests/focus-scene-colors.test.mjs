@@ -103,6 +103,24 @@ test('light pink reflections stay warm and amber retains honey highlights on red
   for (const [r, g, b] of [glint, redGlint]) assert.ok(r > g && g > b + .2);
 });
 
+test('warm, cool and monochrome sleeves leave the water, dunes, resin and map distinct', () => {
+  const { paint } = setup();
+  for (const sleeve of [red, rose, blue, grey]) {
+    const warmth = id => paint(id, sleeve).colors.map(([r, , b]) => r - b);
+    const [water, depths] = warmth('lagoon');
+    assert.ok(water < -.18 && depths < -.1);
+    for (const stage of ['amber', 'sahara']) {
+      const [body, , sun] = warmth(stage);
+      assert.ok(body > .22 && sun > .08, stage);
+    }
+    const [slate, , copper] = warmth('atlas');
+    assert.ok(slate < 0 && copper > 0);
+    assert.ok(warmth('inferno')[1] > .26 && warmth('magma')[0] > .3);
+  }
+  // A blue or red sleeve can still change the colour of light on the same water.
+  assert.ok(paint('lagoon', red).colors[2][0] > paint('lagoon', blue).colors[2][0]);
+});
+
 test('rapid switches and a photo hold keep the displayed mix until playback resumes', () => {
   const { flow, stages, album, paint, advance } = setup();
   const draw = (stage, reduced = false) => {

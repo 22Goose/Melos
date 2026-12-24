@@ -221,6 +221,24 @@ test('a reduced-motion frame commits the destination before motion is re-enabled
   assert.equal(album.lightFor('sea', false), null);
 });
 
+test('a warm sleeve tints one reflection without turning the sea pink or purple', () => {
+  const { album, stages, draw } = openStage();
+  function reflection(palette) {
+    album.setPalette(palette, '', stages.sea, true);
+    const { colors } = draw('sea');
+    const stops = colors.map(color => color.match(/^rgba\((\d+),(\d+),(\d+),([.\d]+)\)$/))
+      .filter(stop => stop && Number(stop[4]) > 0);
+    assert.equal(stops.length, 1);
+    return stops[0].slice(1, 4).map(Number);
+  }
+  const blue = reflection(sky);
+  for (const palette of [rose, red]) {
+    const [r, g, b] = reflection(palette);
+    assert.ok(r < g && g < b, 'even the strongest part of the reflection keeps a blue cast');
+    assert.ok(r > blue[0], 'the warm sleeve still changes the water');
+  }
+});
+
 test('six materials keep their native masks and restore the original paint when disabled', () => {
   const { album, stages, draw, textures } = openStage();
   for (const id of ['mist', 'gold', 'photon', 'dusk', 'tide', 'sea']) {

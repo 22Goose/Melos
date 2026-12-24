@@ -9,16 +9,26 @@ internal static class GameCapsuleGesture
     internal static bool ShouldDock(int clickCount, int resizeEdge, bool onPlaybackButton) =>
         clickCount == 2 && resizeEdge == 0 && !onPlaybackButton;
 
-    // Choose the axis before the existing taskbar move handler takes capture.
-    internal static bool IsPull(Pixel origin, Pixel point, TaskbarEdge edge, double dpi)
+    internal enum PressIntent { Wait, Lift, Release }
+
+    // The press timer and pointer events must agree even when a cold window creation
+    // delays the timer. Leave a small diagonal dead band before committing a tray move.
+    internal static PressIntent ResolvePress(Pixel origin, Pixel point, TaskbarEdge edge, double dpi, long elapsed)
     {
-        double dx = point.X-origin.X, dy = point.Y-origin.Y;
+        if (elapsed >= CapsuleCardGesture.HoldMs) return PressIntent.Lift;
+        double scale = Math.Max(1, dpi);
+        double dx = (point.X - origin.X) / scale, dy = (point.Y - origin.Y) / scale;
         double inward = edge switch
         {
             TaskbarEdge.Top => dy, TaskbarEdge.Left => dx, TaskbarEdge.Right => -dx, _ => -dy
         };
-        double along = edge is TaskbarEdge.Left or TaskbarEdge.Right ? dy : dx;
-        return inward >= 4*Math.Max(1,dpi) && inward > Math.Abs(along);
+        double along = Math.Abs(edge is TaskbarEdge.Left or TaskbarEdge.Right ? dy : dx);
+        bool folding = elapsed >= CapsuleCardGesture.PressMs;
+        if (inward >= 4 && (inward >= along || (folding && along < 8))) return PressIntent.Lift;
+        if (along < 4 && Math.Abs(inward) < 4) return PressIntent.Wait;
+        if (along < 8 && Math.Abs(inward) < 8 && (folding || inward > along * .5))
+            return PressIntent.Wait;
+        return PressIntent.Release;
     }
 
     // While held, the same capsule can bridge a real horizontal seam.
@@ -53,11 +63,36 @@ internal static class GameCapsuleGesture
         return Constrain(point, workArea, (int)Math.Ceiling(after.Width * dpi), (int)Math.Ceiling(after.Height * dpi), dpi);
     }
 
-    internal static Pixel Constrain(Pixel target, Rect display, int width, int height, double dpi)
+    // Store a fraction of the space the top-left corner can actually travel.
+    // A corner then remains a corner even after a DPI, screen or width change.
+    private static System.Drawing.Rectangle Travel(Rect display, int width, int height, double dpi)
     {
         int gutter = (int)Math.Round(10*dpi);
         int left = (int)display.Left+gutter, top = (int)display.Top+gutter;
-        return new(Math.Clamp(target.X,left,Math.Max(left,(int)display.Right-width-gutter)),
-            Math.Clamp(target.Y,top,Math.Max(top,(int)display.Bottom-height-gutter)));
+        return new(left, top, Math.Max(0, (int)display.Right - width - gutter - left),
+            Math.Max(0, (int)display.Bottom - height - gutter - top));
+    }
+
+    internal static Pixel Constrain(Pixel target, Rect display, int width, int height, double dpi)
+    {
+        var travel = Travel(display, width, height, dpi);
+        return new(Math.Clamp(target.X, travel.Left, travel.Right), Math.Clamp(target.Y, travel.Top, travel.Bottom));
+    }
+
+    internal static FullscreenCapsulePosition Remember(Pixel point, Rect display, int width, int height, double dpi,
+        FullscreenCapsulePosition? previous)
+    {
+        var travel = Travel(display, width, height, dpi);
+        return new(travel.Width == 0 ? previous?.X ?? .5 : Math.Clamp((point.X - travel.Left) / (double)travel.Width, 0, 1),
+            travel.Height == 0 ? previous?.Y ?? 1 : Math.Clamp((point.Y - travel.Top) / (double)travel.Height, 0, 1));
+    }
+
+    internal static Pixel Restore(FullscreenCapsulePosition? saved, Rect display, int width, int height, double dpi)
+    {
+        var travel = Travel(display, width, height, dpi);
+        if (saved is not { } anchor)
+            return new(travel.Left + travel.Width / 2, Math.Max(travel.Top, (int)(display.Bottom - height - 44 * dpi)));
+        return new(travel.Left + (int)Math.Round(travel.Width * anchor.X),
+            travel.Top + (int)Math.Round(travel.Height * anchor.Y));
     }
 }

@@ -17,6 +17,9 @@ namespace AFMediaBar.ViewModels.Pages
         private readonly UpdateService _updates;
         private readonly LocalizationService _localization;
         private bool _active;
+        private IReadOnlyDictionary<string, IReadOnlyList<string>>? _history;
+        private LocalizationLanguage _historyLanguage;
+        private string? _selectedVersion;
 
         /// <summary>创建关于页视图模型。 / Creates the About page view model.</summary>
         /// <param name="updates">软件更新协调服务。 / Software update coordination service.</param>
@@ -25,6 +28,7 @@ namespace AFMediaBar.ViewModels.Pages
         {
             _updates = updates;
             _localization = localization;
+            _historyLanguage = localization.CurrentLanguage;
         }
 
         /// <summary>产品显示名称。 / Product display name.</summary>
@@ -38,6 +42,27 @@ namespace AFMediaBar.ViewModels.Pages
 
         /// <summary>当前运行版本的显示文本别名，供更新卡片预览等界面使用。 / Display-text alias of the running version for update-card previews and UI surfaces.</summary>
         public string VersionText => CurrentVersion;
+
+        private IReadOnlyDictionary<string, IReadOnlyList<string>> History =>
+            _history ??= UpdateHistory.Load(_historyLanguage);
+
+        /// <summary>随包提供的正式版本，按发行顺序倒排。 / Bundled releases, newest first.</summary>
+        public IEnumerable<string> HistoryVersions => History.Keys;
+
+        /// <summary>当前回看的版本。 / The release selected for reading.</summary>
+        public string? SelectedVersion
+        {
+            get => _selectedVersion ?? HistoryVersions.FirstOrDefault();
+            set
+            {
+                if (value is not null && History.ContainsKey(value) && SetProperty(ref _selectedVersion, value))
+                    OnPropertyChanged(nameof(SelectedVersionChanges));
+            }
+        }
+
+        /// <summary>离线更新日志，不受检查或下载状态影响。 / Offline notes independent of update status.</summary>
+        public IReadOnlyList<string> SelectedVersionChanges =>
+            SelectedVersion is { } key && History.TryGetValue(key, out var changes) ? changes : [];
 
         /// <summary>内置开源许可证目录。 / Catalog of bundled open-source licenses.</summary>
         public IReadOnlyList<LicenseEntry> Licenses => OpenSourceLicenseCatalog.All;
@@ -86,6 +111,7 @@ namespace AFMediaBar.ViewModels.Pages
             _updates.UpdateStateChanged += RefreshUpdateState;
             SettingsManager.SettingsChanged += OnSettingsChanged;
             _localization.LanguageChanged += OnLanguageChanged;
+            RefreshHistoryLanguage();
             OnPropertyChanged(nameof(AutoCheckEnabled));
             OnPropertyChanged(nameof(IsPortable));
             OnPropertyChanged(nameof(ShowPortableGuide));
@@ -112,8 +138,20 @@ namespace AFMediaBar.ViewModels.Pages
             }
         }
 
+        private void RefreshHistoryLanguage()
+        {
+            if (_historyLanguage == _localization.CurrentLanguage)
+                return;
+            _historyLanguage = _localization.CurrentLanguage;
+            _history = null;
+            OnPropertyChanged(nameof(HistoryVersions));
+            OnPropertyChanged(nameof(SelectedVersion));
+            OnPropertyChanged(nameof(SelectedVersionChanges));
+        }
+
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
+            RefreshHistoryLanguage();
             OnPropertyChanged(nameof(AutoCheckDescription));
             RefreshUpdateState(_updates.CurrentState);
         }

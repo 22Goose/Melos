@@ -15,6 +15,33 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarInputBoundaryTests
 {
     [STATestMethod]
+    public void Bug695_FullscreenClearsPlaybackAndIdleHitsUntilSafeReveal()
+    {
+        // Never attach to Explorer or send input. Exercise the actual Win32 clip of a local hidden popup.
+        using var host = new HwndSource(new HwndSourceParameters("Fullscreen dock", 800, 48) { WindowStyle = WS_POPUP });
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        foreach (int width in new[] { 48, 640 })
+        {
+            var body = new RECT { Left = 0, Top = 2, Right = width, Bottom = 46 };
+            Apply(covered: false, verified: true, visible: true);
+            Apply(covered: true, verified: true, visible: false);
+            Apply(covered: true, verified: true, visible: false); // late layout or media callback
+            Apply(covered: false, verified: false, visible: false);
+            Apply(covered: false, verified: true, visible: true);
+
+            void Apply(bool covered, bool verified, bool visible)
+            {
+                bool canPresent = TaskbarHostVisibilityPolicy.ResolveForPlacement(
+                    default, false, true, verified, false, true, covered) == TaskbarHostVisibility.Visible;
+                Assert.AreEqual(visible, canPresent);
+                var bounds = TaskbarWindow.ResolveCapsulePaintBounds(body, canPresent, true, 2.0);
+                Assert.IsTrue(dock.ApplyInputRegion(host.Handle, [bounds]));
+                Assert.AreEqual(visible ? 2 : 1, GetWindowRgnBox(host.Handle, out _));
+            }
+        }
+    }
+
+    [STATestMethod]
     public void Bug116_PlayingWithRimOffDoesNotExpandTheCapsule()
     {
         var previous = SettingsManager.Current;

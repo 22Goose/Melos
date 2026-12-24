@@ -7,6 +7,44 @@ function load(name, window, document) {
   new Function('window', 'document', readFileSync(url, 'utf8'))(window, document);
 }
 
+test('BUG-697 parent preview scale and line animation leave wrapped glyph geometry unchanged', () => {
+  const window = {};
+  const source = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/gray-lyrics.js', import.meta.url), 'utf8');
+  const text = { data: '风又来', fontSize: '20px', fontFamily: 'serif', fontWeight: '500' };
+  let zoom = 1;
+  const rect = (x, y, w, h) => ({ left: 105 + x * zoom, top: 43 + y * zoom, width: w * zoom, height: h * zoom });
+  const row = {
+    classList: { contains: () => false }, firstElementChild: text, width: '40px',
+    getBoundingClientRect: () => rect(0, 0, 40, 52)
+  };
+  const document = {
+    createTreeWalker() {
+      let seen = false;
+      return { currentNode: text, nextNode: () => { if (seen) return false; seen = true; return true; } };
+    },
+    createRange() {
+      let index;
+      return {
+        setStart(_node, start) { index = start; }, setEnd() {},
+        getBoundingClientRect: () => rect([0, 20, 10][index], index === 2 ? 28 : 0, 20, 24),
+      };
+    }
+  };
+  new Function('window', 'document', 'NodeFilter', 'getComputedStyle', source)(
+    window, document, { SHOW_TEXT: 4 }, el => el);
+  for (zoom of [1, .71, .53 * .68, .77 * .95]) {
+    const plan = window.focusStageType.measureVerse(row, { w: 160, h: 90 });
+    assert.equal(plan.rows, 2);
+    assert.ok(Math.abs(plan.width - 40) < 1e-6);
+    assert.ok(Math.abs(plan.height - 52) < 1e-6);
+    plan.glyphs.forEach((glyph, i) => {
+      assert.ok(Math.abs(glyph.advance - 20) < 1e-6);
+      assert.ok(Math.abs(glyph.x - [70, 90, 80][i]) < 1e-6);
+      assert.ok(Math.abs(glyph.y - [31, 31, 59][i]) < 1e-6);
+    });
+  }
+});
+
 function timeline() {
   const window = { focusEmojiCatalog: { splitGraphemes: text => [...text] } };
   load('media-timeline.js', window);
@@ -43,8 +81,24 @@ function readCanvas(age, options = {}, mode = 'letters') {
   return { guide: guide.join(''), edges, enters: [...observed.enters], leaves: [...observed.leaves] };
 }
 
-test('unsung words stay readable and a whole held word follows one edge through pause and seek', () => {
-  assert.equal(readCanvas(.5).guide, '天明');
+test('BUG-701: a solo line reveals timed words without a grey copy of the phrase', () => {
+  for (const paused of [false, true]) {
+    const first = readCanvas(.5, { paused });
+    assert.equal(first.guide, '');
+    assert.deepEqual(first.enters, [1, 0, 0]);
+    const held = readCanvas(1.6, { paused });
+    assert.equal(held.guide, '');
+    assert.deepEqual(held.enters, [1, 1, 1]);
+    assert.deepEqual(readCanvas(.5, { paused }), first);
+    assert.equal(readCanvas(.5, { paused, verse: {} }).guide, '天明');
+  }
+  const delayed = readCanvas(.25, { wordCues: Array(3).fill({ start: .6, end: 2 }) });
+  assert.equal(delayed.guide, '');
+  assert.deepEqual(delayed.enters, [0, 0, 0]);
+  assert.equal(readCanvas(.5, {}, 'line').guide, '');
+});
+
+test('a whole held word follows one edge through pause and seek', () => {
   const beginning = readCanvas(1.4);
   const ending = readCanvas(2.5);
   assert.equal(beginning.edges.length, 1);
@@ -70,7 +124,7 @@ test('BUG-687: the reading guide never repaints a finished lyric during exit', (
     assert.equal(readCanvas(age, { wordCues: null }).guide, '');
   }
   assert.deepEqual(readCanvas(3).leaves, [1, 1, 1]);
-  assert.equal(readCanvas(.5, { paused: true }).guide, '天明');
+  assert.equal(readCanvas(.5, { paused: true, verse: {} }).guide, '天明');
 });
 
 test('very short lines and late final syllables get a readable hold before their shared exit', () => {
@@ -271,7 +325,7 @@ test('gold grains follow word cues, reuse each mask and disperse without repaint
   }
   const held = draw(.5);
   assert.equal(held.layers, 2); // Light and grain share one mask.
-  assert.equal(held.guide, '天明');
+  assert.equal(held.guide, '');
   assert.ok(held.grains.length > 0);
   assert.equal(reads, 1);
   assert.deepEqual(draw(.5, { paused: true }), held);

@@ -181,6 +181,7 @@ namespace AFMediaBar
                 services.AddSingleton<UpdateManifestClient>();
                 services.AddSingleton<UpdatePackageDownloader>();
                 services.AddSingleton<UpdateService>();
+                services.AddSingleton<SupporterRollService>();
 
                 // 导航服务（页面导航，不依赖具体窗口）Navigation service (page navigation, window-independent)
 
@@ -237,6 +238,9 @@ namespace AFMediaBar
 
                 services.AddScoped<SponsorPage>();
                 services.AddScoped<SponsorViewModel>();
+
+                services.AddScoped<ThanksPage>();
+                services.AddScoped<ThanksViewModel>();
             }).Build();
 
         private ApplicationThemeCoordinator? _themeCoordinator;

@@ -26,6 +26,7 @@ public class TaskbarDockService : ITaskbarDockService
     private const int WS_EX_NOPARENTNOTIFY = 0x00000004;
     private const uint GW_OWNER = 4;
     private const int ToolWindow = 0x80; // WS_EX_TOOLWINDOW
+    private const uint Previous = 3; // GW_HWNDPREV
     private const int Topmost = 0x08; // WS_EX_TOPMOST
 
     [DllImport("user32.dll", EntryPoint = "SetWindowPos", ExactSpelling = true, SetLastError = true)]
@@ -37,11 +38,10 @@ public class TaskbarDockService : ITaskbarDockService
     // application. Do not pin the capsule above Start, flyouts or other topmost windows.
     internal static bool AlignIndependent(DockBinding binding, RECT area, bool move)
     {
-        const uint previous = 3; // GW_HWNDPREV
         if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) ||
             (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
             return false;
-        var after = GetWindow(binding.Tray, previous);
+        var after = GetWindow(binding.Tray, Previous);
         bool top = (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0;
         bool wasTop = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0;
         bool aligned = after == binding.Child && top == wasTop;
@@ -66,6 +66,11 @@ public class TaskbarDockService : ITaskbarDockService
             (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
             return false;
 
+        // A protected or disappearing flyout can remain immediately before the tray.
+        // Only skip a confirmed non-overlapping reference, never a visible menu on the tray.
+        if (error == accessDenied && TryAlignPastFlyout(binding, after, area, move))
+            return true;
+
         // If Explorer has already yielded its topmost band, the capsule must yield as well.
         bool demote = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0 &&
                       (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == 0;
@@ -74,6 +79,32 @@ public class TaskbarDockService : ITaskbarDockService
             area.Right - area.Left, area.Bottom - area.Top,
             PopupPositionFlags | (demote ? 0 : SWP_NOZORDER) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)) &&
             binding.IsCurrent && IsWindowVisible(binding.Tray);
+    }
+
+    internal static bool IsClearOfTray(nint rejected, RECT tray) =>
+        tray.Right > tray.Left && tray.Bottom > tray.Top && IsWindow(rejected) &&
+        (!IsWindowVisible(rejected) ||
+         (GetWindowRect(rejected, out var overlay) &&
+          (overlay.Left >= tray.Right || overlay.Right <= tray.Left ||
+           overlay.Top >= tray.Bottom || overlay.Bottom <= tray.Top)));
+
+    private static bool TryAlignPastFlyout(DockBinding binding, nint rejected, RECT area, bool move)
+    {
+        if (!IsWindowVisible(binding.Child) || GetWindow(binding.Tray, Previous) != rejected ||
+            !GetWindowRect(binding.Tray, out var tray) || !IsClearOfTray(rejected, tray)) return false;
+
+        // One alternative reference in the same band. Never pin the popup, promote
+        // a normal window, or retry recursively against a chain of protected surfaces.
+        var anchor = GetWindow(rejected, Previous);
+        int band = GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost;
+        if (anchor == rejected || anchor == binding.Tray ||
+            (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != band ||
+            (anchor != 0 && (GetWindowLong(anchor, GWL_EXSTYLE) & Topmost) != band) ||
+            !binding.IsCurrent || !IsWindowVisible(binding.Tray) || GetWindow(binding.Tray, Previous) != rejected)
+            return false;
+        if (anchor == binding.Child) return !move;
+        return PositionPopup(binding.Child, anchor, area.Left, area.Top, area.Right - area.Left,
+            area.Bottom - area.Top, PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE));
     }
 
     private readonly IDisplayMonitorService _displayMonitorService;

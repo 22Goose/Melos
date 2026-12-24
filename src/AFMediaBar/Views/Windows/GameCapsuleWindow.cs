@@ -48,6 +48,9 @@ internal sealed partial class GameCapsuleWindow : Window
     private Button? _pressedButton;
     private nint? _fullscreenDragOwner;
     private int _dropChecks;
+    private const int TrackGapMs = 1200;
+    private long? _inactiveDeadline;
+    private bool _awaitingTrack;
     private MediaSnapshot? _snapshot, _atPress;
     internal TaskBarMediaControl Controls => _bar;
     private FloatingCapsuleSettingsWindow? _preferences;
@@ -142,8 +145,10 @@ internal sealed partial class GameCapsuleWindow : Window
         // A manual capsule stays transparent until LiftFrom positions it at the grip.
         if (Automatic)
         {
-            var target = new Pixel((int)(area.Left+(area.Width-ActualWidth*_dpi)/2),(int)(area.Bottom-(ActualHeight+44)*_dpi));
-            Place(target);
+            _goal = GameCapsuleGesture.Restore(SettingsManager.Current.TaskbarExperience.FullscreenPosition,
+                area, (int)Math.Ceiling(ActualWidth * _dpi), (int)Math.Ceiling(ActualHeight * _dpi), _dpi);
+            MoveTo(_goal);
+            ConfirmPosition(_goal);
             Opacity = 1;
             AcceptDrag(false, SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
             if (Animate) _back.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(175))
@@ -174,8 +179,28 @@ internal sealed partial class GameCapsuleWindow : Window
         return new IntPtr(3); // MA_NOACTIVATE, deliver the click without switching focus.
     }
 
+    // Keep the last frame for a brief gap between tracks. Repeated disconnected
+    // snapshots cannot extend the deadline. Poll already runs for automatic overlays.
+    internal void DeferDisconnect()
+    {
+        if (!Automatic || _closed || _awaitingTrack) return;
+        _awaitingTrack = true;
+        _inactiveDeadline ??= Environment.TickCount64 + TrackGapMs;
+        CancelTransportPress();
+    }
+
     internal void Update(MediaSnapshot snapshot, bool refreshPresentation = false)
     {
+        if (Automatic)
+        {
+            // A transition can alternate between "paused" and "disconnected".
+            // Only resumed playback cancels the original deadline. While paused
+            // the play button remains usable until the overlay folds away.
+            if (!snapshot.IsConnected) { DeferDisconnect(); return; }
+            _awaitingTrack = false;
+            if (snapshot.IsPlaying) _inactiveDeadline = null;
+            else _inactiveDeadline ??= Environment.TickCount64 + TrackGapMs;
+        }
         if (_atPress != null && !SameTrack(_atPress, snapshot)) CancelTransportPress();
         _snapshot = snapshot;
         if (refreshPresentation || !_bar.TryApplyTimelineSnapshot(snapshot)) _bar.UpdateSongInfo(snapshot);
@@ -273,8 +298,17 @@ internal sealed partial class GameCapsuleWindow : Window
         SyncFocus();
     }
 
+    internal bool ShouldDismiss(nint foreground, long now) =>
+        _foreground != foreground || !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+        !SettingsManager.Current.TaskbarBarEnabled || now >= _inactiveDeadline;
+
     private void Poll(object? sender,EventArgs e)
     {
+        if (Automatic && ShouldDismiss(NativeMethods.GetForegroundWindow(), Environment.TickCount64))
+        {
+            Close();
+            return;
+        }
         if (_dropChecks > 0)
         {
             CheckDroppedPosition(sender, e);
@@ -291,9 +325,7 @@ internal sealed partial class GameCapsuleWindow : Window
         }
         if (Automatic)
         {
-            if (_foreground != NativeMethods.GetForegroundWindow() ||
-                !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled) Close();
-            else AcceptDrag(false, SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
+            AcceptDrag(false, SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
             return;
         }
         if (Held(0x1B) || !IsMouseCaptured) { Finish(false); return; }
@@ -340,12 +372,13 @@ internal sealed partial class GameCapsuleWindow : Window
         _goal = GameCapsuleGesture.Constrain(new(_origin.X + cursor.X - _start.X, _origin.Y + cursor.Y - _start.Y),
             Automatic ? _screen.monitorArea : DesktopBounds,
             (int)Math.Ceiling(ActualWidth * _dpi), (int)Math.Ceiling(ActualHeight * _dpi), _dpi);
-        if (_goal != _position) MoveTo(_goal);
+        MoveAtGrip();
     }
 
     private void EndFullscreenMove(bool commit)
     {
         if (!_fullscreenDragOwner.HasValue) return;
+        StopGripChecks();
         _fullscreenDragOwner = null;
         if (IsMouseCaptured) ReleaseMouseCapture();
         if (_closed || !_moving)
@@ -361,12 +394,68 @@ internal sealed partial class GameCapsuleWindow : Window
         if (_dropChecks == 0) CompositionTarget.Rendering += CheckDroppedPosition;
         _dropChecks = 14;
         _watch.Interval = TimeSpan.FromMilliseconds(16);
+
+        if (commit && Automatic && _position == _goal && _position != _origin)
+        {
+            var current = SettingsManager.Current.TaskbarExperience;
+            var saved = GameCapsuleGesture.Remember(_position, _screen.monitorArea,
+                (int)Math.Ceiling(ActualWidth * _dpi), (int)Math.Ceiling(ActualHeight * _dpi), _dpi, current.FullscreenPosition);
+            SettingsManager.SetTaskbarExperienceSettings(current with { FullscreenPosition = saved });
+        }
     }
 
     private void CheckDroppedPosition(object? sender, EventArgs e)
     {
-        if (_dropChecks > 0 && !_closed && !_positioning && _position == _goal &&
-            NativeMethods.GetWindowRect(_handle, out var bounds) &&
+        if (_dropChecks > 0 && _position == _goal) CorrectStaleOrigin();
+    }
+
+    private int _gripFrames;
+    private DispatcherOperation? _gripCheck;
+    private bool HasGrip => !_closed && !_landing && !_returning && !_inFlight &&
+        ((_dragGrip.HasValue && _holding) || (_fullscreenDragOwner.HasValue && _moving));
+
+    private void MoveAtGrip(bool reveal = false)
+    {
+        if (_position != _goal)
+        {
+            MoveTo(_goal);
+            if (!HasGrip) return;
+            // A layered frame queued before this move can still restore its old
+            // origin. Recheck after painting without a synchronous render flush.
+            if (_gripFrames == 0) CompositionTarget.Rendering += GripFrame;
+            _gripFrames = 2;
+        }
+        if (reveal && _holding && Opacity == 0) Opacity = 1;
+        CheckHeldPosition();
+    }
+
+    private void GripFrame(object? sender, EventArgs e)
+    {
+        if (_gripFrames == 0) return;
+        if (--_gripFrames == 0) CompositionTarget.Rendering -= GripFrame;
+        _gripCheck ??= Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            _gripCheck = null;
+            CheckHeldPosition();
+        }));
+    }
+
+    private void StopGripChecks()
+    {
+        if (_gripFrames != 0) CompositionTarget.Rendering -= GripFrame;
+        _gripFrames = 0;
+        _gripCheck?.Abort();
+        _gripCheck = null;
+    }
+
+    internal void CheckHeldPosition()
+    {
+        if (HasGrip) CorrectStaleOrigin();
+    }
+
+    private void CorrectStaleOrigin()
+    {
+        if (!_closed && !_positioning && NativeMethods.GetWindowRect(_handle, out var bounds) &&
             (bounds.Left != _goal.X || bounds.Top != _goal.Y))
             MoveTo(_goal);
     }
@@ -402,7 +491,7 @@ internal sealed partial class GameCapsuleWindow : Window
 
     // The original control stays passive so its taskbar hover panel never opens here.
     // A button tap must not depend on window capture, cursor polling or the drag timer.
-    private bool TransportAvailable => !_closed && !_inFlight && !_returning && !_landing &&
+    private bool TransportAvailable => !_closed && !_awaitingTrack && !_inFlight && !_returning && !_landing &&
         _route == null && _resizeEdge == 0 && !_fullscreenDragOwner.HasValue &&
         (_playbackOnly || (_unlocked && _landed));
 
@@ -488,14 +577,15 @@ internal sealed partial class GameCapsuleWindow : Window
         _dragGrip = (cursor, ActualWidth * anchor, ActualHeight * .5);
         _goal = GripOrigin(cursor, ActualWidth * anchor, ActualHeight * .5);
         Cue(hint);
-        FollowGrip();
+        // Only the artwork has inertia. Keep the native grip on this sample from the first frame.
+        MoveAtGrip(reveal: true);
     }
 
     internal void Land(MonitorUtil.MonitorInfo? destination)
     {
         if (_closed) return;
-        // Fast flicks can be released before the capsule has caught up.
-        // Finish that same stroke before taking the first flight frame.
+        StopGripChecks();
+        // The record can still be folding at release. Finish it before taking the flight frame.
         if (_animating && !_gliding)
         {
             _pendingFlight = destination;
@@ -619,9 +709,9 @@ internal sealed partial class GameCapsuleWindow : Window
             ScreenFor(cursor);
             _dragGrip = (cursor,_anchorX,_anchorY);
             _goal = GripOrigin(cursor,_anchorX,_anchorY);
-            MoveTo(_goal);
             _last = cursor;
         }
+        MoveAtGrip();
         Cue(TaskbarWindow.IsCardReturnTarget(cursor) ? "FloatingCapsule.Return" :
             _route.Target != null ? _route.Hint : null);
     }
@@ -674,6 +764,7 @@ internal sealed partial class GameCapsuleWindow : Window
     {
         if (_resizeEdge != 0) { FinishResize(commit); return; }
         if (_route == null) return;
+        StopGripChecks();
         var target = _route.Target;
         _route = null;
         _watch.Stop();
@@ -692,11 +783,12 @@ internal sealed partial class GameCapsuleWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        StopGripChecks();
         _pointerAvoidance.Restore();
         CancelTransportPress();
         EndFullscreenMove(false);
         StopDropChecks();
-        // CreateCapsule also closes a window whose presentation failed before the hook was attached.
+        // A cancelled press can retire the control before it has a native handle.
         if (_handle != IntPtr.Zero && HwndSource.FromHwnd(_handle) is { } source)
         {
             source.RemoveHook(CapsuleWindowProc);

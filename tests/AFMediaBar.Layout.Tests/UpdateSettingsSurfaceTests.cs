@@ -1,6 +1,7 @@
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Resources;
@@ -28,6 +29,10 @@ public sealed class UpdateSettingsSurfaceTests
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifest);
             about.Activate();
             // An isolated preview suppresses automatic checks without overwriting the saved preference.
+            Assert.AreEqual(about.HistoryVersions.First(), about.SelectedVersion);
+            about.SelectedVersion = "V2.0.19";
+            var offlineNotes = about.SelectedVersionChanges;
+            Assert.IsTrue(offlineNotes.Count > 0);
             var isolated = SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
             SettingsManager.SetUpdateSettings(previousSettings with { AutoCheckEnabled = true });
             Assert.AreEqual(!isolated, about.CanAutoCheck);
@@ -42,6 +47,8 @@ public sealed class UpdateSettingsSurfaceTests
             File.WriteAllText(manifest, """{"product":"melos","version":"0.0.0"}""");
             RunOnDispatcher(about.RunUpdateActionCommand.ExecuteAsync(null));
             Assert.AreEqual(UpdatePhase.UpToDate, updates.CurrentState.Phase);
+            Assert.IsFalse(about.ShowUpdateHighlights);
+            Assert.AreSame(offlineNotes, about.SelectedVersionChanges);
             StringAssert.Contains(about.UpdateStatus, UpdateVersionPolicy.FormatDisplay(updates.CurrentVersion));
 
             about.Deactivate();
@@ -50,6 +57,8 @@ public sealed class UpdateSettingsSurfaceTests
             Assert.AreEqual(Translations.Get("Update.Tray.Check"), about.UpdateActionText);
             about.Activate();
             Assert.AreEqual(Translations.Get("Update.Action.RetryCheck"), about.UpdateActionText);
+            Assert.AreEqual("V2.0.19", about.SelectedVersion);
+            CollectionAssert.AreEqual(offlineNotes.ToArray(), about.SelectedVersionChanges.ToArray());
         }
         finally
         {
@@ -58,6 +67,42 @@ public sealed class UpdateSettingsSurfaceTests
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousEndpoint);
             File.Delete(manifest);
         }
+    }
+
+    [TestMethod]
+    public void BundledChangelogsCoverTheSameReleasesInDescendingOrder()
+    {
+        var chinese = UpdateHistory.Load(LocalizationLanguage.SimplifiedChinese);
+        var traditional = UpdateHistory.Load(LocalizationLanguage.TraditionalChinese);
+        var english = UpdateHistory.Load(LocalizationLanguage.English);
+        var versions = chinese.Keys.ToArray();
+        CollectionAssert.AreEqual(versions, english.Keys.ToArray());
+        CollectionAssert.AreEqual(versions, traditional.Keys.ToArray());
+        Assert.IsTrue(versions.Length >= 27);
+        Assert.AreEqual("V1.0", versions.Last());
+        for (int i = 1; i < versions.Length; i++)
+            Assert.IsTrue(UpdateVersionPolicy.IsUpdateAvailable(versions[i], versions[i - 1]));
+        foreach (var entry in chinese.Concat(english).Concat(traditional))
+        {
+            Assert.IsTrue(entry.Value.Count > 0, entry.Key);
+            foreach (var item in entry.Value)
+                Assert.IsFalse(string.IsNullOrWhiteSpace(item) || item.Contains("**") || item.Contains("]("), item);
+        }
+
+        StringAssert.Contains(chinese["V2.0.20"][0], "星尘");
+        StringAssert.Contains(english["V2.0.20"][0], "Stardust");
+        StringAssert.Contains(traditional["V2.0.20"][0], "星塵");
+    }
+
+    [DataTestMethod]
+    [DataRow("更新日志")]
+    [DataRow("歷史版本")]
+    [DataRow("changelog")]
+    public void SettingsSearchCanOpenTheOfflineHistory(string query)
+    {
+        var hit = SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First();
+        Assert.AreEqual(SettingsPageKey.About, hit.Page);
+        Assert.AreEqual("Update.History.Title", hit.TargetKey);
     }
 
     [TestMethod]

@@ -48,8 +48,9 @@ public static class TaskbarHostVisibilityPolicy
         bool hasSafeLayout,
         bool nativePlacementVerified,
         bool hostUnavailable,
-        bool capsuleEnabled) =>
-        capsuleEnabled && !hostUnavailable && hasSafeLayout && nativePlacementVerified
+        bool capsuleEnabled,
+        bool coveredByFullscreen = false) =>
+        capsuleEnabled && !coveredByFullscreen && !hostUnavailable && hasSafeLayout && nativePlacementVerified
             ? Resolve(motion, restLayerEmpty)
             : TaskbarHostVisibility.Collapsed;
 }

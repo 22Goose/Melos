@@ -215,6 +215,13 @@ public sealed class CapsuleFavoriteTests
             Assert.IsTrue(bar.IsCardPullTarget(hit, false), $"Text area hit {(hit as FrameworkElement)?.Name}");
             Assert.IsTrue(bar.IsCardPullTarget(bar.SongTitle, true));
             Assert.IsTrue(bar.IsCardPullTarget(bar.SongImageBorder, true));
+            // BUG-700: the passive gaps can be held, without extending the hover preview.
+            foreach (var gap in new FrameworkElement[] { bar.MainBorder, bar.TopBorder,
+                         bar.InteractionSurface, bar.TaskbarSpectrumHoverSurface })
+            {
+                Assert.IsTrue(bar.IsCardPullTarget(gap, true), gap.Name);
+                Assert.IsFalse(bar.IsCardPullTarget(gap, false), gap.Name);
+            }
             Assert.IsFalse(bar.IsCardPullTarget(bar.SongImageBorder, false));
             foreach (var control in new FrameworkElement[] { bar.TaskbarRestProgressHitRail,
                 bar.TaskbarFavoriteButton, bar.TaskbarRestPlayPauseButton, bar.TaskbarOutputDeviceSurface,

@@ -68,6 +68,7 @@ internal sealed class SurfaceResetPlan
         {
             FullscreenCapsuleEnabled = b.FullscreenCapsuleEnabled,
             FullscreenCapsuleClickable = b.FullscreenCapsuleClickable,
+            FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
             FloatingCapsuleOpacityPercent = b.FloatingCapsuleOpacityPercent,

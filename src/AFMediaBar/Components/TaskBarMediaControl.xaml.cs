@@ -898,10 +898,13 @@ namespace AFMediaBar.Components
 
         internal bool IsCardPullTarget(DependencyObject? source, bool includeCover)
         {
-            if (IsNonDraggableControl(source)) return false;
+            // A press can start in the gaps between cover, text and meter. Hover previews
+            // stay confined to the text, and controls keep their own click/seek behavior.
+            if (IsNonDraggableControl(source) || (includeCover && IsPerformanceComponentClick(source))) return false;
             while (source is not null && source != this)
             {
                 if (source == SongInfoStackPanel || source == HoverRevealHost ||
+                    (includeCover && source == MainBorder) ||
                     ((includeCover || IsCompactVerticalPureCover) && source == SongImageBorder)) return true;
                 source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
             }

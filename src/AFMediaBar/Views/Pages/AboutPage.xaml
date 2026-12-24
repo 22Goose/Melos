@@ -10,6 +10,28 @@
     ScrollViewer.CanContentScroll="False">
 
     <Page.Resources>
+        <DataTemplate x:Key="UpdateNoteTemplate">
+            <Grid Margin="0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Margin="0,0,7,0"
+                    FontSize="12.5"
+                    Foreground="{DynamicResource AfAccentBrush}"
+                    Text="•" />
+                <TextBlock
+                    Grid.Column="1"
+                    FontSize="12.5"
+                    LineHeight="18"
+                    LineStackingStrategy="MaxHeight"
+                    Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                    Text="{Binding}"
+                    TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
         <Style x:Key="AboutUpdateProgressBarStyle" BasedOn="{StaticResource AfAccentProgressBarStyle}" TargetType="{x:Type ProgressBar}">
             <Setter Property="Foreground" Value="#E25731" />
             <Setter Property="Template">
@@ -270,6 +292,7 @@
                                     TextWrapping="Wrap" />
                                 <ItemsControl Focusable="False"
                                     Margin="0,6,0,0"
+                                    ItemTemplate="{StaticResource UpdateNoteTemplate}"
                                     ItemsSource="{Binding ViewModel.UpdateHighlights}">
                                     <ItemsControl.Style>
                                         <Style TargetType="{x:Type ItemsControl}">
@@ -280,29 +303,6 @@
                                             </Style.Triggers>
                                         </Style>
                                     </ItemsControl.Style>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock
-                                                    Margin="0,0,7,0"
-                                                    FontSize="12.5"
-                                                    Foreground="{DynamicResource AfAccentBrush}"
-                                                    Text="•" />
-                                                <TextBlock
-                                                    Grid.Column="1"
-                                                    FontSize="12.5"
-                                                    LineHeight="18"
-                                                    LineStackingStrategy="MaxHeight"
-                                                    Foreground="{DynamicResource AfSettingsMutedTextBrush}"
-                                                    Text="{Binding}"
-                                                    TextWrapping="Wrap" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
                         </Border>
@@ -316,6 +316,34 @@
                                 IsChecked="{Binding ViewModel.AutoCheckEnabled, Mode=TwoWay}"
                                 Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
+                        <ui:CardExpander
+                            x:Name="UpdateHistorySection"
+                            AutomationProperties.Name="{DynamicResource Loc.Update.History.Title}"
+                            Style="{StaticResource AfSettingsExpanderStyle}">
+                            <ui:CardExpander.Header>
+                                <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}"
+                                           Text="{DynamicResource Loc.Update.History.Title}" />
+                            </ui:CardExpander.Header>
+                            <StackPanel Margin="0,0,0,10">
+                                <WrapPanel Margin="0,0,0,6">
+                                    <TextBlock Margin="0,0,12,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                                               Text="{DynamicResource Loc.Update.History.Version}" />
+                                    <ComboBox
+                                        x:Name="HistoryVersionPicker"
+                                        MinWidth="128"
+                                        MaxDropDownHeight="288"
+                                        AutomationProperties.Name="{DynamicResource Loc.Update.History.Version}"
+                                        ItemsSource="{Binding ViewModel.HistoryVersions}"
+                                        SelectedItem="{Binding ViewModel.SelectedVersion, Mode=TwoWay}"
+                                        Style="{StaticResource AfSettingsSelectStyle}" />
+                                </WrapPanel>
+                                <ItemsControl
+                                    Focusable="False"
+                                    ItemsSource="{Binding ViewModel.SelectedVersionChanges}"
+                                    ItemTemplate="{StaticResource UpdateNoteTemplate}" />
+                            </StackPanel>
+                        </ui:CardExpander>
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Update.PreviewCard.Description}"
                             Title="{DynamicResource Loc.Update.PreviewCard.Title}">

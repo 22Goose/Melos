@@ -212,6 +212,24 @@ test('translation follows the media clock, including pause, quick cues and reduc
   }
 });
 
+test('BUG-701: a delayed first word holds the translation without extending the line', () => {
+  const window = { focusEmojiCatalog: { splitGraphemes: t => [...t] } };
+  const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');
+  new Function('window', js)(window);
+  const { prepareLyrics, translationOffset, translationOpacity } = window.focusMediaTimeline;
+  const [line] = prepareLyrics([{ start: 5, end: 7, text: '风起',
+    words: [{ text: '风', start: 5.8, end: 6.3 }, { text: '起', start: 6.3, end: 7 }] }]);
+  const first = line.wordCues[0].start;
+  const alpha = (age, flags) => translationOpacity(translationOffset({ age, duration: line.duration, ...flags }, first));
+  assert.equal(alpha(.5), 0);
+  assert.equal(alpha(.5, { paused: true }), 0);
+  assert.equal(alpha(1.3), 1);
+  assert.ok(alpha(2) < 1e-6);
+  assert.equal(alpha(0, { paused: true }), 1);
+  assert.equal(alpha(.5, { reduced: true }), 1);
+  assert.equal(translationOffset({ age: .5, duration: line.duration }), 0);
+});
+
 test('BUG-687: both languages clear at the cue boundary and a seek can bring them back', () => {
   const window = { focusEmojiCatalog: {} };
   const js = readFileSync(new URL('../src/AFMediaBar/Assets/Focus/media-timeline.js', import.meta.url), 'utf8');

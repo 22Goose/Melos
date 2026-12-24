@@ -11,7 +11,7 @@ internal static class CapsuleCardGesture
 {
     internal const int HoverMs = 300;
     internal const int HoldMs = 350;
-    // Start folding while the button is still down. Only HoldMs authorizes a drag.
+    // Start folding while the button is still down. An inward pull can lift sooner.
     internal const int PressMs = 158;
     // A stationary press can prepare the transparent window during the existing fold.
     // Directional pulls still bypass the wait. An ordinary click never has to wait for a timer.
@@ -68,8 +68,10 @@ internal static class CapsuleCardGesture
         }) / Math.Max(1, dpi);
 
     // Once outside the taskbar the pointer can turn back or cross onto another monitor.
-    internal static bool CanDrop(double distance, bool alreadyOutside, bool overBar) =>
-        !overBar && (alreadyOutside || distance >= 16);
+    // An intentional long hold can leave the tray slowly. Keep the wider
+    // guard for a quick sweep so an ordinary press near the rim cannot tear it off.
+    internal static bool CanDrop(double distance, bool alreadyOutside, bool overBar, bool longPress = false) =>
+        !overBar && (alreadyOutside || distance >= (longPress ? 4 : 16));
 
     internal static double Reveal(double distance)
     {

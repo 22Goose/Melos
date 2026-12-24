@@ -193,7 +193,7 @@
       lightLayer.height = 180;
     }
     const g = lightLayer.getContext('2d');
-    const [dark, body, bright, accent] = current.colors;
+    const [dark, , , accent] = current.colors;
     g.clearRect(0, 0, lightLayer.width, lightLayer.height);
     g.save();
     g.scale(lightLayer.width, lightLayer.height);
@@ -207,9 +207,10 @@
       g.fillRect(0, 0, 1, 1);
     }
     if (engine === 'sea') {
-      pool(.01, -.18, 1.40, atLevel(accent, .57), .95 - .13 * current.paper);
-      pool(.62, -.27, .92, atLevel(bright, .81), .84);
-      pool(.99, 1.13, .83, atLevel(body, .48), .72);
+      // One reflection across the water. Bound the album contribution before
+      // compositing so even opposing reds cannot turn the shallows purple.
+      const sky = mix(rgb('#b4e1ed'), atLevel(accent, .8), .34);
+      pool(.2, -.21, 1.58, sky, .94);
     } else {
       pool(.5, .48, .66, mix([.08,.08,.11], atLevel(dark, .09), .68 - .35 * current.paper), .52);
     }
@@ -372,9 +373,11 @@
     const gradient = ctx.createRadialGradient(w * x, h * y, 0, w * x, h * y, Math.hypot(w, h) * .68);
     const tint = part => {
       const glow = part === 'glow';
-      const lift = (pigments?.paper || 0) * .24;
-      const cold = pigments?.tone(covers.tide[part], glow ? 2 : 0, (glow ? .39 : .14) + lift, .81) || covers.tide[part];
-      const warm = pigments?.tone(covers.dusk[part], glow ? 3 : 1, (glow ? .50 : .16) + lift, .76) || covers.dusk[part];
+      // Keep the bank in shadow when a pale cover arrives. The horizon and
+      // the fold catch different amounts of that light.
+      const lift = (pigments?.paper || 0) * (glow ? .16 : .045);
+      const cold = pigments?.tone(covers.tide[part], glow ? 2 : 0, (glow ? .36 : .12) + lift, glow ? .25 : .13) || covers.tide[part];
+      const warm = pigments?.tone(covers.dusk[part], glow ? 3 : 1, (glow ? .48 : .14) + lift, glow ? .69 : .46) || covers.dusk[part];
       return sceneFade ? hex(mix(rgb(cold), rgb(warm), film)) : (film ? warm : cold);
     };
     gradient.addColorStop(0, tint('glow'));
@@ -383,7 +386,7 @@
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, w, h);
     if (mesh && !contextLost && canvas.width && canvas.height) {
-      if (pigments) ctx.globalAlpha *= 1 - .34 * pigments.amount;
+      if (pigments) ctx.globalAlpha *= 1 - (.79 - .34 * film) * pigments.amount;
       ctx.drawImage(canvas, 0, 0, w, h);
     }
     ctx.restore();

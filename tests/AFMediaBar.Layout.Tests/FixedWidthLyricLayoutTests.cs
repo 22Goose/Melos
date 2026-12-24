@@ -784,11 +784,15 @@ public sealed class FixedWidthLyricLayoutTests
     [TestMethod]
     public void Bug529_FullscreenBounds_RespectNegativeOriginsAndSpanningGames()
     {
-        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, -1920, 1032, 0, 1080));
-        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, -45, 1920, 0));
-        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(-1920, 0, 1920, 1080, -1920, 1032, 0, 1080));
-        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 1032, 1920, 1080));
-        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(0, 0, 1920, 1080, 0, 0, 0, 0));
+        var primary = new System.Windows.Rect(0, 0, 1920, 1080);
+        var left = new System.Windows.Rect(-1920, 0, 1920, 1080);
+        var above = new System.Windows.Rect(0, -1080, 1920, 1080);
+        var both = new System.Windows.Rect(-1920, 0, 3840, 1080);
+        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(primary, left));
+        Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(primary, above));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(both, left));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(primary, primary));
+        Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(primary, default));
     }
 
     [STATestMethod]

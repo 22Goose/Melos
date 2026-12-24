@@ -149,8 +149,12 @@
   }
 
   // Signed displacement, in pixels. The same song time gives the same pose after a seek.
-  function translationOffset({ age, duration, paused, reduced }) {
+  function translationOffset({ age, duration, paused, reduced }, firstWord = 0) {
     if (reduced || (paused && age === 0)) return 0;
+    // Some word-synced lines include a silent lead-in. Anchor the entry
+    // to the first audible word and keep the original line end for exit.
+    age -= firstWord;
+    duration -= firstWord;
     const lead = Math.min(.085, duration * .045);
     const enter = Math.min(.36, duration * .21);
     const leave = Math.min(.29, duration * .16);

@@ -24,12 +24,14 @@ public partial class TaskbarWindow
     private long _cardPressedAt;
     private TurntableGesture? _pullRoute;
     private ScaleTransform? _holdPressure;
-    private PixelPoint? _lastPullPoint;
+    private (PixelPoint Point, bool LongPress)? _lastPullSample;
+    private bool LongPressReady => Environment.TickCount64 - _cardPressedAt >= CapsuleCardGesture.HoldMs;
     private bool _pullFramesActive;
     private bool _suppressCardRelease;
     internal Func<bool>? HasOpenPanel { get; set; }
 
-    private bool CanShowCardPeek => CanAnchorPanel && !_fullscreenGameFocused && !_isDragging &&
+    private bool CanShowCardPeek => !_fullscreenGameFocused && CanPullCapsule;
+    private bool CanPullCapsule => CanAnchorPanel && !_isDragging &&
         !PlayerMenu.IsOpen && !MediaControl.IsUpdateOverlayActive &&
         _lastSnapshot.IsConnected && !string.IsNullOrWhiteSpace(_lastSnapshot.Title);
 
@@ -53,7 +55,7 @@ public partial class TaskbarWindow
 
     private void Capsule_Leave(object sender, MouseEventArgs e)
     {
-        if (_cardPhase == CardPhase.Pressed && TryLiftByDirection()) return;
+        if (_cardPhase == CardPhase.Pressed && AdvanceCardPress()) return;
         if (_cardPhase != CardPhase.Held) CancelCardGesture();
     }
 
@@ -66,17 +68,16 @@ public partial class TaskbarWindow
     {
         if (_cardPhase == CardPhase.Held)
         {
-            // The next frame reads the latest position outside Explorer's input callback.
+            // Drain the newest position after this input event, without waiting for a render tick.
             RequestPullFrames();
             e.Handled = true;
             return true;
         }
         if (_cardPhase == CardPhase.Pressed)
         {
-            if (TryLiftByDirection()) { e.Handled = true; return true; }
-            if (e.LeftButton != MouseButtonState.Pressed || !StillOnCardPress())
-                CancelCardGesture();
-            return false;
+            bool keepPress = AdvanceCardPress();
+            if (_cardPhase == CardPhase.Held) e.Handled = true;
+            return keepPress;
         }
         if (e.LeftButton == MouseButtonState.Released && e.RightButton == MouseButtonState.Released &&
             CapsulePreviewEnabled && MediaControl.IsMouseOver && OverTrackText && CanShowCardPeek)
@@ -92,7 +93,7 @@ public partial class TaskbarWindow
     {
         DismissCapsuleGuide();
         _suppressCardRelease = false;
-        if (!CanShowCardPeek || !MediaControl.IsCardPullTarget(source, true) ||
+        if (!CanPullCapsule || !MediaControl.IsCardPullTarget(source, true) ||
             Mouse.RightButton == MouseButtonState.Pressed || !GetCursorPos(out var cursor))
         {
             CancelCardGesture();
@@ -105,13 +106,21 @@ public partial class TaskbarWindow
         BeginPressure();
     }
 
-    private bool TryLiftByDirection()
+    // A shrinking press can briefly lose IsMouseOver at the rim. Use the physical press
+    // and a single pointer sample for both the long hold and directional pull instead.
+    private bool AdvanceCardPress()
     {
-        if (!CanShowCardPeek || EscapeHeld || Mouse.LeftButton != MouseButtonState.Pressed ||
-            !GetCursorPos(out var cursor) || !TryGetConfirmedTaskbarViewport(out var viewport) ||
-            !GameCapsuleGesture.IsPull(_cardDown,new(cursor.X,cursor.Y),CurrentTaskbarEdge,viewport.DpiScale))
-            return false;
-        return BeginCapsulePull();
+        if (CanPullCapsule && !EscapeHeld && Mouse.Captured == null &&
+            Mouse.LeftButton == MouseButtonState.Pressed && Mouse.RightButton != MouseButtonState.Pressed &&
+            GetCursorPos(out var cursor) && TryGetConfirmedTaskbarViewport(out var viewport))
+        {
+            var intent = GameCapsuleGesture.ResolvePress(_cardDown, new(cursor.X, cursor.Y),
+                CurrentTaskbarEdge, viewport.DpiScale, Environment.TickCount64 - _cardPressedAt);
+            if (intent == GameCapsuleGesture.PressIntent.Wait) return true;
+            if (intent == GameCapsuleGesture.PressIntent.Lift && BeginCapsulePull()) return true;
+        }
+        CancelCardGesture();
+        return false;
     }
 
     private bool BeginCapsulePull()
@@ -137,22 +146,36 @@ public partial class TaskbarWindow
     // The window stays transparent and passive until the press actually becomes a pull.
     private void PrepareCardPull()
     {
-        if (_cardPhase is not (CardPhase.Pressed or CardPhase.Held) || !CanShowCardPeek || _pulling != null) return;
+        if (_cardPhase is not (CardPhase.Pressed or CardPhase.Held) || !CanPullCapsule || _pulling != null) return;
         var press = _cardPressedAt;
-        var window = CreateCapsule(0, MonitorUtil.GetMonitorAt(new() { X = _cardDown.X, Y = _cardDown.Y }));
-        if (_cardPhase is not (CardPhase.Pressed or CardPhase.Held) || press != _cardPressedAt ||
-            _pulling != null || !CanShowCardPeek)
+        var screen = MonitorUtil.GetMonitorAt(new() { X = _cardDown.X, Y = _cardDown.Y });
+        var window = new GameCapsuleWindow(0, screen, _mediaSessions);
+
+        // While folding, give input and rendering a turn between loading the control
+        // and showing the transparent HWND. A directional pull has no idle time to spare.
+        if (_cardPhase == CardPhase.Pressed)
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ShowPrepared));
+        else ShowPrepared();
+
+        bool Stale() => _cardPhase is not (CardPhase.Pressed or CardPhase.Held) ||
+            press != _cardPressedAt || _pulling != null || !CanPullCapsule;
+
+        void ShowPrepared()
         {
-            window.Close();
-            return;
+            if (Stale()) { window.Close(); return; }
+            PresentCapsule(window);
+            // Showing a native window can itself deliver a release or a change of track.
+            if (Stale()) { window.Close(); return; }
+            _pulling = window;
+            if (_cardPhase == CardPhase.Held) RequestPullFrames();
         }
-        _pulling = window;
-        if (_cardPhase == CardPhase.Held) RequestPullFrames();
     }
 
     private void RequestPullFrames()
     {
-        if (_pullFramesActive || _pulling == null) return;
+        if (_pulling == null) return;
+        QueuePullSample();
+        if (_pullFramesActive) return;
         _pullFramesActive = true;
         CompositionTarget.Rendering += PullFrame;
     }
@@ -168,10 +191,11 @@ public partial class TaskbarWindow
 
     private DispatcherOperation? _pullSample;
 
-    private void PullFrame(object? sender, EventArgs e)
+    private void PullFrame(object? sender, EventArgs e) => QueuePullSample();
+
+    private void QueuePullSample()
     {
-        // A native move may change DPI and pump another rendering callback.
-        // Read the newest pointer after WPF has committed the current frame.
+        // Share one pending read across input and render events. Native moves can re-enter WPF.
         _pullSample ??= Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SamplePullFrame));
     }
 
@@ -194,17 +218,13 @@ public partial class TaskbarWindow
         }
     }
 
-    private bool StillOnCardPress() =>
-        GetCursorPos(out var cursor) && TryGetConfirmedTaskbarViewport(out var viewport) &&
-        CapsuleCardGesture.WithinSlop(_cardDown, new(cursor.X, cursor.Y), viewport.DpiScale);
-
     // The taskbar child does not activate or receive keyboard focus.
     private static bool EscapeHeld => (GetAsyncKeyState(0x1B) & 0x8000) != 0;
 
     private async void CardPulse(object? sender, EventArgs e)
     {
         if (_cardPhase == CardPhase.Idle) return;
-        if (!CanShowCardPeek || EscapeHeld || Mouse.RightButton == MouseButtonState.Pressed)
+        if (!CanPullCapsule || EscapeHeld || Mouse.RightButton == MouseButtonState.Pressed)
         {
             CancelCardGesture();
             return;
@@ -214,7 +234,7 @@ public partial class TaskbarWindow
         {
             case CardPhase.HoverDelay:
             case CardPhase.Peeking:
-                if (!CapsulePreviewEnabled || !OverTrackText || Mouse.LeftButton == MouseButtonState.Pressed || HasOpenPanel?.Invoke() == true)
+                if (!CanShowCardPeek || !CapsulePreviewEnabled || !OverTrackText || Mouse.LeftButton == MouseButtonState.Pressed || HasOpenPanel?.Invoke() == true)
                 {
                     CancelCardGesture();
                     return;
@@ -240,19 +260,10 @@ public partial class TaskbarWindow
                     UpdatePeekContent(content, hintOnly: true);
                 break;
             case CardPhase.Pressed:
-                if (Mouse.LeftButton != MouseButtonState.Pressed || !StillOnCardPress() ||
-                    !MediaControl.IsMouseOver || Mouse.Captured != null)
-                {
-                    CancelCardGesture();
-                    return;
-                }
+                if (!AdvanceCardPress() || _cardPhase != CardPhase.Pressed) return;
                 var remaining = CapsuleCardGesture.RemainingHold(Environment.TickCount64 - _cardPressedAt);
-                if (remaining > 0)
-                {
-                    ScheduleCardPhase(CardPhase.Pressed, remaining);
-                    PrepareCardPull();
-                }
-                else if (!BeginCapsulePull()) CancelCardGesture();
+                ScheduleCardPhase(CardPhase.Pressed, Math.Max(1, remaining));
+                PrepareCardPull();
                 break;
             case CardPhase.Held:
                 if (!MediaControl.IsMouseCaptured || !GetCursorPos(out var cursor))
@@ -275,16 +286,20 @@ public partial class TaskbarWindow
 
     private bool SamplePullPosition(PixelPoint point)
     {
-        if (point == _lastPullPoint)
+        // A slow pull can stop just past the rim before the long hold completes.
+        // Recheck that stationary point once when the hold matures.
+        var sample = (Point: point, LongPress: LongPressReady);
+        if (sample == _lastPullSample)
         {
+            _pulling?.CheckHeldPosition();
             // A flick can expire even if the mouse sends no more moves.
             if (_pullRoute is not { Target: not null } route || route.Hint == "Turntable.Here") return false;
             string before = route.Hint;
             route.Sample(point, Environment.TickCount64);
             if (before == route.Hint) return false;
         }
-        _lastPullPoint = point;
-        FollowCardPull(point);
+        _lastPullSample = sample;
+        FollowCardPull(point, sample.LongPress);
         return true;
     }
 
@@ -410,7 +425,7 @@ public partial class TaskbarWindow
         press.BeginAnimation(ScaleTransform.ScaleYProperty, LiftTween(press.ScaleY, 1, 158));
     }
 
-    private bool FollowCardPull(PixelPoint point, TurntableGesture? route = null)
+    private bool FollowCardPull(PixelPoint point, bool longPress, TurntableGesture? route = null)
     {
         if (!TryGetConfirmedTaskbarViewport(out var viewport)) return false;
         var bar = viewport.ClientOnScreen;
@@ -423,7 +438,7 @@ public partial class TaskbarWindow
         }
         bool outside = _pulling is { Opacity: > 0 };
         if (bounds.Contains(point) || (outside && IsCardReturnTarget(point)) ||
-            (route?.Target == null && !CapsuleCardGesture.CanDrop(inward,outside,false)))
+            (route?.Target == null && !CapsuleCardGesture.CanDrop(inward, outside, false, longPress)))
         {
             _pulling?.Park();
             ShowLift(false);
@@ -461,7 +476,7 @@ public partial class TaskbarWindow
             CancelCardGesture();
             return consume;
         }
-        var release = CanShowCardPeek && !EscapeHeld && GetCursorPos(out var cursor)
+        var release = CanPullCapsule && !EscapeHeld && GetCursorPos(out var cursor)
             ? new PixelPoint(cursor.X, cursor.Y) : (PixelPoint?)null;
         FinishCardGesture(release);
         return true;
@@ -477,7 +492,8 @@ public partial class TaskbarWindow
         _cardPhase = CardPhase.Idle;
         _cardPulse?.Stop();
         StopPullFrames();
-        _lastPullPoint = null;
+        bool longPress = LongPressReady;
+        _lastPullSample = null;
         var capsule = _pulling;
         var route = _pullRoute;
         if (release is { } final) route?.Sample(final, Environment.TickCount64);
@@ -494,10 +510,10 @@ public partial class TaskbarWindow
         if (capsule == null && release == null) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
         {
-            if (release is { } point && CanShowCardPeek)
+            if (release is { } point && CanPullCapsule)
             {
                 _pulling = capsule;
-                bool commit = FollowCardPull(point,route);
+                bool commit = FollowCardPull(point, longPress, route);
                 var finalWindow = _pulling;
                 _pulling = null;
                 LandCapsule(finalWindow,commit,route);

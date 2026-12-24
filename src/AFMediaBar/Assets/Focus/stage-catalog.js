@@ -382,7 +382,7 @@
       engine: 'sea',
       texture: '浅海实拍',
       poster: 'sea/water.webp?v=calm3',
-      semanticMode: 'cute',
+      semanticMode: 'poetic',
       swatch: ['#b8e4ee', '#67b7cf', '#3888aa'],
       accent: '#4f9bb8',
       polarity: 'light',

@@ -32,89 +32,86 @@
     const dye = mix(field, accent, .62);
     const pale = palette.light;
     const turn = dye[0] > dye[2] ? -1 : 1;
-    // A blush sleeve reflects peach and pearl in glass or backlight. A
-    // cool rotation here would turn a light pink cover into deep violet.
     const blush = pale && dye[0] > dye[2] && dye[2] > dye[1];
-    // Keep warm specular highlights on the amber side of yellow.
-    const glint = dye[1] > dye[2] ? -1 : -turn;
-    const night = tone(field, pale ? .062 : .039, .42, turn * 18);
+    // A monochrome cover lights the aurora and stars in silver. Sand, water
+    // and resin still carry a muted version of their own pigment in shade.
+    const saturation = Math.min(1, (Math.max(...dye) - Math.min(...dye)) * 5);
+    const pigment = id === 'borealis' || id === 'andromeda' ? saturation : Math.max(.58, saturation);
+    const stain = (base, strength, sample = dye) => mix(sample, rgb(base), strength * pigment);
+    const night = tone(field, pale ? .055 : .038, .28);
     const scene = (a, b, c, pocketTint = night) => ({ colors: [a, b, c], pocketTint });
 
     switch (id) {
       case 'neon':
-        // Two travelling poles separated by a trough of unlit glass.
-        return scene(tone(accent, pale ? .57 : .42, 2.45), night,
-          tone(dye, pale ? .40 : .29, 1.47, turn * 108));
+        // Separated poles leave a quiet band between the two colours.
+        return scene(tone(accent, pale ? .51 : .39, 1.52), night,
+          tone(dye, pale ? .36 : .27, 1.32, turn * 112));
       case 'inferno':
-        // One complete wave wraps from the trough through hot dye to a pale crest.
-        return scene(tone(end, .085, 1.1, turn * 34), tone(dye, pale ? .59 : .46, 2.35),
-          tone(mix(light, [1, .72, .36], .28), .825, 1.45));
+        // The returning trough cools faster than the sunlit foam.
+        return scene(tone(stain('#341f24', .68, end), .073, .6),
+          tone(stain('#ff792f', .73), pale ? .52 : .43, 1.13),
+          tone(stain('#ffce85', .71, light), .823, .84));
       case 'mystic':
-        // Smoke density exposes a pearl, a hollow and a second, cooler veil.
-        return scene(tone(light, pale ? .77 : .63, 1.12), night, tone(field, .21, .88, turn * 33));
+        // Violet vapour holds its own shadow; the sleeve colours its thin edges.
+        return scene(tone(light, pale ? .71 : .61, .85), night,
+          tone(stain('#7264b9', .72, field), .205, .86));
       case 'mono':
-        // The same smoke shader reads as a silver print. Only the midtones stain.
-        return scene(tone(start, .90, .055), tone(end, .045, .065),
-          tone(dye, pale ? .47 : .38, .145), tone(end, .05, .06));
+        return scene(tone(start, .85, .04), tone(end, .042, .035),
+          tone(dye, pale ? .41 : .36, .085), tone(end, .05, .038));
       case 'dream': {
-        // Transparent washes on paper. Keep every possible mesh centre light.
-        const paper = tone(start, .953, .38);
-        return scene(tone(dye, .712, 1.25), tone(light, .828, 1.15, turn * 93), paper, paper);
+        // A single pool of clear paper between the watercolour washes.
+        const paper = tone(start, .967, .2);
+        return scene(tone(dye, .758, .82), tone(stain('#bed7f1', .82, light), .86, .96), paper, paper);
       }
       case 'borealis':
-        // The closest curtain carries the sleeve, the distant folds turn away.
-        return scene(tone(accent, pale ? .74 : .61, 2.1), tone(end, .036, .8, blush ? 12 : turn * 46),
-          tone(dye, blush ? .57 : .44, blush ? 1.03 : 1.54, blush ? 63 : turn * 65));
+        // Cool first curtain, a warmer reflected hem for pale rose.
+        return scene(tone(stain('#30dbc6', .82, accent), pale ? .68 : .59, 1.28),
+          tone(stain('#0b2349', .85, end), .04, .65),
+          tone(dye, blush ? .57 : .43, blush ? 1.08 : 1.38, blush ? 63 : turn * 65));
       case 'magma':
-        // A black disc backlit by a saturated corona and a white-hot filament.
-        return scene(tone(dye, pale ? .48 : .36, 2.6), tone(end, .024, .32),
-          tone(light, .845, 1.25, glint * 18));
+        return scene(tone(stain('#ff7723', .65), pale ? .47 : .4, 1.45),
+          tone(end, .024, .16), tone(light, .83, 1.04));
       case 'lagoon':
-        // Through-water colour, blue-green depth and a fading surface glint.
-        return scene(tone(dye, pale ? .55 : .415, 1.72), mix(tone(end, .132, 1.12), [.015, .13, .42], .64),
-          tone(mix(light, [.59, .97, 1], .46), .917, .88));
+        return scene(tone(stain('#129baf', .82), pale ? .51 : .405, .95),
+          tone(stain('#093763', .88, end), .14, .87), tone(stain('#bbf4f7', .6, light), .892, .66));
       case 'andromeda':
-        // Separate the body of the dust lane from its hot filaments and stars.
-        return scene(tone(field, .237, 1.17, turn * 61), tone(end, .041, .58),
-          tone(accent, pale ? .58 : .43, 1.55, glint * 18));
+        // Only the star-bearing filaments borrow the brighter sleeve colour.
+        return scene(tone(stain('#526fc8', .8, field), .207, .84),
+          tone(end, .036, .19), tone(accent, pale ? .54 : .43, 1.18));
       case 'cathedral':
-        // Stained light colours the shafts, then loses saturation at the source.
-        return scene(tone(accent, pale ? .62 : .50, 1.95), tone(field, .078, .9, turn * 21),
-          tone(start, .908, .64));
+        return scene(tone(stain('#f2b571', .54, accent), pale ? .56 : .47, 1.1),
+          tone(stain('#242431', .76, field), .064, .47),
+          tone(stain('#fff3d8', .53, start), .88, .57));
       case 'atlas':
-        // Basin, relief and metallic contour have separate exposure budgets.
-        return scene(tone(field, pale ? .27 : .21, .97), tone(end, .074, .68, turn * 16),
-          tone(light, .635, 1.16, glint * 52));
+        // Raised copper lines catch the light above slate-blue lowlands.
+        return scene(tone(stain('#406580', .75, field), pale ? .24 : .21, .8),
+          tone(stain('#172939', .84, end), .068, .64), tone(stain('#eeac68', .58, light), .585, .91));
       case 'reeded':
-        // Split transmission across the flutes. Leave the narrow specular streak clear.
-        return scene(tone(dye, .225, blush ? .68 : 1.15, blush ? 34 : turn * 84), night,
-          tone(accent, blush ? .69 : pale ? .58 : .435, 1.78));
+        return scene(tone(dye, .195, blush ? .54 : .72, blush ? 34 : turn * 76), night,
+          tone(accent, blush ? .61 : pale ? .51 : .405, 1.12));
       case 'maelstrom':
-        // Six facets add light over one another. Reserve the brightest colour for edges.
-        return scene(tone(field, pale ? .26 : .19, 2), tone(end, .042, .75),
-          tone(light, .68, 1.36, turn * 34));
+        return scene(tone(stain('#3152a2', .8, field), pale ? .22 : .18, .98),
+          tone(stain('#152a57', .72, end), .04, .57), tone(light, .62, .95));
       case 'newsprint': {
-        // The second stop is stock, not ink. Only the spot plate should be vivid.
-        const paper = tone(mix(start, [1, .93, .8], .38), .925, .34);
-        return scene(tone(end, .106, .38), paper, tone(accent, pale ? .48 : .34, 2.25), paper);
+        const paper = tone(mix(start, [1, .94, .82], .67), .94, .36);
+        return scene(tone(stain('#152342', .62, end), .122, .48),
+          paper, tone(accent, pale ? .48 : .36, 1.41), paper);
       }
       case 'spectrum':
-        // Three offset beams add together, with the sleeve on the optical axis.
-        return scene(tone(dye, .32, 2.33, -62), tone(accent, pale ? .455 : .34, 2.28),
-          tone(light, .47, 2.2, 64));
+        // Narrow dispersion keeps the middle of the prism nearly neutral.
+        return scene(tone(dye, .3, 1.43, -51), tone(accent, pale ? .42 : .33, 1.36),
+          tone(light, .438, 1.36, 55));
       case 'sahara':
-        // Pigmented slopes, dense shaded foreground and sun-bleached distant ridges.
-        return scene(tone(dye, pale ? .57 : .45, 1.6), tone(end, .095, 1.24, turn * 41),
-          tone(mix(light, [1, .79, .44], .54), .827, 1.07));
+        return scene(tone(stain('#e5934b', .84), pale ? .52 : .45, 1.12),
+          tone(stain('#693f39', .73, end), .086, .65),
+          tone(stain('#ffdc9c', .71, light), .805, .85));
       case 'twilight':
-        // Large dark sky, a narrow band of colour and a soft reflected horizon.
-        return scene(tone(dye, pale ? .36 : .27, 2.16), tone(end, .027, .7, turn * 29),
-          tone(light, .68, 1.18, glint * 39));
+        return scene(tone(stain('#896d99', .56), pale ? .333 : .26, 1.06),
+          tone(stain('#192034', .8, end), .033, .45), tone(light, .648, 1.13));
       case 'amber':
-        // Same caustics as lagoon, seen through amber resin instead of water.
-        return scene(tone(mix(dye, [1, .54, .14], pale ? .42 : .25), pale ? .49 : .352, pale ? 1.12 : 1.72),
-          tone(mix(end, [.55, .22, .026], .48), .078, 1.3),
-          tone(mix(light, [1, .71, .19], .72), .762, 1.16));
+        return scene(tone(stain('#e5832e', .76), pale ? .454 : .337, 1.04),
+          tone(stain('#822e09', .73, end), .071, 1.06),
+          tone(stain('#ffbc48', .82, light), .762, 1.04));
       default:
         return null;
     }

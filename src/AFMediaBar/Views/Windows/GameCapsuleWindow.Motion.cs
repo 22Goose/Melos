@@ -45,7 +45,7 @@ internal sealed partial class GameCapsuleWindow
         _bar.SongImageSpin.Angle = source.AlbumAngle;
         _bar.PressToLift(_press,anchor,true);
         _holding = true;
-        Opacity = 1;
+        // Follow positions the transparent window before revealing its first frame.
         if (Animate)
         {
             BeginCarry(anchor, source.ActualWidth);
@@ -55,6 +55,7 @@ internal sealed partial class GameCapsuleWindow
 
     internal void Park()
     {
+        StopGripChecks();
         if (Opacity == 0) return;
         StopMotion();
         _dragGrip = null;
@@ -129,7 +130,7 @@ internal sealed partial class GameCapsuleWindow
     }
 
     // A previously queued layered frame can leave the HWND at its old origin.
-    // Check at handoff only, never on every pointer sample.
+    // Handoff may need one full WPF notification. During a drag only use lightweight moves.
     private void ConfirmPosition(Pixel expected)
     {
         // Let the current frame finish first. A newer gesture always owns the window.
@@ -155,6 +156,7 @@ internal sealed partial class GameCapsuleWindow
     internal void ReturnToDock()
     {
         if (_closed || _returning) return;
+        StopGripChecks();
         _dragGrip = null;
         EndCarry();
         if (Opacity == 0 || !Animate || DockPoint?.Invoke() is not { } dock) { Close(); return; }
@@ -192,13 +194,6 @@ internal sealed partial class GameCapsuleWindow
         CompositionTarget.Rendering -= MotionFrame;
     }
 
-    private void FollowGrip()
-    {
-        // Only the rendering callback advances the album shape. A new sample changes position only.
-        if (_animating) MoveAlongStroke(CapsuleFlight.Pickup(Stopwatch.GetElapsedTime(_motionStart).TotalMilliseconds));
-        else if (_position != _goal) MoveTo(_goal);
-    }
-
     private void MoveAlongStroke(double t)
     {
         int Mix(int a,int b) => (int)Math.Round(a+(b-a)*t);
@@ -211,7 +206,7 @@ internal sealed partial class GameCapsuleWindow
         if (!_animating || _closed) return;
         double elapsed = Stopwatch.GetElapsedTime(_motionStart).TotalMilliseconds;
         double t = _gliding ? CapsuleFlight.Dock(elapsed) : CapsuleFlight.Pickup(elapsed);
-        MoveAlongStroke(t);
+        if (_gliding) MoveAlongStroke(t);
         if (_returning) Opacity = Math.Min(1,(1-t)*2);
         if (!_gliding && !AdvanceCarry(elapsed)) return;
         if (t < 1) return;
