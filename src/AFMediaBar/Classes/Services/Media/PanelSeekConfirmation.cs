@@ -130,6 +130,7 @@ public sealed class PanelSeekConfirmation
         string.Equals(left.SourceId, right.SourceId, StringComparison.Ordinal) &&
         string.Equals(left.Title.Trim(), right.Title.Trim(), StringComparison.Ordinal) &&
         string.Equals(left.Artist.Trim(), right.Artist.Trim(), StringComparison.Ordinal) &&
+        left.ITunesRecordingId == right.ITunesRecordingId &&
         left.NetEaseRecordingId == right.NetEaseRecordingId &&
         (left.QQRecordingVersion == right.QQRecordingVersion ||
          !string.Equals(left.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)) &&

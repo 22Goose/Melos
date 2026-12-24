@@ -53,7 +53,11 @@ public sealed class PassiveWindowDpiTests
         string card = Source("Views/Windows/DesktopMusicCardWindow.xaml.cs");
         string opening = card[card.IndexOf("private void ShowAutoSecondary(", StringComparison.Ordinal)..];
         int handle = opening.IndexOf("interop.EnsureHandle()", StringComparison.Ordinal);
-        int passive = opening.IndexOf("ApplyAutoSecondaryNoActivateStyle(noActivate: true)", StringComparison.Ordinal);
+        int passive = opening.IndexOf("ApplyDesktopInteraction()", StringComparison.Ordinal);
+        int auto = opening.IndexOf("_isAutoSecondarySession = true", StringComparison.Ordinal);
+        Assert.IsTrue(auto >= 0 && auto < handle);
+        StringAssert.Contains(card, "ResolveDesktopInputStyle(current, pass, _isAutoSecondarySession)");
+        StringAssert.Contains(card, "ShowActivated = !pass && !_isAutoSecondarySession");
         int placement = opening.IndexOf("ApplyDesktopCardSettings(", StringComparison.Ordinal);
         int show = opening.IndexOf("Show();", StringComparison.Ordinal);
         Assert.IsTrue(handle > 0 && handle < passive && passive < placement && placement < show);
@@ -61,6 +65,8 @@ public sealed class PassiveWindowDpiTests
         StringAssert.Contains(opening[..handle], "ShowActivated = false");
         StringAssert.Contains(card, "source.DpiChanged += WindowHelper.OnPassiveWindowDpiChanged");
         StringAssert.Contains(card, "_hwndSource.DpiChanged -= WindowHelper.OnPassiveWindowDpiChanged");
-        StringAssert.Contains(opening, "ApplyAutoSecondaryNoActivateStyle(noActivate: false)");
+        var promote = opening[opening.IndexOf("internal void PromoteAutoSecondaryToUserOwned", StringComparison.Ordinal)..];
+        int owned = promote.IndexOf("_isAutoSecondarySession = false", StringComparison.Ordinal);
+        Assert.IsTrue(owned > 0 && owned < promote.IndexOf("ApplyDesktopInteraction()", StringComparison.Ordinal));
     }
 }

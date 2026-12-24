@@ -24,7 +24,7 @@ export function App() {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [taskbarExpanded, setTaskbarExpanded] = useState(false);
   const [draggingTrack, setDraggingTrack] = useState(false);
-  const sponsorTriggerRef = useRef<((tab?: 'melos' | 'upstream') => void) | null>(null);
+  const sponsorTriggerRef = useRef<(() => void) | null>(null);
 
   const ambientPaused = manuallyPaused || reducedMotion;
   const player = usePreviewPlayer();
@@ -55,7 +55,7 @@ export function App() {
   }
 
   const openSponsor = useCallback(() => {
-    sponsorTriggerRef.current?.('melos');
+    sponsorTriggerRef.current?.();
   }, []);
 
   useEffect(() => {

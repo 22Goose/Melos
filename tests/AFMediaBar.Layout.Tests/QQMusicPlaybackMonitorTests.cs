@@ -2,6 +2,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Sample = AFMediaBar.Classes.Services.QQMusicPlaybackMonitor.Sample;
+using NativeManager = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager;
 
 namespace AFMediaBar.Layout.Tests;
 
@@ -13,6 +14,108 @@ public sealed class QQMusicPlaybackMonitorTests
         IsConnected = true, SourceId = "Tencent.QQMusic", Title = "迷宫", IsPlaying = true,
         Position = 36.87, Duration = 217.6, TimelineUpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
     };
+
+    [TestMethod]
+    public async Task Bug649_JitterAndRestampedNearDuplicatesDoNotReplayALyric()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var clock = new TestClock(start);
+        var track = Track with { Position = 30, TimelineUpdatedAt = start };
+        Sample? sample = null;
+        using var monitor = new QQMusicPlaybackMonitor(() => Task.FromResult(sample), clock);
+        monitor.Select(new object(), track);
+        async Task<double> Poll(double second, double position, bool playing = true)
+        {
+            clock.Now = start.AddSeconds(second);
+            sample = new(playing, position, track.Duration, clock.Now, track.Title, track.Artist);
+            await monitor.RefreshAsync();
+            return TaskbarExperiencePolicy.GetPosition(monitor.Apply(track), clock.Now);
+        }
+
+        Assert.AreEqual(30, await Poll(0, 30), 0.001);
+        // A lyric at 30.98 was already visible one frame before the next heartbeat.
+        Assert.AreEqual(31, await Poll(1, 30.972), 0.001);
+        Assert.AreEqual(32, await Poll(2, 31.01), 0.001);
+        Assert.AreEqual(33, await Poll(3, 30.99), 0.001);
+        Assert.AreEqual(34, await Poll(4, 34), 0.001);
+        Assert.AreEqual(24, await Poll(5, 24), 0.001); // actual rewind in QQ
+        Assert.AreEqual(24.98, await Poll(6, 24.98, false), 0.001);
+        Assert.AreEqual(24.98, await Poll(7, 24.98), 0.001);
+        clock.Now = start.AddSeconds(8);
+        Assert.IsTrue(monitor.ApplyConfirmedSeek(track, new(25.95, track.Duration, clock.Now)));
+        Assert.AreEqual(25.95, monitor.Apply(track).Position, 0.001);
+    }
+
+    [STATestMethod]
+    public async Task Bug624_NativePollDoesNotEnterWindowsOnTheCallerThread()
+    {
+        int caller = Environment.CurrentManagedThreadId;
+        int reader = 0;
+        using var monitor = new QQMusicPlaybackMonitor
+        {
+            RequestManagerAsync = _ =>
+            {
+                reader = Environment.CurrentManagedThreadId;
+                return Task.FromException<NativeManager>(new InvalidOperationException());
+            }
+        };
+        monitor.Select(new object(), Track);
+        await monitor.RefreshAsync();
+        Assert.AreNotEqual(0, reader);
+        Assert.AreNotEqual(caller, reader);
+    }
+
+    [TestMethod]
+    public async Task Bug624_ReplacingNativeSessionDuringAReadDiscardsTheOldSample()
+    {
+        var queue = new TaskCompletionSource<Sample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var now = DateTimeOffset.UtcNow;
+        var original = new Sample(true, 10, Track.Duration, now, Track.Title, Track.Artist);
+        using var monitor = new QQMusicPlaybackMonitor(() => queue.Task);
+        monitor.Select(new object(), Track);
+        queue.SetResult(original);
+        await monitor.RefreshAsync();
+        Assert.IsTrue(monitor.Apply(Track).IsPlaying);
+
+        queue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = monitor.RefreshAsync();
+        var changed = typeof(QQMusicPlaybackMonitor).GetMethod("OnManagerSessionsChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        changed.Invoke(monitor, [null, null]);
+        queue.SetResult(original with { Playing = false, Title = "Previous session" });
+        Assert.IsFalse(await pending);
+        Assert.IsFalse(monitor.NeedsTrackRefresh);
+        Assert.IsTrue(monitor.Apply(Track).IsPlaying);
+
+        queue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.SetResult(original with { Title = "Current session" });
+        Assert.IsTrue(await monitor.RefreshAsync());
+        Assert.IsTrue(monitor.NeedsTrackRefresh);
+    }
+
+    [TestMethod]
+    public async Task Bug624_UnresponsiveNativeRequestCannotBlockReconnectionOrStackMorePolls()
+    {
+        var stalled = new TaskCompletionSource<NativeManager>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        using var monitor = new QQMusicPlaybackMonitor
+        {
+            RequestManagerAsync = _ => Interlocked.Increment(ref count) == 1 ? stalled.Task :
+                Task.FromException<NativeManager>(new InvalidOperationException())
+        };
+        monitor.Select(new object(), Track);
+        try
+        {
+            var first = monitor.RefreshAsync();
+            for (int i = 0; i < 20; i++) Assert.IsFalse(await monitor.RefreshAsync());
+            Assert.IsFalse(await first.WaitAsync(TimeSpan.FromSeconds(6)));
+            Assert.AreEqual(1, count);
+            monitor.ResetNativeConnection();
+            Assert.IsFalse(await monitor.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(1)));
+            Assert.AreEqual(2, count);
+        }
+        finally { stalled.TrySetCanceled(); }
+    }
 
     [TestMethod]
     public async Task Bug121_FourHourReplayIncludesStalePausesSeekRacesAndSourceSwitches()

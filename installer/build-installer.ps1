@@ -1,4 +1,4 @@
-﻿# AF Media Bar 安装包构建脚本 / AF Media Bar installer build script
+﻿# Melos 安装包构建脚本 / Melos installer build script
 #
 # 本地与 CI 共用同一条链路：读取项目版本 -> 单文件自包含发布 -> Inno Setup 编译 -> 校验产物与哈希。
 # The local and CI paths are the same chain: read the project version, publish the self-contained single
@@ -275,7 +275,7 @@ if (Compare-Object -ReferenceObject @('Assets', 'Licenses') -DifferenceObject $p
     throw "Expected only the Assets and Licenses directories in '$publishPath'. Found: $($publishedFolders -join ', ')."
 }
 & (Join-Path $PSScriptRoot 'verify-focus-assets.ps1') -PublishDir $publishPath
-foreach ($requiredFile in @('Assets\Focus\focus.html', 'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
+foreach ($requiredFile in @('Assets\Focus\focus.html', 'Assets\Melos-Shortcut.ico', 'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $publishPath $requiredFile) -PathType Leaf)) {
         throw "Required payload file '$requiredFile' is missing from '$publishPath'."
     }

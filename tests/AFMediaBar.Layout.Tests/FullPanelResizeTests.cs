@@ -61,6 +61,45 @@ public sealed class FullPanelResizeTests
     }
 
     [TestMethod]
+    public void Bug658_QuickActionsStayAvailableUntilLeaveAndNeverCoverEachOther()
+    {
+        Assert.AreEqual(0d, TaskbarFullPanelWindow.QuickActionOpacity(false, false, false));
+        Assert.IsTrue(TaskbarFullPanelWindow.QuickActionOpacity(true, false, false) > .7);
+        Assert.AreEqual(1d, TaskbarFullPanelWindow.QuickActionOpacity(false, true, false));
+        Assert.AreEqual(1d, TaskbarFullPanelWindow.QuickActionOpacity(false, false, true));
+        string directory = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Views", "Windows");
+        var panel = XDocument.Load(Path.Combine(directory, "TaskbarFullPanelWindow.xaml"));
+        var group = panel.Descendants().Single(e => (string?)e.Attribute(WpfXNamespace + "Name") == "PanelQuickActions");
+        Assert.AreEqual("StackPanel", group.Name.LocalName);
+        Assert.AreEqual("Horizontal", group.Attribute("Orientation")?.Value);
+        Assert.AreEqual("Right", group.Attribute("HorizontalAlignment")?.Value);
+        CollectionAssert.AreEqual(new[] { "MelodyHoverHintButton", "PanelTranslationButton", "PanelFocusButton", "PanelMoreButton" },
+            group.Elements().Select(e => (string?)e.Attribute(WpfXNamespace + "Name")).ToArray());
+        foreach (var button in group.Elements())
+        {
+            Assert.AreEqual("{StaticResource HiFiPanelMoreButton}", button.Attribute("Style")?.Value);
+            Assert.IsTrue(button.Attributes().Any(a => a.Name.LocalName.EndsWith("AutomationProperties.Name", StringComparison.Ordinal)));
+            Assert.IsTrue(ParseThickness(button.Attribute("Margin")?.Value ?? "0").Right >= 0);
+        }
+        var code = File.ReadAllText(Path.Combine(directory, "TaskbarFullPanelWindow.Preferences.cs"));
+        Assert.IsFalse(code.Contains("_gearIdle", StringComparison.Ordinal));
+        StringAssert.Contains(code, "PanelRoot.MouseEnter");
+        StringAssert.Contains(code, "PanelRoot.MouseLeave");
+        StringAssert.Contains(code, "PanelQuickActions.IsHitTestVisible = opacity > 0");
+    }
+
+    [TestMethod]
+    public void Bug658_CompactTitleLeavesReadableArtistSpaceIncludingDuringResize()
+    {
+        foreach (double width in new double[] { 192, 212, 244, 302, 368 })
+        {
+            double cap = TaskbarFullPanelWindow.CompactTitleLimit(width, artist: true);
+            Assert.IsTrue(cap >= width * .60 && width - cap >= 64);
+            Assert.AreEqual(width, TaskbarFullPanelWindow.CompactTitleLimit(width, artist: false));
+        }
+    }
+
+    [TestMethod]
     public void Bug457_GearUsesOnlyTheGlyphForPressedAndOpenFeedback()
     {
         string project = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
@@ -297,11 +336,11 @@ public sealed class FullPanelResizeTests
         Assert.AreEqual("0", (string?)outerHaloInClip.Attribute("Margin"), "PanelResizeOpticalOuterHalo must use Margin=0 (zero negative-margin square clipping).");
         Assert.AreEqual("20", (string?)outerHaloInClip.Attribute("CornerRadius"), "PanelResizeOpticalOuterHalo must match the card's CornerRadius=20.");
 
-        // Verify zero-collision top-right telemetry pill placement aligned beside PanelMoreButton (clear of lyrics)
+        // Default feedback belongs on the artwork, away from the top lyric and the actions.
         var badge = FindByName("PanelResizeScaleBadge");
-        Assert.AreEqual("Right", (string?)badge.Attribute("HorizontalAlignment"));
+        Assert.AreEqual("Left", (string?)badge.Attribute("HorizontalAlignment"));
         Assert.AreEqual("Top", (string?)badge.Attribute("VerticalAlignment"));
-        Assert.AreEqual("0,14,50,0", (string?)badge.Attribute("Margin"));
+        Assert.AreEqual("16,14,0,0", (string?)badge.Attribute("Margin"));
 
         // Verify micro-gauge & home tick inside scale telemetry pill
         Assert.IsNotNull(FindByName("PanelResizeScaleBadgeText"));
@@ -310,11 +349,15 @@ public sealed class FullPanelResizeTests
         Assert.IsNotNull(FindByName("PanelResizeScaleGaugeFill"));
         Assert.IsNotNull(FindByName("PanelResizeScaleGaugeHomeTick"));
 
-        // Verify geometric non-overlap against PanelMoreButton and unobstructed ProgressSlider across all card layouts
-        var moreButton = FindByName("PanelMoreButton");
-        var moreMargin = ParseThickness((string?)moreButton.Attribute("Margin"));
-        double moreW = ParseDouble((string?)moreButton.Attribute("Width"));
-        double moreH = ParseDouble((string?)moreButton.Attribute("Height"));
+        // Check the entire expanded action group, including the two optional buttons.
+        var actions = FindByName("PanelQuickActions");
+        var margin = ParseThickness((string?)actions.Attribute("Margin"));
+        var styles = XDocument.Load(Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Resources", "HiFiPanelResources.xaml"));
+        var style = styles.Descendants().Single(e => (string?)e.Attribute(WpfXNamespace + "Key") == "HiFiPanelMoreButton");
+        double SizeOf(string key) => ParseDouble((string?)style.Elements().Single(e => (string?)e.Attribute("Property") == key).Attribute("Value"));
+        var buttons = actions.Elements().ToArray();
+        double groupW = buttons.Sum(b => SizeOf("Width") + ParseThickness((string?)b.Attribute("Margin") ?? "0").Right);
+        double groupH = SizeOf("Height");
 
         var progressSlider = FindByName("ProgressSlider");
         double progressH = ParseDouble((string?)progressSlider.Attribute("Height"));
@@ -330,7 +373,7 @@ public sealed class FullPanelResizeTests
         const double overlayMargin = -6.0;
         foreach (var (cardW, cardH) in testCardSizes)
         {
-            var moreRect = new Rect(cardW - moreMargin.Right - moreW, moreMargin.Top, moreW, moreH);
+            var actionRect = new Rect(cardW - margin.Right - groupW, margin.Top, groupW, groupH);
             var progressInteractiveRect = new Rect(16, cardH - progressH, cardW - 32, progressH); // full unobstructed progress slider height
 
             var gripRects = new List<(string Name, Rect Bounds)>();
@@ -339,8 +382,8 @@ public sealed class FullPanelResizeTests
                 var bounds = ResolveGripBounds(el, cardW, cardH, overlayMargin);
                 gripRects.Add((name, bounds));
 
-                Assert.IsFalse(bounds.IntersectsWith(moreRect),
-                    $"Resize grip {name} ({bounds}) overlaps PanelMoreButton ({moreRect}) at card size {cardW}x{cardH}.");
+                Assert.IsFalse(bounds.IntersectsWith(actionRect),
+                    $"Resize grip {name} ({bounds}) overlaps top actions ({actionRect}) at card size {cardW}x{cardH}.");
             }
 
             // Bottom grip sits strictly outside the bottom rim (6px outside card, 0px inside) -> full 14px ProgressSlider stays 100% unobstructed

@@ -34,7 +34,7 @@ public static class OpenSourceLicenseCatalog
     /// </summary>
     public static IReadOnlyList<LicenseEntry> DerivedCode { get; } =
     [
-        new("AF Media Bar", string.Empty, "MIT", "https://github.com/Fervent-Tempo/AF-Media-Bar",
+        new("AF Media Bar", string.Empty, "MIT", CreditLinks.RepositoryUrl + "/blob/" + CreditLinks.DefaultBranch + "/LICENSE",
             "Copyright (c) 2026 AmorFate"),
         new("GradFlow", "0.4.0 · 756e55df", "MIT", "https://github.com/meerbahadin/gradflow",
             "Caustics / Aurora 着色器的原生适配；Meer Bahadin / native shader adaptations, Meer Bahadin"),

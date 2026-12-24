@@ -9,6 +9,18 @@ public sealed class QQMusicSeekConfirmationTests
     private static readonly DateTimeOffset Dispatch = DateTimeOffset.UnixEpoch.AddMinutes(1);
 
     [TestMethod]
+    public void Bug620_FreshManagerAndTrackMustShareOneHardDeadline()
+    {
+        var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/QQMusicProgress.cs"));
+        var lookup = seek[seek.IndexOf("private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync", StringComparison.Ordinal)..];
+        StringAssert.Contains(lookup, "new CancellationTokenSource(TimeSpan.FromMilliseconds(300))");
+        Assert.AreEqual(2, lookup.Split("MediaSessionGuard.WaitForReadAsync(").Length - 1);
+        Assert.AreEqual(2, lookup.Split("(), timeout.Token)").Length - 1);
+        StringAssert.Contains(lookup, "throw new TimeoutException(");
+    }
+
+    [TestMethod]
     [DataRow(4.891, 16.891, 16.795, 18.065, true)]
     [DataRow(33.097, 20.192, 20.912, 22.175, false)]
     [DataRow(21.360, 32.192, 33.097, 33.097, true)]

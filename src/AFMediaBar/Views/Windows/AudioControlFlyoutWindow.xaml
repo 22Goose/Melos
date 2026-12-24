@@ -159,6 +159,9 @@
                         <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
                             <Setter Property="Text" Value="{DynamicResource Loc.Audio.Device.NoneAvailable}" />
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding DeviceReadFailed}" Value="True">
+                                    <Setter Property="Text" Value="{DynamicResource Loc.Audio.Device.ReadFailed}" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsBusy}" Value="True">
                                     <Setter Property="Text" Value="{DynamicResource Loc.Panel.Feedback.AudioUpdating}" />
                                 </DataTrigger>

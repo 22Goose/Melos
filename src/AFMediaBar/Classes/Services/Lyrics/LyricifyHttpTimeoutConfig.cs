@@ -110,7 +110,7 @@ internal static class LyricifyHttpTimeoutConfig
         }
     }
 
-    private static void TryCapTimeout(HttpClient client)
+    internal static void TryCapTimeout(HttpClient client)
     {
         try
         {

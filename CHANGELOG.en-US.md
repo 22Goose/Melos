@@ -2,6 +2,53 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.20
+
+- Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.
+- Press A in Focus to choose a lyric style straight from the atmosphere menu. Your choice stays in place when you switch backgrounds. Choose Auto to use the style recommended for each scene.
+- Stardust now gathers closer to the lyrics, leaving more space around the edges. The other 27 backgrounds respond more strongly to the music, especially during the chorus.
+
+## V2.0.19
+
+- Focus adds a Stardust animation. All 28 backgrounds now react to the selected player instead of other apps. Single-line lyrics and translations clear fully between lines.
+- Expanded and desktop cards keep their album colors with smoother gradients and less banding in dark areas.
+- Desktop cards can follow the expanded card’s water and aurora effects. Choose Match under Desktop card materials to see the switch. It is off by default. Animation stops when playback pauses or the display turns off.
+- Improved playback controls and favorites for Chinese tracks with Spotify Connect, along with playback after long pauses.
+- Improved track detection in classic iTunes for Windows. Messages distinguish a busy player, missing permissions and missing installation components.
+- Volume and audio outputs now load independently. If one is slow to respond, you can still use the other.
+
+## V2.0.18
+
+- Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.
+- Classic iTunes for Windows can now supply song details and artwork for lyrics matching, playback controls, skipping and seeking. Repeat and shuffle depend on the active playlist.
+- Improved responsiveness after idle periods and reduced brief interruptions when the taskbar covers the capsule after repeated clicks.
+- Smoother lyric scrolling on high-refresh displays. Bilingual lines no longer get clipped as they move into focus.
+- QQ Music is less likely to report a failed seek after a successful jump. Old volume changes no longer overwrite newer adjustments after switching players or output devices.
+- Improved artwork updates in Apple Music and NetEase Cloud Music. NetEase favorites now distinguish same-name recordings on different albums. A slow Soda Music response no longer holds up controls for other players.
+
+## V2.0.17
+
+- Opening a card after a period of inactivity no longer waits for background memory cleanup. Cards can finish opening and closing during continuous input.
+- On Windows 10 and 11, the capsule now docks independently to reduce the risk of an unresponsive Melos blocking the taskbar. The separate setting has been removed.
+- The capsule is less likely to slip behind the taskbar when you click it. The card expands from the capsule and shrinks back to the same point.
+- With automatic width enabled, longer lyrics and translations can use the available taskbar space while leaving room for other icons.
+- The update progress indicator now shows the active download source, including CNB for direct downloads in China.
+
+## V2.0.16
+
+- Restored the original record and sleeve icon. Window icons follow the app theme, and the tray icon follows the taskbar theme.
+- The capsule now leaves more room at the screen edge when docked automatically. As taskbar icons fill the space, the gap narrows first to preserve room for lyrics. Manual positions and the bottom-left corner mode are unchanged.
+
+## V2.0.15
+
+- Melos has a new blue and white music note icon. Player cards now draw more of their color from the album cover. Full screen and Settings stay visible while you hover over the card. Switch between original and translated lyrics right on the card when a translation is available.
+- Pick a different set of lyrics for the current song in Settings or return to automatic matching. Matching is more accurate for Japanese songs, collaborations and songs with the same title. Lyrics are less likely to jump back or show the wrong translation.
+- In Settings, choose whether to keep the taskbar capsule when you drag out a floating one. Desktop capsules and cards can hide temporarily as the pointer approaches. Lock a desktop card in place or let clicks pass through it. Right-click the tray icon to restore interaction.
+- Card settings now group layout, lyrics and motion controls by task. Choose separate visualizations for instrumental breaks and tracks without lyrics. Focus remembers your lyric mood and can keep the screen on during full-screen playback.
+- Improved taskbar layering, card opening animations and animated backgrounds on Windows 10 and with independent docking enabled. Improved vertical taskbar layouts and spectrum display on some devices with audio enhancements enabled.
+- Improved cover art and favorite status after switching tracks in NetEase Cloud Music, playback position updates in QQ Music and lyric continuity in Spotify. Reduced volume jumps when switching audio devices.
+- Improved recovery from interrupted updates and long waits near the end of a download. The installer now lets you skip downloading missing Microsoft components.
+
 ## V2.0.13
 
 - Reduced stalls when hovering over the capsule or reopening the player. On Windows 10, the capsule now docks in a separate window. On Windows 11, you can enable “Dock the capsule independently” in Settings → Application → General if the taskbar stops responding, then restart Melos.
@@ -189,5 +236,3 @@ The first public release of Melos.
 - Website previews follow real audio playback and support native navigation and reduced motion.
 - Melos now uses a charcoal and silver mark across the website and the Windows app.
 - The tray icon follows the taskbar theme and preserves the spindle hole and angled gap at small sizes.
-
-The AF Media Bar project maintains its own release history. [Upstream releases](https://github.com/Fervent-Tempo/AF-Media-Bar/releases)

@@ -25,6 +25,9 @@ public readonly record struct PlayerInfo
     /// <summary>歌曲唯一标识（网易云 song id）Unique song identifier (NetEase song id)</summary>
     public required string Identity { get; init; }
 
+    // True only when the playback list or FM queue returned metadata for this exact ID.
+    internal bool HasCatalogMetadata { get; init; }
+
     /// <summary>歌曲标题 Song title</summary>
     public required string Title { get; init; }
 

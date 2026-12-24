@@ -14,9 +14,11 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MelosSuiteTests
 {
     [TestMethod]
-    [DataRow(1600, 800, 512, 256)]
+    [DataRow(1600, 800, 1024, 512)]
     [DataRow(100, 200, 100, 200)]
-    [DataRow(768, 1024, 384, 512)]
+    [DataRow(768, 1024, 768, 1024)]
+    [DataRow(960, 960, 960, 960)]
+    [DataRow(1024, 2048, 512, 1024)]
     public void FocusCoverIsBoundedAndKeepsItsAspectRatio(int width, int height, int expectedWidth, int expectedHeight)
     {
         var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,

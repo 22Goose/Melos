@@ -39,6 +39,43 @@ public sealed class InteractionGuideTests
         Assert.AreEqual("Common.Group.SharedModifier", hit.GroupKey);
     }
 
+    [DataTestMethod]
+    [DataRow("托盘悬停")]
+    [DataRow("隐藏歌名")]
+    [DataRow("悬停logo")]
+    [DataRow("托盤懸停")]
+    [DataRow("tray preview")]
+    public void TrayPreviewSearchFindsTheTraySection(string query)
+    {
+        var hit = SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First();
+        Assert.AreEqual(SettingsPageKey.Interaction, hit.Page);
+        Assert.AreEqual("Common.TrayIcon", hit.GroupKey);
+        Assert.AreEqual("Interaction.Row.TrayTrackPreview.Title", hit.TargetKey);
+    }
+
+    [TestMethod]
+    public void TransparentTaskbarSearchLeadsToTheClearCapsuleMaterial()
+    {
+        foreach (string query in new[] { "TranslucentTB", "跟随任务栏材质", "clear taskbar" })
+            Assert.AreEqual("DisplayModes.CapsuleBackground.Transparent",
+                SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First().TargetKey, query);
+    }
+
+    [TestMethod]
+    public void CapsuleAndDesktopSearchTargetsTheCorrectSwitch()
+    {
+        foreach (var (query, key) in new[] {
+            ("胶囊悬停", "CapsuleTrackPreview"), ("capsule hover", "CapsuleTrackPreview"),
+            ("隐藏原胶囊", "KeepTaskbarCapsule"), ("keep taskbar", "KeepTaskbarCapsule"),
+            ("自动避让", "DesktopPointerAvoidance"), ("Shift右键", "ShiftRightClickSettings") })
+        {
+            var hit = SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries).First();
+            Assert.AreEqual(SettingsPageKey.Interaction, hit.Page, query);
+            Assert.AreEqual("Common.Group.InAppRestLayer", hit.GroupKey, query);
+            Assert.AreEqual($"Interaction.Row.{key}.Title", hit.TargetKey, query);
+        }
+    }
+
     [TestMethod]
     public void Bug169_InactiveTargetsLinkToVisibilityBeforeOrientationAndArtwork()
     {

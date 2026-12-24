@@ -8,6 +8,7 @@
   const timeline = window.focusMediaTimeline;
   const host = window.chrome?.webview;
   const stageViewport = document.querySelector('#stage-viewport');
+  const lyricPage = document.querySelector('.lyric-page');
   const bgWrap = document.querySelector('.stage-bg-wrap');
   const bgCanvas = document.querySelector('#bg-canvas');
   const bgCtx = bgCanvas.getContext('2d', { alpha: false });
@@ -32,6 +33,9 @@
   let pendingSeek = null;
   let seekSequence = 0;
   const focusNow = document.querySelector('#focus-now');
+  const photoTrigger = document.querySelector('#photo-trigger');
+  const albumLight = document.querySelector('#album-light');
+
   let clockTimer = 0;
   const phraseFill = document.querySelector('#phrase-fill');
   const dockEl = document.querySelector('#dock');
@@ -181,14 +185,15 @@
 
   // 3 visual-first mood presets (1-tap coordinated feel)
   const STUDIO_PRESETS = {
-    vivid:   { mode: 'letters', fx: 'cute',   blur: 'smart', ink: 'auto' },
-    poetic:  { mode: 'letters', fx: 'poetic', blur: 'smart', ink: 'auto' },
-    minimal: { mode: 'line',    fx: 'off',    blur: 'soft',  ink: 'auto' },
+    vivid:   { mode: 'letters', fx: 'cute',   blur: 'smart' },
+    poetic:  { mode: 'letters', fx: 'poetic', blur: 'smart' },
+    minimal: { mode: 'line',    fx: 'off',    blur: 'soft' },
   };
 
   // Runtime state
   const defaultStage = 'sea';
   let activeStage = catalog.resolveStage(defaultStage);
+  let readingStage = activeStage;
   const pictureStage = { ...catalog.resolveStage('cyber'), id: 'personal', group: 'curated',
     engine: 'picture', polarity: 'dark', softFocus: 0, poster: null };
   const pictureFile = document.querySelector('#picture-file');
@@ -203,6 +208,25 @@
   let semanticChoice = null;
   let blurMode = 'smart';
   let mode = 'letters';
+  const studioKey = 'melos.focus.studio.v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(studioKey));
+    // An untouched mood follows the scene. Changing only ink or blur must not pin it.
+    if (Object.values(STUDIO_PRESETS).some(p => p.fx === saved?.fx))
+      semanticChoice = semanticMode = saved.fx;
+    if (['line', 'letters'].includes(saved?.mode)) mode = saved.mode;
+    if (['smart', 'soft', 'crisp'].includes(saved?.blur)) blurMode = saved.blur;
+    if (catalog.INK_ENGINES.some(e => e.id === saved?.ink)) inkOverride = saved.ink;
+  } catch {}
+
+  function saveStudio() {
+    try {
+      localStorage.setItem(studioKey, JSON.stringify({
+        fx: semanticChoice, mode, blur: blurMode, ink: inkOverride
+      }));
+    } catch {}
+  }
+
   let savedScene = {};
   const scenePreferenceKey = 'focus.background';
   try { savedScene = JSON.parse(localStorage.getItem(scenePreferenceKey)) || {}; } catch {}
@@ -210,6 +234,10 @@
   let songChoice = null;
   let songTimer = 0;
   let rotateTimer = 0;
+  const paletteKey = 'melos.focus.albumColors.v1';
+  let usePalette = true;
+  let albumPalette = null;
+  try { usePalette = localStorage.getItem(paletteKey) !== 'off'; } catch {}
 
   let width = innerWidth;
   let height = innerHeight;
@@ -218,11 +246,15 @@
   let nextPaintAt = 0;
   let phraseTimer = 0;
   let sceneTime = 0;
+  let currentTravel = 0;
   let hiddenTimer = 0;
   let revealTimer = 0;
   let backgroundDissolve = null;
+  let readingChange = false;
+  let displayedPaper = 0;
   let lyricDissolve = null;
   let lyricCanvasHasInk = false;
+  let dustPaint;
   let bgBlurPx = 0;
   let bgNeedsRepaint = true;
   let lastBgPaintStamp = 0;
@@ -255,6 +287,7 @@
         e.preventDefault();
         const open = target.classList.toggle(':popover-open');
         if (open) {
+          trackFade.clear();
           allPopovers.forEach((el) => {
             if (el !== target) el.classList.remove(':popover-open');
           });
@@ -418,7 +451,7 @@
     for (const engine of catalog.INK_ENGINES) {
       const btn = inkButtons.get(engine.id);
       const ink = ui.ink(engine);
-      btn.textContent = ink.short;
+      btn.textContent = engine.id === 'auto' ? ink.short : ink.label;
       btn.title = ink.desc;
     }
     for (const radio of labCollections.querySelectorAll('input')) {
@@ -541,8 +574,7 @@
   function syncChrome() {
     syncLyricType();
     const idx = catalog.STAGES.indexOf(activeStage);
-    document.body.dataset.polarity = activeStage.polarity || 'dark';
-    document.documentElement.style.setProperty('--stage-accent', activeStage.accent || '#6edcff');
+    syncAlbumChrome();
 
     const grad = swatchGradient(activeStage.swatch);
     setScenePreview(document.body, Math.max(0, idx), activeStage);
@@ -602,7 +634,8 @@
     mode = cfg.mode;
     semanticChoice = semanticMode = cfg.fx;
     blurMode = cfg.blur;
-    inkOverride = cfg.ink;
+    // Mood controls pacing and ornaments. Keep the chosen brush.
+    saveStudio();
     syncChrome();
     jumpLine(0);
     if (keepOpen) labInput.focus({ preventScroll: true });
@@ -905,6 +938,7 @@
     multiEnabled = !multiEnabled;
     try { localStorage.setItem(versePreference, multiEnabled ? 'on' : 'off'); } catch {}
     syncVerseToggle();
+    syncChrome();
     tick();
     if (!dockEl.inert) wake();
   }
@@ -983,7 +1017,7 @@
 
     const script = catalog.classifyBilingualScript(rawTrans);
     const { tone, family: fontStack } = lyricType;
-    const stageInk = resolveBilingualStageInk(activeStage);
+    const stageInk = resolveBilingualStageInk(readingStage);
     const layoutKey = `${lineKey}|${width}x${height}|${activeStage.id}|${tone}|${fontStack}|${plan.size.toFixed(1)}|${plan.rows}|${Math.round(plan.lineWidth || 0)}|${isWindowedChromeVisible() ? 1 : 0}`;
 
     if (isNewLine || layoutKey !== lastBilingualLayoutKey) {
@@ -1131,7 +1165,7 @@
     const offset = timeline.translationOffset(frame);
     if (offset !== lastTranslationOffset) {
       lastTranslationOffset = offset;
-      const opacity = offset > 0 ? 1 - offset / 6 : 1 + offset / 3;
+      const opacity = timeline.translationOpacity(offset);
       bilingualTextEl.style.opacity = 'calc(var(--bilingual-target-opacity) * ' + opacity + ')';
       bilingualTextEl.style.transform = 'translateY(' + offset + 'px)';
     }
@@ -1145,7 +1179,7 @@
     }
 
     const position = timeline.positionAt(media, stamp);
-    return timeline.presentationAt(lyrics, position, media.duration);
+    return timeline.presentationAt(lyrics, position, media.duration, multiEnabled && lyrics.length > 1);
   }
 
   function paintRest(rest, position, reduced) {
@@ -1190,7 +1224,7 @@
       } else if (activeStage.engine === 'gradflow') {
         const targetMaxEdge = Math.max(bgCanvas.width, bgCanvas.height);
         const src = window.focusGradFlow.render(
-          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge
+          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge, frame.music
         );
         if (src) {
           if (gradflowUsedFallback && !frame.reduced) {
@@ -1225,13 +1259,21 @@
       } else if (activeStage.engine === 'sea') {
         window.focusSea.drawBackground(bgCtx, frame);
       } else if (activeStage.engine === 'gold') {
-        window.focusGold.drawBackground(bgCtx, frame);
+        const paint = window.focusGold.drawBackground(bgCtx, frame);
+        if (dustPaint !== paint) {
+          dustPaint = paint;
+          const style = document.body.style;
+          style.setProperty('--dust-crest', paint.crest);
+          style.setProperty('--dust-body', paint.body);
+          style.setProperty('--dust-glint', paint.glint);
+        }
       } else if (activeStage.engine === 'photon') {
         window.focusPhoton.draw(bgCtx, { ...frame, text: '' });
       } else if (activeStage.engine === 'amll') {
         window.focusAlbum.drawBackground(bgCtx, frame, activeStage.id);
         window.focusCoverFields.drawBackground(bgCtx, frame, activeStage.id);
       }
+      if (activeStage !== pictureStage) window.focusAlbum.applyLight(bgCtx, frame, activeStage);
       if (activeStage.engine !== 'sea') {
         applyBackgroundSoftPass();
       }
@@ -1253,7 +1295,7 @@
     const ctx = image.getContext('2d');
     ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(source, 0, 0, w, h);
-    return { image, elapsed: null, duration };
+    return { image, elapsed: null, duration, paper: displayedPaper };
   }
 
   function smoothOpacity(value) {
@@ -1283,12 +1325,16 @@
     return dissolve;
   }
 
+  function playbackPaused() {
+    return previewLine ? previewPausedAge !== null : !media.isPlaying;
+  }
+
   function paintFrame(phrase, dt) {
     const staticMode = motionQuery.matches;
     const line = phrase?.line;
     const parts = line?.parts || [];
     const duration = line?.duration || 4;
-    const isPaused = previewLine ? previewPausedAge !== null : !media.isPlaying;
+    const isPaused = playbackPaused();
     const frame = {
       w: width,
       h: height,
@@ -1300,6 +1346,7 @@
       parts,
       index: phrase?.index || 0,
       isLive: Boolean(line && line !== previewLine),
+      hasTranslation: Boolean(bilingualEnabled && !previewLine && line?.translation),
       paused: isPaused,
       wordCues: line?.wordCues,
       reduced: staticMode,
@@ -1307,7 +1354,26 @@
 
     const position = timeline.positionAt(media, lastStamp);
     const rest = phrase?.rest;
+    if (activeStage !== pictureStage && media.isConnected && !previewLine && !staticMode && !forcedColors.matches) {
+      const tier = document.body.dataset.perfTier;
+      frame.music = window.focusGoldMusic.frame(host, media, lyrics, phrase?.index, lastStamp,
+        tier === 'minimal' || tier === 'efficiency', position);
+      // Carry the materials forward, never accelerate the song or glyph clock.
+      if (!isPaused) {
+        const { energy, drive, kick } = frame.music;
+        currentTravel += Math.min(.08, dt) * (.45 * (energy || 0) + 2.55 * drive + (1.23 + .95 * drive) * kick);
+      }
+    }
+    frame.current = staticMode ? 0 : frame.t + currentTravel;
+    if (line || (rest?.hasNext && rest.end - position < .32 * media.playbackRate)) trackFade.clear();
     const cover = timeline.showRestCover(rest, position, restStyle);
+    const restMotion = rest && !staticMode && !forcedColors.matches ? timeline.restMotion(rest, position) : null;
+    frame.flow = restMotion?.flow ?? 1;
+    // Video and still-picture scenes sleep between cues. Keep their cover
+    // stationary instead of waking the render loop to animate it.
+    const animateArt = cover && restMotion && activeStage.engine !== 'sea' && activeStage !== pictureStage;
+    if (animateArt) sleeve.style.transform = 'scale(' + (1 + restMotion.open * .065).toFixed(4) + ')';
+    else if (sleeve.style.transform) sleeve.style.removeProperty('transform');
     const showEmpty = cover || (!line && (!media.isConnected || !lyrics.length));
     if (showEmpty) {
       const detail = media.isConnected
@@ -1316,11 +1382,29 @@
     }
     if (showEmpty && emptyState.classList.contains('is-interlude') !== cover)
       emptyState.classList.toggle('is-interlude', cover);
-    paintRest(restStyle === 'dots' ? rest : null, position, staticMode || forcedColors.matches);
+    if (!trackFade.active)
+      paintRest(restStyle === 'dots' ? rest : null, position, staticMode || forcedColors.matches);
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
-    if (!line || multi) couplingTelemetry = neutralCoupling;
+    const particleInk = inkOverride === 'stardust' || (inkOverride === 'auto' && activeStage.engine === 'gold');
+    if (particleInk && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
+        !trackFade.active && !rest) {
+      frame.relay = window.focusGoldMorph.at(lyrics, position, phrase?.index, isPaused);
+    }
+    if (!line || multi) {
+      couplingTelemetry = restMotion
+        ? { ...neutralCoupling, ...restMotion, activity: .6 - .46 * restMotion.open }
+        : neutralCoupling;
+      if (line && !staticMode && !isPaused && duration >= 1.2) {
+        // Reuse the single-line light response, at a lower amplitude for reading.
+        // Only the actual lyric cues drive it. Gaps and rapid cues stay quiet.
+        const enter = Math.max(0, 1 - frame.age / .75);
+        const exit = Math.max(0, 1 - (duration - frame.age) / .45);
+        couplingTelemetry = { ...neutralCoupling, enterImpulse: .36 * enter,
+          exitImpulse: .18 * exit, focusPulse: .22 * Math.sin(Math.PI * enter) };
+      }
+    }
     bgDtAcc += dt;
     const bgTargetFps = activeStage.engine === 'mist' ? 45 : 60;
     const bgIntervalMs = 1000 / bgTargetFps;
@@ -1362,15 +1446,42 @@
       if (backgroundDissolve) backgroundDissolve = blendDissolve(bgCtx, backgroundDissolve, dt);
     }
 
+    // Follow the same interpolation as the colours, even if a new sleeve
+    // interrupts a fade. No pixel readback or independent swap timer.
+    displayedPaper = activeStage.engine === 'gradflow'
+      ? window.focusGradFlow.paperWeight() : Number(isPaper(activeStage));
+    if (backgroundDissolve) {
+      const k = smoothOpacity(backgroundDissolve.elapsed / backgroundDissolve.duration);
+      displayedPaper = backgroundDissolve.paper * (1 - k) + displayedPaper * k;
+    }
+    // GradFlow compresses the highlights until the paper tint comes through.
+    const inkThreshold = activeStage.engine === 'gradflow' && !backgroundDissolve ? .62 : .5;
+    // When the incoming sleeve reverses a dissolve, keep the original ink
+    // for the first part of the new fade before changing its tint.
+    const keepTint = backgroundDissolve && isPaper(activeStage) === (lyricPage.dataset.surface === 'light') &&
+      backgroundDissolve.elapsed < backgroundDissolve.duration * .3;
+    if (readingChange && (staticMode || (!keepTint && (displayedPaper >= inkThreshold) === isPaper(activeStage)))) {
+      readingChange = false;
+      syncReadingInk();
+    }
+    // Keep the outgoing text and translation together while the scene moves on.
+    if (trackFade.active) return;
+    if (!line) lyricDissolve = null;
     if (lyricCanvasHasInk) {
       lyricCtx.clearRect(0, 0, width, height);
-      if (!line || multi) window.focusStageType.clear();
+      if (!line) window.focusStageType.clear();
     }
     if (multi) {
       lyricDissolve = null;
       if (!verses.visible) hideBilingualOverlay(true);
+      // A delayed player update can cap the projected position in the
+      // middle of a long note, even while the player reports "playing".
+      verses.setPlaying(!isPaused && media.playbackRate > 0 && position < (media.positionLimit ?? Infinity));
       verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
         mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context, semanticMode);
+      if (line && !rest && !staticMode && !forcedColors.matches) {
+        verses.paintInk(frame, readingStage, mode, inkOverride, lyricCanvas.width / width);
+      } else verses.detachInk();
     } else if (verses.visible) {
       verses.clear();
     }
@@ -1379,16 +1490,18 @@
     if (line && !multi) {
       lyricCtx.save();
       try {
-        const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, activeStage, mode, inkOverride, semanticMode);
+        const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, readingStage, mode, inkOverride, semanticMode);
         if (nextTelemetry) couplingTelemetry = nextTelemetry;
         if (bilingualEnabled && !previewLine && line.translation) {
           const inkStyle = !inkOverride || inkOverride === 'auto' ? activeStage.inkStyle : inkOverride;
-          activePlan = window.focusStageType.layout(lyricCtx, frame, activeStage, inkStyle, semanticMode === 'cute');
+          activePlan = window.focusStageType.layout(lyricCtx, frame, readingStage, inkStyle, semanticMode === 'cute');
         }
       } finally {
         lyricCtx.restore();
       }
     }
+    if (frame.relay && window.focusGoldMorph.draw(lyricCtx, frame, readingStage, multi ? verses : null,
+      semanticMode === 'cute', bilingualEnabled)) lyricCanvasHasInk = true;
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
     if (!multi) updateBilingualOverlay(line ? phrase : null, frame, activePlan);
 
@@ -1411,9 +1524,11 @@
     const elapsed = lastStamp ? Math.max(0, (stamp - lastStamp) / 1000) : 0;
     const dt = Math.min(0.08, elapsed);
     lastStamp = stamp;
-    if (!motionQuery.matches) {
+    // A palette dissolve or a fresh host state can repaint a paused frame.
+    // Let the dissolve finish without moving the suspended grains.
+    if (!motionQuery.matches && !playbackPaused()) {
       const breath = 0.88 + 0.36 * (couplingTelemetry.enterImpulse || 0) + 0.22 * (couplingTelemetry.exitImpulse || 0);
-      sceneTime += dt * breath;
+      sceneTime += dt * breath * (couplingTelemetry.flow ?? 1);
     }
     return elapsed;
   }
@@ -1425,6 +1540,8 @@
   }
 
   function releaseBackground() {
+    readingChange = false;
+    syncReadingInk();
     backgroundDissolve = null;
     lyricDissolve = null;
     gradflowReveal = null;
@@ -1441,6 +1558,7 @@
     window.focusMist?.deactivate?.();
     window.focusSea?.deactivate?.();
     window.focusGold?.deactivate?.();
+    window.focusGoldMusic.reset();
     window.focusPhoton?.deactivate?.();
     window.focusCoverFields?.deactivate?.();
     window.focusAlbum?.dispose?.();
@@ -1462,7 +1580,7 @@
 
   function tick(stamp = performance.now()) {
     stopFrames();
-    if (document.hidden) return;
+    if (document.hidden || photo.active) return;
     let phrase = null;
     try {
       const dt = advanceClock(stamp);
@@ -1480,11 +1598,13 @@
     }
     // Pause continuous background/canvas animation when playback is paused and no dissolve is active,
     // eliminating needless 120 FPS WebGL/4K video GPU drain while idle.
-    const isActivelyPlaying = previewLine ? previewPausedAge === null : media.isPlaying;
+    const isActivelyPlaying = !playbackPaused();
     const gradflowTransitioning = activeStage.engine === 'gradflow' && Boolean(window.focusGradFlow?.isTransitioning?.());
-    const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning);
-    // Sea runs independently. With the dock asleep the DOM only needs the next cue boundary.
-    const quietVerses = verses.visible && (dockEl.inert || !trackStrip.hidden);
+    const hasActiveTransition = Boolean(trackFade.active || backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning ||
+      window.focusAlbum.isTransitioning());
+    // Sea's video still runs independently. Update only the light and
+    // the verse clock at a lower cadence when the ink canvas is asleep.
+    const quietVerses = verses.visible && !verses.hasInk && (dockEl.inert || !trackStrip.hidden);
     const rest = phrase?.rest;
     const cueStart = rest?.hasNext ? rest.end - (restStyle === 'cover' ? .76 : 2.35) : Infinity;
     const playhead = timeline.positionAt(media, stamp);
@@ -1492,6 +1612,9 @@
     const needsFrames = (activeStage.engine !== 'sea' && activeStage !== pictureStage) || animatingCue || (phrase && !rest && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
+    } else if (activeStage.engine === 'sea' && !previewLine && media.isPlaying &&
+               !motionQuery.matches && !forcedColors.matches) {
+      phraseTimer = setTimeout(tick, 40);
     } else if (previewLine && phrase) {
       if (previewPausedAge === null) phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
     } else if (media.isPlaying && media.playbackRate > 0) {
@@ -1501,6 +1624,7 @@
         ? phrase?.line?.partStarts?.find(start => start > phrase.age) : undefined;
       const lineEnd = phrase?.line?.end;
       const boundary = Math.min(cueStart > position ? cueStart : Infinity,
+        media.positionLimit > position ? media.positionLimit : Infinity,
         lineEnd > position ? lineEnd : Infinity, nextLine?.start ?? Infinity,
         nextWord == null ? Infinity : phrase.line.start + nextWord);
       if (Number.isFinite(boundary) && boundary <= (media.positionLimit ?? (media.duration || Infinity))) {
@@ -1621,6 +1745,7 @@
   function chooseStage(id, fromUrl = false) {
     stageRevision++;
     const next = id === pictureStage.id && picture ? pictureStage : catalog.resolveStage(id);
+    if (next === pictureStage) trackFade.clear();
     bgNeedsRepaint = true;
     const prevEngine = activeStage?.engine;
     const sameGradflow = prevEngine === 'gradflow' && next.engine === 'gradflow';
@@ -1654,7 +1779,15 @@
       if (prevEngine === 'gradflow') window.focusGradFlow.deactivate();
       if (prevEngine === 'sea') window.focusSea.deactivate();
     }
+    const invert = isPaper(next) !== (lyricPage.dataset.surface === 'light');
+    // Keep the previous ink on the old half of a dissolve, including rapid reversals.
+    readingChange = invert && !motionQuery.matches && !document.hidden && Boolean(lastStamp &&
+      (sameGradflow || backgroundDissolve));
     activeStage = next;
+    document.body.classList.toggle('is-stardust', next.engine === 'gold');
+    if (next.engine === 'gold' && !document.body.style.getPropertyValue('--gold-leaf')) {
+      document.body.style.setProperty('--gold-leaf', window.focusGold.leafTexture());
+    }
     measure();
     if (next.engine === 'sea') {
       if (backgroundDissolve) {
@@ -1704,6 +1837,7 @@
 
   function chooseInk(id) {
     inkOverride = catalog.INK_ENGINES.some(e => e.id === id) ? id : 'auto';
+    saveStudio();
     syncChrome();
     jumpLine(0);
     wake();
@@ -1711,6 +1845,7 @@
 
   function chooseMode(nextMode) {
     mode = nextMode === 'line' ? 'line' : 'letters';
+    saveStudio();
     syncChrome();
     jumpLine(0);
     if (!dockEl.inert) wake();
@@ -1718,6 +1853,7 @@
 
   function chooseBlur(nextBlur) {
     blurMode = ['smart', 'soft', 'crisp'].includes(nextBlur) ? nextBlur : 'smart';
+    saveStudio();
     syncChrome();
     bgNeedsRepaint = true;
     if (!animationFrame) tick();
@@ -1767,7 +1903,7 @@
 
   function scheduleAutoRotate() {
     clearTimeout(rotateTimer);
-    if (sceneMode !== 'rotate' || document.hidden || motionQuery.matches) return;
+    if (sceneMode !== 'rotate' || document.hidden || motionQuery.matches || photo.active) return;
     rotateTimer = setTimeout(() => stepStage(1), 16000);
   }
 
@@ -1777,7 +1913,7 @@
   }
 
   function selectSongScene(allowFallback = false) {
-    if (sceneMode !== 'song' || songChoice || document.hidden || !media.isConnected || !media.title.trim()) return;
+    if (sceneMode !== 'song' || songChoice || document.hidden || photo.active || !media.isConnected || !media.title.trim()) return;
     const match = window.focusSongScene.fromTitle(media.title);
     if (!match && !lyrics.length && !allowFallback) {
       // Lyrics often arrive in a later host message. Keep the previous scene while waiting.
@@ -1805,7 +1941,72 @@
     if (value === 'song') selectSongScene();
   }
 
+  function isPaper(stage) {
+    return window.focusAlbum.silkFor(stage)?.paper ?? (stage.polarity === 'light');
+  }
+
+  function syncReadingInk() {
+    if (readingChange) return;
+    const paper = isPaper(activeStage);
+    const silk = window.focusAlbum.silkFor(activeStage);
+    if (readingStage.id !== activeStage.id || readingStage.ink !== (silk?.ink || activeStage.ink)) {
+      readingStage = silk ? { ...activeStage, polarity: paper ? 'light' : 'dark', ink: silk.ink } : activeStage;
+      lastBilingualLayoutKey = '';
+      window.focusStageType.clear();
+    }
+    document.body.dataset.polarity = readingStage.polarity || 'dark';
+    lyricPage.dataset.surface = paper ? 'light' : 'dark';
+    const base = silk?.ink.stops[0] || (paper ? '#102e39' : activeStage.ink?.stops?.[0] || '#fffaf4');
+    const tinted = usePalette && activeStage !== pictureStage && albumPalette?.light === paper;
+    lyricPage.style.setProperty('--reading-ink',
+      tinted ? `color-mix(in srgb, ${base} 72%, ${albumPalette.ink})` : base);
+  }
+
+  function syncAlbumChrome() {
+    syncReadingInk();
+    const personal = activeStage === pictureStage;
+    const enabled = usePalette && !personal;
+    albumLight.hidden = personal;
+    albumLight.setAttribute('aria-pressed', String(enabled));
+    const accent = (enabled && albumPalette?.accent) || activeStage.accent || '#6edcff';
+    document.documentElement.style.setProperty('--stage-accent', accent);
+    albumLight.firstElementChild.style.background = albumPalette
+      ? swatchGradient([albumPalette.start, albumPalette.mid, albumPalette.end]) : '';
+    document.body.classList.toggle('album-lit', Boolean(enabled && albumPalette));
+  }
+
+  function syncAlbum(initial = false) {
+    if (photo.active) return;
+    const palette = usePalette ? albumPalette : null;
+    const cover = palette ? sleeve.getAttribute('src') : '';
+    const silk = activeStage.shaderType === 'silk';
+    const resumeDissolve = !initial && silk && backgroundDissolve && !motionQuery.matches && !document.hidden;
+    const instant = motionQuery.matches || (initial && (silk || activeStage.engine === 'gold')) || resumeDissolve;
+    if (window.focusAlbum.setPalette(palette, cover, activeStage, instant)) {
+      bgNeedsRepaint = true;
+      if (silk) {
+        // Don't run a dark intermediate scene underneath a fading light scene.
+        // The canvas already contains both layers at their last visible mix.
+        if (resumeDissolve) backgroundDissolve = captureDissolve(bgCanvas, backgroundDissolve, 1.4);
+        readingChange = (!instant || resumeDissolve) && !document.hidden &&
+          (resumeDissolve || isPaper(activeStage) !== (lyricPage.dataset.surface === 'light'));
+      }
+    }
+    syncAlbumChrome();
+  }
+
+  const trackFade = window.createTrackFade(stageViewport, lyricPage);
+  for (const panel of allPopovers) {
+    panel.addEventListener('beforetoggle', e => {
+      if (e.newState === 'open') trackFade.clear();
+    });
+  }
+
   function receiveMediaState({ data: state }) {
+    if (state?.type === 'focusPulse') {
+      window.focusGoldMusic.accept(state, performance.now());
+      return;
+    }
     if (state?.type === 'setAppearance') {
       if (applyFocusFontFamily(state.fontFamilyCss ?? state.fontFamily, state.latinFont, state.cjkFont)) tick();
       return;
@@ -1824,6 +2025,7 @@
     const { title = '', artist = '', trackId, isConnected = false, isPlaying = false } = state;
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
     const changedSong = changedTrack || isConnected !== media.isConnected;
+    if (changedSong) window.focusGoldMusic.reset();
     const fullscreenChanged = Boolean(state.isFullScreen) !== Boolean(media.isFullScreen);
     const maximizedChanged = Boolean(state.isMaximized) !== Boolean(media.isMaximized);
     const monitorsChanged = Boolean(state.hasMultipleMonitors) !== Boolean(media.hasMultipleMonitors);
@@ -1862,10 +2064,20 @@
         if (!src) image.removeAttribute('src');
         image.hidden = !src;
       }
+      const p = state.albumPalette;
+      albumPalette = src && typeof p?.light === 'boolean' &&
+        [p.start, p.mid, p.end, p.accent, p.ink].every(color => /^#[0-9a-f]{6}$/i.test(color)) ? p : null;
+      syncAlbum(isFirstHostState);
     }
     if (!isConnected || changedTrack) lyrics = [];
     if (isConnected && Array.isArray(state.lyrics)) lyrics = prepareFocusLyrics(state.lyrics);
-    if (changedTrack || (!isConnected && lastMedia.isConnected)) {
+    if (changedSong || media.isPlaying !== lastMedia.isPlaying) {
+      const canFade = (lyricCanvasHasInk || verses.visible) && !photo.active && !previewLine &&
+        !document.hidden && !motionQuery.matches && !forcedColors.matches && !isAnyPopoverOpen();
+      trackFade.update(lastMedia, media, canFade);
+    }
+    if (isPopoverOpen(studioPopover) && (changedSong || Array.isArray(state.lyrics))) syncChrome();
+    if (!trackFade.active && (changedTrack || (!isConnected && lastMedia.isConnected))) {
       hideBilingualOverlay(true);
     }
     if (changedTrack) {
@@ -2037,8 +2249,9 @@
 
     if (trial) { finishSeek(); cancelScrub(); }
     focusNow.hidden = trial || !media.isConnected || !media.title || !lyrics.length;
-    focusNow.firstElementChild.textContent = media.title;
+    focusNow.querySelector('strong').textContent = media.title;
     focusNow.lastElementChild.textContent = media.artist;
+    photoTrigger.hidden = trial || !media.isConnected || !media.title;
     trackStrip.hidden = trial || !media.isConnected || !(media.duration > 0);
     dockMore.hidden = transport.hidden && trackStrip.hidden;
     if (dockEl.inert || trial || dockMore.hidden) setDockExpanded(dockMore.hidden);
@@ -2211,6 +2424,7 @@
   }
 
   function wake(delayMs = 1500) {
+    if (photo.active) return;
     cancelReveal();
     const wasQuiet = dockEl.inert;
     if (wasQuiet) setDockExpanded(dockMore.hidden || isPopoverOpen(studioPopover) || isPopoverOpen(labPopover));
@@ -2284,6 +2498,53 @@
       enterCinemaQuiet();
     }
   });
+
+  let photoStartedAt = 0;
+  const photo = window.createFocusPhoto(document.querySelector('#photo'), () => {
+    lastStamp = performance.now();
+    const held = lastStamp - photoStartedAt;
+    window.focusGradFlow.resumeAfterPhoto(held);
+    window.focusAlbum.resumeAfterPhoto(held);
+    nextPaintAt = 0;
+    bgNeedsRepaint = true;
+    stageViewport.focus({ preventScroll: true });
+    syncAlbum();
+    selectSongScene();
+    scheduleAutoRotate();
+    verses.clear();
+    tick();
+  });
+
+  function holdForPhoto() {
+    if (photoTrigger.hidden || scrub || photo.active) return;
+    trackFade.clear();
+    closePopovers();
+    dismissStatus();
+    cancelReveal();
+    dockHovered = false;
+    stageViewport.focus({ preventScroll: true });
+    enterCinemaQuiet();
+    photoStartedAt = performance.now();
+    photo.open({ media, lyrics, position: timeline.positionAt(media, photoStartedAt),
+      bilingual: bilingualEnabled, type: lyricType, background: bgCanvas, stage: activeStage,
+      surface: lyricPage.dataset.surface, ink: lyricPage.style.getPropertyValue('--reading-ink'),
+      cover: sleeve.getAttribute('src') });
+    stopFrames();
+    clearTimeout(rotateTimer);
+    clearSongWait();
+    window.focusSea.suspend();
+    window.focusMist.suspend();
+    window.focusAlbum.deactivate();
+  }
+
+  photoTrigger.addEventListener('click', holdForPhoto);
+  albumLight.addEventListener('click', () => {
+    usePalette = !usePalette;
+    try { localStorage.setItem(paletteKey, usePalette ? 'on' : 'off'); } catch {}
+    syncAlbum();
+    tick();
+  });
+
 
   // Event wiring
   document.querySelector('#prev-stage').addEventListener('click', () => stepStage(-1));
@@ -2390,6 +2651,7 @@
     }
   });
   studioPopover.addEventListener('toggle', () => {
+    if (isPopoverOpen(studioPopover)) syncChrome();
     // Collapse advanced drawer back cleanly whenever mood picker closes
     if (nativePopover && !studioPopover.matches(':popover-open')) {
       advancedDrawer.hidden = true;
@@ -2422,7 +2684,7 @@
 
   // Cursor visibility can generate a synthetic move at the same coordinates.
   document.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'touch' || photo.active) return;
     const dist = lastPtrX < -500 ? 99 : Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY);
     const sinceQuiet = performance.now() - quietEnteredAt;
     const fullscreen = host ? media.isFullScreen : Boolean(document.fullscreenElement);
@@ -2458,6 +2720,7 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      trackFade.clear();
       cancelReveal();
       cancelScrub();
       clearTimeout(clockTimer);
@@ -2484,8 +2747,17 @@
       requestHostState();
     }
   });
+  forcedColors.addEventListener('change', () => {
+    if (forcedColors.matches) trackFade.clear();
+    tick();
+  });
   motionQuery.addEventListener('change', () => {
     bgNeedsRepaint = true;
+    if (motionQuery.matches) {
+      gradflowReveal = null;
+      trackFade.clear();
+    }
+    syncAlbum();
     syncChrome();
     scheduleAutoRotate();
     tick();
@@ -2558,6 +2830,7 @@
     else if (key === ']' || key === 'ArrowDown') { e.preventDefault(); stepStage(1); }
     else if (key === ' ') { e.preventDefault(); if (!e.repeat) togglePause(); }
     else if (low === 'v') { e.preventDefault(); if (!e.repeat) toggleVerses(); }
+    else if (low === 'p') { e.preventDefault(); if (!e.repeat) holdForPhoto(); }
     else if (low === 'f') { e.preventDefault(); if (!e.repeat) toggleFullscreen(); }
     else if (low === 't') { e.preventDefault(); if (!e.repeat) toggleBilingual(); }
     else if (low === 'b') {
@@ -2581,7 +2854,7 @@
   let resizeTimer = 0;
   function scheduleMeasure() {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { measure(); tick(); revealGalleryTile(); }, 80);
+    resizeTimer = setTimeout(() => { measure(); tick(); revealGalleryTile(); photo.fit(); }, 80);
   }
   function watchDensity() {
     const density = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);

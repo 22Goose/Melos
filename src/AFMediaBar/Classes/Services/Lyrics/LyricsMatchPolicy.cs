@@ -41,6 +41,8 @@ public static partial class LyricsMatchPolicy
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VersionLabelRegex();
 
+    internal static bool IsVersionLabel(string text) => VersionLabelRegex().IsMatch(text);
+
     [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]")]
     private static partial Regex CjkRegex();
 
@@ -96,7 +98,7 @@ public static partial class LyricsMatchPolicy
             (SameText(track.Album, candidate.Album) ||
              (track.DurationMs is > 0 && candidate.DurationMs is > 0 &&
               Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) <= 1500 &&
-              QQMusicDesktopCatalog.SameLabel(track.Album, candidate.Album, allowAlias: true)));
+              QQMusicDesktopCatalog.SameAlbum(track.Album, candidate.Album, allowAlias: true)));
         // Kugou appends "(Explicit)" to some otherwise identical release names. If
         // playback omits this label (or vice versa), require close timing and cap at Balanced.
         var ratingUnconfirmed = !sameAlbum && playerRating != catalogRating && (playerRating == "explicit" || catalogRating == "explicit") &&
@@ -160,6 +162,18 @@ public static partial class LyricsMatchPolicy
         var separators = artistSeparators is { Count: > 0 } ? artistSeparators : ArtistSeparatorSettings.Default.Separators;
         var expected = Credits([track.Artist], expectedTitle, separators);
         var found = Credits(candidate.Artists, foundTitle, separators);
+        // BUG-647. Only these catalogs omit the two verified label credits.
+        // Even a confirmed vocalist cannot identify a different take or compilation.
+        if (candidate is NeteaseSearchResult or KugouSearchResult &&
+            expected.Count == 3 && found.Count == 1 && candidate.Artists.Length == 1 &&
+            sameAlbum && !ratingUnconfirmed && track.DurationMs is > 0 && candidate.DurationMs is > 0 &&
+            Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) < 1000 &&
+            QQMusicDesktopCatalog.SoundtrackVocalist(track.Artist, separators) is { } vocalist &&
+            QQMusicDesktopCatalog.SameArtist(vocalist, candidate.Artists[0], true) &&
+            (string.Equals(expectedTitle, foundTitle, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(WithoutChineseSuffix(expectedTitle), foundTitle, StringComparison.OrdinalIgnoreCase)))
+            return CompareHelper.MatchType.High;
+
         if (expected.Count == 0 || expected.Count != found.Count || quotedChorus && expected.Count < 2)
             return CompareHelper.MatchType.NoMatch;
 

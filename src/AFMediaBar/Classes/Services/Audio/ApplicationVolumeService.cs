@@ -15,7 +15,7 @@ namespace AFMediaBar.Classes.Services.Audio;
 /// Session display names and process names come from the system; only the system-sounds entry is named by this application
 /// and therefore follows the active interface language.
 /// </summary>
-public sealed class ApplicationVolumeService
+public sealed partial class ApplicationVolumeService
 {
     private const string SystemSoundsProcessName = "AFMediaBar.SystemSounds";
     private static readonly Guid DeviceEnumeratorClassId = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -45,15 +45,17 @@ public sealed class ApplicationVolumeService
     /// 枚举当前渲染端点的应用音频会话，并标记与媒体来源匹配的项。
     /// Enumerates application audio sessions on the current render endpoint and marks entries matching the media source.
     /// </summary>
-    public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications(string? sourceId, string? sourceName) =>
-        GetApplicationsCore(sourceId, sourceName, includeIcons: true);
+    public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default) =>
+        GetApplicationsCore(sourceId, sourceName, includeIcons: true, cancellation);
 
     /// <summary>
     /// 返回当前媒体来源对应的应用音量快照，无法匹配时返回空值。
     /// Returns the application-volume snapshot matching the current media source, or null when no session matches.
     /// </summary>
-    public ApplicationVolumeSnapshot? GetCurrentMediaVolume(string? sourceId, string? sourceName) =>
-        GetApplicationsCore(sourceId, sourceName, includeIcons: false)
+    public ApplicationVolumeSnapshot? GetCurrentMediaVolume(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default) =>
+        GetApplicationsCore(sourceId, sourceName, includeIcons: false, cancellation)
             .FirstOrDefault(value => value.IsCurrentMedia);
 
     /// <summary>
@@ -61,6 +63,34 @@ public sealed class ApplicationVolumeService
     /// Enumerates process names that currently own an active (<c>AudioSessionStateActive</c>) WASAPI render session without extracting icons.
     /// </summary>
     public IReadOnlyCollection<string> GetActiveAudioProcessNames() => GetActiveAudioProcessNames(null);
+
+    // The spectrum fallback must not guess between unrelated processes or capture a browser.
+    // Use the existing output-session walk without icons, and never queue behind a volume operation.
+    internal uint FindPlayingProcess(string sourceId)
+    {
+        if (!Monitor.TryEnter(_gate)) return 0;
+        try
+        {
+            var names = _processResolver.ResolveProcessNames(sourceId);
+            uint? match = null;
+            ForEachSession((pid, name, _, _, _, state, volume, muted, _) =>
+            {
+                if (state == AudioSessionState.Active && !muted && volume > 0)
+                    match = MergePlayerProcess(match, pid, name, names);
+            });
+            return match ?? 0;
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
+    // null = not seen, 0 = ambiguous. Once ambiguous, another matching session cannot break the tie.
+    internal static uint? MergePlayerProcess(uint? match, uint pid, string name, IReadOnlyList<string> names)
+    {
+        if (pid == 0 || !names.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+            name.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) ||
+            MediaSourceKindPolicy.IsBrowser(name + ".exe")) return match;
+        return match is null || match == pid ? pid : 0;
+    }
 
     internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById)
     {
@@ -85,12 +115,18 @@ public sealed class ApplicationVolumeService
     private IReadOnlyList<ApplicationVolumeSnapshot> GetApplicationsCore(
         string? sourceId,
         string? sourceName,
-        bool includeIcons)
+        bool includeIcons,
+        CancellationToken cancellation = default)
     {
-        lock (_gate)
+        // A timeout at the UI cannot interrupt a native call. Bound subsequent waiters
+        // and abandon the expired scan as soon as its current COM call returns.
+        cancellation.ThrowIfCancellationRequested();
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) throw new TimeoutException();
+        try
         {
+            cancellation.ThrowIfCancellationRequested();
             var aggregates = new Dictionary<string, Aggregate>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, _) =>
+            ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, control) =>
             {
                 if (!aggregates.TryGetValue(processName, out var aggregate))
                 {
@@ -104,8 +140,10 @@ public sealed class ApplicationVolumeService
                     state,
                     level,
                     muted,
-                    includeIcons ? _iconService.GetIconData(processId, iconPath) : null);
-            });
+                    includeIcons ? _iconService.GetIconData(processId, iconPath) : null,
+                    SessionId(control));
+            }, cancellation);
+            cancellation.ThrowIfCancellationRequested();
 
             var currentAggregate = aggregates.Values
                 .Where(value => _processResolver.Matches(sourceId, sourceName, value.ProcessName, value.DisplayName))
@@ -127,67 +165,75 @@ public sealed class ApplicationVolumeService
 
             return snapshots;
         }
+        finally { Monitor.Exit(_gate); }
     }
 
-    /// <summary>
-    /// 将指定进程的所有匹配音频会话设置为限制后的百分比，并报告是否至少更新一项。
-    /// Applies the clamped percentage to all matching audio sessions for a process and reports whether any session changed.
-    /// </summary>
-    public bool SetApplicationVolume(string processName, int volumePercent)
+    /// <summary>调整当前会话组的音量。 / Sets the level for the current session group.</summary>
+    public bool SetApplicationVolume(string processName, int volumePercent) =>
+        ApplyToProcess(processName, volumePercent, false, null, () => true);
+
+    /// <summary>切换当前会话组的静音状态。 / Mutes or unmutes the current session group.</summary>
+    public bool SetApplicationMute(string processName, bool muted) =>
+        ApplyToProcess(processName, null, muted, null, () => true);
+
+    internal bool ApplyToProcess(string processName, int? percent, bool mute,
+        ApplicationVolumeSnapshot? expected, Func<bool> current)
     {
         lock (_gate)
         {
-            var target = Math.Clamp(volumePercent, 0, 100) / 100f;
-            var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
-            {
-                if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
-
-                var context = VolumeEventContext;
-                Marshal.ThrowExceptionForHR(volume.SetMasterVolume(target, ref context));
-                if (target > 0)
-                {
-                    context = VolumeEventContext;
-                    Marshal.ThrowExceptionForHR(volume.SetMute(false, ref context));
-                }
-
-                changed = true;
-            });
-            return changed;
+            if (!current()) return false;
+            var actual = GetApplicationsCore(null, null, includeIcons: false)
+                .FirstOrDefault(item => string.Equals(item.ProcessName, processName, StringComparison.OrdinalIgnoreCase));
+            if (actual is null) return false;
+            if (expected is not null) actual = actual with { OutputVersion = expected.OutputVersion };
+            return ApplyToSessions(expected ?? actual, actual, percent, mute, current);
         }
     }
 
-    /// <summary>
-    /// 将指定进程的所有匹配音频会话设为静音/取消静音，并报告是否至少更新一项。
-    /// 与 SetApplicationVolume 一样走会话枚举；调用方（面板静音按钮）随后重读快照以反映真实状态。
-    /// Sets mute on all matching audio sessions for a process and reports whether any session changed.
-    /// Enumerates sessions exactly like SetApplicationVolume; the caller (the panel's mute button) re-reads
-    /// the snapshot afterwards to reflect the real state.
-    /// </summary>
-    public bool SetApplicationMute(string processName, bool muted)
+    private static string? SessionId(ISimpleAudioVolume control) =>
+        ((IAudioSessionControl2)control).GetSessionInstanceIdentifier(out var id) >= 0 &&
+        !string.IsNullOrEmpty(id) ? id : null;
+
+    internal static bool MatchesSession(ApplicationVolumeSnapshot route, AudioSessionState state, string? id) =>
+        state == (route.HasActiveSession ? AudioSessionState.Active : AudioSessionState.Inactive) &&
+        id is not null && Array.BinarySearch(route.SessionIds, id, StringComparer.Ordinal) >= 0;
+
+    // An intentional positive adjustment may lift a mute the user saw. Do not unmute
+    // individual muted streams in a mixed group or a newly muted stream.
+    internal static bool ShouldUnmute(ApplicationVolumeSnapshot expected, ApplicationVolumeSnapshot actual, int percent) =>
+        percent > 0 && expected.IsMuted && actual.IsMuted;
+
+    internal bool ApplyToSessions(ApplicationVolumeSnapshot expected, ApplicationVolumeSnapshot actual,
+        int? percent, bool mute, Func<bool> current)
     {
         lock (_gate)
         {
-            var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
+            if (!expected.SameRoute(actual) || actual.SessionIds.Length == 0 || !current()) return false;
+            var changed = 0;
+            ForEachSession((_, candidate, _, _, _, state, _, muted, volume) =>
             {
-                if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                if (!string.Equals(candidate, actual.ProcessName, StringComparison.OrdinalIgnoreCase) ||
+                    !MatchesSession(actual, state, SessionId(volume)) || !current()) return;
 
                 var context = VolumeEventContext;
-                Marshal.ThrowExceptionForHR(volume.SetMute(muted, ref context));
-                changed = true;
+                if (percent is int level)
+                {
+                    Marshal.ThrowExceptionForHR(volume.SetMasterVolume(Math.Clamp(level, 0, 100) / 100f, ref context));
+                    if (muted && ShouldUnmute(expected, actual, level) && current())
+                        Marshal.ThrowExceptionForHR(volume.SetMute(false, ref context));
+                }
+                else
+                {
+                    Marshal.ThrowExceptionForHR(volume.SetMute(mute, ref context));
+                }
+                changed++;
             });
-            return changed;
+            return changed == actual.SessionIds.Length && current();
         }
     }
 
-    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
+        CancellationToken cancellation = default)
     {
         object? enumeratorObject = null;
         IMMDeviceCollection? devices = null;
@@ -202,11 +248,13 @@ public sealed class ApplicationVolumeService
 
             for (var deviceIndex = 0; deviceIndex < deviceCount; deviceIndex++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 IMMDevice? device = null;
                 try
                 {
                     Marshal.ThrowExceptionForHR(devices.Item(deviceIndex, out device));
-                    ForEachSessionOnDevice(device, visitor);
+                    cancellation.ThrowIfCancellationRequested();
+                    ForEachSessionOnDevice(device, visitor, cancellation);
                 }
                 catch (COMException)
                 {
@@ -227,7 +275,8 @@ public sealed class ApplicationVolumeService
 
     private void ForEachSessionOnDevice(
         IMMDevice device,
-        Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+        Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
+        CancellationToken cancellation)
     {
         object? managerObject = null;
         IAudioSessionEnumerator? sessions = null;
@@ -241,6 +290,7 @@ public sealed class ApplicationVolumeService
 
             for (var index = 0; index < count; index++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 IAudioSessionControl? control = null;
                 try
                 {
@@ -276,6 +326,7 @@ public sealed class ApplicationVolumeService
                     var volume = (ISimpleAudioVolume)control;
                     Marshal.ThrowExceptionForHR(volume.GetMasterVolume(out var level));
                     Marshal.ThrowExceptionForHR(volume.GetMute(out var muted));
+                    cancellation.ThrowIfCancellationRequested();
                     visitor(processId, processName, executablePath, displayName, iconPath, state, level, muted, volume);
                 }
                 catch (COMException)
@@ -307,11 +358,12 @@ public sealed class ApplicationVolumeService
         }
     }
 
-    private sealed class Aggregate(string processName, bool isSystemSounds)
+    internal sealed class Aggregate(string processName, bool isSystemSounds)
     {
         private double _total;
         private int _count;
         private bool _allMuted = true;
+        private readonly List<string> _sessionIds = [];
         private string? _sessionName;
         private string? _executablePath;
         private byte[]? _iconData;
@@ -324,7 +376,7 @@ public sealed class ApplicationVolumeService
             ? ResolveFallbackDisplayName(ProcessName, _executablePath)
             : _sessionName;
 
-        public void Add(string? displayName, string? executablePath, AudioSessionState state, float volume, bool muted, byte[]? iconData)
+        public void Add(string? displayName, string? executablePath, AudioSessionState state, float volume, bool muted, byte[]? iconData, string? sessionId = null)
         {
             if (string.IsNullOrWhiteSpace(_sessionName) && !string.IsNullOrWhiteSpace(displayName))
             {
@@ -336,11 +388,25 @@ public sealed class ApplicationVolumeService
                 _executablePath = executablePath;
             }
 
-            HasActiveSession |= state == AudioSessionState.Active;
+            _iconData ??= iconData;
+
+            // 旧端点可能仍保留空闲会话。只有整个进程都空闲时才用它们的音量和静音状态。
+            // Old endpoints can retain idle sessions. Use their levels and mute state only if no session is active.
+            var active = state == AudioSessionState.Active;
+            if (HasActiveSession && !active) return;
+            if (!HasActiveSession && active)
+            {
+                HasActiveSession = true;
+                _total = 0;
+                _count = 0;
+                _allMuted = true;
+                _sessionIds.Clear();
+            }
+
+            if (sessionId is not null) _sessionIds.Add(sessionId);
             _total += volume;
             _count++;
             _allMuted &= muted;
-            _iconData ??= iconData;
         }
 
         private static string ResolveFallbackDisplayName(string processName, string? executablePath)
@@ -361,12 +427,16 @@ public sealed class ApplicationVolumeService
             _count == 0 ? 0 : (int)Math.Round(_total / _count * 100),
             _allMuted,
             isCurrentMedia,
-            _iconData);
+            _iconData)
+        {
+            HasActiveSession = HasActiveSession,
+            SessionIds = _sessionIds.Count == _count ? _sessionIds.Order(StringComparer.Ordinal).ToArray() : []
+        };
     }
 
     private enum EDataFlow { Render, Capture, All }
     private enum ERole { Console, Multimedia, Communications }
-    private enum AudioSessionState { Inactive, Active, Expired }
+    internal enum AudioSessionState { Inactive, Active, Expired }
     [Flags] private enum ClsCtx { InprocServer = 1, InprocHandler = 2, LocalServer = 4, All = 7 }
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -12,6 +12,56 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricsRecordingSearchTests
 {
     [TestMethod]
+    public async Task Bug648_KugouPrioritizesSingerWithAlbumAndStopsAtTranslatedRelease()
+    {
+        const string album = "Charlotte Original Soundtrack";
+        var track = new TrackMetadata { Title = "君の文字 (你的字)",
+            Artist = "VISUAL ARTS/Key Sounds Label (キー・サウンズ・レーベル)/熊木杏里 (くまき あんり)",
+            Album = album + " (夏洛特 原声带)", DurationMs = 355000 };
+        var hit = new KugouSearchResult("君の文字", ["熊木杏里"], album, null, 355000, "hash");
+        var queries = new List<string>();
+        var result = await LyricsSearch.FindAsync(track, query =>
+        {
+            queries.Add(query);
+            return Task.FromResult<List<ISearchResult>?>(queries.Count == 2 ? [hit] : []);
+        }, MatchType.High, default);
+        Assert.AreSame(hit, result);
+        CollectionAssert.AreEqual(new[] { "君の文字 熊木杏里", "君の文字 熊木杏里 " + track.Album }, queries);
+    }
+
+    [TestMethod]
+    public async Task Bug647_SoleSoundtrackVocalistRequiresBothLabelsSameReleaseAndCloseClock()
+    {
+        const string album = "Charlotte Original Soundtrack";
+        const string labels = "VISUAL ARTS/Key Sounds Label (キー・サウンズ・レーベル)/";
+        var track = new TrackMetadata { Title = "君の文字 (你的字)", Artist = labels + "熊木杏里 (くまき あんり)",
+            Album = album + " (夏洛特 原声带)", DurationMs = 355000 };
+        static NeteaseSearchResult Row(string title = "君の文字", string singer = "熊木杏里",
+            string release = album, int ms = 355546) => new(title, [singer], release, null, ms, "1");
+        var match = Row();
+        var karaoke = Row("君の文字 (カラオケ)");
+        var queries = new List<string>();
+        var result = await LyricsSearch.FindAsync(track, q =>
+        {
+            queries.Add(q);
+            return Task.FromResult<List<ISearchResult>?>(q == "君の文字 熊木杏里" ? [karaoke, match] : []);
+        }, MatchType.High, default);
+        Assert.AreEqual("君の文字 熊木杏里", queries.First());
+        Assert.AreSame(match, result);
+        Assert.AreEqual(MatchType.High, result?.MatchType);
+        Assert.IsNull(LyricsSearch.SelectRecording(track, [match], MatchType.VeryHigh, out _));
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(track,
+            new KugouSearchResult("君の文字", ["熊木杏里"], album, null, 355000, "hash")));
+        foreach (var bad in new[] { karaoke, Row("君の文字 (Live)"), Row(release: ""), Row(release: "Compilation"),
+            Row(ms: 356000), Row(singer: "Other") })
+            Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, bad));
+        track.Artist = "Artist A/Artist B/熊木杏里";
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, match));
+        track.Artist = labels + "熊木杏里/Other";
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, match));
+    }
+
+    [TestMethod]
     public async Task Bug584_SharedSearchSendsCompactQueriesAndScoresTheOriginalRelease()
     {
         const string title = "合唱 (周年纪念版)";

@@ -8,9 +8,12 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
 {
     internal const int MaxEntryCapacity = 12;
     internal static readonly TimeSpan MissRetryDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxMissRetryDelay = TimeSpan.FromMinutes(2);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _gate = new();
     private LruCache<string, Entry>? _entries;
+    private Entry? _activeMiss;
+    private TimeSpan _retryDelay = MissRetryDelay;
 
     private sealed record Entry(LyricsResult? Result, long StoredAt);
 
@@ -27,31 +30,43 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
 
     public bool TryGetValue(string key, out LyricsResult? result)
     {
-        Entry? entry = null;
         lock (_gate)
         {
+            Entry? entry = null;
             _entries?.TryGetValue(key, out entry);
+            // Only uninterrupted playback of the same recording earns a longer pause.
+            // Once another key is selected, even a return to this song uses the normal delay.
+            if (!ReferenceEquals(entry, _activeMiss))
+                _activeMiss = null;
+            result = entry?.Result;
+            return result is not null || (entry is not null &&
+                _clock.GetElapsedTime(entry.StoredAt) < (_activeMiss is null ? MissRetryDelay : _retryDelay));
         }
-
-        if (entry is not null &&
-            (entry.Result is not null || _clock.GetElapsedTime(entry.StoredAt) < MissRetryDelay))
-        {
-            result = entry.Result;
-            return true;
-        }
-        result = null;
-        return false;
     }
 
     public void Set(string key, LyricsResult? result)
     {
-        var entry = new Entry(result, _clock.GetTimestamp());
         lock (_gate)
         {
-            (_entries ??= new LruCache<string, Entry>(
+            _entries ??= new LruCache<string, Entry>(
                 MaxEntryCapacity,
                 static item => LyricsCacheBudgetPolicy.EstimateBytes(item.Result?.Document),
-                LyricsCacheBudgetPolicy.DefaultBudgetBytes)).Set(key, entry);
+                LyricsCacheBudgetPolicy.DefaultBudgetBytes);
+            var entry = new Entry(result, _clock.GetTimestamp());
+            // Keep the first retry at 30s. Back off to 60s and 120s only for consecutive
+            // failed lookups, never for a stale entry left over from a previous session.
+            var nextDelay = MissRetryDelay;
+            if (result is null && _activeMiss is not null &&
+                _entries.TryGetValue(key, out var previous) && ReferenceEquals(previous, _activeMiss))
+            {
+                var elapsed = _clock.GetElapsedTime(_activeMiss.StoredAt, entry.StoredAt);
+                if (elapsed < _retryDelay) return; // A duplicate completion is not a retry.
+                if (elapsed <= _retryDelay + MissRetryDelay)
+                    nextDelay = TimeSpan.FromTicks(Math.Min(_retryDelay.Ticks * 2, MaxMissRetryDelay.Ticks));
+            }
+            _retryDelay = nextDelay;
+            _activeMiss = result is null ? entry : null;
+            _entries.Set(key, entry);
         }
     }
 
@@ -73,6 +88,7 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
             {
                 _entries.Clear();
                 _entries = null;
+                _activeMiss = null;
                 return;
             }
 
@@ -90,6 +106,7 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
         {
             _entries?.Clear();
             _entries = null;
+            _activeMiss = null;
         }
     }
 }

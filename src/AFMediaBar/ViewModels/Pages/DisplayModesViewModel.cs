@@ -68,6 +68,10 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         if (!Enum.IsDefined(host) || host == CapsulePlacement) return;
         EditCapsule(() => SettingsManager.Current.CapsulePlacement = host);
+    }
+
+    private void RaiseCapsulePlacement()
+    {
         OnPropertyChanged(nameof(CapsulePlacement));
         OnPropertyChanged(nameof(PlacementHint));
         OnPropertyChanged(nameof(HostingModeText));
@@ -110,6 +114,16 @@ public partial class DisplayModesViewModel : ObservableObject
                 EditDesktop(SettingsManager.Current.DesktopCard with { Material = value });
         }
     }
+    public bool DesktopFollowsPanel => DesktopMaterial == DesktopCardMaterial.FollowPanel;
+    public bool DesktopFollowPanelMotion
+    {
+        get => SettingsManager.Current.DesktopCard.FollowPanelMotion;
+        set
+        {
+            if (value != DesktopFollowPanelMotion && DesktopFollowsPanel)
+                EditDesktop(SettingsManager.Current.DesktopCard with { FollowPanelMotion = value });
+        }
+    }
     public bool DesktopClear => DesktopMaterial == DesktopCardMaterial.Transparent;
     public bool DesktopSolid => DesktopMaterial == DesktopCardMaterial.SolidColor;
     public bool DesktopDarkText
@@ -135,6 +149,8 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(DesktopMaterial));
         OnPropertyChanged(nameof(DesktopClear));
+        OnPropertyChanged(nameof(DesktopFollowsPanel));
+        OnPropertyChanged(nameof(DesktopFollowPanelMotion));
         OnPropertyChanged(nameof(DesktopSolid));
         OnPropertyChanged(nameof(DesktopDarkText));
         OnPropertyChanged(nameof(DesktopSolidHex));
@@ -1478,6 +1494,8 @@ public partial class DisplayModesViewModel : ObservableObject
             RaiseAll();
         else if (e.ResetScope == SettingsResetScope.Appearance)
             OnPropertyChanged(nameof(PreviewTitleSize));
+        else if (e.PropertyName == nameof(AppSettings.CapsulePlacement))
+            RaiseCapsulePlacement();
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarEnabled))
             OnPropertyChanged(nameof(IsCapsuleEnabled));
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarPositionLocked))
@@ -1504,6 +1522,7 @@ public partial class DisplayModesViewModel : ObservableObject
         }
         else if (e is { ResetScope: null, PropertyName: null })
         {
+            RaiseCapsulePlacement();
             RefreshMonitorOptions();
             OnPropertyChanged(nameof(Orientation));
             OnPropertyChanged(nameof(PreviewTitleSize));
@@ -1763,11 +1782,10 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(DesktopLayout));
             RefreshDesktopMaterial();
             OnPropertyChanged(nameof(CanHideDesktopArtwork));
-            OnPropertyChanged(nameof(CurrentWindowMode)); OnPropertyChanged(nameof(IsTaskbarMode)); OnPropertyChanged(nameof(IsDynamicIslandMode));
+            RaiseCapsulePlacement();
+            OnPropertyChanged(nameof(IsTaskbarMode)); OnPropertyChanged(nameof(IsDynamicIslandMode));
             OnPropertyChanged(nameof(IsDesktopCardMode)); OnPropertyChanged(nameof(IsFloatingBallMode)); OnPropertyChanged(nameof(IsUnimplementedMode));
-            OnPropertyChanged(nameof(HostingModeText)); OnPropertyChanged(nameof(IsTaskbarHostingActive));
             OnPropertyChanged(nameof(DynamicIslandBackgroundMode)); OnPropertyChanged(nameof(DynamicIslandEdge));
-            OnPropertyChanged(nameof(CapsulePlacement)); OnPropertyChanged(nameof(PlacementHint));
             OnPropertyChanged(nameof(IslandSurfaceStyle)); OnPropertyChanged(nameof(IslandSurfaceOpacityPercent));
             OnPropertyChanged(nameof(IslandSurfaceCornerRadiusDip));
             SyncSolidCapsuleColorFromSettings();

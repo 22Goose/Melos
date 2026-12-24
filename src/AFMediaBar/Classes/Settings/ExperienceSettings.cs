@@ -916,6 +916,16 @@ public readonly record struct GlobalInteractionSettings(
     // the hints off for existing users; "disabled" semantics keep the pre-feature behaviour.
     bool DisableWheelHints)
 {
+    /// <summary>仅隐藏托盘悬停时的曲目信息。旧配置默认显示。 / Hide track details only on tray hover. Existing profiles keep the preview.</summary>
+    public bool HideTrayTrackPreview { get; init; }
+    public bool HideCapsuleTrackPreview { get; init; }
+    public bool HideTaskbarWhenFloating { get; init; }
+    public bool AvoidPointerOnDesktop { get; init; }
+    public bool DesktopCardPositionLocked { get; init; }
+    public bool DesktopCardClickThrough { get; init; }
+    public bool FocusKeepScreenOn { get; init; }
+    public bool UseMenuOnShiftRightClick { get; init; }
+
     public static GlobalInteractionSettings Default { get; } = new(
         PlayerClickAction.OpenFullPanel,
         PlayerClickAction.OpenFullPanel,

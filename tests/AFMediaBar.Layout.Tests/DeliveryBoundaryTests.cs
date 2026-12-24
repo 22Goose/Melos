@@ -23,6 +23,37 @@ public sealed class DeliveryBoundaryTests
     }
 
     [TestMethod]
+    public void Bug659_MelosOwnsDistributionAndFeedbackWhileKeepingLicenseNotices()
+    {
+        var meta = System.Xml.Linq.XDocument.Parse(Read("src/AFMediaBar/AFMediaBar.csproj"));
+        string Value(string field) => meta.Descendants(field).Single().Value;
+        const string repo = "https://github.com/Yourkaikai/Melos";
+        Assert.AreEqual(repo, Value("RepositoryUrl"));
+        Assert.AreEqual("Yourkaikai", Value("Company"));
+        Assert.AreEqual(Value("Company"), Value("Authors"));
+        Assert.AreEqual("Melos", Value("Product"));
+        Assert.AreEqual("GPL-3.0-or-later", Value("PackageLicenseExpression"));
+        foreach (string page in new[] { "README.md", "README.en-US.md" })
+        {
+            string readme = Read(page);
+            StringAssert.Contains(readme, "[GPL-3.0-or-later](COPYING)");
+            Assert.IsFalse(readme.Contains("shields.io/github/license/", StringComparison.OrdinalIgnoreCase),
+                "The repository detector only sees the MIT notice in LICENSE.");
+        }
+        Assert.AreEqual(repo, AFMediaBar.Classes.Services.Credits.CreditLinks.RepositoryUrl);
+        Assert.AreEqual(repo + "/issues", AFMediaBar.Classes.Services.Credits.CreditLinks.IssuesUrl);
+        using var snapshot = System.Text.Json.JsonDocument.Parse(Read("docs/contributors.json"));
+        Assert.AreEqual(AFMediaBar.Classes.Services.Credits.CreditsSourcePolicy.ContributorsApiUrl,
+            snapshot.RootElement.GetProperty("source").GetString());
+        var setup = Read("installer/AFMediaBar.iss");
+        StringAssert.Contains(setup, "#define MyAppPublisher \"" + Value("Company") + "\"");
+        StringAssert.Contains(setup, "AppSupportURL=" + repo + "/issues");
+        StringAssert.Contains(setup, @"Source: ""{#PublishDir}\LICENSE""");
+        StringAssert.Contains(setup, @"Source: ""{#PublishDir}\COPYING""");
+        StringAssert.Contains(Read("LICENSE"), "Copyright (c) 2026 AmorFate");
+    }
+
+    [TestMethod]
     public void Bug611_SourceArchiveRequiresEmbeddedSupportersAndOfflineTestTools()
     {
         var builder = Read("installer/build-source.ps1");
@@ -45,7 +76,9 @@ public sealed class DeliveryBoundaryTests
         foreach (var path in new[]
         {
             ".github/workflows/build.yml", ".github/workflows/release.yml",
-            "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs", "docs/BUG_HISTORY.md"
+            "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs",
+            "website/index.html", "website/src/data/verifiedDownload.ts", "website/src/components/PackageActions.tsx",
+            "docs/BUG_HISTORY.md"
         })
         {
             StringAssert.Contains(builder, $"'{path}'");
@@ -84,6 +117,42 @@ public sealed class DeliveryBoundaryTests
         Assert.IsFalse(publicDownload.Contains("$metadataHeaders", StringComparison.OrdinalIgnoreCase));
         Assert.IsFalse(publicDownload.Contains("GH_TOKEN", StringComparison.OrdinalIgnoreCase));
         Before(publicDownload, "$downloadedHash -ne $assetSha256", "Publish-Manifest $manifestFile");
+    }
+
+    [TestMethod]
+    public void Bug645_CnbDistributionRunsAfterPrimaryReleaseAndKeepsAssetCredentialsIsolated()
+    {
+        var workflow = Read(".github/workflows/release.yml");
+        var job = workflow.IndexOf("  mirror-cnb:", StringComparison.Ordinal);
+        Assert.IsTrue(job > 0);
+        Assert.IsFalse(workflow[..job].Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var mirror = workflow[job..];
+        StringAssert.Contains(mirror, "needs: [release, retry-manifest]");
+        StringAssert.Contains(mirror, "vars.MELOS_CNB_REPOSITORY != ''");
+        Before(mirror, "cnb-release.mjs sync", "-CnbRepository");
+        Assert.IsFalse(mirror[mirror.IndexOf("cnb-release.mjs sync", StringComparison.Ordinal)..]
+            .Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var script = Read("installer/publish-update-manifest.ps1");
+        Before(script, "'cnb-release.mjs') verify", "$stage['packages'] = @($installerCopy, $package)");
+        Before(script, "Test-InstallerRecord $mirror.portable $portableCopy", "Publish-Manifest $manifestFile");
+    }
+
+    [TestMethod]
+    public void Bug690_DomesticManifestUsesItsOwnCredentialOnlyAfterPublicVerification()
+    {
+        var publish = Read("installer/cnb-manifest.mjs");
+        Before(publish, "|| !MELOS_CNB_MANIFEST_TOKEN)", "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)");
+        Before(publish, "refs/remotes/origin/gh-pages:latest.json", "if (!bytes.equals(pages))");
+        Before(publish, "if (!bytes.equals(pages))", "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)");
+        Before(publish, "publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN)", "await verifyPublicManifest(bytes)");
+        StringAssert.Contains(publish, "refs/remotes/origin/main:docs/latest.json");
+        StringAssert.Contains(publish, "redirect: 'error'");
+        Assert.IsFalse(publish.Contains("MELOS_CNB_TOKEN", StringComparison.Ordinal));
+        var client = Read("src/AFMediaBar/Classes/Services/Updates/UpdateManifestClient.cs");
+        StringAssert.Contains(client, "https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json");
+        StringAssert.Contains(client, "AllowAutoRedirect = false");
+        StringAssert.Contains(client, "MaxManifestBytes = 256 * 1024");
+        Before(client, "if (best.Succeeded) return best", "FetchEndpointAsync(DomesticManifest,");
     }
 
     [TestMethod]

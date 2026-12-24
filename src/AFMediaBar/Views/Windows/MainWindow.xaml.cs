@@ -92,8 +92,8 @@ namespace AFMediaBar.Views.Windows
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
 
-        // Explorer 重启并重建任务栏子窗口时暂停旧宿主。
-        // Pause the old host while an Explorer restart rebuilds the taskbar child window.
+        // Explorer 重启并重建任务栏时暂停旧宿主。
+        // Pause the old host while an Explorer restart rebuilds the taskbar.
         internal static volatile bool TaskbarEnvironmentRecovering;
 
         bool ITaskbarWindowHostActions.IsEnvironmentRecovering => TaskbarEnvironmentRecovering;
@@ -358,7 +358,7 @@ namespace AFMediaBar.Views.Windows
                 }, DispatcherPriority.Background);
                 _displayMonitorService.Refresh();
                 // The topology watcher may have already restored the capsule by the time
-                // this broadcast reaches us. Keep matching parents through the stability check.
+                // this broadcast reaches us. Keep matching hosts through the stability check.
                 _occupiedAreaService.InvalidateCache();
                 RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: true);
                 handled = true;
@@ -371,8 +371,8 @@ namespace AFMediaBar.Views.Windows
         }
 
         /// <summary>
-        /// 等待任务栏环境稳定后修复脱离的子窗口，手动重载时重建全部窗口。
-        /// Repairs detached children after the shell stabilizes. An explicit reload replaces all hosts.
+        /// 任务栏环境稳定后重新绑定失效的宿主，手动重载时重建全部窗口。
+        /// Rebinds stale hosts after the shell stabilizes. An explicit reload replaces all hosts.
         /// </summary>
         internal void RequestTaskbarEnvironmentRecovery(bool preserveMatchingHosts)
         {
@@ -496,8 +496,7 @@ namespace AFMediaBar.Views.Windows
         #endregion
 
         /// <summary>
-        /// Closes and re-creates the docked taskbar window (e.g. after Explorer restarted
-        /// and destroyed the old taskbar together with our child window).
+        /// Recreates the local taskbar host, for example after Explorer replaces the tray.
         /// </summary>
         public void RecreateTaskbarWindow() => ApplyEffectiveTaskbarMonitorChange();
 
@@ -515,10 +514,10 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             foreach (var taskbarWindow in taskbarWindows)
-                _ = CloseTaskbarWindowAsync(taskbarWindow);
+                CloseTaskbarWindow(taskbarWindow);
         }
 
-        private async Task CloseTaskbarWindowAsync(TaskbarWindow taskbarWindow)
+        private void CloseTaskbarWindow(TaskbarWindow taskbarWindow)
         {
             taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
             taskbarWindow.MediaControl.OpenFullscreenLyricsRequested -= Capsule_OpenFullscreenLyricsRequested;
@@ -529,17 +528,13 @@ namespace AFMediaBar.Views.Windows
             taskbarWindow.CompactFlyoutVisibilityChanged -= TaskbarWindow_CompactFlyoutVisibilityChanged;
             taskbarWindow.UpdateOverlayRestoreRequested -= CapsuleUpdateOverlay_RestoreRequested;
             taskbarWindow.SuspendForEnvironmentRecovery();
-            // Shutdown destroys all remaining HWNDs directly. Do not defer it to a dispatcher
-            // continuation which may never run. An ordinary replacement can await a safe detach.
-            if (!_isClosing)
-                await taskbarWindow.DetachFromTaskbarAsync();
             try
             {
                 taskbarWindow.Close();
             }
             catch (InvalidOperationException)
             {
-                // Explorer may already have destroyed the cross-process child HWND.
+                // A shutdown or display change may already have retired this HWND.
             }
         }
 
@@ -905,7 +900,7 @@ namespace AFMediaBar.Views.Windows
                 _fullPanelDismissalPresses.Remove(id);
                 if (_fullPanelWindows.TryGetValue(id, out var panel))
                     panel.Close();
-                _ = CloseTaskbarWindowAsync(previous[i]);
+                CloseTaskbarWindow(previous[i]);
             }
 
             bool needsRefresh = false;
@@ -1336,6 +1331,8 @@ namespace AFMediaBar.Views.Windows
                     ? Visibility.Visible : Visibility.Collapsed;
             if (TrayDesktopCardMenuItem is not null)
                 TrayDesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
+            TrayRestoreDesktopCardInput.Visibility = SettingsManager.Current.Interaction.DesktopCardClickThrough
+                ? Visibility.Visible : Visibility.Collapsed;
             TaskbarSpaceHintMenuItem.Visibility =
                 !TaskbarEnvironmentRecovering && _taskbarWindows.Count > 0 && _taskbarWindows.All(window => window.HasNoTaskbarSpace)
                     ? Visibility.Visible : Visibility.Collapsed;
@@ -1577,17 +1574,17 @@ namespace AFMediaBar.Views.Windows
             {
                 bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
-                if (exclusive)
-                    return true;
-
                 var hwnd = GetForegroundWindow();
                 if (hwnd == IntPtr.Zero)
-                    return false;
+                    return exclusive;
 
                 GetWindowThreadProcessId(hwnd, out var processId);
                 bool isOwnProcess = processId == Environment.ProcessId;
                 var classNameBuilder = new System.Text.StringBuilder(256);
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                var className = classNameBuilder.ToString();
+                if (exclusive)
+                    return !DisplayMonitorService.IsShellSurface(className, processId);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
                 bool hasCaption = HasWindowCaptionStyle(style);
@@ -1606,7 +1603,8 @@ namespace AFMediaBar.Views.Windows
                     monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                    !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch
             {
@@ -1700,6 +1698,9 @@ namespace AFMediaBar.Views.Windows
             }));
         }
 
+        private void TrayRestoreDesktopCardInput_Click(object sender, RoutedEventArgs e) =>
+            SettingsManager.SetInteractionSettings(SettingsManager.Current.Interaction with { DesktopCardClickThrough = false });
+
         private void TrayDesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var current = SettingsManager.Current.DesktopCard;
@@ -1751,7 +1752,7 @@ namespace AFMediaBar.Views.Windows
                 // Applying a preference to a visible card must not take keyboard focus from Settings.
                 if (!existing.IsVisible)
                     existing.Show();
-                else if (promote)
+                else if (promote && !SettingsManager.Current.Interaction.DesktopCardClickThrough)
                     existing.Activate();
                 return;
             }
@@ -1901,10 +1902,17 @@ namespace AFMediaBar.Views.Windows
 
                 bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
+                if (hwnd == IntPtr.Zero)
+                    return exclusive;
+
+                GetWindowThreadProcessId(hwnd, out var processId);
+                var classNameBuilder = new System.Text.StringBuilder(256);
+                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                var className = classNameBuilder.ToString();
                 if (exclusive)
                 {
-                    if (hwnd == IntPtr.Zero)
-                        return true;
+                    if (DisplayMonitorService.IsShellSurface(className, processId))
+                        return false;
 
                     var exclusiveMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
                     var exclusiveInfo = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
@@ -1913,13 +1921,10 @@ namespace AFMediaBar.Views.Windows
                         (exclusiveInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
                 }
 
-                if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+                if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
                     return false;
 
-                GetWindowThreadProcessId(hwnd, out var processId);
                 bool isOwnProcess = processId == Environment.ProcessId;
-                var classNameBuilder = new System.Text.StringBuilder(256);
-                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
                 bool hasCaption = HasWindowCaptionStyle(style);
@@ -1941,7 +1946,8 @@ namespace AFMediaBar.Views.Windows
                     monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                    !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch
             {
@@ -2204,15 +2210,23 @@ namespace AFMediaBar.Views.Windows
 
         private void MouseInputMonitor_OnLeftButtonPressed(object? sender, NativeMouseButtonEventArgs e)
         {
+            // Already on the UI dispatcher, outside the native mouse hook.
+            if (_isClosing) return;
+            foreach (var window in _taskbarWindows)
+                window.ObserveTaskbarPress(e.ScreenX, e.ScreenY);
+
+            // Handle this press against the current cards. Deferring until Background
+            // can dismiss a later card instead, or never run under continuous input.
+            // Instant motion can remove a panel from the dictionary during dismissal.
+            if (_fullPanelWindows.Count != 0)
+                foreach (var panel in _fullPanelWindows.Values.ToArray())
+                    panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY);
+
             Dispatcher.BeginInvoke(() =>
             {
                 if (_isClosing)
                     return;
 
-                // Instant motion can remove a panel from the dictionary during dismissal.
-                if (_fullPanelWindows.Count != 0)
-                    foreach (var panel in _fullPanelWindows.Values.ToArray())
-                        panel.DismissPassivePanelOutside(e.ScreenX, e.ScreenY);
                 ContextMenuHelper.CloseIfOutside(TrayMenu, e.ScreenX, e.ScreenY);
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.CloseContextMenuIfOutside(e.ScreenX, e.ScreenY);

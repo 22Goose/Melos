@@ -378,6 +378,43 @@ public sealed class FixedWidthLyricLayoutTests
         });
     }
 
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug665_AutomaticLyricsRequestTheWholeWiderRowAndRecoverAfterAHostClamp(bool bilingual)
+    {
+        ConfigureSettings(TaskbarLengthMode.FollowContent, 285, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, true, true);
+        SettingsManager.Current.TwoLineLyricsEnabled = bilingual;
+        const string wide = "A long line of lyrics with enough empty space beside the taskbar to show every single word";
+        WithHostedControl(1400, (bar, host) =>
+        {
+            double requested = 0;
+            bar.DesiredSizeChanged += (_, args) => requested = args.Request.Width;
+            var lyrics = CreateLyrics(new LyricLine(0, 10, bilingual ? "月光" : wide)
+                { Translation = bilingual ? wide : null }, new LyricLine(10, 20, "夜色"));
+            var song = CreateSnapshot("Song", "Artist", lyrics, 1, 20, false, DateTimeOffset.UtcNow);
+            bar.UpdateSongInfo(song);
+            host.UpdateLayout();
+            var line = bilingual ? bar.SongLyricsSecondary : bar.SongLyrics;
+            Assert.IsTrue(requested > 360, $"Only requested {requested} DIP");
+            double full = requested;
+            var probe = new TextBlock { FontFamily = line.FontFamily, FontWeight = line.FontWeight, FontSize = line.FontSize, Text = wide };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bar.ApplyPrimaryLength(320);
+            host.UpdateLayout();
+            var viewport = GetElement<Border>(bar, "SongLyricsContainer");
+            Assert.IsTrue(viewport.Width < probe.DesiredSize.Width, $"Clamp left {viewport.Width} DIP for lyrics");
+            bar.ApplyPrimaryLength(full);
+            host.UpdateLayout();
+            Assert.AreEqual(wide, line.Text);
+            Assert.IsTrue(viewport.Width >= probe.DesiredSize.Width, $"{viewport.Width} < {probe.DesiredSize.Width}");
+            bar.UpdateSongInfo(song with { Position = 12, TimelineUpdatedAt = DateTimeOffset.UtcNow });
+            host.UpdateLayout();
+            Assert.IsTrue(requested < full);
+        });
+    }
+
     /// <summary>
     /// 自动跟随内容模式在宿主可用上限夹住（前奏与歌词请求长度相同、宿主不重调 ApplyPrimaryLength）时，
     /// 同样必须把歌词区扩展到当前胶囊的全部可用文字区。
@@ -654,6 +691,28 @@ public sealed class FixedWidthLyricLayoutTests
             Assert.AreEqual(0d, LyricScrollViewport.Offset(884, 0, .7, continuous));
             Assert.AreEqual(0d, LyricScrollViewport.Offset(884, 210, double.NaN, continuous));
         }
+    }
+
+    [STATestMethod]
+    [DataRow(LayoutOrientation.Horizontal)]
+    [DataRow(LayoutOrientation.Vertical)]
+    public void TaskbarBilingualLyricsKeepTheTranslationInBothOrientations(LayoutOrientation direction)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 400, LyricsTextAlignment.Left, TaskbarMediaTextAlignment.Left, false, true);
+        SettingsManager.Current.TwoLineLyricsEnabled = true;
+        WithHostedControl(400, (bar, host) =>
+        {
+            bar.ApplyLayout(WindowMode.Taskbar, direction, 100, 100);
+            var lyrics = CreateLyrics(new LyricLine(0, 10, "Moonlight") { Translation = "月光" },
+                new LyricLine(10, 20, "Starlight"));
+            bar.UpdateSongInfo(CreateSnapshot("歌曲", "歌手", lyrics, .1, 20, false, DateTimeOffset.UtcNow));
+            bar.ApplyPrimaryLength(400);
+            host.UpdateLayout();
+            Assert.AreEqual("Moonlight", bar.SongLyrics.Text);
+            Assert.AreEqual("月光", bar.SongLyricsSecondary.Text);
+            Assert.AreEqual(Visibility.Visible, bar.SongLyricsSecondaryContainer.Visibility);
+            Assert.IsTrue(bar.SongLyricsSecondary.ActualHeight > 0 && bar.SongLyricsSecondary.ActualWidth > 0);
+        });
     }
 
     [STATestMethod]

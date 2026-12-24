@@ -15,6 +15,31 @@ namespace AFMediaBar.Layout.Tests;
 public sealed partial class SettingsPersistenceServiceTests
 {
     [TestMethod]
+    public void ATemporaryLyricsChoiceCannotReplaceTheOtherRecordingsOnDisk()
+    {
+        var one = new SongLyricsChoice(new string('A', 64), LyricsSourceCatalog.QQMusic, "QQMusic:mid:one");
+        var two = new SongLyricsChoice(new string('B', 64), LyricsSourceCatalog.Lrclib, "LRCLIB:2");
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            SettingsManager.Current.SongLyricsChoices = [one];
+            writer.Flush();
+        }
+        using (var store = new SettingsPersistenceService(_directory, TimeSpan.FromMinutes(1)))
+        {
+            using (File.Open(store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                store.Initialize();
+            Assert.IsTrue(store.IsStartupReadPending);
+            SettingsManager.Current.SongLyricsChoices = [two];
+            store.Flush();
+            Assert.IsFalse(store.IsStartupReadPending);
+        }
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        CollectionAssert.AreEqual(new[] { two, one }, SettingsManager.Current.SongLyricsChoices.ToArray());
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void Bug143_RetryRestoresBothDesktopCoordinatesFromTheSameMove(bool move)

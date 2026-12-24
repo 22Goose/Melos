@@ -12,6 +12,9 @@
   let layerEl = null;
   let posterEl = null;
   let bridgeCanvas = null;
+  let reflection = null;
+  let caustics = null;
+  let gleam = 0, driftX = 0, driftY = 0;
   let video = null;
 
   let activeTier = null;
@@ -180,6 +183,11 @@
     active = false;
     suspend();
     clearBridge();
+    reflection?.remove();
+    reflection = null;
+    caustics?.remove();
+    caustics = null;
+    gleam = 0;
     activeTier = null;
     pendingTime = null;
     refractKey = '';
@@ -233,11 +241,68 @@
     return refractCanvas;
   }
 
+  // A pair of crossing ripples concentrates light on the shallows. Generate
+  // the small texture once and leave the native 4K video on the compositor.
+  function makeCaustics() {
+    const surface = document.createElement('canvas');
+    const w = surface.width = 420, h = surface.height = 256;
+    const g = surface.getContext('2d');
+    const image = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / w, v = y / h;
+        const a = u * 31 + v * 12 + 2.8*Math.sin(15*v + u*6);
+        const b = v * 37 - u * 14 + 2.2*Math.sin(17*u - v*7);
+        const ridge = Math.sin(a + Math.cos(b)) + Math.sin(b + .7*Math.sin(a));
+        const edge = Math.min(1, Math.hypot(u-.5, (v-.5)*1.6)*1.75);
+        const i = (x + y*w)*4;
+        image.data[i] = 208;
+        image.data[i+1] = 251;
+        image.data[i+2] = 255;
+        image.data[i+3] = 255*edge*edge / (1 + 32*ridge*ridge);
+      }
+    }
+    g.putImageData(image, 0, 0);
+    surface.style.cssText = 'position:absolute;inset:-9%;width:118%;height:118%;mix-blend-mode:screen';
+    layerEl.append(surface);
+    return surface;
+  }
+
+  function sunlight(frame) {
+    const m = !frame.reduced && frame.music;
+    gleam = m ? .11*m.energy + .24*m.spark + .21*m.kick + .44*m.drive : 0;
+    if (gleam < .004) {
+      if (caustics) caustics.style.opacity = '0';
+      return;
+    }
+    caustics ??= makeCaustics();
+    const t = frame.current ?? frame.t;
+    driftX = .048*Math.sin(t*.29) + .019*m.drive*Math.sin(t*.84);
+    driftY = .039*Math.sin(t*.37 + 1.3) - .012*m.kick + .019*m.drive*Math.cos(t*.84);
+    caustics.style.opacity = gleam.toFixed(3);
+    caustics.style.transform = 'translate(' + (driftX*100).toFixed(2) + '%, ' + (driftY*100).toFixed(2) + '%)';
+  }
+
   function drawSnapshot(ctx, w, h) {
     const source = !reducedState && hasVideoFrame()
       ? video
       : (bridgeCanvas || (posterEl?.naturalWidth ? posterEl : null));
-    if (drawCover(ctx, source, w, h)) return true;
+    if (drawCover(ctx, source, w, h)) {
+      if (reflection) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'color';
+        ctx.drawImage(reflection, 0, 0, w, h);
+        ctx.restore();
+      }
+      if (caustics && gleam >= .004) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = gleam;
+        ctx.drawImage(caustics, w*(1.18*driftX-.09), h*(1.18*driftY-.09), w*1.18, h*1.18);
+        ctx.restore();
+      }
+      return true;
+    }
 
     const fallback = ctx.createLinearGradient(0, 0, w, h);
     fallback.addColorStop(0, swatch[0]);
@@ -257,6 +322,21 @@
     const tier = chooseTier(frame);
     syncPoster(tier);
 
+    // Leave the native video on its own plane. Only the low-resolution
+    // reflected light above it changes when the album switches.
+    const light = window.focusAlbum.lightFor('sea', frame.reduced);
+    if (light !== reflection) {
+      reflection?.remove();
+      reflection = light;
+      if (light) {
+        // Keep each real glint and trough at its own brightness. This blends
+        // on the compositor, without reading a single playing video frame.
+        light.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:color';
+        if (caustics) layerEl.insertBefore(light, caustics);
+        else layerEl.append(light);
+      }
+    }
+
     if (frame.reduced || frame.paused || document.hidden) {
       suspend();
       syncPlayingState();
@@ -264,6 +344,7 @@
       play(tier);
     }
 
+    sunlight(frame);
     const refSource = updateRefractionCache(frame);
     if (refSource) frame.seaFrame = refSource;
     return Boolean(refSource);

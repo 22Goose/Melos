@@ -539,8 +539,6 @@
     <SolidColorBrush x:Key="HiFiDockHoverBrush" Color="#22FFFFFF" />
     <SolidColorBrush x:Key="HiFiDockDividerBrush" Color="#26FFFFFF" />
     <SolidColorBrush x:Key="HiFiContextLyricBrush" Color="#90FFE0E8" />
-    <SolidColorBrush x:Key="HiFiWhisperPillBgBrush" Color="#11F0F5FF" />
-    <SolidColorBrush x:Key="HiFiWhisperPillBorderBrush" Color="#1AE6EEFA" />
 
 
     <LinearGradientBrush x:Key="HiFiPlayOrbFillBrush" StartPoint="0.2,0" EndPoint="0.8,1">
@@ -727,45 +725,5 @@
                 </Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
-    </Style>
-
-    <!-- Style picker shared by the no-lyrics and interlude layouts: clean smooth matte pill. -->
-    <Style x:Key="HiFiMelodyHintButton" TargetType="Button">
-        <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
-        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
-        <Setter Property="Background" Value="{DynamicResource HiFiWhisperPillBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource HiFiWhisperPillBorderBrush}" />
-        <Setter Property="BorderThickness" Value="0.85" />
-        <Setter Property="Padding" Value="11,0,9,0" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
-        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid>
-                        <Border x:Name="PillBg" CornerRadius="14" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                SnapsToDevicePixels="False" />
-                        <Border x:Name="PillActiveFill" CornerRadius="14" Background="{DynamicResource HiFiDockHoverBrush}"
-                                Opacity="0.32" IsHitTestVisible="False" SnapsToDevicePixels="False" />
-                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="PillActiveFill" Property="Opacity" Value="0.86" />
-                            <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                        </Trigger>
-                        <DataTrigger Binding="{Binding ContextMenu.IsOpen, RelativeSource={RelativeSource Self}}" Value="True">
-                            <Setter TargetName="PillActiveFill" Property="Opacity" Value="1.0" />
-                            <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                        </DataTrigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="PillBg" Property="Opacity" Value="0.84" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
     </Style>
 </ResourceDictionary>

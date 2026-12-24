@@ -31,6 +31,9 @@ public sealed class GradFlowCompatibilityTests
         surface.UpdateLayout();
         surface.SetPlayback(active: true, strength: 1);
 
+        var time = surface.CurrentTime;
+        surface.AdvanceFromHost(.05, 1);
+        Assert.AreEqual(time, surface.CurrentTime);
         Assert.IsFalse(surface.HardwareSupported);
         Assert.IsFalse(surface.IsRunning);
         Assert.IsInstanceOfType<Image>(surface.Child);

@@ -62,7 +62,23 @@ for (const fixture of [future, legacy, current]) {
         assert.ok(html.includes(locale === 'zh' ? '检查遮挡' : 'Check for overlap'));
         assert.ok(html.includes(locale === 'zh' ? '允许浏览器网页与其他播放器' : 'Allow web browsers &amp; other players'));
         const mirror = MELOS_MIRRORS.quarkShareUrl.trim();
-        assert.equal(html.includes('href="' + mirror + '"'), Boolean(mirror && locale === 'zh' && fixture === current));
+        const verifiedVersion = MELOS_MIRRORS.quarkVersion;
+        const showsMirror = markup => markup.includes('href="' + mirror + '"');
+        assert.equal(showsMirror(html), Boolean(mirror && locale === 'zh' && fixture.version === verifiedVersion));
+
+        // The website can go live before a shared folder finishes syncing.
+        // Exercise both states even when today's release already matches the folder.
+        if (fixture === current) {
+          try {
+            for (const version of [legacy.version, current.version]) {
+              MELOS_MIRRORS.quarkVersion = version;
+              const preview = renderToString(createElement(DownloadSection, { locale, onOpenSponsor() {} }));
+              assert.equal(showsMirror(preview), Boolean(mirror && locale === 'zh' && version === current.version));
+            }
+          } finally {
+            MELOS_MIRRORS.quarkVersion = verifiedVersion;
+          }
+        }
       }
     } finally {
       await server.close();

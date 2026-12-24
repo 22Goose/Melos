@@ -6,43 +6,59 @@ using Wpf.Ui.Appearance;
 
 namespace AFMediaBar.Layout.Tests;
 
-/// <summary>
-/// 程序自身图标的两条回归守卫。
-///
-/// 按 `../IMPLEMENTATION_CONSTRAINTS.md` §13.1，这里只留"已经真实发生过一次"的故障：素材引用失效（图标不显示、
-/// 安装包构建失败）与托盘跟错主题（图标在深色任务栏上看不见）。主题到图形的取值映射、深浅判定权重、系统模式读不到时的
-/// 回退分支都**刻意不加测试**——它们守的是看代码就知道的常量与算术，改错了切一次主题就能看见，正是 §13.1 列为"不该新增"
-/// 的那一类。
-/// Two regression guards for the application's own icon. Per §13.1 only failures that really happened once are kept here:
-/// references to assets that no longer exist (an icon that never draws, an installer build that fails) and a tray icon following
-/// the wrong theme (invisible on a dark taskbar). The theme-to-artwork mapping, the luminance weights, and the fallback branch for
-/// an unreadable system mode are deliberately **not** tested: they guard constants and arithmetic that reading the code already
-/// reveals, a mistake shows up the first time the theme is switched, and §13.1 names exactly that as "should not be added".
-/// </summary>
+/// <summary>安装包、窗口与托盘标识回归。 / Installer, window and tray artwork regressions.</summary>
 [TestClass]
 public sealed class AppIconTests
 {
-    /// <summary>
-    /// 托盘跟系统模式（任务栏）而不是本程序主题。
-    ///
-    /// 守的故障：真实发生过一次——深浅色切换时托盘图标不变，而窗口图标变了。当时托盘与窗口共用"本程序主题"这一个判定，
-    /// 但 Windows 允许"任务栏浅色 + 应用深色"这类组合，共用一套必然有一边贴错底色的图形。
-    /// Guards a failure that really happened once: the tray icon stayed put when the theme was switched while the window icons
-    /// changed. The tray and the windows shared a single "application theme" decision, but Windows allows a light taskbar with dark
-    /// applications, so one shared decision always puts the wrong artwork on one of the two surfaces.
-    /// </summary>
     [TestMethod]
-    public void TrayFollowsTheSystemModeInsteadOfTheApplicationTheme()
+    public void TrayFollowsTheSystemModeInHighContrast()
     {
-        Assert.AreEqual(
-            AppIconPolicy.DarkTrayArtworkUri,
-            AppIconPolicy.ResolveTrayArtworkUri(WindowsThemeDetector.ThemeMode.Light, ApplicationTheme.Dark, Colors.White),
-            "浅色任务栏必须用深色图形，即使应用主题是深色。");
+        // The system taskbar and application window can have opposite backgrounds.
+        Assert.AreEqual(AppIconPolicy.DarkTrayArtworkUri,
+            AppIconPolicy.ResolveTrayArtworkUri(WindowsThemeDetector.ThemeMode.Light, ApplicationTheme.HighContrast, Colors.Black));
+        Assert.AreEqual(AppIconPolicy.LightTrayArtworkUri,
+            AppIconPolicy.ResolveTrayArtworkUri(WindowsThemeDetector.ThemeMode.Dark, ApplicationTheme.HighContrast, Colors.White));
+        Assert.AreEqual(AppIconPolicy.LightArtworkUri, AppIconPolicy.ResolveArtworkUri(ApplicationTheme.HighContrast, Colors.Black));
+        Assert.AreEqual(AppIconPolicy.DarkArtworkUri, AppIconPolicy.ResolveArtworkUri(ApplicationTheme.HighContrast, Colors.White));
+    }
 
-        Assert.AreEqual(
-            AppIconPolicy.LightTrayArtworkUri,
-            AppIconPolicy.ResolveTrayArtworkUri(WindowsThemeDetector.ThemeMode.Dark, ApplicationTheme.Light, Colors.Black),
-            "深色任务栏必须用白色图形，即使应用主题是浅色。");
+    [TestMethod]
+    public void WindowAndTrayFollowTheirOwnSurfaceWhenThemesDisagree()
+    {
+        foreach (var theme in new[] { ApplicationTheme.Dark, ApplicationTheme.Light })
+        {
+            Assert.AreEqual(theme == ApplicationTheme.Dark ? AppIconPolicy.LightArtworkUri : AppIconPolicy.DarkArtworkUri,
+                AppIconPolicy.ResolveArtworkUri(theme, Colors.White));
+            foreach (var system in new[] { WindowsThemeDetector.ThemeMode.Light, WindowsThemeDetector.ThemeMode.Dark })
+            {
+                Assert.AreEqual(system == WindowsThemeDetector.ThemeMode.Dark ? AppIconPolicy.LightTrayArtworkUri : AppIconPolicy.DarkTrayArtworkUri,
+                    AppIconPolicy.ResolveTrayArtworkUri(system, theme, Colors.Black));
+            }
+        }
+    }
+
+    [TestMethod]
+    public void UpgradeRefreshesTheExistingDesktopShortcutWithTheExecutableArtwork()
+    {
+        var root = FindRepositoryRoot();
+        var project = Path.Combine(root, "src", "AFMediaBar");
+        var installer = File.ReadAllText(Path.Combine(root, "installer", "AFMediaBar.iss"));
+        var build = File.ReadAllText(Path.Combine(project, "AFMediaBar.csproj"));
+        StringAssert.Contains(build, @"<ApplicationIcon>Assets\icon_dark.ico</ApplicationIcon>");
+        StringAssert.Contains(build, @"Include=""Assets\icon_dark.ico"" TargetPath=""Assets\Melos-Shortcut.ico""");
+        StringAssert.Contains(installer, @"SetupIconFile=..\src\AFMediaBar\Assets\icon_dark.ico");
+        StringAssert.Contains(installer, @"IconFilename: ""{app}\Assets\Melos-Shortcut.ico""");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, "tools", "relaunch-app.ps1")), @"Assets\Melos-Shortcut.ico");
+        foreach (var name in new[] { "icon_dark", "icon_white", "tray_dark", "tray_white" })
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(project, "Assets", name + ".ico"));
+            var frames = new System.Windows.Media.Imaging.IconBitmapDecoder(new MemoryStream(bytes),
+                System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames;
+            var sizes = name.StartsWith("tray_", StringComparison.Ordinal)
+                ? new[] { 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80 }
+                : new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 };
+            CollectionAssert.IsSubsetOf(sizes, frames.Where(f => f.PixelHeight == f.PixelWidth).Select(f => f.PixelWidth).ToArray());
+        }
     }
 
     /// <summary>

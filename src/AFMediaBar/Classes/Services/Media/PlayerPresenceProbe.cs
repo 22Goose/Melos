@@ -7,7 +7,7 @@ namespace AFMediaBar.Classes.Services;
 // unbounded time. Never wait for it on the taskbar dispatcher, even at idle
 // priority. One scan per owner, on demand only, without a polling timer.
 internal sealed class PlayerPresenceProbe<T>(
-    Dispatcher dispatcher, Func<T> scan, TimeSpan? timeout = null) : IDisposable where T : class
+    Dispatcher dispatcher, Func<T> scan, TimeSpan? timeout = null, bool notifyUnavailable = false) : IDisposable where T : class
 {
     private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(1);
     private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromSeconds(2);
@@ -17,12 +17,19 @@ internal sealed class PlayerPresenceProbe<T>(
     private long _published;
     private volatile bool _disposed;
 
-    internal T? Read(Action? refresh)
+    internal bool IsPending => _listeners is not null;
+
+    internal T? Read(Action? refresh, Func<T, bool>? isCurrent = null)
     {
         dispatcher.VerifyAccess();
         if (_disposed || dispatcher.HasShutdownStarted) return null;
         if (_published != 0 && Stopwatch.GetElapsedTime(_published) < FreshFor)
-            return _snapshot;
+        {
+            if (_snapshot is null || isCurrent is null || isCurrent(_snapshot)) return _snapshot;
+            // A newer directory or playback event can supersede even a just-finished read.
+            _published = 0;
+            _snapshot = null;
+        }
 
         var listeners = _listeners;
         if (listeners is null)
@@ -61,8 +68,9 @@ internal sealed class PlayerPresenceProbe<T>(
             _listeners = null;
             if (_disposed || listeners is null) return;
             _published = Stopwatch.GetTimestamp();
-            _snapshot = Stopwatch.GetElapsedTime(started, _published) <= _timeout ? result : null;
-            if (_snapshot is null) return;
+            _snapshot = _timeout == Timeout.InfiniteTimeSpan || Stopwatch.GetElapsedTime(started, _published) <= _timeout
+                ? result : null;
+            if (_snapshot is null && !notifyUnavailable) return;
             foreach (var refresh in listeners)
             {
                 if (_disposed) return;

@@ -325,6 +325,11 @@ public static class LyricsSearch
 
     private static bool HasConflictingAlbum(TrackMetadata track, ISearchResult result) =>
         !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(result.Album) &&
+        // A translated album suffix already verified by the recording matcher should
+        // not consume the entire catalog window before Kugou can start the KRC lookup.
+        !(result is KugouSearchResult && track.DurationMs is > 0 && result.DurationMs is > 0 &&
+          Math.Abs((long)track.DurationMs.Value - result.DurationMs.Value) <= 1500 &&
+          QQMusicDesktopCatalog.SameAlbum(track.Album, result.Album, allowAlias: true)) &&
         !string.Equals(track.Album.Trim().Normalize(NormalizationForm.FormKC),
             result.Album.Trim().Normalize(NormalizationForm.FormKC), StringComparison.OrdinalIgnoreCase);
 
@@ -392,13 +397,18 @@ public static class LyricsSearch
     {
         var hasAlbum = !string.IsNullOrWhiteSpace(track.Album);
         var compact = recordingSearch && HasLongCredits(track.Artist, separators);
-        var primary = CleanArtist(track.Artist, separators);
+        var vocalist = recordingSearch ? QQMusicDesktopCatalog.SoundtrackVocalist(track.Artist, separators) : null;
+        var primary = vocalist ?? CleanArtist(track.Artist, separators);
         var title = recordingSearch ? LyricsMatchPolicy.SearchTitleHint(track.Title)
             : LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title), searchHint: true);
         var cleaned = $"{title} {primary}".Replace(" - ", " ").Trim();
         var artist = compact ? primary : track.Artist?.Replace(", ", " ");
-        if (compact)
+        if (compact || vocalist is not null)
             yield return new QueryPlan(cleaned, IncludesAlbum: false);
+        // For soundtrack credits, give the verified vocalist + release the other
+        // search lane before falling back to literal label and alias strings.
+        if (vocalist is not null && hasAlbum)
+            yield return new QueryPlan($"{cleaned} {track.Album}".Replace(" - ", " ").Trim(), IncludesAlbum: true);
         var titleAndArtist = $"{track.Title} {artist}".Trim();
         var exact = titleAndArtist.Replace(" - ", " ").Trim();
         if (hasAlbum)

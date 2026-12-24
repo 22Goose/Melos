@@ -635,10 +635,15 @@ public partial class TaskbarFullPanelWindow
         if (PanelResizeScaleBadge is null)
             return;
 
-        bool compact = HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 380;
-        var targetAlign = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
-        // Aligned on the exact vertical centerline of PanelMoreButton (Margin=0,12,16,0, H=28) in open upper-right gallery space.
-        var targetMargin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0, 14, 82, 0);
+        // Keep resize feedback over the sleeve, outside the lyrics. Without a cover,
+        // reserve just the percentage beside the actions, with no gauge over the text.
+        bool cover = MediaInfoSection?.Visibility == Visibility.Visible;
+        var targetAlign = cover ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        double inset = 22 + Math.Max(58, PanelQuickActions?.ActualWidth ?? 0);
+        var targetMargin = cover ? new Thickness(16, 14, 0, 0) : new Thickness(0, 14, inset, 0);
+        var track = cover ? Visibility.Visible : Visibility.Collapsed;
+        if (PanelResizeScaleGaugeTrack is not null && PanelResizeScaleGaugeTrack.Visibility != track)
+            PanelResizeScaleGaugeTrack.Visibility = track;
         if (PanelResizeScaleBadge.HorizontalAlignment != targetAlign)
             PanelResizeScaleBadge.HorizontalAlignment = targetAlign;
         if (PanelResizeScaleBadge.VerticalAlignment != VerticalAlignment.Top)

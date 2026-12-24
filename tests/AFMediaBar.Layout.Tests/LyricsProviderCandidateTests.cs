@@ -11,6 +11,21 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricsProviderCandidateTests
 {
     [TestMethod]
+    public void Bug648_KugouHashAllowsCommaSpacingButKeepsReleaseAndSingerChecks()
+    {
+        var song = new KugouSearchResult("My Soul, Your Beats!", ["Lia"], "My Soul, Your Beats!/Brave Song", null, 275000, "hash");
+        var wrong = new[] {
+            Krc("other", "My Soul,Your Beats!", "Other", 275000),
+            Krc("tv", "My Soul,Your Beats! (TV Size)", "Lia", 94000),
+            Krc("instrumental", "My Soul,Your Beats! (Instrumental)", "Lia", 275000)
+        };
+        Assert.IsNull(KugouLyricsProvider.SelectCandidate(song, wrong));
+        Assert.AreEqual("original", KugouLyricsProvider.SelectCandidate(song, [.. wrong,
+            Krc("short", "My Soul,Your Beats!", "Lia", 273000),
+            Krc("original", "My Soul,Your Beats! (我的灵魂，你的节拍)", "Lia", 275000)])?.Id);
+    }
+
+    [TestMethod]
     public void KugouLyricDurationsAreMillisecondsAndCreditsMustMatchTheSongHash()
     {
         var song = new KugouSearchResult("Song", ["Artist"], "Album", null, 216000, "hash");

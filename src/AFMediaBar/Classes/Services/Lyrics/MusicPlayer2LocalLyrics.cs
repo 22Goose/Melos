@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using AFMediaBar.Classes.Models;
@@ -155,6 +156,14 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
 
     private static LyricsResult? ReadLyrics(TagLib.File? file, string path, LyricsRequest request, bool embeddedOnly = false)
     {
+        // Use the verified recording, never a transient title or duration. A user can
+        // save an adjustment without putting their library path in the settings file.
+        LyricsResult Synchronized(string source, LyricDocument document)
+        {
+            var identity = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()));
+            return new(source, document) { TimingKey = $"{source}:file:{Convert.ToHexString(identity)}" };
+        }
+
         var id3 = file?.GetTag(TagLib.TagTypes.Id3v2) as TagLib.Id3v2.Tag;
         if (file is not null && id3 is not null)
         {
@@ -174,7 +183,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
                         drafts.Add(new(part.Time / unitsPerSecond, null, part.Text));
                 var lines = LyricTimingPolicy.Resolve(drafts, request.DurationSeconds ?? 0);
                 if (lines.Count > 0 && (request.DurationSeconds is not > 0 || lines[0].Start < request.DurationSeconds))
-                    return new("LocalEmbedded", MergeBilingualRows(new(lines, LyricsSyncType.LineSynced, "SYLT")));
+                    return Synchronized("LocalEmbedded", MergeBilingualRows(new(lines, LyricsSyncType.LineSynced, "SYLT")));
             }
         }
 
@@ -183,13 +192,13 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         {
             foreach (var text in EmbeddedText(file, id3).Distinct(StringComparer.Ordinal))
                 if (Parse(text, request, ref plain) is { } embedded)
-                    return new("LocalEmbedded", embedded);
+                    return Synchronized("LocalEmbedded", embedded);
         }
 
         // Only the adjacent, same-basename file is eligible. Never search the music folder by song name.
         if (!embeddedOnly && ReadSidecar(Path.ChangeExtension(path, ".lrc")) is { } lrc &&
             Parse(lrc, request, ref plain) is { } sidecar)
-            return new("LocalSidecar", sidecar);
+            return Synchronized("LocalSidecar", sidecar);
 
         // Plain local words take precedence over a different online recording. Spread the text for
         // reading, explicitly marking it as unsynced so it is not used as vocal or seek evidence.

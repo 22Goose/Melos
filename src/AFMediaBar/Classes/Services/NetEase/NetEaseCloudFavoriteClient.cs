@@ -176,7 +176,8 @@ public sealed class NetEaseCloudFavoriteClient
     {
         if (match is NeteaseSearchResult netease &&
             long.TryParse(netease.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var songId) &&
-            NetEaseClientFavorite.AcceptsSongId(snapshot, songId))
+            NetEaseClientFavorite.AcceptsSongId(snapshot, songId) &&
+            !RecordingAlbum.Conflicts(snapshot.LyricsAlbum, netease.Album))
         {
             var matchedArtists = netease.Artists is { Length: > 0 }
                 ? string.Join(" / ", netease.Artists.Where(a => !string.IsNullOrWhiteSpace(a)))

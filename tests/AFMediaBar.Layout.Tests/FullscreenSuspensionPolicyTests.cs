@@ -14,6 +14,34 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class FullscreenSuspensionPolicyTests
 {
     [TestMethod]
+    [DataRow("Windows.UI.Core.CoreWindow", "StartMenuExperienceHost", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "SEARCHHOST.EXE", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "SearchUI.exe", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "SearchApp", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "ShellExperienceHost", false)]
+    [DataRow("XamlExplorerHostIslandWindow", "explorer", false)]
+    [DataRow("Shell_TrayWnd", null, false)]
+    [DataRow("WorkerW", "explorer", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "MusicPlayer", true)]
+    [DataRow("Windows.UI.Core.CoreWindow", null, true)]
+    [DataRow("ApplicationFrameWindow", "ApplicationFrameHost.exe", true)]
+    [DataRow("CabinetWClass", "explorer", true)]
+    [DataRow("UnrealWindow", "Game", true)]
+    [DataRow("Chrome_WidgetWin_1", "msedge", true)]
+    public void Bug635_StartAndSearchAreNotGamesEvenWhenTheirHostCoversTheMonitor(
+        string windowClass, string? process, bool isApplication)
+    {
+        // A CoreWindow may be Start, a media player or a genuine game. Geometry alone is insufficient.
+        var screen = new System.Windows.Rect(-1920, 0, 1920, 1080);
+        Assert.IsTrue(ForegroundFullscreenPolicy.IsFullscreen(screen, screen));
+        var isShell = FullscreenSuspensionPolicy.IsShellSurface(windowClass, process);
+        Assert.AreEqual(isApplication, !isShell);
+        foreach (var exclusive in new[] { false, true })
+            Assert.AreEqual(isApplication, !isShell && FullscreenSuspensionPolicy.ShouldSuspendAnimations(
+                false, false, false, windowClass, 1, exclusive));
+    }
+
+    [TestMethod]
     public void ExclusiveFullscreenSuspendsOutright()
     {
         Assert.IsTrue(FullscreenSuspensionPolicy.ShouldSuspendAnimations(

@@ -52,6 +52,26 @@ public sealed class QQMusicFooterReaderTests
     }
 
     [TestMethod]
+    public void Bug680_WaitOutTheOldProviderBeforeProbingAndDoNotAbortOnAnOptionalClockFailure()
+    {
+        var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Media/QQMusicProgress.cs"));
+        int start = seek.IndexOf("private static async Task<bool?> SeekAsync", StringComparison.Ordinal);
+        int wait = seek.IndexOf("Footer.WaitForReleaseAsync", start, StringComparison.Ordinal);
+        int probe = seek.IndexOf("!Responsive()", start, StringComparison.Ordinal);
+        int wake = seek.IndexOf("TryOpen(window, processId)", start, StringComparison.Ordinal);
+        Assert.IsTrue(wait > start && probe > wait && wake > probe);
+        int read = seek.IndexOf("Task<Bar?> ReadClockAsync()", wake, StringComparison.Ordinal);
+        int loop = seek.IndexOf("for (var attempt", read, StringComparison.Ordinal);
+        var optional = seek[read..loop];
+        StringAssert.Contains(optional, "if (!Responsive())");
+        StringAssert.Contains(optional, "ElementNotAvailableException or COMException");
+        Assert.IsFalse(optional.Contains("return Unconfirmed", StringComparison.Ordinal));
+        Assert.IsFalse(seek[loop..].Contains("if (!Responsive()) return Unconfirmed", StringComparison.Ordinal));
+        Assert.IsFalse(seek[loop..].Contains("Responsive() && await ReadClockAsync", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Bug607_StaleCoordinatesAloneCannotTriggerASecondClick()
     {
         var seek = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,

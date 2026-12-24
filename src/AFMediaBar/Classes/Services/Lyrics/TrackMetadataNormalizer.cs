@@ -25,6 +25,57 @@ public readonly record struct NormalizedTrackMetadata(string Title, string Artis
 /// </summary>
 public static class TrackMetadataNormalizer
 {
+    private static readonly string[] ArtistSplitSeparators = [",", "，", "、", "/", ";", " & ", " · "];
+
+    internal static bool HaveCompatibleArtists(string? systemArtist, string? sampleArtist)
+    {
+        if (string.IsNullOrWhiteSpace(systemArtist) || string.IsNullOrWhiteSpace(sampleArtist))
+            return true;
+
+        static string NormalizeCredit(string credit) => credit.Trim()
+            .Replace(" feat. ", " / ", StringComparison.OrdinalIgnoreCase)
+            .Replace(" ft. ", " / ", StringComparison.OrdinalIgnoreCase)
+            .Replace(" featuring ", " / ", StringComparison.OrdinalIgnoreCase);
+        var sys = NormalizeCredit(systemArtist);
+        var smp = NormalizeCredit(sampleArtist);
+        if (string.Equals(sys, smp, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Check raw leading-artist prefix BEFORE splitting so single artists whose name itself contains
+        // a comma or slash (e.g. "Tyler, The Creator" vs "Tyler, The Creator,Kali Uchis") still match.
+        if (IsRawLeadingArtistPrefix(sys, smp) || IsRawLeadingArtistPrefix(smp, sys))
+            return true;
+
+        const StringSplitOptions options = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
+        var sysTokens = sys.Split(ArtistSplitSeparators, options);
+        var smpTokens = smp.Split(ArtistSplitSeparators, options);
+        if (sysTokens.Length == 0 || smpTokens.Length == 0)
+            return true;
+
+        if (sysTokens.SequenceEqual(smpTokens, StringComparer.OrdinalIgnoreCase))
+            return true;
+
+        // NetEase 3.1.44 SMTC (app.chunk `fe`) reports only `artists[0].name`, while playingList joins all artists.
+        if (sysTokens.Length == 1 && string.Equals(sysTokens[0], smpTokens[0], StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (smpTokens.Length == 1 && string.Equals(smpTokens[0], sysTokens[0], StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsRawLeadingArtistPrefix(string shorter, string longer)
+    {
+        if (longer.Length <= shorter.Length ||
+            !longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var tail = longer.AsSpan(shorter.Length).TrimStart();
+        return tail.Length > 0 && tail[0] is ',' or '，' or '、' or '/' or ';' or '&' or '·';
+    }
+
     private static readonly Regex LeadingPlaybackGlyphRegex = new(
         @"^[\s▶▷▸►⏸♪♫🎵🎶]+",
         RegexOptions.Compiled);

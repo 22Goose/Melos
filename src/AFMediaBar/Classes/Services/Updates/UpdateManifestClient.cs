@@ -39,19 +39,30 @@ public sealed class UpdateManifestClient
     /// <summary>
     /// 仅用于测试与人工验收的覆盖变量：设置后**替换**整份端点列表。
     ///
-    /// 它可以是一个本地文件的完整路径（便于验收时用本地清单走完整链路），也可以是一个 http/https 地址。
+    /// 它可以是本地文件的完整路径、HTTPS 地址或本机回环 HTTP 地址。
     /// 因为它是"替换"而不是"追加"，验收结果与线上顺序完全一致，不会出现悄悄回退到真实端点的情况。
     /// Override variable used only by tests and manual acceptance: when set it <b>replaces</b> the whole endpoint
     /// list.
     ///
-    /// It may be a full path to a local file, which makes it practical to drive the whole update path from a local
-    /// manifest during acceptance, or an http/https address. Because it replaces rather than appends, what is
+    /// It may be a full local file path, an HTTPS URL or a loopback HTTP URL. Because it replaces rather than appends, what is
     /// verified matches the production order exactly and can never silently fall back to a real endpoint.
     /// </summary>
     public const string ManifestUrlOverrideVariable = "AFMEDIABAR_UPDATE_MANIFEST_URL";
 
     private const string RepositoryApi = "https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main";
-    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private const string DomesticManifest = "https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json";
+    // This small JSON document supplies the trusted digest. A redirect is a failed endpoint,
+    // not permission to accept an unrelated site's manifest. Installer downloads use a separate client.
+    private const int MaxManifestBytes = 256 * 1024;
+    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(6),
+        MaxResponseContentBufferSize = MaxManifestBytes
+    };
     private readonly HttpClient _http;
 
     public UpdateManifestClient() : this(SharedClient) { }
@@ -69,8 +80,8 @@ public sealed class UpdateManifestClient
             return primary;
         }
 
-        var alternatives = await Task.WhenAll(endpoints.Skip(1).Select(endpoint =>
-            FetchEndpointAsync(endpoint, userAgent, cancellationToken))).ConfigureAwait(false);
+        var alternatives = await Task.WhenAll(endpoints.Skip(1).Where(endpoint => endpoint != DomesticManifest)
+            .Select(endpoint => FetchEndpointAsync(endpoint, userAgent, cancellationToken))).ConfigureAwait(false);
         var best = primary;
         foreach (var candidate in alternatives)
         {
@@ -81,24 +92,53 @@ public sealed class UpdateManifestClient
             }
         }
 
-        return best;
+        // Keep checks on GitHub whenever a valid first-party copy is available.
+        if (best.Succeeded) return best;
+        return await FetchEndpointAsync(DomesticManifest, userAgent, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsDomesticRelease(UpdateManifest manifest)
+    {
+        // A mirror may only advertise a normal, matched pair of Melos installers.
+        // Never accept extra destinations, proxy templates or forced updates here.
+        if (!Version.TryParse(manifest.Version, out var version) || version.ToString() != manifest.Version ||
+            manifest.Mandatory || manifest.MinimumSupportedVersion is not null ||
+            manifest.Accelerators is not null || manifest.PortableDownloadUrl is not null ||
+            manifest.ReleaseNotesUrl is not null || manifest.Packages is not [var domestic, var original]) return false;
+        var tag = "V" + version;
+        var path = $"/download/{tag}/Melos-Setup-{tag}.exe";
+        const string github = "https://github.com/Yourkaikai/Melos/releases";
+        return manifest.ReleasePageUrl == $"{github}/tag/{tag}" &&
+            domestic.Url == "https://cnb.cool/Yourkaikai/Melos/-/releases" + path && original.Url == github + path &&
+            domestic.Size is > 0 && domestic.Size == original.Size && domestic.Sha256 == original.Sha256;
     }
 
     private async Task<UpdateManifestFetchResult> FetchEndpointAsync(
         string endpoint, string userAgent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var (content, failure) = await ReadEndpointAsync(endpoint, userAgent, cancellationToken).ConfigureAwait(false);
-        if (content is null)
+        try
         {
-            return new(null, failure, null);
-        }
+            var (content, failure) = await ReadEndpointAsync(endpoint, userAgent, cancellationToken).ConfigureAwait(false);
+            if (content is null)
+            {
+                return new(null, failure, null);
+            }
 
-        var parsed = UpdateManifestParser.Parse(content, ProductId);
-        return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint);
+            var parsed = UpdateManifestParser.Parse(content, ProductId);
+            if (endpoint == DomesticManifest && parsed.Manifest is { } manifest && !IsDomesticRelease(manifest))
+                return new(null, Translations.Get("Update.Reason.ManifestInvalidJson"), null);
+            return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint);
+        }
+        catch (InvalidOperationException)
+        {
+            // HTTP 200 can still carry an unknown charset or incomplete Unicode escapes.
+            // Both fail while reading strings. One bad copy must not abort the other endpoints.
+            return new(null, Translations.Get("Update.Reason.ManifestInvalidJson"), null);
+        }
     }
 
-    /// <summary>All production manifest sources belong to the project's GitHub repository.</summary>
+    /// <summary>Only project-owned repositories may supply the expected installer digest.</summary>
     public static IReadOnlyList<string> ResolveEndpoints()
     {
         var overridden = Environment.GetEnvironmentVariable(ManifestUrlOverrideVariable);
@@ -111,7 +151,8 @@ public sealed class UpdateManifestClient
         [
             RepositoryApi,
             "https://yourkaikai.github.io/Melos/latest.json",
-            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json"
+            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json",
+            DomesticManifest
         ];
     }
 
@@ -124,11 +165,13 @@ public sealed class UpdateManifestClient
         {
             if (File.Exists(endpoint))
             {
+                if (new FileInfo(endpoint).Length > MaxManifestBytes)
+                    return (null, Translations.Get("Update.Reason.ManifestInvalidJson"));
                 return (await File.ReadAllTextAsync(endpoint, cancellationToken).ConfigureAwait(false), null);
             }
 
             if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+                (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
             {
                 return (null, Translations.Get("Update.Reason.ManifestEndpointInvalid"));
             }
@@ -153,7 +196,7 @@ public sealed class UpdateManifestClient
         {
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[Update] Manifest endpoint failed ({endpoint}): {exception.Message}");
             return (null, Translations.Get("Update.Reason.ManifestNetwork"));

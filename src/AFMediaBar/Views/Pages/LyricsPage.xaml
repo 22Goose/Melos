@@ -202,6 +202,51 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
+                            x:Name="SongChoiceRow"
+                            Description="{DynamicResource Loc.Lyrics.Choose.Idle}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Title="{DynamicResource Loc.Lyrics.Choose.Title}">
+                            <WrapPanel>
+                                <ui:Button x:Name="RestoreLyricsButton" Margin="0,0,8,0"
+                                           Visibility="Collapsed" Click="RestoreLyrics_Click"
+                                           Content="{DynamicResource Loc.Lyrics.Choose.Restore}"
+                                           Style="{StaticResource AfSettingsButtonStyle}" />
+                                <ui:Button x:Name="ChooseLyricsButton" Click="ChooseLyrics_Click"
+                                           Content="{DynamicResource Loc.Lyrics.Choose.Open}"
+                                           Style="{StaticResource AfSettingsButtonStyle}" />
+                            </WrapPanel>
+                        </components:SettingsRow>
+                        <StackPanel x:Name="ChoicePanel" Visibility="Collapsed" Margin="0,0,0,10">
+                            <TextBlock x:Name="ChoiceStatus" Margin="0,4,0,6"
+                                       AutomationProperties.LiveSetting="Polite"
+                                       Style="{StaticResource AfSettingsRowDescriptionStyle}" TextWrapping="Wrap" />
+                            <ItemsControl x:Name="ChoiceList" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,3" Padding="14,11" CornerRadius="12"
+                                                Background="{DynamicResource AfSettingsWellBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Label}" Style="{StaticResource AfSettingsRowTitleStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock Margin="0,4,0,0" Text="{Binding Preview}"
+                                                               Style="{StaticResource AfSettingsRowDescriptionStyle}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <ui:Button Grid.Column="1" Click="SelectLyrics_Click"
+                                                           VerticalAlignment="Center" IsEnabled="{Binding CanChoose}"
+                                                           AutomationProperties.Name="{Binding AccessibleName}"
+                                                           Style="{StaticResource AfSettingsButtonStyle}" Content="{Binding Action}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <components:SettingsRow
                             Description="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Description}"
                             Icon="{ui:SymbolIcon TextColor24}"
                             Title="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Title}">

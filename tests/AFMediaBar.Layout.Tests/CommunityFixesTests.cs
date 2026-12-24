@@ -405,19 +405,91 @@ public sealed class CommunityFixesTests
 
         // Provider artwork always wins when present.
         var withProviderArt = smtc with { Artwork = providerCover };
-        Assert.AreSame(providerCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, withProviderArt, allowMismatchedFallback: false));
+        Assert.AreSame(providerCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, withProviderArt));
 
-        // NetEase / Foobar (already recording-matched upstream) keeps SMTC cover when provider cover is null.
+        // A matching SMTC cover remains available until the provider produces its own.
         var missingArt = smtc with { Artwork = null };
-        Assert.AreSame(smtcCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, missingArt, allowMismatchedFallback: true));
+        Assert.AreSame(smtcCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, missingArt));
 
         // Other native providers (Bodian / LX / AIMP / YTM) keep SMTC cover when titles match (including normalized suffixes).
         var sameTitleMissingArt = smtc with { SourceId = "lx-music-desktop.exe", Title = "晴天 ", Artwork = null };
-        Assert.AreSame(smtcCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, sameTitleMissingArt, allowMismatchedFallback: false));
+        Assert.AreSame(smtcCover, MediaSessionService.ResolveMergedProviderArtwork(smtc, sameTitleMissingArt));
 
         // Never paste Track A's SMTC cover onto Track B when a native provider has already switched tracks.
         var nextTrackMissingArt = smtc with { SourceId = "lx-music-desktop.exe", Title = "稻香", Artwork = null };
-        Assert.IsNull(MediaSessionService.ResolveMergedProviderArtwork(smtc, nextTrackMissingArt, allowMismatchedFallback: false));
+        Assert.IsNull(MediaSessionService.ResolveMergedProviderArtwork(smtc, nextTrackMissingArt));
+    }
+
+    [STATestMethod]
+    public void Bug628_SingleFoobarSessionIsNotProofOfTheSameRecording()
+    {
+        using var client = new System.Net.Http.HttpClient();
+        using var provider = new FoobarBeefwebProvider(new LyricsService([]), new OnlineArtworkService(),
+            System.Windows.Threading.Dispatcher.CurrentDispatcher, client, isProcessRunning: () => false);
+        var previous = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = provider.PrimarySourceId, Title = "First", Artist = "Singer",
+            Artwork = CreateSolidBitmap(0x22, 0x66, 0xAA)
+        };
+        var next = previous with { Title = "Second", Artwork = null };
+        var merged = MediaSessionService.ResolveMatchedProviderSnapshot(previous, provider, hasUniqueSystemSession: true, next);
+        Assert.AreSame(next, merged);
+        Assert.IsNull(MediaSessionService.ResolveMergedProviderArtwork(previous, merged!));
+        Assert.AreSame(previous.Artwork, MediaSessionService.ResolveMergedProviderArtwork(
+            previous with { Title = next.Title }, merged!));
+    }
+
+    [TestMethod]
+    [DataRow(244.531, "A / B", false)]
+    [DataRow(240.599, "A feat. B", true)]
+    [DataRow(240.599, "A Feat. C", false)]
+    [DataRow(240.0, "A / B", true)]
+    [DataRow(0, "A / B", true)]
+    public void Bug628_CreditsAndDurationCanIdentifyTheEdition(double duration, string artist, bool borrow)
+    {
+        var system = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "foobar2000.exe", Title = "Same title", Artist = artist,
+            Duration = duration, Artwork = CreateSolidBitmap(0xAA, 0x77, 0x55)
+        };
+        var sample = system with { Artist = "A / B", Duration = 240.599, Artwork = null };
+        Assert.AreSame(borrow ? system.Artwork : null, MediaSessionService.ResolveMergedProviderArtwork(system, sample));
+    }
+
+    [TestMethod]
+    [DataRow("冬の花", "Singer", true)]
+    [DataRow("冬の花", "Other", false)]
+    [DataRow("", "Singer", false)]
+    public void Bug628_NetEaseTranslationCanShareArtworkOnlyWithAnIdentifiedSong(string title, string artist, bool borrow)
+    {
+        var system = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "cloudmusic.exe", Title = title, Artist = artist,
+            Artwork = CreateSolidBitmap(0xAA, 0x77, 0x55)
+        };
+        var sample = system with
+        {
+            SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Title = "冬の花（冬之花）", Artist = "Singer / Guest", Artwork = null
+        };
+        Assert.AreSame(borrow ? system.Artwork : null, MediaSessionService.ResolveMergedProviderArtwork(system, sample));
+    }
+
+    [TestMethod]
+    [DataRow("Same name", "Singer B", false)]
+    [DataRow("Same name (Official Video)", "Singer B", false)]
+    [DataRow("Same name", "Singer A / Guest", true)]
+    [DataRow("Same name", "Singer A - Topic", true)]
+    [DataRow("Same name", "", true)]
+    public void Bug628_TitleAloneCannotOverrideConflictingArtists(string title, string artist, bool borrow)
+    {
+        var system = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "lx-music-desktop.exe", Title = "Same name",
+            Artist = "Singer A", Artwork = CreateSolidBitmap(0xAA, 0x77, 0x55)
+        };
+        var candidate = system with { Title = title, Artist = artist, Artwork = null };
+        Assert.AreSame(borrow ? system.Artwork : null, MediaSessionService.ResolveMergedProviderArtwork(
+            system, candidate));
     }
 
     // ---- FIX 7: 不激活任务栏胶囊 Shift+滚轮异步按键兜底 & 横向滚轮折算 ----

@@ -33,6 +33,15 @@ internal readonly record struct RecordingAlbum(string? Name, string? Rating)
         return new(name, suffix.Groups["rating"].Success ? suffix.Groups["rating"].Value.ToUpperInvariant() : null);
     }
 
+    internal static bool Conflicts(string? previous, string? current)
+    {
+        if (previous == current || string.IsNullOrWhiteSpace(previous) || string.IsNullOrWhiteSpace(current))
+            return false;
+        var prior = From(previous);
+        var next = From(current);
+        return prior.Name is not null && next.Name is not null && !prior.Matches(next);
+    }
+
     internal bool Accepts(string? name, string? title = null)
     {
         if (Name is null) return true;

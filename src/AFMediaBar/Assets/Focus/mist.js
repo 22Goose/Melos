@@ -8,6 +8,19 @@
   const pointer={x:.5,y:.54,presence:0};
   const aim={...pointer};
   let pointerIdle=true;
+  // Each layer is lit by its own mass, normals and occlusion in the original
+  // shader. Leave the shadow subtraction alone so the dark pockets survive.
+  const fogTones = [
+    ['base', 'Base', 0, .024, .60],
+    ['back', 'Back', 0, .063, .84],
+    ['cobalt', 'Cobalt', 1, .090, .54],
+    ['back_lit', 'BackLit', 2, .155, .95],
+    ['front', 'Front', 1, .086, .91],
+    ['rim', 'Rim', 3, .18, .96],
+    ['dense', 'Dense', 2, .205, .92],
+    ['violet', 'Violet', 3, .075, .54],
+    ['pointer', 'Pointer', 3, .135, .85],
+  ];
 
   function stopReadyWatch() {
     if (readyWatchId) { cancelAnimationFrame(readyWatchId); readyWatchId = 0; }
@@ -34,6 +47,11 @@
 
     let status='compiling';
     let uniforms=null;
+    let previousLight;
+    function setColor(name,color) {
+      const rgb=parseInt(color.slice(1),16);
+      gl.uniform3f(uniforms[name],((rgb>>16)&255)/255,((rgb>>8)&255)/255,(rgb&255)/255);
+    }
     let lastT, lastStatic=false, lastDrawWallMs=-Infinity, hasDrawnFrame=false;
     const fpsCap=Math.max(15,Number(settings.fpsCap)||45);
     const minFrameMs=1000/fpsCap;
@@ -55,10 +73,6 @@
         const {name}=gl.getActiveUniform(program,i);
         uniforms[name]=gl.getUniformLocation(program,name);
       }
-      const setColor=(name,color)=>{
-        const rgb=parseInt(color.slice(1),16);
-        gl.uniform3f(uniforms[name],((rgb>>16)&255)/255,((rgb>>8)&255)/255,(rgb&255)/255);
-      };
     gl.uniform1f(uniforms.u_scroll, settings.scrollSim);
     gl.uniform2f(uniforms.u_seed, seed[0], seed[1]);
     gl.uniform1f(uniforms.u_view_mode, 0);
@@ -93,16 +107,7 @@
     gl.uniform1f(uniforms.u_cobalt_weight, settings.cobaltWeight);
     gl.uniform1f(uniforms.u_violet_weight, settings.violetWeight);
 
-    setColor('u_color_base', settings.colorBase);
-    setColor('u_color_back', settings.colorBack);
-    setColor('u_color_cobalt', settings.colorCobalt);
-    setColor('u_color_back_lit', settings.colorBackLit);
-    setColor('u_color_front', settings.colorFront);
     setColor('u_color_shadow', settings.colorShadow);
-    setColor('u_color_rim', settings.colorRim);
-    setColor('u_color_dense', settings.colorDense);
-    setColor('u_color_violet', settings.colorViolet);
-    setColor('u_color_pointer', settings.colorPointer);
 
     gl.uniform1f(uniforms.u_grain_amount, settings.grainAmount);
     gl.uniform1f(uniforms.u_grain_back_bias, settings.grainBackBias);
@@ -135,7 +140,7 @@
 
     canvas.addEventListener('webglcontextlost',event=>{if(event.target!==renderCanvas)return;event.preventDefault();stopReadyWatch();});
     canvas.addEventListener('webglcontextrestored',()=>{if(renderCanvas===canvas)renderer=undefined});
-    return function draw(ctx,frame){
+    return function draw(ctx,frame,light){
       if(gl.isContextLost())return 'failed';
       if(status==='compiling'){
         if(parallelExt && !gl.getProgramParameter(program,parallelExt.COMPLETION_STATUS_KHR)){
@@ -151,11 +156,18 @@
       const w=Math.max(1,Math.round(frame.w*scale)),h=Math.max(1,Math.round(frame.h*scale));
       const resized=canvas.width!==w||canvas.height!==h;
       if(resized){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}
-      const t=frame.reduced?0:frame.t;
+      const t=frame.reduced?0:(frame.current ?? frame.t);
       const moving=!frame.reduced&&!frame.paused;
       const now=performance.now();
       const due=!moving ? (!lastStatic || lastT!==t) : (lastStatic || now-lastDrawWallMs+0.5>=minFrameMs);
-      if(resized || !hasDrawnFrame || due){
+      if(resized || !hasDrawnFrame || due || (!moving && previousLight !== light)){
+        if (previousLight !== light) {
+          for (const [uniform, property, role, level, strength] of fogTones) {
+            const base = settings['color' + property];
+            setColor('u_color_' + uniform, light?.tone(base, role, level, strength) || base);
+          }
+          previousLight = light;
+        }
         const enabled=settings.pointerEnabled && !frame.reduced;
         if(enabled && moving){
           const dt=Math.max(0,now-lastDrawWallMs)/1000;
@@ -164,6 +176,8 @@
           pointer.presence+=(aim.presence-pointer.presence)*(1-Math.exp(-dt*(aim.presence?16:5)));
         }
         gl.uniform2f(uniforms.u_resolution,w,h);gl.uniform1f(uniforms.u_time,t);
+        const music = !frame.reduced && frame.music;
+        gl.uniform3f(uniforms.u_music, music?.kick || 0, music?.spark || 0, music?.drive || 0);
         gl.uniform2f(uniforms.u_pointer,pointer.x,pointer.y);
         gl.uniform1f(uniforms.u_pointer_presence,enabled?pointer.presence:0);
         gl.drawArrays(gl.TRIANGLES,0,6);
@@ -238,10 +252,38 @@
   function drawBackground(ctx,frame){
     isMistActive = true;
     if(renderer===undefined)renderer=initWebGL();
-    const state=renderer?renderer(ctx,frame):'failed';
+    const light = window.focusAlbum.material(frame.reduced);
+    const state=renderer?renderer(ctx,frame,light):'failed';
     if(state==='ready'){if(playRequested)pauseVideo();return}
-    if(state==='pending'){drawPosterFrame(ctx,frame);return}
-    drawRecording(ctx,frame);
+    if(state==='pending')drawPosterFrame(ctx,frame);
+    else drawRecording(ctx,frame);
+    // Keep the recorded fallback on the same lighting cue as the shader.
+    if (frame.music && !frame.reduced) {
+      const m = frame.music;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = .20*m.drive + .076*m.kick + .058*m.spark;
+      const rim = ctx.createLinearGradient(0,0,frame.w,frame.h);
+      rim.addColorStop(0, settings.colorRim);
+      rim.addColorStop(.5, 'transparent');
+      rim.addColorStop(1, settings.colorBackLit);
+      ctx.fillStyle = rim;
+      ctx.fillRect(0,0,frame.w,frame.h);
+      ctx.restore();
+    }
+    // On the recorded fallback keep the luminance of the moving fog intact.
+    if (light) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'color';
+      ctx.globalAlpha = .86 * light.amount;
+      const tint = ctx.createLinearGradient(0, frame.h, frame.w, 0);
+      tint.addColorStop(0,light.tone(settings.colorRim,3,.25));
+      tint.addColorStop(.64,light.tone(settings.colorBack,0,.12));
+      tint.addColorStop(1,light.tone(settings.colorViolet,1,.20));
+      ctx.fillStyle = tint;
+      ctx.fillRect(0,0,frame.w,frame.h);
+      ctx.restore();
+    }
   }
   function pointerMove(event){
     if(!isMistActive)return;

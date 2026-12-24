@@ -1,21 +1,17 @@
 {
-  "version": "V2.0.13",
-  "title": "Melos V2.0.13",
-  "installerFilename": "Melos-Setup-V2.0.13.exe",
-  "portableFilename": "Melos-V2.0.13-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.13-source.zip",
+  "version": "V2.0.20",
+  "title": "Melos V2.0.20",
+  "installerFilename": "Melos-Setup-V2.0.20.exe",
+  "portableFilename": "Melos-V2.0.20-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.20-source.zip",
   "changelog": [
-    "减少悬停、打开和再次展开播放卡片时的卡顿。Windows 10 上胶囊默认独立停靠。Windows 11 如遇任务栏一起卡住，可在「设置 → 应用 → 常用」开启「独立停靠胶囊」，重启 Melos 生效。",
-    "改善网易云音乐最小化时的进度跳转。遇到推广遮挡时，可选择关闭推广再试。改善 QQ 音乐隐藏窗口时的跳转，拖动前已暂停的歌曲会尽量保持暂停。",
-    "在「设置 → 胶囊与卡片 → 位置」可以选择任务栏胶囊、灵动岛或悬浮球。拖出的胶囊调宽后，歌词有更多空间。改进副屏拖动、悬停预览和卡片展开动画。",
-    "专注模式支持用本地图片作背景。右键胶囊可打开听歌识曲网页，按住 Shift 再点右键可直接进入设置。托盘图标的左键和滚轮操作可以分别关闭。",
-    "改善多人合唱歌词匹配、Apple Music 封面刷新和 Spotify 播控。减少切歌时积压的封面，新增可选的「软件渲染」，用于排查显示异常。"
+    "专注模式的多句歌词也能用星尘粒子了。正在唱的这一行由粒子聚成，前后几行保持清晰，方便跟唱。",
+    "按 A 打开「歌词氛围」，就能直接选择「歌词笔触」。切换背景时会保留手选的笔触，选「自动匹配」可恢复每个场景的推荐效果。",
+    "星尘更多地聚在歌词周围，画面边缘留出更多空间。其他 27 款背景也会随音乐强弱变化，副歌时更明显。"
   ],
   "englishChangelog": [
-    "Reduced stalls when hovering over the capsule or reopening the player. On Windows 10, the capsule now docks in a separate window. On Windows 11, you can enable “Dock the capsule independently” in Settings → Application → General if the taskbar stops responding, then restart Melos.",
-    "Improved seeking when NetEase Cloud Music is minimized. If a promotion covers the timeline, you can choose to dismiss it and retry. QQ Music seeking now works more reliably with a hidden window and tries to keep paused tracks paused.",
-    "Choose the taskbar capsule, Dynamic Island or floating ball in display settings. Widening a detached capsule now gives lyrics more room. Improved dragging between displays, hover previews and player transitions.",
-    "Use a local picture as the Focus background. Right-click the capsule to open music recognition in a browser, or Shift+right-click for settings. Tray clicks and scrolling can be disabled separately.",
-    "Improved lyric matching for collaborations, Apple Music artwork refresh and Spotify controls. Reduced artwork queued during track changes and added an optional software rendering setting for troubleshooting display issues."
+    "Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.",
+    "Press A in Focus to choose a lyric style straight from the atmosphere menu. Your choice stays in place when you switch backgrounds. Choose Auto to use the style recommended for each scene.",
+    "Stardust now gathers closer to the lyrics, leaving more space around the edges. The other 27 backgrounds respond more strongly to the music, especially during the chorus."
   ]
 }

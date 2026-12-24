@@ -192,6 +192,19 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug646_FocusEntryLoadsRememberedMoodBeforeResolvingScenes()
+    {
+        var assets = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        var viewer = File.ReadAllText(Path.Combine(assets, "viewer.js"));
+        var restore = viewer.IndexOf("localStorage.getItem(studioKey)", StringComparison.Ordinal);
+        var scene = viewer.IndexOf("semanticMode = semanticChoice || next.semanticMode", StringComparison.Ordinal);
+        Assert.IsTrue(restore >= 0 && scene > restore);
+        StringAssert.Contains(viewer, "fx: semanticChoice");
+        StringAssert.Contains(viewer, "semanticChoice = semanticMode = saved.fx");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(assets, "focus.html")), "'viewer.js'");
+    }
+
+    [TestMethod]
     public void FocusGallery_ShortWindowsReserveScrollableRowsAndRevealSelectionAfterResize()
     {
         // BUG-152. At 420×280 the stacked controls used to leave only 6px for all scenes.
@@ -320,6 +333,17 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug687_FocusSingleLineReleasesTheCanvasAndTranslationDuringShortGaps()
+    {
+        var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string viewer = File.ReadAllText(Path.Combine(folder, "viewer.js"));
+        StringAssert.Contains(viewer, "timeline.presentationAt(lyrics, position, media.duration, multiEnabled && lyrics.length > 1)");
+        StringAssert.Contains(viewer, "if (!line) lyricDissolve = null;");
+        StringAssert.Contains(viewer, "timeline.translationOpacity(offset)");
+        StringAssert.Contains(viewer, "updateBilingualOverlay(line ? phrase : null, frame, activePlan)");
+    }
+
+    [TestMethod]
     public void Bug541_FocusArtistWidthDependsOnTheViewportNotShortTitleLength()
     {
         var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
@@ -367,7 +391,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261219-local-picture";
+        const string revision = "?v=20261223-verses";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
     }

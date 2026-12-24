@@ -15,6 +15,7 @@ internal static class SettingsResetPolicy
         result.NetEaseFavorite = data.NetEaseFavorite;
         result.QuickLaunch = data.QuickLaunch;
         result.LyricTimingOffsets = data.LyricTimingOffsets;
+        result.SongLyricsChoices = data.SongLyricsChoices;
         result.PlayerLyricTimingOffsets = data.PlayerLyricTimingOffsets;
         result.Update = data.Update with { AutoCheckEnabled = preferences.Update.AutoCheckEnabled };
         result.LaunchAtStartup = data.LaunchAtStartup;
@@ -28,6 +29,7 @@ internal static class SettingsResetPolicy
         WithPersonalDataFrom(backup, new AppSettings
         {
             LyricTimingOffsets = backup.LyricTimingOffsets,
+            SongLyricsChoices = backup.SongLyricsChoices,
             PlayerLyricTimingOffsets = backup.PlayerLyricTimingOffsets
         });
 

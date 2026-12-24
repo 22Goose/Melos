@@ -56,14 +56,15 @@ public static class MediaPlaybackExpectationPolicy
 // QQ's version is local to its session reader, never a cross-source catalog ID.
 // 未知标识不能连接两次不同录音的操作。 / A missing ID must not bridge gestures between recordings.
 internal readonly record struct PlaybackIdentity(
-    string Source, string Title, string Artist, bool Connected, int? QQRecordingVersion, string? NetEaseRecordingId)
+    string Source, string Title, string Artist, bool Connected, int? QQRecordingVersion, string? NetEaseRecordingId,
+    string? ITunesRecordingId)
 {
     internal static PlaybackIdentity From(MediaSnapshot snapshot) => new(
         snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected,
         string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)
             ? snapshot.QQRecordingVersion : null,
         !string.IsNullOrWhiteSpace(snapshot.NetEaseRecordingId) && NetEaseTransport.IsSource(snapshot.SourceId)
-            ? snapshot.NetEaseRecordingId : null);
+            ? snapshot.NetEaseRecordingId : null, snapshot.ITunesRecordingId);
 }
 
 /// <summary>Holds the displayed transport and clock while the media source catches up to a command.</summary>

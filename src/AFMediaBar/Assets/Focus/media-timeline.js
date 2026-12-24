@@ -73,8 +73,9 @@
     };
   }
 
-  // Only actual timed rests replace the verse. A brief breath holds the previous line.
-  function presentationAt(lines, position, duration) {
+  // Keep the context rows in place across short gaps. A single line has no
+  // neighbours to anchor, so release it at its own end without starting a rest.
+  function presentationAt(lines, position, duration, keepContext = false) {
     if (!lines.length) return null;
     const index = precedingLine(lines, position);
     const line = lines[index];
@@ -84,7 +85,7 @@
     const minimum = !line ? 2.6 : next ? 3.8 : 3.2;
     if (position >= start && position < end && end - start >= minimum)
       return { rest: { start, end, nextIndex: index + 1, hasNext: Boolean(next) } };
-    if (!line) return null;
+    if (!line || (!keepContext && position >= line.end)) return null;
     return { index, line, age: Math.min(position, line.end) - line.start };
   }
 
@@ -94,10 +95,30 @@
     return style === 'cover' && Boolean(rest) && (!rest.hasNext || rest.end - position > .76);
   }
 
+  function ease(t) {
+    t = Math.max(0, Math.min(1, t));
+    return t * t * (3 - 2 * t);
+  }
+
+  // Follow verified gaps between lyric cues. A seek has the same pose as
+  // playback at that time. Short breaths never become a new section.
+  function restMotion(rest, position) {
+    const elapsed = position - rest.start;
+    const length = rest.end - rest.start;
+    if (!rest.hasNext) {
+      const settle = ease(elapsed / Math.min(6, length));
+      return { open: .6 * settle, flow: 1 - .62 * settle };
+    }
+    const intro = rest.nextIndex === 0;
+    const unfold = ease(elapsed / Math.min(intro ? 3.2 : 2.4, length * .46));
+    const returnToVerse = ease((rest.end - position) / Math.min(2.35, length * .5));
+    const open = unfold * returnToVerse;
+    return { open, flow: 1 + open * (intro ? .12 : .26) };
+  }
+
   // A single cue tied to the playhead. Do not count down to the end of the track.
   function dotPose(index, elapsed, remaining, reduced, liftLead = 0) {
     if (reduced) return { opacity: .76, scale: 1, shift: 0 };
-    const ease = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
     const enter = ease(elapsed / .28);
     const lit = ease((2.35 - .36 * index - remaining) / .30);
     const release = ease((.55 + liftLead - .055 * index - remaining) / .39);
@@ -138,5 +159,10 @@
     return 0;
   }
 
-  window.focusMediaTimeline = { verseMotionMs, translationOffset, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, dotPose };
+  // Entry moves six pixels, exit only three. Both ends must be transparent.
+  function translationOpacity(offset) {
+    return Math.max(0, 1 - Math.abs(offset) / (offset < 0 ? 3 : 6));
+  }
+
+  window.focusMediaTimeline = { verseMotionMs, translationOffset, translationOpacity, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, restMotion, dotPose };
 })();

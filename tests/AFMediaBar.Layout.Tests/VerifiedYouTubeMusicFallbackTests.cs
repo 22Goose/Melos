@@ -16,6 +16,146 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class VerifiedYouTubeMusicFallbackTests
 {
+    [STATestMethod]
+    public void Bug633_AnOnlyStartEventStillReachesDocumentVerificationAfterTheNormalProbeTimeout()
+    {
+        using var release = new ManualResetEventSlim();
+        int scans = 0, refreshes = 0;
+        using var probe = new BrowserPlaybackProbe(Dispatcher.CurrentDispatcher, () => 1,
+            () =>
+            {
+                Interlocked.Increment(ref scans);
+                release.Wait(TimeSpan.FromSeconds(5));
+                return new HashSet<string> { "ego" };
+            }, () => refreshes++);
+        try
+        {
+            Assert.IsNull(probe.Read());
+            PumpDispatcherUntil(() => refreshes != 0, 2100);
+            Assert.AreEqual(0, refreshes);
+            Assert.AreEqual(1, Volatile.Read(ref scans));
+        }
+        finally { release.Set(); }
+        PumpDispatcherUntil(() => refreshes > 0, 1500);
+        Assert.AreEqual(1, refreshes, "There is no new media event to trigger a retry.");
+        Assert.IsTrue(probe.Read()?.SetEquals(["ego"]) == true);
+        Assert.AreEqual(1, Volatile.Read(ref scans));
+    }
+
+    [STATestMethod]
+    public void Bug633_SlowBrowserIsNotOnTheDispatcherAndOnlyTheLatestHintMayStartDiscovery()
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int scans = 0, refreshes = 0, connection = 0;
+        bool ranOnDispatcher = false;
+        IReadOnlySet<string> Scan()
+        {
+            ranOnDispatcher |= dispatcher.CheckAccess();
+            int n = Interlocked.Increment(ref scans);
+            if (n == 1)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(3));
+                return new HashSet<string> { "chrome" };
+            }
+            return new HashSet<string> { n == 2 ? "msedge" : "ego" };
+        }
+        using var probe = new BrowserPlaybackProbe(dispatcher, () => Volatile.Read(ref connection), Scan, () => refreshes++);
+        try
+        {
+            Assert.IsNull(probe.Read());
+            Assert.IsTrue(entered.Wait(1500));
+            bool input = false;
+            dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => input = true));
+            for (int i = 0; i < 40; i++)
+            {
+                probe.Invalidate();
+                Assert.IsNull(probe.Read());
+            }
+            PumpDispatcherUntil(() => input, 500);
+            Assert.IsTrue(input);
+            Assert.AreEqual(1, Volatile.Read(ref scans));
+            Assert.IsFalse(ranOnDispatcher);
+        }
+        finally { release.Set(); }
+
+        PumpDispatcherUntil(() => refreshes > 0, 1500);
+        Assert.AreEqual(1, refreshes);
+        Assert.IsNull(probe.Read(), "The tab changed while Windows was reading it.");
+        PumpDispatcherUntil(() => refreshes > 1, 1500);
+        Assert.IsTrue(probe.Read()?.SetEquals(["msedge"]) == true);
+        for (int i = 0; i < 40; i++) Assert.IsNotNull(probe.Read());
+        Assert.AreEqual(2, Volatile.Read(ref scans));
+        Interlocked.Increment(ref connection);
+        Assert.IsNull(probe.Read(), "Reconnecting must expire the hint before its normal cache timeout.");
+        PumpDispatcherUntil(() => refreshes > 2, 1500);
+        Assert.IsTrue(probe.Read()?.SetEquals(["ego"]) == true);
+        Assert.AreEqual(3, refreshes);
+        Assert.IsFalse(ranOnDispatcher);
+    }
+
+    [STATestMethod]
+    public void Bug633_NoHintsDoNotRescheduleRefreshAndDiscoveryRespectsSleepAndSelection()
+    {
+        int refreshes = 0, scans = 0;
+        using var probe = new BrowserPlaybackProbe(Dispatcher.CurrentDispatcher, () => 0,
+            () => { Interlocked.Increment(ref scans); return new HashSet<string>(); }, () => refreshes++);
+        Assert.IsNull(probe.Read());
+        PumpDispatcherUntil(() => probe.Read() is not null, 1500);
+        Assert.AreEqual(0, probe.Read()?.Count);
+        Assert.AreEqual(0, refreshes);
+        Assert.AreEqual(1, Volatile.Read(ref scans));
+        using var web = new YouTubeMusicWebProvider();
+        Assert.IsTrue(web.CanDiscover);
+        web.SetSelected(true);
+        Assert.IsFalse(web.CanDiscover);
+        web.SetSelected(false);
+        web.Prune(MemoryPruneLevel.DisplayOff);
+        Assert.IsFalse(web.CanDiscover);
+        web.Prune(MemoryPruneLevel.None);
+        Assert.IsTrue(web.CanDiscover);
+        web.Discover([], new HashSet<string>());
+        Assert.IsFalse(web.CanDiscover);
+        web.Dispose();
+        Assert.IsFalse(web.CanDiscover);
+    }
+
+    [TestMethod]
+    public void Bug633_ClosingOneBrowserTabDoesNotDiscardTheNextAndSourceIdIsReadOnce()
+    {
+        int reads = 0;
+        var tabs = MediaSessionCatalog.BrowserSessions(new[] { 1, 2, 3, 4, 5, 6 }, n =>
+        {
+            reads++;
+            return n switch
+            {
+                1 => throw new System.Runtime.InteropServices.COMException(),
+                2 => "chrome.exe",
+                3 => throw new ObjectDisposedException("closed"),
+                4 => null,
+                5 => "cloudmusic.exe",
+                _ => "msedge.exe"
+            };
+        }).ToArray();
+        Assert.AreEqual(6, reads);
+        CollectionAssert.AreEqual(new[] { 2, 6 }, tabs.Select(t => t.Session).ToArray());
+        Assert.AreEqual("chrome.exe", tabs[0].Id);
+        Assert.AreEqual("chrome", tabs[0].Family);
+        Assert.AreEqual("msedge", tabs[1].Family);
+    }
+
+    [TestMethod]
+    public async Task Bug633_CancelledBrowserReadDoesNotReachWindows()
+    {
+        using var catalog = new MediaSessionCatalog();
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => catalog.ReadBrowserSmtcSessionsAsync("chrome", stop.Token));
+        Assert.AreEqual(0, (await catalog.ReadBrowserSmtcSessionsAsync("chrome", CancellationToken.None)).Count);
+    }
+
     private static readonly MediaSnapshot VerifiedTab = MediaSnapshot.Disconnected with
     {
         IsConnected = true,

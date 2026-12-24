@@ -11,6 +11,86 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MediaSnapshotBuilderLyricsTests
 {
     [TestMethod]
+    [DataRow("Spotify.exe")]
+    [DataRow("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")]
+    public async Task Bug640_SpotifyFillingInPlaybackMetadataKeepsTheLineUntilAReplacementArrives(string source)
+    {
+        var paused = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01]Before\n[00:15]Second"));
+        var corrected = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:02]After\n[00:16]Second"));
+        var pending = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new RecordingProvider(respond: r => r.DurationSeconds is null
+            ? Task.FromResult<LyricsResult?>(paused) : pending.Task);
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        LyricsResult? Read(string album, double duration) =>
+            builder.GetLyrics("spotify-session", source, "Same", "Singer", album, 8, duration, false);
+        try
+        {
+            Assert.AreSame(paused, Read("", 0));
+            Assert.AreSame(paused, Read("Studio", 200));
+            Assert.AreSame(paused, Read("Studio", 200.03));
+            Assert.AreEqual(2, provider.Requests.Count);
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            builder.EnrichmentCompleted += () => done.TrySetResult();
+            pending.SetResult(corrected);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.AreSame(corrected, Read("Studio", 200));
+        }
+        finally { pending.TrySetResult(null); builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
+    public void Bug640_SpotifyMissKeepsOnlyCompatibleSyncedLyricsAndNeverCachesThemUnderTheNewRecording()
+    {
+        var hit = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01]One\n[01:30]Last"));
+        foreach (var (session, source, artist, title, album, duration, compatible) in new[]
+        {
+            ("s", "Spotify", "Singer", "Song", "Studio", 200d, true),
+            ("s2", "Spotify", "Singer", "Song", "Studio", 200d, false),
+            ("s", "Spotify.exe", "Singer", "Song", "Studio", 200d, false),
+            ("s", "Spotify", "Singer", "Song", "Live", 200d, false),
+            ("s", "Spotify", "Singer", "Song", "Studio", 60d, false),
+            ("s", "Spotify", "Duet", "Song", "Studio", 200d, false),
+            ("s", "Spotify", "Singer", "Next", "Studio", 200d, false)
+        })
+        {
+            var provider = new RecordingProvider(respond: r => Task.FromResult(r.DurationSeconds is null ? hit : null));
+            var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+            LyricsResult? Next(double length) => builder.GetLyrics(session, source, title, artist, album, 12, length, false);
+            try
+            {
+                Assert.AreSame(hit, builder.GetLyrics("s", "Spotify", "Song", "Singer", "Studio", 0, 0, false));
+                Assert.AreSame(compatible ? hit : null, Next(duration));
+                Assert.AreSame(compatible ? hit : null, Next(duration));
+                Assert.AreEqual(2, provider.Requests.Count);
+                Assert.IsNull(Next(240));
+                builder.ResetSelectedLyrics();
+                Assert.IsNull(Next(duration));
+            }
+            finally { builder.DisposeStandaloneLyrics(); }
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Spotify", 95, true)]
+    [DataRow("Spotify", 100, false)]
+    [DataRow("OtherPlayer", 100, true)]
+    public void Bug640_RefinementDoesNotPromoteWeakOrUnsyncedResultsOrAffectOtherPlayers(
+        string source, int score, bool synced)
+    {
+        var candidate = new LyricsResult("QQMusic",
+            LyricsTextParser.Parse(synced ? "[00:01]One\n[00:15]Last" : "One\nLast"), score);
+        var provider = new RecordingProvider(respond: r => Task.FromResult(r.DurationSeconds is null ? candidate : null));
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        try
+        {
+            Assert.AreSame(candidate, builder.GetLyrics("s", source, "Song", "Singer", "", 0, 0, false));
+            Assert.IsNull(builder.GetLyrics("s", source, "Song", "Singer", "Studio", 1, 200, false));
+            Assert.AreEqual(2, provider.Requests.Count);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
     public void Bug535_NativeKugouUsesCheckedCaptionAndFooterDurationForLyricsAndDisplay()
     {
         const string title = "隐喻 (我在等你读懂我的隐喻)", artist = "廖泽蓝", duet = "廖泽蓝、蘑菇鼠牙";

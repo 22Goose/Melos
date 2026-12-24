@@ -61,6 +61,9 @@ $applied = [System.Collections.Generic.Stack[object]]::new()
 try {
     $inputs = @(
         Get-ChildItem -LiteralPath (Join-Path $PublishPath 'Assets\Focus') -File -Recurse
+        # Older test payloads keep their icon in the executable and remain usable for rollback.
+        $desktopMark = Join-Path $PublishPath 'Assets\Melos-Shortcut.ico'
+        if ([IO.File]::Exists($desktopMark)) { Get-Item -LiteralPath $desktopMark }
         Get-ChildItem -LiteralPath $PublishPath -Filter '*.dll' -File
         Get-Item -LiteralPath (Join-Path $PublishPath 'AFMediaBar.exe')
     )

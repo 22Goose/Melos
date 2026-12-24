@@ -16,7 +16,7 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class UpdateDownloadPolicyTests
 {
     private const string InstallerUrl =
-        "https://github.com/Fervent-Tempo/AF-Media-Bar/releases/download/v1.2.0/AFMediaBar-Setup-v1.2.0-win-x64.exe";
+        "https://github.com/Yourkaikai/Melos/releases/download/v1.2.0/AFMediaBar-Setup-v1.2.0-win-x64.exe";
 
     private const string Sha256A = "812f7f61c772b5f4e1e11a4663177f3b2944a68402919eec56602818039d141e";
     private const string Sha256B = "60d3d7cbd7656f1b25316d7c0c7e1f28c4a05039bff1a54dc886e570666353c2";
@@ -139,6 +139,38 @@ public sealed class UpdateDownloadPolicyTests
         var disabled = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest with { Accelerators = [] });
         CollectionAssert.AreEqual(new[] { plan[0], plan[3] },
             UpdateSourcePlanPolicy.Prioritize(disabled, true, "a.example").ToArray());
+    }
+
+    [TestMethod]
+    public void Bug645_VerifiedDomesticMirrorAndOriginalParticipateBeforePublicAccelerators()
+    {
+        const string suffix = "V2.0.13/Melos-Setup-V2.0.13.exe";
+        const string domestic = "https://cnb.cool/example/Melos/-/releases/download/" + suffix;
+        const string origin = "https://github.com/Yourkaikai/Melos/releases/download/" + suffix;
+        var manifest = UpdateVersionPolicyTests.CreateManifest("2.0.13", packages:
+        [
+            new UpdatePackageAsset(domestic, 127644185, Sha256A),
+            new UpdatePackageAsset(origin, 127644185, Sha256A)
+        ], accelerators: ["https://a.example/", "https://b.example/", "https://c.example/"]);
+        var plan = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest);
+        Assert.AreEqual(5, plan.Count);
+        void Check(bool mainland, string? lastHost, params int[] indices)
+        {
+            var actual = UpdateSourcePlanPolicy.Prioritize(plan, mainland, lastHost);
+            CollectionAssert.AreEqual(indices.Select(i => plan[i]).ToArray(), actual.ToArray());
+        }
+        Check(true, null, 0, 1, 2, 3, 4);
+        Check(false, null, 1, 0, 2, 3, 4);
+        Check(false, "cnb.cool", 0, 1, 2, 3, 4);
+        Check(true, "github.com", 1, 0, 2, 3, 4);
+        Check(true, "c.example", 0, 1, 4, 2, 3);
+        Check(false, "retired.example", 1, 0, 2, 3, 4);
+        var unrelated = plan.ToArray();
+        unrelated[0] = new("https://cnb.cool/example/Melos/-/releases/download/V1/Melos-Setup-V1.exe", "cnb.cool", false);
+        CollectionAssert.AreEqual(unrelated, UpdateSourcePlanPolicy.Prioritize(unrelated, false, null).ToArray());
+        var direct = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest with { Accelerators = [] });
+        CollectionAssert.AreEqual(new[] { plan[1], plan[0] },
+            UpdateSourcePlanPolicy.Prioritize(direct, false, null).ToArray());
     }
 
     [TestMethod]

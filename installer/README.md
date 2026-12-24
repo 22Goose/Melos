@@ -1,5 +1,11 @@
 # Melos 安装包
 
+当前源码中，手动安装向导仅在缺少 VC++ x64 或 WebView2 时提供联网补装选项。可以取消勾选离线安装。安装系统组件可能触发单独的权限提示，静默升级不会下载或安装这两项。两项分别下载，一项失败仍可继续处理另一项。文件未完成下载、本机信任检查失败或证书主体不匹配 Microsoft Corporation 都会跳过该项。离线证书链信息不全也可能导致跳过。联网后重新运行向导即可再次尝试。
+
+该检查使用 Inno Setup 6 的 32 位安装进程调用 Windows 信任验证接口。切换到其他安装器架构前须核对结构大小，并在目标架构上重做微软原包、其他发布者、签名缺失及中断文件的测试。这里检查的是微软组件。Melos 安装包的签名与校验说明见项目主页。
+
+下列命令以 V1.1.1 为示例，运行时将所有版本号换成对应标签。
+
 在仓库根目录运行以下命令，构建 Windows x64 自包含应用和 Inno Setup 安装包。
 
 ```powershell
@@ -21,7 +27,7 @@
 - 安装器沿用已有应用标识及安装目录。开始菜单创建 Melos 快捷方式，桌面快捷方式为可选项。升级时清理对应的旧名称快捷方式。
 - 已改动的设置请先保存。手动覆盖安装时，如果目标目录的 Melos 仍在运行，向导会列出占用程序。选择“自动关闭应用程序”并继续，可一次关闭该目录运行的多个旧版实例。此时取消会保留正在运行的实例。若自动关闭失败，可在通知区域右键单击仍在运行的 Melos 图标，选择“退出”，再回到向导重试。
 - 静默安装先检查目标主程序能否替换。目标正在使用或无法确认时，安装会在替换文件前停止，不会主动关闭正在运行的程序。保存设置并退出后可以重试。其他目录的便携副本不受影响。
-- 支持简体中文和英语向导，许可页面使用 `COPYING`。上游许可证和第三方许可随应用安装。
+- 支持简体中文和英语向导，许可页面使用 `COPYING`。第三方代码与字体的许可声明随应用安装。
 - 卸载保留 `%LOCALAPPDATA%\AFMediaBar` 中的设置和更新记录。
 
 ## 更新入口
@@ -41,7 +47,7 @@ Release 工作流处理新构建和已有的公开稳定 Release。它从 GitHub
 
 Release 工作流默认使用 `GITHUB_TOKEN`。若仓库的分支部署没有接受 Pages 构建请求，可在仓库配置 `MELOS_PUBLISH_TOKEN`，使用仅授权给 Melos 的细粒度令牌，赋予 Contents 和 Pages 的写权限，然后重跑工作流。已登录的维护者也可以在本机重跑带 `-Publish` 的命令完成 Pages 发布。
 
-使用 `AFMEDIABAR_UPDATE_MANIFEST_URL` 可向客户端提供本地清单路径或清单地址以供验收。Melos 的待装记录存放在 `%LOCALAPPDATA%\AFMediaBar\updates\melos`。
+使用 `AFMEDIABAR_UPDATE_MANIFEST_URL` 可向客户端提供本地清单路径、HTTPS 地址或本机回环 HTTP 地址以供验收。使用最终地址，清单请求不跟随重定向，清单大小上限为 256 KiB。Melos 的待装记录存放在 `%LOCALAPPDATA%\AFMediaBar\updates\melos`。
 
 在已安装版中点击“立即重启并安装”会使用现有安装范围与目录。以下为当前用户安装的调用示例。
 
@@ -53,3 +59,27 @@ Melos-Setup-V1.1.1.exe /SILENT /NORESTART /CLOSEAPPLICATIONS /AUTORELAUNCH=1 /CU
 
 普通退出后，已校验的待装包会留到下次启动前处理。同一安装目录还有其他 Melos 实例时，客户端会暂缓自动安装。启动时自动安装使用 `/SUPPRESSMSGBOXES /NOCLOSEAPPLICATIONS`，即使此时又有人启动旧版，安装器也会保留该进程。
 
+## 可选的国内下载（CNB）
+
+GitHub 提供版本、原文件和 SHA-256。CNB 分发核对通过的同版附件，也可单独配置备用清单。客户端仅在三个 GitHub 地址都读取失败时使用备用清单。未配置国内镜像时仍可正常发版。
+
+1. 在受维护者控制的 CNB 组织下准备一个已初始化 `main` 的公开仓库，专用于分发。确认[存储和用量规则](https://docs.cnb.cool/zh/pricing.html)，不要把同名的陌生仓库当作镜像。
+2. 在 GitHub 仓库的 Actions Variables 中设置 `MELOS_CNB_REPOSITORY`，值为组织和仓库路径（项目使用 `Yourkaikai/Melos`，不含域名或 `.git`）。在 Actions Secrets 保存 `MELOS_CNB_TOKEN`。使用[仅限该仓库的令牌](https://docs.cnb.cool/zh/guide/access-token.html)，授予 `repo-basic-info:r` 和 `repo-release:rw`，不要把令牌写入文件、日志或聊天。到期前在同一个密钥名下更换令牌，确认新令牌可用后撤销旧令牌。
+3. 带此工作流的正式标签先完成原 GitHub 发布。随后 `mirror-cnb` 从 GitHub 取源代码包、校验表、便携包、安装包，逐一核对后补齐缺失附件。已有同名附件不覆盖，其他人创建的草稿不接管。CNB 步骤失败时，原 GitHub 更新仍可用。
+4. 单独的校验步骤不使用 CNB 令牌。它从公开地址重新下载四个附件，核对大小和 SHA-256，再校验 GitHub 安装器的版本信息。只对已经发布的同一版本更新两份清单。确认工作流中三个 CNB 步骤的实际结果，不能只看发版是否成功。
+5. 更新官网前先同步最新 `main`，按原流程从已核验的同版附件构建和发布网站。官网只在两个下载地址与构建输入一致时显示 CNB。中文页使用浏览器原生直连，多线下载仍在浏览器内校验。英文页保留独立的 China mirror。分别实际下载一次安装版和便携版并对照 GitHub SHA-256。
+
+只读复核可在仓库根目录使用 Node.js 22 或更高版本运行下列命令。将示例标签和仓库路径换成实际值。第一条只读取公开附件，第二条输出本地验收清单，不推送分支。
+
+```powershell
+node installer/cnb-release.mjs verify V2.0.13 Yourkaikai/Melos
+.\installer\publish-update-manifest.ps1 -Tag V2.0.13 -CnbRepository Yourkaikai/Melos -OutputFile artifacts\latest.cnb.checked.json
+```
+
+需要停用时，移除 Actions 变量，等待正在进行的镜像步骤结束。用同一正式版本的发布脚本按上文方式执行 `-Publish`，省略 `-CnbRepository`，并按无镜像清单重建官网。已下载的安装包仍按原始 SHA-256 校验。不要手改链接或降低校验要求。
+
+### CNB 备用更新清单
+
+备用清单需要单独发布。正式发布任务负责附件和 GitHub 清单，不会自动更新 CNB 的 melos-updates 分支。分支只放 latest.json。GitHub 的正式清单、Pages 和两份安装包均核对成功后，在可信的发布环境中同步 origin/main 与 origin/gh-pages，设置 `GITHUB_REPOSITORY`、`MELOS_CNB_REPOSITORY` 为 `Yourkaikai/Melos`，`GITHUB_REF_NAME` 为正式标签。通过密钥管理工具单独注入仅限该仓库的 `MELOS_CNB_MANIFEST_TOKEN`，权限为 `repo-code:rw`。运行 `node installer/cnb-manifest.mjs`。附件令牌保持原权限。首次上线前应核对分支保护，只允许发布账号写入。参考 [CNB Git 认证说明](https://docs.cnb.cool/zh/guide/git-access.html)。
+
+脚本对比主仓和 Pages 两份清单，只在内容一致时推送。确认匿名直读 [备用清单](https://cnb.cool/Yourkaikai/Melos/-/git/raw/melos-updates/latest.json) 与 GitHub 清单逐字节一致。相同内容重跑不会创建提交，拒绝降版或更换同版安装包。备用步骤失败时，原 GitHub 发布仍有效。尚未包含备用地址的旧客户端仍需要先手动升级一次。

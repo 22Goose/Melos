@@ -6,8 +6,10 @@ using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Views.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -15,6 +17,92 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class ArtworkRecoveryTests
 {
+    [STATestMethod]
+    public void Bug614_ReturnToSongDoesNotWaitForItsCancelledArtworkOrLoseTheNewRequest()
+    {
+        var pending = new List<(CancellationToken Token, TaskCompletionSource<BitmapImage?> Reply)>();
+        var builder = new MediaSnapshotBuilder((_, _, _, token) =>
+        {
+            var reply = new TaskCompletionSource<BitmapImage?>();
+            pending.Add((token, reply));
+            return reply.Task;
+        }, new LyricsService());
+        var notifications = 0;
+        builder.EnrichmentCompleted += () => notifications++;
+        ImageSource? Select(string title) => builder.GetOnlineArtwork("KuGou.exe", title, "Artist", null);
+        try
+        {
+            Select("A");
+            Select("B");
+            Select("A");
+            Assert.AreEqual(3, pending.Count);
+            Assert.IsTrue(pending[0].Token.IsCancellationRequested);
+            Assert.IsTrue(pending[1].Token.IsCancellationRequested);
+            pending[0].Reply.SetResult(new BitmapImage());
+            pending[1].Reply.SetResult(null);
+            Assert.IsNull(Select("A"));
+            Assert.AreEqual(3, pending.Count);
+            Assert.AreEqual(0, notifications);
+            var cover = new BitmapImage();
+            pending[2].Reply.SetResult(cover);
+            Assert.AreSame(cover, Select("A"));
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            builder.DisposeStandaloneLyrics();
+            foreach (var request in pending) request.Reply.TrySetCanceled();
+        }
+    }
+
+    [STATestMethod]
+    public void Bug614_ReturnToCachedCoverRetiresOtherSongsPendingRequest()
+    {
+        var delayed = new TaskCompletionSource<BitmapImage?>();
+        var cover = new BitmapImage();
+        CancellationToken outstanding = default;
+        var builder = new MediaSnapshotBuilder((title, _, _, token) =>
+        {
+            if (title == "A") return Task.FromResult<BitmapImage?>(cover);
+            outstanding = token;
+            return delayed.Task;
+        }, new LyricsService());
+        try
+        {
+            builder.GetOnlineArtwork("music", "A", "Artist", null);
+            builder.GetOnlineArtwork("music", "B", "Artist", null);
+            Assert.AreSame(cover, builder.GetOnlineArtwork("music", "A", "Artist", null));
+            Assert.IsTrue(outstanding.IsCancellationRequested);
+            delayed.SetResult(new BitmapImage());
+            Assert.AreEqual(1, builder.CachedArtworkCount);
+        }
+        finally
+        {
+            builder.DisposeStandaloneLyrics();
+            delayed.TrySetCanceled();
+        }
+    }
+
+    [STATestMethod]
+    public void Bug614_OnlineCoverAndMissCooldownBelongToTheRequestedAlbum()
+    {
+        var studio = new BitmapImage();
+        var live = new BitmapImage();
+        var builder = new MediaSnapshotBuilder((_, _, album, _) =>
+            Task.FromResult(album switch { "Studio" => studio, "Live" => live, _ => null }), new LyricsService());
+        ImageSource? Select(string? album) => builder.GetOnlineArtwork("music", "Same song", "Artist", album);
+        try
+        {
+            Assert.IsNull(Select(null));
+            Select("Studio");
+            Assert.AreSame(studio, Select("Studio"));
+            Select("Live");
+            Assert.AreSame(live, Select("Live"));
+            Assert.AreSame(studio, Select("Studio"));
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
     [STATestMethod]
     public void Bug573_BusyPanelQueuesOneRefreshWithoutRetainingEveryArtworkAndSkipsRetiredViews()
     {
@@ -128,6 +216,58 @@ public sealed class ArtworkRecoveryTests
     }
 
     [TestMethod]
+    public void Bug676_AppleMusicAlbumChangeCannotReuseAnEarlierEdition()
+    {
+        var first = MediaSnapshot.Disconnected with
+        {
+            SourceId = AppleMusicTimeline.SourceId, IsConnected = true, Title = "Same", Artist = "Singer",
+            LyricsAlbum = "First"
+        };
+        var next = first with { LyricsAlbum = "Second" };
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(first, next));
+        Assert.IsTrue(MediaSessionService.NeedsAppleArtworkCheck(next, first));
+        Assert.IsFalse(MediaSessionService.NeedsAppleArtworkCheck(next, next with { Position = 123 }));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", "First"));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", null));
+        Assert.IsFalse(MediaSessionService.MatchesAppleArtworkReadback(first, "Same", "Singer", "Second"));
+        Assert.IsTrue(MediaSessionService.MatchesAppleArtworkReadback(next, "Same", "Singer", "Second"));
+        Assert.IsTrue(RecordingAlbum.Conflicts("First", "Second"));
+        Assert.IsFalse(RecordingAlbum.Conflicts(null, "Second"));
+        Assert.IsFalse(RecordingAlbum.Conflicts("Second - Single", "Second"));
+    }
+
+    [STATestMethod]
+    public void Bug677_NetEaseThumbnailOnlyCorrectionsCanArriveAfterTheDelayedCheck()
+    {
+        var old = new DrawingImage();
+        var corrected = new DrawingImage();
+        ImageSource? shown = old;
+        var current = ("Same", "Singer", "Second");
+        foreach (var thumbnail in new DrawingImage?[] { old, null, corrected, null })
+        {
+            if (MediaSessionService.ShouldRefreshArtworkAfterMetadata("cloudmusic.exe", current, current,
+                    shown is not null, hasNetEaseThumbnail: thumbnail is not null))
+                shown = MediaSnapshotBuilder.SelectRetainedArtworkAfterDecode(shown, thumbnail);
+        }
+        Assert.AreSame(corrected, shown);
+        var system = MediaSnapshot.Disconnected with
+        {
+            SourceId = "cloudmusic.exe", IsConnected = true, Title = "Same", Artist = "Singer",
+            Artwork = old, LyricsAlbum = "First"
+        };
+        var client = system with
+        {
+            SourceId = NetEaseMediaProvider.MemoryPlayerSourceId, Artwork = null,
+            LyricsAlbum = "Second", NetEaseRecordingId = "202"
+        };
+        Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, client));
+        Assert.IsNull(MediaSessionService.ResolveMergedProviderArtwork(system, client));
+        Assert.AreSame(old, MediaSessionService.ResolveMergedProviderArtwork(system, client with { LyricsAlbum = "" }));
+        Assert.AreSame(corrected, MediaSessionService.ResolveMergedProviderArtwork(
+            system with { Artwork = corrected, LyricsAlbum = "Second" }, client));
+    }
+
+    [TestMethod]
     public void Bug572_BusyAppleReadDefersVerificationOnceWithoutReplacingTheCommand()
     {
         var reads = new NativeSnapshotReads();
@@ -172,6 +312,8 @@ public sealed class ArtworkRecoveryTests
             source.IndexOf("private async Task PublishNetEaseReadbackAsync", StringComparison.Ordinal)];
         int check = refresh.IndexOf("!MatchesAppleArtworkReadback(", StringComparison.Ordinal);
         Assert.IsTrue(check > 0 && check < refresh.IndexOf("metadata.SeedFromExternalRead(", StringComparison.Ordinal));
+        int empty = refresh.IndexOf("verifyArtwork && properties.Thumbnail is null", StringComparison.Ordinal);
+        Assert.IsTrue(empty > 0 && empty < refresh.IndexOf("metadata.SeedFromExternalRead(", StringComparison.Ordinal));
         StringAssert.Contains(refresh, "BuildNativeSnapshot(selected, current, cachedProperties)");
     }
 

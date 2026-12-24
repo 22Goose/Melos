@@ -9,6 +9,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Pages;
@@ -60,6 +61,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     {
         _isUnloaded = false;
         AttachListeners();
+        UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
         CheckSubmittedTrack(_mediaSessionService.CurrentSnapshot);
         UpdateLocalizedFallbackText();
         UpdateSystemAnimationWarning();
@@ -70,6 +72,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     {
         _isUnloaded = true;
         DetachListeners();
+        CloseComparison();
         ResetShareLookup();
     }
 
@@ -80,6 +83,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
 
         _listenersAttached = true;
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
+        SettingsManager.SettingsChanged += OnChoiceSettingsChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         Translations.LanguageChanged += OnLanguageChanged;
     }
@@ -91,6 +95,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
 
         _listenersAttached = false;
         _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
+        SettingsManager.SettingsChanged -= OnChoiceSettingsChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
     }
@@ -105,7 +110,13 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) =>
-        Dispatcher.BeginInvoke(UpdateLocalizedFallbackText);
+        Dispatcher.BeginInvoke(() =>
+        {
+            UpdateLocalizedFallbackText();
+            if (_isUnloaded) return;
+            UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
+            if (_comparison is not null) RenderChoices();
+        });
 
     private void UpdateSystemAnimationWarning() =>
         SystemAnimationWarningCard.Visibility = SystemParameters.ClientAreaAnimation
@@ -179,6 +190,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
 
     private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot)
     {
+        UpdateChoiceRow(snapshot);
         if (!CheckSubmittedTrack(snapshot)) return;
         if ((_activeShareLookup?.Generation ?? _retryShareGeneration) is long generation &&
             !_mediaSessionService.IsSharedLyricsContextCurrent(generation))
@@ -247,6 +259,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         if (_isUnloaded || SodaShareButton?.IsEnabled == false)
             return;
 
+        CloseComparison();
         if (_retryShareGeneration is long previous && !_mediaSessionService.IsSharedLyricsContextCurrent(previous))
         {
             RejectShareLookup("Lyrics.SodaShare.Mismatch");

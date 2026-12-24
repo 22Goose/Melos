@@ -18,6 +18,56 @@ public sealed class QQMusicDesktopCatalogTests
         "별, 불, 밤 이런 것들 (星,火,夜这些东西)", 190.386, null);
 
     [TestMethod]
+    [DataRow("My Soul, Your Beats!", "My Soul, Your Beats!", "Lia", "りあ", "My Soul, Your Beats! / Brave Song", "My Soul, Your Beats!/Brave Song", 275)]
+    [DataRow("君の文字 (你的字)", "君の文字", "熊木杏里", "くまき あんり", "Charlotte Original Soundtrack (夏洛特 原声带)", "Charlotte Original Soundtrack", 355)]
+    public void Bug647_QqReadingsBelongToEachCreditAcrossAllNativePaths(
+        string title, string original, string vocalist, string reading, string displayAlbum, string album, int seconds)
+    {
+        var artist = $"VISUAL ARTS/Key Sounds Label (キー・サウンズ・レーベル)/{vocalist}（{reading}）";
+        var request = new LyricsRequest(title, artist, displayAlbum, seconds, null, SourceAppId: "QQMusic.exe");
+        var song = new Song(1, "mid", original, null, seconds,
+            [new("VISUAL ARTS", null), new("Key Sounds Label", null), new(vocalist, null)], new(album, null));
+        string[] names = ["VISUAL ARTS", "Key Sounds Label", vocalist];
+        StringAssert.Contains(BuildQuery(request), "VISUAL ARTS Key Sounds Label " + vocalist);
+        Assert.AreEqual(original + " " + vocalist, BuildAlbumFreeQuery(request));
+        Assert.AreEqual("mid", SelectRecording(request, [song]).Candidate?.Mid);
+        Assert.IsTrue(QQMusicCatalogLookup.MatchesRecording(request, original, names, album, seconds * 1000));
+        foreach (var invalid in new[] {
+            request with { MatchStrictness = LyricsMatchStrictness.Exact },
+            request with { Artist = artist.Replace(vocalist, "Other") },
+            request with { Artist = vocalist },
+            request with { DurationSeconds = null },
+            request with { DurationSeconds = seconds + 5 },
+            request with { Album = "Different" }
+        })
+        {
+            Assert.IsNull(SelectRecording(invalid, [song]).Candidate);
+            Assert.IsFalse(QQMusicCatalogLookup.MatchesRecording(invalid, original, names, album, seconds * 1000));
+        }
+        foreach (string suffix in new[] { " (Live)", " (カラオケ)", " (インスト)", " (Instrumental)", " (りあ)" })
+        {
+            Assert.IsNull(SelectRecording(request, [song with { Title = original + suffix }]).Candidate);
+            Assert.IsFalse(QQMusicCatalogLookup.MatchesRecording(request, original + suffix, names, album, seconds * 1000));
+        }
+        Assert.IsFalse(SameArtist("熊木杏里 (Live)", "熊木杏里", true));
+        Assert.IsFalse(SameArtist("Lia (りあ)", "Lia (ほか)", true));
+        Assert.IsFalse(SameArtist("Lia (りあ)", "りあ", true));
+        Assert.IsTrue(SameArtist("熊木杏里 (Anri Kumaki)", "熊木杏里", true));
+    }
+
+    [TestMethod]
+    public void Bug647_DifferentDiscNumberCanOnlyBeIgnoredForUniqueTimedBalancedHit()
+    {
+        var request = Duplicate with { QQTrackNumber = 50 };
+        var row = Row(1, "mid", request.Title, request.Artist, request.Album, 247) with
+            { IndexAlbum = System.Text.Json.JsonSerializer.SerializeToElement(8) };
+        Assert.AreEqual("mid", SelectRecording(request, [row, row]).Candidate?.Mid);
+        Assert.IsTrue(SelectRecording(request, [row, row with { Id = 2, Mid = "other" }]).Ambiguous);
+        Assert.IsNull(SelectRecording(request with { DurationSeconds = null }, [row]).Candidate);
+        Assert.IsNull(SelectRecording(request with { MatchStrictness = LyricsMatchStrictness.Strict }, [row]).Candidate);
+    }
+
+    [TestMethod]
     public async Task NativeSearchIncludesAlbumAndDoesNotSelectWrongSameTitleRelease()
     {
         using var handler = new CatalogResponse();

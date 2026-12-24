@@ -14,6 +14,7 @@ public sealed class LyricsService
     public static readonly TimeSpan DefaultPerSourceBudget = TimeSpan.FromSeconds(3.5);
     public static readonly TimeSpan DefaultTotalBudget = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan PreferredHeadStart = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan QqDesktopHeadStart = TimeSpan.FromMilliseconds(650);
 
     internal MusicPlayer2LocalLyrics LocalLyrics { get; init; } = new();
     private readonly IReadOnlyList<ILyricsProvider> _providers;
@@ -37,6 +38,56 @@ public sealed class LyricsService
     public Task<LyricsResult?> GetLyricsAsync(LyricsRequest request, CancellationToken cancellationToken) =>
         GetLyricsAsync(request, cancellationToken, onPlayableLyrics: null);
 
+    // Kugou has three serial network phases. Borrow spare time only inside the
+    // existing total deadline. Explicit per-source budgets always take priority.
+    private TimeSpan ProviderBudget(ILyricsProvider provider, TimeSpan remaining, bool automatic = false)
+    {
+        if (_perSourceBudget == DefaultPerSourceBudget &&
+            (provider.SourceName == LyricsSourceCatalog.Kugou || automatic && provider is LrclibLyricsProvider))
+            return remaining;
+        return remaining < _perSourceBudget ? remaining : _perSourceBudget;
+    }
+
+    private static LyricsRequest Prepare(LyricsRequest request, AppSettings settings) => request with
+    {
+        MatchStrictness = settings.LyricsMatchStrictness,
+        FilterInfoLines = settings.LyricsInfoLineFilterEnabled,
+        ArtistSeparators = settings.LyricsArtistSeparators.Separators
+    };
+
+    private ILyricsProvider[] Sources(LyricsRequest request, AppSettings settings, out string? preferred)
+    {
+        bool byId = !string.IsNullOrWhiteSpace(request.NetEaseSongId);
+        var available = byId ? _providers : _providers.Where(p => p.SourceName != LyricsSourceCatalog.NetEase).ToArray();
+        return LyricsSourcePolicy.ResolveActive(available, settings.LyricsSource,
+            byId ? "cloudmusic" : request.SourceAppId, out preferred).ToArray();
+    }
+
+    // Only an explicit click opens the full comparison. Automatic playback keeps
+    // its fast native path and the user's matching / source restrictions.
+    internal async Task<IReadOnlyList<LyricsAlternative>> FindAlternativesAsync(
+        LyricsRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.Title)) return [];
+        var settings = SettingsManager.Current;
+        request = Prepare(request, settings);
+        var providers = Sources(request, settings, out _).DistinctBy(p => p.SourceName).ToArray();
+        var results = await Task.WhenAll(providers.Select(p =>
+            TryProviderAsync(p, request, ProviderBudget(p, _totalBudget), cancellationToken))).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var choices = new List<LyricsAlternative>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (results[i] is not { } result || !LyricsAlternative.CanDisplay(result)) continue;
+            // A native ID and search can resolve to the very same recording.
+            if (!string.IsNullOrWhiteSpace(result.TimingKey) && !seen.Add(result.TimingKey)) continue;
+            choices.Add(new(providers[i].SourceName, result));
+        }
+        return choices;
+    }
+
     internal async Task<LyricsResult?> GetLyricsAsync(
         LyricsRequest request,
         CancellationToken cancellationToken,
@@ -44,14 +95,25 @@ public sealed class LyricsService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var settings = SettingsManager.Current;
-        var hasNetEaseId = !string.IsNullOrWhiteSpace(request.NetEaseSongId);
-        request = request with
+        request = Prepare(request, settings);
+        var providers = Sources(request, settings, out var preferred);
+        var choice = SongLyricsChoice.Find(settings, request);
+        int chosenIndex = choice is null ? -1 : Array.FindIndex(providers, p => p.SourceName == choice.Provider);
+        var startedAt = Stopwatch.GetTimestamp();
+        Task<LyricsResult?>? chosenLookup = null;
+        if (chosenIndex >= 0)
         {
-            MatchStrictness = settings.LyricsMatchStrictness,
-            FilterInfoLines = settings.LyricsInfoLineFilterEnabled,
-            ArtistSeparators = settings.LyricsArtistSeparators.Separators
-        };
-        // Read the active local recording first, including when all online catalogs are disabled.
+            // Revalidate the recording before honoring a saved choice. A replacement
+            // search hit must earn its place in the usual ranking, with no second query.
+            var preferredBudget = ProviderBudget(providers[chosenIndex], _totalBudget);
+            if (providers.Length > 1 && preferredBudget > _perSourceBudget)
+                preferredBudget = TimeSpan.FromTicks(Math.Max(_perSourceBudget.Ticks, (_totalBudget - _perSourceBudget).Ticks));
+            chosenLookup = TryProviderAsync(providers[chosenIndex], request, preferredBudget, cancellationToken);
+            var chosen = await chosenLookup.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (chosen?.TimingKey == choice!.Entry && LyricsAlternative.CanDisplay(chosen)) return chosen;
+        }
+        // Local lyrics still work with every online catalog disabled.
         if (MusicPlayer2LocalLyrics.Supports(request.SourceAppId))
         {
             var local = await LocalLyrics.FindAsync(request, cancellationToken);
@@ -59,13 +121,8 @@ public sealed class LyricsService
             if (local is not null) return local;
         }
 
-        // The memory reader can identify a recording by NetEase song ID even without an SMTC session.
-        var sourceAppId = hasNetEaseId ? "cloudmusic" : request.SourceAppId;
-        var available = hasNetEaseId ? _providers : _providers.Where(p => p.SourceName != LyricsSourceCatalog.NetEase).ToArray();
-        var providers = LyricsSourcePolicy.ResolveActive(available, settings.LyricsSource, sourceAppId, out var preferred).ToArray();
         if (providers.Length == 0) return null;
 
-        var startedAt = Stopwatch.GetTimestamp();
         var order = providers.Select(provider => provider.SourceName).ToArray();
         var nativeIndex = Array.IndexOf(order, preferred);
         var firstIsQQ = order[0] == LyricsSourceCatalog.QQMusic;
@@ -85,7 +142,14 @@ public sealed class LyricsService
             var first = Query(0);
             if ((nativeIndex == 0 || firstIsQQ) && !first.IsCompleted && providers.Length > 1)
             {
-                var headStart = TimeSpan.FromTicks(Math.Min(PreferredHeadStart.Ticks, _perSourceBudget.Ticks / 4));
+                // QQ desktop normally needs both a catalog match and a QRC request. Give those
+                // two calls a chance to finish before sending the track to four more catalogs.
+                // An early miss releases all backups immediately, even with a short custom budget.
+                var window = nativeIndex == 0 && firstIsQQ &&
+                    string.Equals(request.SourceAppId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)
+                    ? QqDesktopHeadStart : PreferredHeadStart;
+                var headStart = TimeSpan.FromTicks(Math.Min(window.Ticks,
+                    Math.Min(_perSourceBudget.Ticks, _totalBudget.Ticks) / 4));
                 await Task.WhenAny(first, Task.Delay(headStart, lookup.Token));
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -100,13 +164,14 @@ public sealed class LyricsService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var next = Task.WhenAny(pending.Values);
-                if (pending.Count == 1 && candidates.Count > 0 &&
-                    providers[pending.Keys.First()] is LrclibLyricsProvider && !next.IsCompleted)
+                if (candidates.Count > 0 && !next.IsCompleted && pending.Keys.All(i =>
+                    providers[i] is LrclibLyricsProvider || providers[i].SourceName == LyricsSourceCatalog.Kugou))
                 {
                     // Never make a usable match wait past the normal window for the slow catalog.
                     var wait = _perSourceBudget - Stopwatch.GetElapsedTime(startedAt);
-                    if (wait <= TimeSpan.Zero || nativeLines is not null ||
-                        candidates.Any(c => c.Result.MatchScore > LrclibLyricsProvider.TimelineScoreCeiling))
+                    if (wait <= TimeSpan.Zero || (pending.Count == 1 &&
+                        providers[pending.Keys.First()] is LrclibLyricsProvider &&
+                        (nativeLines is not null || candidates.Any(c => c.Result.MatchScore > LrclibLyricsProvider.TimelineScoreCeiling))))
                         break;
                     try { await next.WaitAsync(wait, lookup.Token); }
                     catch (TimeoutException) { break; }
@@ -179,13 +244,10 @@ public sealed class LyricsService
 
         Task<LyricsResult?> Query(int index)
         {
+            if (index == chosenIndex && chosenLookup is not null) return chosenLookup;
             var remaining = _totalBudget - Stopwatch.GetElapsedTime(startedAt);
-            // A cold LRCLIB connection can outlast a domestic source. Only use spare total
-            // time when the normal search would otherwise return nothing. Respect custom budgets.
-            var budget = providers[index] is LrclibLyricsProvider && _perSourceBudget == DefaultPerSourceBudget
-                ? remaining : _perSourceBudget;
             return remaining > TimeSpan.Zero
-                ? TryProviderAsync(providers[index], request, remaining < budget ? remaining : budget, lookup.Token)
+                ? TryProviderAsync(providers[index], request, ProviderBudget(providers[index], remaining, automatic: true), lookup.Token)
                 : Task.FromResult<LyricsResult?>(null);
         }
 

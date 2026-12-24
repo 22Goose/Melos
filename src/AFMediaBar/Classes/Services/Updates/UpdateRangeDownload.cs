@@ -25,7 +25,9 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
         internal readonly long Offset = offset;
         internal readonly byte[] Buffer = buffer;
         internal volatile int Read;
+        internal volatile int Route;
         internal Task<bool> Transfer = null!;
+        internal int Attempt;
         internal Pending? Backup;
     }
 
@@ -45,6 +47,8 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
     private Task? _tick;
     private Pending? _extra;
     private TimeSpan? _aloneSince;
+    private int _aloneAttempt;
+    private long _aloneReceived;
 
     // More parallelism is useful only for large, resumable packages. Keep the
     // single-source, conservative path when no strong validator is available.
@@ -120,14 +124,32 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
             var part = _active[i];
             // Only the winner can write or count this range. The other buffer
             // stays private until its reader has been canceled and joined.
+            // Sample the original once. It can finish as the loser between
+            // checking the rescue and deciding which buffer to consume.
+            bool ready = part.Transfer.IsCompleted;
             if (part.Backup is { } backup && (backup.Transfer.IsCompletedSuccessfully && backup.Transfer.Result ||
-                part.Transfer.IsCompletedSuccessfully && !part.Transfer.Result))
+                ready && part.Transfer.IsCompletedSuccessfully && !part.Transfer.Result))
             {
                 _extra = part;
                 part = _active[i] = backup;
+                ready = backup.Transfer.IsCompleted;
             }
-            if (!part.Transfer.IsCompleted) continue;
+            if (!ready) continue;
             var complete = await part.Transfer.ConfigureAwait(false);
+            if (_active.Count == 1) _aloneSince = null;
+            // A second scheduling turn already exists for a failed interval.
+            // With a strong ETag, retain its validated prefix and same buffer.
+            // Never reuse a buffer while a rescue might still own it.
+            if (!complete && Resumable && received < part.Offset + part.Read &&
+                part.Read > 0 && part.Offset + part.Read < part.End &&
+                part.Backup is null && !_failures.ContainsKey(part.End) && !_stop!.IsCancellationRequested)
+            {
+                _failures[part.End] = 1;
+                var retry = new Pending(part.End, part.Offset, part.Buffer) { Read = part.Read };
+                retry.Transfer = GetBlockAsync(retry, FastestRoute(), _stop.Token);
+                _active[i] = retry;
+                continue;
+            }
             _active.RemoveAt(i);
             _free.Push(part.Buffer);
             if (received >= part.End) continue;
@@ -165,7 +187,10 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
             if (_saved.Contains(end) || _failures.GetValueOrDefault(end) >= 2 || IsPending(end)) continue;
             _stop ??= CancellationTokenSource.CreateLinkedTokenSource(token);
             if (!_free.TryPop(out var buffer)) buffer = GC.AllocateUninitializedArray<byte>(Block);
-            _routes ??= plan is null || _tag is null ? [url] :
+            // CNB object tags differ from GitHub's even for identical bytes.
+            // Keep its ranges on the same origin. Whole-file failover is separate.
+            _routes ??= plan is null || _tag is null || url.StartsWith("https://cnb.cool/", StringComparison.OrdinalIgnoreCase)
+                ? [url] :
                 [url, .. plan.Where(s => s.IsAccelerated && s.Url != url).Take(MaxRoutes - 1).Select(s => s.Url)];
             var part = new Pending(end, Math.Max(end - Block, received), buffer);
             int first = _nextRoute++;
@@ -178,28 +203,55 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
 
     private void HelpLastBlock(long received, TimeSpan elapsed)
     {
-        // At most one extra request per package. Borrow an idle buffer only
-        // when a single straggler holds up the final 2 MiB or less.
+        // One rescue per package, using an idle buffer. A stalled 4 MiB block
+        // may never reach the old 2 MiB threshold before the request times out.
         if (_extra is not null) return;
-        if (_active.Count != 1 || _active[0].End != _size - CompletedBytes ||
-            _size - ReceivedBytes(received) > 2 * MiB)
+        if (_active.Count != 1 || _active[0].End != _size - CompletedBytes)
         {
             _aloneSince = null;
             return;
         }
-        _aloneSince ??= elapsed;
         var last = _active[0];
-        int read = last.Read;
-        if (elapsed - _aloneSince < TimeSpan.FromSeconds(1.5) || last.Transfer.IsCompleted ||
-            received >= last.End || last.Offset + read >= last.End || !_free.TryPop(out var buffer)) return;
+        lock (last)
+        {
+            long through = Math.Max(received, last.Offset + last.Read);
+            // BUG-634. A normal retry may already have taken over the gap.
+            // Give that request its own grace period before racing it.
+            if (_aloneSince is null || _aloneAttempt != last.Attempt)
+            {
+                _aloneSince = elapsed;
+                _aloneAttempt = last.Attempt;
+                _aloneReceived = through;
+            }
+            int read = last.Read;
+            var seconds = (elapsed - _aloneSince.Value).TotalSeconds;
+            if (seconds < 1.5 || last.Transfer.IsCompleted || received >= last.End || last.Offset + read >= last.End)
+                return;
+            // Keep a rolling window. A fast burst from the prefix or this
+            // worker must not hide a subsequent stall near 99%.
+            if (through - _aloneReceived > seconds * 512 * 1024)
+            {
+                _aloneSince = elapsed;
+                _aloneReceived = through;
+                return;
+            }
+            int alternate = FastestRoute(exclude: last.Route);
+            // Only a proven, different route can take on a larger rescue.
+            if ((last.End - through > 2 * MiB && alternate < 0) || !_free.TryPop(out var buffer)) return;
 
-        // Read publishes an immutable prefix. The matching strong ETag lets
-        // the second connection start precisely where those bytes end.
-        long offset = Math.Max(last.Offset, received);
-        int copied = (int)Math.Max(0, last.Offset + read - offset);
-        last.Buffer.AsSpan((int)(offset - last.Offset), copied).CopyTo(buffer);
-        _extra = last.Backup = new Pending(last.End, offset, buffer) { Read = copied };
-        _extra.Transfer = GetBlockAsync(_extra, FastestRoute(), _stop!.Token, attempts: 1);
+            // Read publishes an immutable prefix. The matching strong ETag lets
+            // the second connection start precisely where those bytes end.
+            long offset = Math.Max(last.Offset, received);
+            int copied = (int)Math.Max(0, last.Offset + read - offset);
+            last.Buffer.AsSpan((int)(offset - last.Offset), copied).CopyTo(buffer);
+            var backup = new Pending(last.End, offset, buffer) { Read = copied };
+            var stop = _stop!.Token;
+            // Publish the task atomically with claiming the gap. No HTTP handler
+            // runs under this lock, including handlers completing synchronously.
+            backup.Transfer = Task.Run(() => GetBlockAsync(backup, alternate < 0 ? FastestRoute() : alternate,
+                stop, attempts: 1));
+            _extra = last.Backup = backup;
+        }
     }
 
     private bool IsPending(long end)
@@ -211,11 +263,17 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
 
     // Measurements live for one download only. Include connection setup so
     // that a quick response header followed by a long wait can't win.
-    private int FastestRoute()
+    private int FastestRoute(int exclude = -1)
     {
-        int best = 0;
-        for (int i = 1; i < _routes!.Length; i++)
-            if (Volatile.Read(ref _rates[i]) > Volatile.Read(ref _rates[best])) best = i;
+        int best = exclude < 0 ? 0 : -1;
+        double fastest = 0;
+        for (int i = 0; i < _routes!.Length; i++)
+        {
+            double rate = Volatile.Read(ref _rates[i]);
+            if (i == exclude || rate <= fastest) continue;
+            best = i;
+            fastest = rate;
+        }
         return best;
     }
 
@@ -228,9 +286,23 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
         int step = 1;
         for (var attempt = 0; attempt < attempts && !stop.IsCancellationRequested; attempt++)
         {
+            if (attempt > 0)
+            {
+                Pending? backup;
+                lock (part)
+                {
+                    part.Attempt = attempt;
+                    backup = part.Backup;
+                }
+                // The backup uses its own buffer. If it failed, resume from this
+                // reader's saved offset, keeping the same retry limit.
+                if (backup is not null && (await backup.Transfer.ConfigureAwait(false) || stop.IsCancellationRequested))
+                    return false;
+            }
             if (Resumable && attempt == 1 && routes.Length == 3 && (first + 2) % 3 == FastestRoute())
                 step = 2;
             var route = (first + attempt * step) % routes.Length;
+            part.Route = route;
             var started = Stopwatch.GetTimestamp();
             try
             {

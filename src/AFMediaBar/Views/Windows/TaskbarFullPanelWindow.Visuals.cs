@@ -82,16 +82,18 @@ public partial class TaskbarFullPanelWindow
 
     private void UpdatePlaybackMotion()
     {
-        if (PlayButton is null || _clickForeground.HasValue) return;
-        var motion = ResolvePanelMotion();
+        if (PlayButton is null || _surfaceDisposed || _clickForeground.HasValue) return;
+        var content = ResolveContentMotion();
+        var motion = TransitionFor(content, LightTaskbarEffects);
         double strength = PanelMotionStrength;
         bool playing = !_isClosing && IsVisible && _snapshot.IsConnected &&
             (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
 
         UpdateMusicLightSubscription();
         UpdateMelodyStageRendering();
-        PanelGradFlow.SetPlayback(playing && motion.UseContinuousMotion && !SystemParameters.HighContrast, PanelMotionStrength,
-            motion.UseContinuousMotion && IsVisible && !_isClosing && !SystemParameters.HighContrast);
+        // BUG-654: the selected material is content, independent of the taskbar host.
+        bool materialActive = content.UseContinuousMotion && IsVisible && !_isClosing && !SystemParameters.HighContrast;
+        PanelGradFlow.SetPlayback(playing && materialActive, strength, materialActive);
 
         PlayButton.ApplyTemplate();
         if (PlayButton.Template.FindName("PlaybackAura", PlayButton) is not UIElement aura) return;
@@ -130,7 +132,9 @@ public partial class TaskbarFullPanelWindow
 
     private void StopPlaybackMotion()
     {
-        StopPanelGlowFlowForClose();
+        // Preserve the shader, time and pointer host across display sleep and live preference changes.
+        // OnClosed tears down the surface once the window is actually retired.
+        PanelGradFlow?.SetPlayback(false, PanelMotionStrength);
         StopMusicLight();
         StopMelodyStageRendering(resetVisual: true);
         _playbackAura?.BeginAnimation(OpacityProperty, null);

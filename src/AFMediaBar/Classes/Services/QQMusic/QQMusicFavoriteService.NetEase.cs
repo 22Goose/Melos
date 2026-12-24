@@ -87,8 +87,17 @@ public sealed partial class QQMusicFavoriteService
             QQMusicFavoriteResolveKey.Build("NetEaseCloud", snapshot.Title, snapshot.Artist, snapshot.Duration), snapshot);
 
     // 同名同长的录音也可能有不同红心。 / Identical labels and durations can have different hearts.
-    private static string WithNetEaseRecording(string key, MediaSnapshot snapshot) =>
-        PlaybackIdentity.From(snapshot).NetEaseRecordingId is { } id ? $"{key}\u001f{id}" : key;
+    private static string WithNetEaseRecording(string key, MediaSnapshot snapshot)
+    {
+        if (PlaybackIdentity.From(snapshot).NetEaseRecordingId is { } id)
+        {
+            key = $"{key}\u001f{id}";
+            if (!id.StartsWith(NetEaseMediaProvider.CaptionIdentityPrefix, StringComparison.Ordinal)) return key;
+        }
+        // A caption-derived ID contains only title and artist, just like an SMTC track without an ID.
+        var album = RecordingAlbum.From(snapshot.LyricsAlbum);
+        return album.Name is null ? key : $"{key}\u001falbum\u001f{album.Name}\u001f{album.Rating}";
+    }
 
     private bool EvaluateNetEaseCloudFavoriteUnlocked(MediaSnapshot snapshot, AppSettings settings)
     {

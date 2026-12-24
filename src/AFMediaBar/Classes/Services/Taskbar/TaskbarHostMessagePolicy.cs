@@ -11,6 +11,19 @@ public static class TaskbarHostMessagePolicy
 {
     private const int ObjIdClient = -4;
 
+    // A top-level tray is a child of the desktop for accessibility events. Raising it
+    // can report only a reorder of the desktop's client, with no event on the tray.
+    internal static bool IsDesktopReorder(uint type, nint hwnd, int objectId, int childId) =>
+        type == NativeMethods.EVENT_OBJECT_REORDER && objectId == ObjIdClient && childId == 0 &&
+        hwnd != 0 && hwnd == NativeMethods.GetDesktopWindow();
+
+    // Focus may belong to a child button. A repaint/reorder of that button
+    // alone is not evidence that the tray's top-level Z order changed.
+    internal static bool IsDockOrderEvent(uint type, bool tray, bool focusedChild) =>
+        tray && type is NativeMethods.EVENT_SYSTEM_FOREGROUND or NativeMethods.EVENT_OBJECT_SHOW or
+            NativeMethods.EVENT_OBJECT_REORDER or NativeMethods.EVENT_OBJECT_FOCUS ||
+        focusedChild && type == NativeMethods.EVENT_OBJECT_FOCUS;
+
     // Shell buttons can be added, removed or regrouped without moving the tray itself.
     // Ignore focus, selection and progress changes inside the same WinEvent range.
     internal static bool IsLayoutEvent(uint type, int objectId) =>
@@ -51,17 +64,15 @@ public static class TaskbarHostMessagePolicy
     public static bool ShouldCancelDrag(int message) => message is WmCancelMode or WmCaptureChanged;
 
     /// <summary>
-    /// 判断消息是否要求立刻释放任务栏宿主及其子控件上的所有鼠标捕获（涵盖 <c>WM_CANCELMODE</c>、<c>WM_CAPTURECHANGED</c> 与应用切走时的 <c>WM_ACTIVATEAPP(0)</c>），
-    /// 防止 <c>SetParent</c> 共享输入队列残留捕获导致整条任务栏无法点击。
-    /// Determines whether a message requires immediately releasing all mouse captures on the taskbar host and child controls
-    /// (covering <c>WM_CANCELMODE</c>, <c>WM_CAPTURECHANGED</c>, and deactivation <c>WM_ACTIVATEAPP(0)</c>) so shared <c>SetParent</c> input queues never freeze the taskbar.
+    /// 在系统取消操作、捕获转移或应用失去激活时释放控件的鼠标捕获。
+    /// Release pointer capture when input is cancelled, transferred or deactivated.
     /// </summary>
     public static bool ShouldReleasePointerCapture(int message, nint wParam) =>
         message is WmCancelMode or WmCaptureChanged || (message == WmActivateApp && wParam == nint.Zero);
 
     /// <summary>
-    /// 判断消息是否应直接返回 <c>MA_NOACTIVATE</c>，防止 <c>WS_CHILD</c> 将 <c>WM_MOUSEACTIVATE</c> 同步转发给 <c>Shell_TrayWnd</c> 引发跨进程焦点争抢与死锁。
-    /// Determines whether a message should return <c>MA_NOACTIVATE</c> directly so a <c>WS_CHILD</c> never forwards <c>WM_MOUSEACTIVATE</c> synchronously to <c>Shell_TrayWnd</c>.
+    /// 点击独立胶囊时保留原窗口的焦点。
+    /// Keep focus with the active application when pressing the independent popup.
     /// </summary>
     public static bool ShouldPreventMouseActivation(int message) => message == WmMouseActivate;
 

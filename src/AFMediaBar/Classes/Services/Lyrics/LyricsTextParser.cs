@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using AFMediaBar.Classes.Models;
 using Lyricify.Lyrics.Helpers;
 using Lyricify.Lyrics.Helpers.Optimization;
@@ -22,7 +24,7 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 /// translation and romanization text by timestamp with a 500 ms tolerance (never carrying a previous line forward), and
 /// completing line and syllable end times (<see cref="LyricTimingPolicy"/>).
 /// </summary>
-public static class LyricsTextParser
+public static partial class LyricsTextParser
 {
     /// <summary>独立译文文本与主行匹配时允许的最大时间差（秒）。
     /// Maximum time difference in seconds allowed when matching separately supplied translation text to a main line.</summary>
@@ -78,10 +80,6 @@ public static class LyricsTextParser
 
         var track = CreateTrackMetadata(request, durationSeconds);
         var dropMask = filterInfoLines ? ResolveDropMask(data.Lines, track) : new bool[data.Lines.Count];
-        var translations = ParseTimestampedText(translationText);
-        var romanizations = ParseTimestampedText(romanizationText);
-        var fallbackTranslations = ParseTimestampedText(fallbackTranslation);
-        var fallbackRomanizations = ParseTimestampedText(fallbackRomanization);
         var drafts = new List<LyricLineDraft>(data.Lines.Count);
 
         for (var i = 0; i < data.Lines.Count; i++)
@@ -116,15 +114,13 @@ public static class LyricsTextParser
                 continue;
             }
 
-            var translation = CleanSecondaryLyricText(DecodeText(ResolveInlineTranslation(line), rawType) ?? FindNearbyText(translations, start) ?? FindNearbyText(fallbackTranslations, start));
-            var romanization = CleanSecondaryLyricText(DecodeText(ResolveInlineRomanization(line), rawType) ?? FindNearbyText(romanizations, start) ?? FindNearbyText(fallbackRomanizations, start));
             drafts.Add(new LyricLineDraft(
                 start,
                 line.EndTime is { } endMilliseconds ? endMilliseconds / 1000d : null,
                 text,
                 ResolveWords(line, rawType, text),
-                translation,
-                romanization,
+                CleanSecondaryLyricText(DecodeText(ResolveInlineTranslation(line), rawType)),
+                CleanSecondaryLyricText(DecodeText(ResolveInlineRomanization(line), rawType)),
                 line.SubLine is not null));
         }
 
@@ -134,102 +130,117 @@ public static class LyricsTextParser
             return new LyricDocument([], syncType == LyricsSyncType.Unknown ? LyricsSyncType.Unsynced : syncType, formatName);
         }
 
+        // Only surviving, non-empty lines can own a translation. In particular, a
+        // discarded loading message must not absorb the first sung line's text.
+        if (translationText is not null || romanizationText is not null || fallbackTranslation is not null || fallbackRomanization is not null)
+        {
+            static int Milliseconds(LyricLineDraft draft) => (int)Math.Round(draft.Start * 1000);
+            int[] starts = drafts.Where(d => d.Text.Length > 0).Select(Milliseconds).Order().ToArray();
+            var translations = MatchTimestampedText(translationText, starts);
+            var romanizations = MatchTimestampedText(romanizationText, starts);
+            var fallbackTranslations = MatchTimestampedText(fallbackTranslation, starts);
+            var fallbackRomanizations = MatchTimestampedText(fallbackRomanization, starts);
+            for (var i = 0; i < drafts.Count; ++i)
+            {
+                var draft = drafts[i];
+                if (draft.Text.Length == 0) continue;
+                int ms = Milliseconds(draft);
+                drafts[i] = draft with
+                {
+                    Translation = draft.Translation ?? translations?.GetValueOrDefault(ms).Text ?? fallbackTranslations?.GetValueOrDefault(ms).Text,
+                    Romanization = draft.Romanization ?? romanizations?.GetValueOrDefault(ms).Text ?? fallbackRomanizations?.GetValueOrDefault(ms).Text
+                };
+            }
+        }
+
         var resolvedDuration = durationSeconds ?? request?.DurationSeconds ?? 0d;
         var lines = LyricTimingPolicy.Resolve(drafts, resolvedDuration);
         return new LyricDocument(lines, syncType == LyricsSyncType.Unknown ? InferSyncType(lines) : syncType, formatName);
     }
 
-    /// <summary>
-    /// 解析只用于匹配的带时间戳文本（译文、音译），返回按时间升序的片段。
-    /// Parses timestamped text used only for matching (translation, romanization) into fragments ordered by time.
-    /// </summary>
-    private static IReadOnlyList<(double Start, string Text)> ParseTimestampedText(string? text)
+    // Assign each fragment to one main timestamp before comparing candidates. Otherwise a
+    // short line can borrow its neighbour's exact translation and hide its own fallback.
+    private static Dictionary<int, (int Start, string Text)>? MatchTimestampedText(string? text, int[] starts)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return [];
-        }
+        if (starts.Length == 0 || string.IsNullOrWhiteSpace(text))
+            return null;
 
         var rawType = LyricsFormatDetector.Detect(text);
-        if (rawType == LyricsRawTypes.Unknown)
-        {
-            return [];
-        }
+        if (rawType == LyricsRawTypes.Unknown || LyricsFormatDetector.TryUnwrap(text, rawType) is not { } body ||
+            ParseTimedLyrics(body, rawType)?.Lines is not { Count: > 0 } lines)
+            return null;
 
-        var body = LyricsFormatDetector.TryUnwrap(text, rawType);
-        var data = body is null ? null : ParseTimedLyrics(body, rawType);
-        if (data?.Lines is not { Count: > 0 })
+        var matches = new Dictionary<int, (int Start, string Text)>(lines.Count);
+        foreach (var line in lines)
         {
-            return [];
-        }
+            if (line.StartTime is not { } start || CleanSecondaryLyricText(DecodeText(line.Text, rawType)) is not { } value)
+                continue;
 
-        var fragments = new List<(double Start, string Text)>(data.Lines.Count);
-        foreach (var line in data.Lines)
-        {
-            if (line.StartTime is { } startMilliseconds && !string.IsNullOrWhiteSpace(line.Text))
+            int index = Array.BinarySearch(starts, start);
+            if (index < 0)
             {
-                fragments.Add((startMilliseconds / 1000d, DecodeText(line.Text, rawType)!.Trim()));
+                index = ~index;
+                if (index == starts.Length || index > 0 && (long)start - starts[index - 1] < (long)starts[index] - start)
+                    index--;
             }
+
+            int owner = starts[index];
+            long distance = Math.Abs((long)start - owner);
+            if (distance > TranslationMatchToleranceSeconds * 1000)
+                continue;
+            if (matches.TryGetValue(owner, out var best))
+            {
+                int bestDistance = Math.Abs(best.Start - owner);
+                if (distance > bestDistance || distance == bestDistance && start < best.Start)
+                    continue;
+            }
+            matches[owner] = (start, value);
         }
 
-        fragments.Sort(static (left, right) => left.Start.CompareTo(right.Start));
-        return fragments;
+        return matches;
+    }
+
+    // Only consume metadata at a line's start or immediately after another tag (\G).
+    // An [offset:...] inside timed lyric text must remain literal.
+    [GeneratedRegex(@"(?:^|\G)[\uFEFF \t]*\[([a-z]+)[ \t]*:([^\]\r\n]*)\]",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex LrcMetadataRegex();
+
+    private static int StripLrcOffset(ref string body)
+    {
+        // Lyricify 0.2.1 treats signs and spaces as digits in LRC only.
+        int offset = 0;
+        body = LrcMetadataRegex().Replace(body, match =>
+        {
+            if (!match.Groups[1].ValueSpan.Equals("offset", StringComparison.OrdinalIgnoreCase))
+                return match.Value;
+            if (int.TryParse(match.Groups[2].ValueSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+                offset = value;
+            return string.Empty;
+        });
+        return offset;
     }
 
     private static LyricsData? ParseTimedLyrics(string body, LyricsRawTypes rawType)
     {
         if (rawType != LyricsRawTypes.Ttml)
             body = LyricTextEncoding.RestoreFrenchSpacing(body);
+        int offset = rawType == LyricsRawTypes.Lrc && body.Contains("[offset", StringComparison.OrdinalIgnoreCase)
+            ? StripLrcOffset(ref body)
+            : 0;
         var data = ParseHelper.ParseLyrics(body, NormalizeRawType(rawType));
         // QRC may contain an empty timed row. Lyricify 0.2.0 reads First()/Last()
         // for its boundaries, so discard that row before any timestamp or credit lookup.
         data?.Lines?.RemoveAll(line => line is SyllableLineInfo { Syllables.Count: 0 });
+        // AddOffset subtracts the header value from 32-bit millisecond timestamps.
+        if (offset != 0 && data?.Lines is { Count: > 0 } lines &&
+            !lines.Any(line => (long?)line.StartTime - offset is < int.MinValue or > int.MaxValue))
+            OffsetHelper.AddOffset(lines, offset);
         return data;
     }
 
     private static readonly SearchValues<char> SecondaryPlaceholderTrimChars =
         SearchValues.Create("/／\\-—–·•~～_ \u3000");
-
-    private static string? FindNearbyText(IReadOnlyList<(double Start, string Text)> fragments, double start)
-    {
-        int count = fragments.Count;
-        if (count == 0)
-        {
-            return null;
-        }
-
-        // fragments is sorted ascending by Start; binary-search the lower bound of [start - tol, start + tol].
-        // Pad window bounds by 1e-9 so IEEE 754 rounding never skips a fragment whose Math.Abs(diff) <= tol.
-        double minStart = start - TranslationMatchToleranceSeconds - 1e-9;
-        int lo = 0, hi = count;
-        while (lo < hi)
-        {
-            int mid = lo + ((hi - lo) >> 1);
-            if (fragments[mid].Start < minStart)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-
-        var bestDifference = TranslationMatchToleranceSeconds;
-        string? bestText = null;
-        double maxStart = start + TranslationMatchToleranceSeconds + 1e-9;
-        for (int i = lo; i < count; i++)
-        {
-            var fragment = fragments[i];
-            if (fragment.Start > maxStart)
-                break;
-
-            var difference = Math.Abs(fragment.Start - start);
-            if (difference <= bestDifference)
-            {
-                bestDifference = difference;
-                bestText = fragment.Text;
-            }
-        }
-
-        return bestText;
-    }
 
     // Decode only parsed text. Decoding raw input can turn escaped brackets into
     // timing tags. TTML's XML parser already resolves character references.
@@ -298,7 +309,7 @@ public static class LyricsTextParser
             return null;
 
         var trimmed = value.AsSpan().Trim();
-        if (trimmed.IndexOfAnyExcept(SecondaryPlaceholderTrimChars) < 0)
+        if (trimmed.IndexOfAnyExcept(SecondaryPlaceholderTrimChars) < 0 || LyricPlaceholderPolicy.IsPlaceholder(value))
             return null;
 
         return trimmed.Length == value.Length ? value : trimmed.ToString();

@@ -26,7 +26,11 @@ internal static class ArtworkLoader
     private static readonly object CacheGate = new();
     private static LruCache<int, CachedThumbnail>? _thumbnailCache;
     private static readonly ConditionalWeakTable<BitmapSource, BoxedHash> ImageHashes = new();
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient HttpClient = new(new SocketsHttpHandler { UseCookies = false })
+    {
+        Timeout = TimeSpan.FromSeconds(8),
+        MaxResponseContentBufferSize = 16 * 1024 * 1024
+    };
     private static readonly AsyncLocal<int> CurrentHashCodeContext = new();
     private static int _currentHashCode;
 
@@ -298,27 +302,17 @@ internal static class ArtworkLoader
         try
         {
             var primaryUri = NormalizeArtworkUri(uri);
-            using var response = await HttpClient.GetAsync(primaryUri, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            using (var response = await HttpClient.GetAsync(primaryUri, cancellationToken).ConfigureAwait(false))
             {
-                if (!ReferenceEquals(primaryUri, uri) && primaryUri != uri)
-                {
-                    using var fallbackResponse = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
-                    if (!fallbackResponse.IsSuccessStatusCode)
-                        return null;
-                    var fallbackBytes = await fallbackResponse.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return DecodeThumbnailBytes(fallbackBytes, ResolveDecodePixelWidth(), updateCurrentHash: false, cancellationToken).Image;
-                }
-
-                return null;
+                if (response.IsSuccessStatusCode)
+                    return await DecodeResponseAsync(response.Content, cancellationToken).ConfigureAwait(false);
             }
 
-            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            // 后台在线下载不得直接抢写进程级 _currentHashCode，交由当前代数仍有效的调用方在曲目未切换时确认激活。
-            // Background downloads must not overwrite the process-wide _currentHashCode directly; only the owning current-generation caller promotes it.
-            return DecodeThumbnailBytes(bytes, ResolveDecodePixelWidth(), updateCurrentHash: false, cancellationToken).Image;
+            if (primaryUri == uri) return null;
+            using var fallback = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+            return fallback.IsSuccessStatusCode
+                ? await DecodeResponseAsync(fallback.Content, cancellationToken).ConfigureAwait(false)
+                : null;
         }
         catch (OperationCanceledException)
         {
@@ -328,6 +322,17 @@ internal static class ArtworkLoader
         {
             return null;
         }
+    }
+
+    private static async Task<BitmapImage?> DecodeResponseAsync(HttpContent content, CancellationToken token)
+    {
+        // GetAsync already buffered a bounded response. Borrow its seekable stream during
+        // decode instead of copying the whole file. Only the current track may activate the hash.
+        using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        var image = DecodeThumbnail(stream, ResolveDecodePixelWidth(), out _, token);
+        token.ThrowIfCancellationRequested();
+        return image;
     }
 
     /// <summary>

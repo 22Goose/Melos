@@ -280,6 +280,39 @@ public sealed partial class UpdatePackageRecoveryTests
         CollectionAssert.AreEqual(replacement, File.ReadAllBytes(retry.FilePath!));
     }
 
+    [STATestMethod]
+    public void Bug613_BadResponseEndsCheckingAndAllowsManualRetry()
+    {
+        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var previousSettings = SettingsManager.Current.Update;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, "http://127.0.0.1/latest.json");
+            var content = new StringContent("no manifest");
+            content.Headers.ContentType!.CharSet = "bad-gateway-char-set";
+            using var http = new HttpClient(new Handler(_ => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = content })));
+            var store = new UpdatePackageStore(_directory);
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(http), new UpdatePackageDownloader(store),
+                store, new TestInstallation(_directory), mutex);
+            var check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+        }
+        finally
+        {
+            SettingsManager.Current.Update = previousSettings;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
+        }
+    }
+
     private string WriteManifest()
     {
         Directory.CreateDirectory(_directory);

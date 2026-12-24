@@ -7,7 +7,6 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
-using AFMediaBar.Resources;
 using static AFMediaBar.Classes.Interop.NativeMethods;
 using PixelPoint = System.Drawing.Point;
 using PixelRect = System.Drawing.Rectangle;
@@ -34,6 +33,7 @@ public partial class TaskbarWindow
         !PlayerMenu.IsOpen && !MediaControl.IsUpdateOverlayActive &&
         _lastSnapshot.IsConnected && !string.IsNullOrWhiteSpace(_lastSnapshot.Title);
 
+    private static bool CapsulePreviewEnabled => !SettingsManager.Current.Interaction.HideCapsuleTrackPreview;
     private bool OverTrackText => MediaControl.IsCardPullTarget(Mouse.DirectlyOver as DependencyObject, false);
 
     private void ScheduleCardPhase(CardPhase phase, int delay)
@@ -79,7 +79,7 @@ public partial class TaskbarWindow
             return false;
         }
         if (e.LeftButton == MouseButtonState.Released && e.RightButton == MouseButtonState.Released &&
-            MediaControl.IsMouseOver && OverTrackText && CanShowCardPeek)
+            CapsulePreviewEnabled && MediaControl.IsMouseOver && OverTrackText && CanShowCardPeek)
         {
             if (_cardPhase == CardPhase.Idle)
                 ScheduleCardPhase(CardPhase.HoverDelay, CapsuleCardGesture.HoverMs);
@@ -214,7 +214,7 @@ public partial class TaskbarWindow
         {
             case CardPhase.HoverDelay:
             case CardPhase.Peeking:
-                if (!OverTrackText || Mouse.LeftButton == MouseButtonState.Pressed || HasOpenPanel?.Invoke() == true)
+                if (!CapsulePreviewEnabled || !OverTrackText || Mouse.LeftButton == MouseButtonState.Pressed || HasOpenPanel?.Invoke() == true)
                 {
                     CancelCardGesture();
                     return;
@@ -227,7 +227,7 @@ public partial class TaskbarWindow
                     long request = ++_peekRequest;
                     bool ready = await CheckPanelHostAsync();
                     if (request != _peekRequest || _cardPhase != CardPhase.Peeking) return;
-                    if (!ready || !CanShowCardPeek || !OverTrackText || EscapeHeld ||
+                    if (!ready || !CanShowCardPeek || !OverTrackText || !CapsulePreviewEnabled || EscapeHeld ||
                         Mouse.LeftButton != MouseButtonState.Released || Mouse.RightButton != MouseButtonState.Released ||
                         HasOpenPanel?.Invoke() == true)
                     {
@@ -290,12 +290,11 @@ public partial class TaskbarWindow
 
     private void UpdatePeekContent(TrayPreviewContent content, bool hintOnly)
     {
-        bool held = _cardPhase == CardPhase.Held;
-        var wheel = held ? null : MediaControl.CardPeekWheelHint;
-        var volume = held ? null : MediaControl.CardPeekVolume;
-        var hint = wheel ?? Translations.Get(held ? "DesktopCard.Pull.Ready" : "DesktopCard.Pull.Hint");
-        if (hintOnly) content.UpdateHint(hint, volume, pullHint: wheel == null);
-        else content.Update(_lastSnapshot, hint, volume, pullHint: wheel == null);
+        if (!hintOnly) content.UpdateSong(_lastSnapshot);
+        if (MediaControl.CompactVerticalLyric is { Length: > 0 } lyric)
+            content.UpdateHint(lyric);
+        else
+            content.ShowFeedback(MediaControl.CardPeekFeedback);
     }
 
     private void RefreshCardPeek()
@@ -322,16 +321,7 @@ public partial class TaskbarWindow
         if (_peekWindow != window) return;
         TaskbarPopupPlacement.PositionFlyout(window, content, GetMediaBarScreenPhysicalBounds(),
             content.Width, content.Height, false, CurrentTaskbarEdge);
-        content.Opacity = 1;
-        if (!MotionPolicy.ResolveCurrent().UseDecorativeEffects) return;
-        var scale = new ScaleTransform();
-        content.RenderTransform = scale;
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var duration = TimeSpan.FromMilliseconds(175);
-        content.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
-        var rise = new DoubleAnimation(.91, 1, duration) { EasingFunction = ease };
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, rise);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, rise);
+        if (_peekWindow == window) content.Reveal();
     }
 
     private void HideCardPeek()
@@ -345,13 +335,14 @@ public partial class TaskbarWindow
     {
         if (current is not { } window) return;
         current = null;
-        // A click can arrive inside Explorer's child-window input callback.
-        // Release logical ownership now and retire only this HWND after it returns.
-        window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        // Release ownership now, then retire only this preview after the mouse
+        // callback returns. A stream of input must not leave it over the card.
+        window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             if (!window.IsVisible) return;
             using var operation = new UiFreezeWatchdog.Operation("Panel.ClosePreview");
-            window.Close();
+            if (window.Content is TrayPreviewContent preview) preview.Retire(window);
+            else window.Close();
         }));
     }
 
@@ -453,7 +444,8 @@ public partial class TaskbarWindow
         if (Application.Current is not { } app) return false;
         foreach (var window in app.Windows.OfType<TaskbarWindow>())
         {
-            if (!window.CanAnchorPanel || !window.TryGetConfirmedTaskbarViewport(out var viewport)) continue;
+            if (!(window.CanAnchorPanel || window.HiddenByFloatingCapsule && window.CanPresentDock) ||
+                !window.TryGetConfirmedTaskbarViewport(out var viewport)) continue;
             var bar = viewport.ClientOnScreen;
             if (PixelRect.FromLTRB(bar.Left, bar.Top, bar.Right, bar.Bottom).Contains(cursor)) return true;
         }
@@ -498,13 +490,10 @@ public partial class TaskbarWindow
             if (MediaControl.IsMouseCaptured) MediaControl.ReleaseMouseCapture();
         }
         // Keep native Show/Close and settings writes outside child HWND input callbacks.
-        var peek = _peekWindow;
-        _peekWindow = null;
-        if (peek != null) MediaControl.SetCardPeekVisible(false);
-        if (peek == null && capsule == null && release == null) return;
+        HideCardPeek();
+        if (capsule == null && release == null) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
         {
-            peek?.Close();
             if (release is { } point && CanShowCardPeek)
             {
                 _pulling = capsule;

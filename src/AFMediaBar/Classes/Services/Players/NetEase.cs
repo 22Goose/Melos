@@ -289,6 +289,7 @@ public sealed class NetEase : IDisposable
         return new PlayerInfo
         {
             Identity = identity,
+            HasCatalogMetadata = !_cachedIsFallback,
             Title = _cachedTitle,
             Artists = _cachedArtists,
             Album = _cachedAlbum,

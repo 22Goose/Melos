@@ -1,7 +1,8 @@
 import releaseSnapshot from './release.json';
 
-interface Download {
+export interface Download {
   href: string;
+  domestic?: string;
   size: number;
   sha256: string;
 }
@@ -31,7 +32,7 @@ export const MELOS_RELEASES_URL = `https://github.com/Yourkaikai/Melos/releases/
  * enabled only for the version verified in that folder).
  */
 export const MELOS_MIRRORS = {
-  quarkVersion: 'V2.0.13' as string,
+  quarkVersion: 'V2.0.20' as string,
   quarkShareUrl: 'https://pan.quark.cn/s/2d22fe9c3d2a' as string,
 } as const;
 
@@ -41,8 +42,3 @@ export const MELOS_COMMUNITY = {
   qqGroupJoinUrl: '' as string,
   feedbackUrl: MELOS_ISSUES_URL,
 } as const;
-
-export const UPSTREAM_AF_REPO_URL = 'https://github.com/Fervent-Tempo/AF-Media-Bar';
-export const UPSTREAM_FLUENT_REPO_URL = 'https://github.com/unchihugo/FluentFlyout';
-export const GRADFLOW_REPO_URL = 'https://github.com/meerbahadin/gradflow';
-export const UPSTREAM_AFDIAN_URL = 'https://ifdian.net/a/amorfate';

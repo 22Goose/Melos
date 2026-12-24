@@ -18,6 +18,25 @@ public sealed class QuickPanelTests
     private static readonly string Windows = Path.Combine(Source, "Views", "Windows");
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
+    [TestMethod]
+    public void Bug660_QuickLyricsAndMotionUseSeparatePagesWithContextualDotOptions()
+    {
+        var sheet = XElement.Load(Path.Combine(Windows, "FullPanelPreferencesWindow.xaml"));
+        XElement Named(string name) => sheet.Descendants().Single(x => (string?)x.Attribute(Xaml + "Name") == name);
+        foreach (string key in new[] { "LyricTimingControl", "LyricDrumCheckBox", "CapsuleNextLineCheckBox" })
+            Assert.IsTrue(Named(key).Ancestors().Contains(Named("LyricsPage")), key);
+        foreach (string key in new[] { "SectionPicker", "MotionSlider", "InterludeChoices", "MelodyChoices", "DotsInLyricLineCheckBox" })
+            Assert.IsTrue(Named(key).Ancestors().Contains(Named("ControlsPage")), key);
+
+        foreach (var interlude in Enum.GetValues<PanelMelodyStyle>())
+        foreach (var melody in Enum.GetValues<PanelMelodyStyle>())
+        {
+            var settings = FullPanelPresentationSettings.Default with { InterludeStyle = interlude, MelodyStyle = melody };
+            Assert.AreEqual(interlude == PanelMelodyStyle.Dots || melody == PanelMelodyStyle.Dots,
+                FullPanelPreferencesWindow.ShowDotPlacement(settings), $"{interlude}, {melody}");
+        }
+    }
+
     [STATestMethod]
     public void CapsuleFullscreenClickDoesNotExpandTheCardOrActivateTheSource()
     {
@@ -58,6 +77,7 @@ public sealed class QuickPanelTests
     {
         const System.Windows.Input.ModifierKeys shift = System.Windows.Input.ModifierKeys.Shift;
         Assert.IsTrue(TaskbarWindow.OpensSettingsDirectly(false, shift));
+        Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, shift, useMenu: true));
         Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, System.Windows.Input.ModifierKeys.None));
         Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(true, shift));
         Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, shift | System.Windows.Input.ModifierKeys.Control));

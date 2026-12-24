@@ -26,7 +26,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     internal const string MemoryPlayerSourceId = "cloudmusic";
     internal const string NetEaseProviderKey = "provider:cloudmusic";
     internal const string NetEaseWindowClass = "OrpheusBrowserHost";
-    private const string CaptionIdentityPrefix = "caption:";
+    internal const string CaptionIdentityPrefix = "caption:";
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(233);
     private static readonly TimeSpan[] MemoryRetryBackoff =
     [
@@ -85,10 +85,23 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     // PlayerInfo is a multi-field value type. Polls, readbacks and pruning run on different threads.
     private readonly Lock _infoGate = new();
     private PlayerInfo? _currentInfo;
+    private PlayerInfo? _identifiedTrack;
+    private string? _trackCacheKey;
     private PlayerInfo? CurrentInfo
     {
         get { lock (_infoGate) return _currentInfo; }
-        set { lock (_infoGate) _currentInfo = value; }
+        set
+        {
+            lock (_infoGate)
+            {
+                _currentInfo = value;
+                if (value is null)
+                {
+                    _identifiedTrack = null;
+                    _trackCacheKey = null;
+                }
+            }
+        }
     }
     private string? _lastResolvedTitle;
     private readonly ProviderSnapshotState _snapshots = new();
@@ -156,13 +169,11 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     public bool CanHandle(string sourceId) =>
         NetEaseTransport.IsSource(sourceId);
 
-    private static readonly string[] ArtistSplitSeparators = [",", "，", "、", "/", ";", " & ", " · "];
-
     internal static bool MatchesSystemRecording(MediaSnapshot system, MediaSnapshot sample)
     {
-        if (!TitlesMatch(system.Title, sample.Title))
+        if (!TitlesMatch(system.Title, sample.Title) || RecordingAlbum.Conflicts(system.LyricsAlbum, sample.LyricsAlbum))
             return false;
-        return ArtistsMatch(system.Artist, sample.Artist);
+        return TrackMetadataNormalizer.HaveCompatibleArtists(system.Artist, sample.Artist);
     }
 
     private static bool TitlesMatch(string? systemTitle, string? sampleTitle)
@@ -236,51 +247,6 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         return tail.Length > 0 && tail[0] is '(' or '[';
     }
 
-    private static bool ArtistsMatch(string? systemArtist, string? sampleArtist)
-    {
-        if (string.IsNullOrWhiteSpace(systemArtist) || string.IsNullOrWhiteSpace(sampleArtist))
-            return true;
-
-        var sys = systemArtist.Trim();
-        var smp = sampleArtist.Trim();
-        if (string.Equals(sys, smp, StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        // Check raw leading-artist prefix BEFORE splitting so single artists whose name itself contains
-        // a comma or slash (e.g. "Tyler, The Creator" vs "Tyler, The Creator,Kali Uchis") still match.
-        if (IsRawLeadingArtistPrefix(sys, smp) || IsRawLeadingArtistPrefix(smp, sys))
-            return true;
-
-        const StringSplitOptions options = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
-        var sysTokens = sys.Split(ArtistSplitSeparators, options);
-        var smpTokens = smp.Split(ArtistSplitSeparators, options);
-        if (sysTokens.Length == 0 || smpTokens.Length == 0)
-            return true;
-
-        if (sysTokens.SequenceEqual(smpTokens, StringComparer.OrdinalIgnoreCase))
-            return true;
-
-        // NetEase 3.1.44 SMTC (app.chunk `fe`) reports only `artists[0].name`, while playingList joins all artists.
-        if (sysTokens.Length == 1 && string.Equals(sysTokens[0], smpTokens[0], StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (smpTokens.Length == 1 && string.Equals(smpTokens[0], sysTokens[0], StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        return false;
-    }
-
-    private static bool IsRawLeadingArtistPrefix(string shorter, string longer)
-    {
-        if (longer.Length <= shorter.Length ||
-            !longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var tail = longer.AsSpan(shorter.Length).TrimStart();
-        return tail.Length > 0 && tail[0] is ',' or '，' or '、' or '/' or ';' or '&' or '·';
-    }
-
     /// <summary>
     /// 更新 SMTC 基线快照，供来源专用数据合并时保持媒体身份一致。
     /// Updates the SMTC baseline snapshot used to preserve media identity during source-specific enrichment.
@@ -309,7 +275,11 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     }
 
     /// <inheritdoc />
-    public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
+    public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default) =>
+        TryExecuteCommandAsync(command, static () => true, cancellationToken);
+
+    internal async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, Func<bool> canSend,
+        CancellationToken cancellationToken = default)
     {
         var verb = command switch
         {
@@ -326,8 +296,10 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        bool Current() => !_isDisposed && !cancellationToken.IsCancellationRequested && canSend();
+        if (!Current()) return false;
         var playerId = ResolveLivePlayerId();
-        return playerId > 0 && await NetEaseTransport.TrySendAsync(verb, playerId).ConfigureAwait(false) == true;
+        return playerId > 0 && await NetEaseTransport.TrySendAsync(verb, playerId, Current).ConfigureAwait(false) == true;
     }
 
     internal void PrewarmSeekTarget()
@@ -750,7 +722,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return;
         }
 
-        var artworkKey = !string.IsNullOrWhiteSpace(currentInfo.Cover) ? currentInfo.Cover : currentInfo.Identity;
+        var trackKey = TrackCacheKey(currentInfo);
+        var artworkKey = ArtworkKey(currentInfo, trackKey);
         if (!string.IsNullOrWhiteSpace(artworkKey))
         {
             _artworkCache.TrimToActive(artworkKey);
@@ -760,7 +733,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _artworkCache.Clear();
         }
 
-        _lyricsCache.TryGetValue(currentInfo.Identity, out _);
+        _lyricsCache.TryGetValue(trackKey, out _);
         _lyricsCache.TrimToCount(1);
     }
 
@@ -1087,21 +1060,62 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _version++;
     }
 
+    // BUG-655: SMTC fallback labels can advance before the desktop player changes its ID.
+    // Do not lend the previous recording to lyrics, favorites, artwork or seek during that gap.
+    internal static PlayerInfo ResolveRecording(PlayerInfo identified, PlayerInfo sample)
+    {
+        if (sample.HasCatalogMetadata || identified.Identity != sample.Identity) return sample;
+        bool differentAlbum = identified.Album != sample.Album && !string.IsNullOrWhiteSpace(identified.Album) &&
+            !string.IsNullOrWhiteSpace(sample.Album) &&
+            !string.Equals(identified.Album.Trim(), sample.Album.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (!differentAlbum &&
+            ((identified.Title == sample.Title && identified.Artists == sample.Artists) ||
+             (TitlesMatch(identified.Title, sample.Title) &&
+              TrackMetadataNormalizer.HaveCompatibleArtists(identified.Artists, sample.Artists))))
+            return sample;
+
+        return sample with
+        {
+            Identity = $"{CaptionIdentityPrefix}{sample.Title}\u001f{sample.Artists}",
+            Cover = sample.Cover == identified.Cover ? string.Empty : sample.Cover,
+            Url = string.Empty
+        };
+    }
+
+    internal static string TrackCacheKey(PlayerInfo item) =>
+        string.Join('\u001f', item.Identity, item.Title, item.Artists, item.Album);
+
+    private static string ArtworkKey(PlayerInfo item, string trackKey) =>
+        !string.IsNullOrWhiteSpace(item.Cover) ? item.Cover : trackKey;
+
+    private static bool SameTrack(PlayerInfo left, PlayerInfo right) =>
+        left.Identity == right.Identity && left.Title == right.Title &&
+        left.Artists == right.Artists && left.Album == right.Album;
+
     internal void PublishPlayerInfo(PlayerInfo info, DateTimeOffset sampledAt, CancellationToken token)
     {
-        var previous = CurrentInfo;
-        var version = previous is { } current &&
-            string.Equals(current.Identity, info.Identity, StringComparison.Ordinal) &&
-            string.Equals(current.Cover, info.Cover, StringComparison.Ordinal)
-                ? _version
-                : ++_version;
-        if (previous?.Identity != info.Identity)
-            CancelLyricsLookup();
-        CurrentInfo = info;
+        bool changed;
+        int version;
+        string trackKey;
+        lock (_infoGate)
+        {
+            if (token.IsCancellationRequested || _isDisposed) return;
+            if (info.HasCatalogMetadata || _identifiedTrack is not { } identified || info.Identity != identified.Identity)
+                _identifiedTrack = info;
+            else
+                info = ResolveRecording(identified, info);
+            changed = _currentInfo is not { } previous || !SameTrack(previous, info);
+            if (changed || _currentInfo?.Cover != info.Cover) _version++;
+            version = _version;
+            _currentInfo = info;
+            if (changed) _trackCacheKey = null;
+            trackKey = _trackCacheKey ??= TrackCacheKey(info);
+        }
+        if (changed) CancelLyricsLookup();
 
-        var artworkKey = !string.IsNullOrWhiteSpace(info.Cover) ? info.Cover : info.Identity;
+        var artworkKey = ArtworkKey(info, trackKey);
         var artwork = _artworkCache.Get(artworkKey);
-        var hasCachedLyrics = _lyricsCache.TryGetValue(info.Identity, out var lyrics);
+        var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
             lyrics = _snapshots.Current?.Lyrics;
         PublishSnapshot(CreateSnapshot(info, sampledAt, artwork, lyrics));
@@ -1121,7 +1135,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
             if (lookup is not null)
             {
-                _ = LoadLyricsAsync(info, lookup);
+                _ = LoadLyricsAsync(info, trackKey, lookup);
             }
         }
     }
@@ -1155,7 +1169,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             false,
             MediaRepeatMode.Unavailable,
             1,
-            sampledAt) { NetEaseRecordingId = info.Identity };
+            sampledAt) { NetEaseRecordingId = info.Identity, LyricsAlbum = info.Album };
     }
 
     internal static bool CanReportSeekable(
@@ -1196,7 +1210,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             var current = _snapshots.Current;
             if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 CurrentInfo is { } currentInfo &&
-                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
+                SameTrack(currentInfo, info) && currentInfo.Cover == info.Cover)
             {
                 if (_artworkCache.Record(artworkKey, artwork) && artwork is not null && current is not null)
                 {
@@ -1211,7 +1225,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 CurrentInfo is { } currentInfo &&
-                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
+                SameTrack(currentInfo, info) && currentInfo.Cover == info.Cover)
             {
                 _artworkCache.Record(artworkKey, null);
             }
@@ -1245,14 +1259,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
-    private async Task LoadLyricsAsync(PlayerInfo info, CancellationTokenSource lookup)
+    private async Task LoadLyricsAsync(PlayerInfo info, string trackKey, CancellationTokenSource lookup)
     {
         bool IsCurrentLookup()
         {
             lock (_lookupGate)
             {
                 return !_isDisposed && ReferenceEquals(lookup, _lyricsLookup) && !lookup.IsCancellationRequested &&
-                    CurrentInfo?.Identity == info.Identity;
+                    CurrentInfo is { } current && SameTrack(current, info);
             }
         }
 
@@ -1275,7 +1289,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics);
             if (!IsCurrentLookup()) return;
 
-            _lyricsCache.Set(info.Identity, result);
+            _lyricsCache.Set(trackKey, result);
             ShowLyrics(result);
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)
@@ -1284,7 +1298,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         catch
         {
             if (IsCurrentLookup())
-                _lyricsCache.Set(info.Identity, _snapshots.Current?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
         }
         finally
         {

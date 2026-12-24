@@ -7,6 +7,9 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Windows.Media.Control;
+using WindowsMediaController;
+using MediaSession = WindowsMediaController.MediaManager.MediaSession;
 
 namespace AFMediaBar.Layout.Tests;
 
@@ -29,6 +32,37 @@ public sealed class MediaSourceSelectionTests
         Set(service, "_dispatcher", Dispatcher.CurrentDispatcher);
         Set(service, "_pendingRefresh", 2); // Leave the catalog refresh queued. No system catalog runs in this test.
         return service;
+    }
+
+    [STATestMethod]
+    public void Bug633_ManualStandaloneSelectionAndPlayingNativeSessionRejectBrowserDiscovery()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        var media = Create(selection);
+        using var web = new YouTubeMusicWebProvider();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var probe = new BrowserPlaybackProbe(Dispatcher.CurrentDispatcher, () => 0,
+            () => new HashSet<string> { "chrome" }, () => started.TrySetResult(true));
+        Set(media, "_browserProbe", probe);
+        // Default filtering can leave an empty eligible list even while a
+        // standalone player is explicitly selected. Do not enumerate providers.
+        Set(media, "_selectedProviderKey", LxMusicMediaProvider.LxMusicProviderKey);
+        Invoke(media, "DiscoverPlayingBrowsers", (object)Array.Empty<MediaSession>());
+        Assert.IsTrue(web.CanDiscover);
+        Assert.IsFalse(started.Task.IsCompleted);
+        Set(media, "_selectedProviderKey", null!);
+        Set(media, "_sourceProviders", new IMediaSourceProvider[] { web });
+        Invoke(media, "DiscoverPlayingBrowsers", (object)Array.Empty<MediaSession>());
+        Assert.IsTrue(TestTrayDocking.Pump(started.Task.WaitAsync(TimeSpan.FromSeconds(2))));
+        // No catalog is installed. Both superseding selections must short-circuit
+        // before accessing any session, starting UIA or entering cooldown.
+        Set(media, "_selectedProviderKey", LxMusicMediaProvider.LxMusicProviderKey);
+        Invoke(media, "OnBrowserPlaybackReady");
+        Set(media, "_selectedProviderKey", null!);
+        Set(selection, "<SelectedKey>k__BackingField", "cloudmusic.exe");
+        Set(media, "_sessionSnapshot", MediaSnapshot.Disconnected with { IsPlaying = true, IsConnected = true });
+        Invoke(media, "OnBrowserPlaybackReady");
+        Assert.IsTrue(web.CanDiscover);
     }
 
     private static MediaSessionService Timeline(MediaSessionSelectionService selection, MediaSnapshot track)
@@ -265,6 +299,187 @@ public sealed class MediaSourceSelectionTests
     {
         var closed = Shell<WindowsMediaController.MediaManager.MediaSession>();
         Assert.IsFalse(MediaSessionGuard.ReportsPlaying(closed));
+    }
+
+    private static MediaSession NewTab(string id)
+    {
+        var tab = Shell<MediaSession>();
+        typeof(MediaSession).GetField(nameof(MediaSession.Id))!.SetValue(tab, id);
+        Set(tab, "<ControlSession>k__BackingField", Shell<GlobalSystemMediaTransportControlsSession>());
+        return tab;
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug623_UnknownPlaybackCanRecoverOnceWithoutOverwritingAnExplicitPause(bool paused)
+    {
+        var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        var session = NewTab("Chrome");
+        var ready = new TaskCompletionSource<bool>();
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int reads = 0;
+        var playback = new SessionOptionPlayback(_ =>
+        {
+            if (ui.CheckAccess()) return null;
+            Interlocked.Increment(ref reads);
+            started.Set();
+            release.Wait(TimeSpan.FromSeconds(4));
+            return true;
+        }, _ => DateTimeOffset.UtcNow);
+        void Recovered(MediaSession tab) => ready.TrySetResult(ui.CheckAccess() && ReferenceEquals(session, tab));
+        try
+        {
+            playback.Publish(session, null, Recovered);
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(1)));
+            for (var i = 0; i < 20; i++)
+            {
+                playback.Publish(session, null, Recovered);
+                Assert.AreEqual((false, false), playback.Read(session, DateTimeOffset.UtcNow));
+            }
+            if (paused) playback.Publish(session, false, Recovered);
+        }
+        finally { release.Set(); }
+        if (paused)
+        {
+            var another = NewTab("Chrome");
+            playback.Publish(another, null, _ => ready.TrySetResult(true));
+        }
+        Assert.IsTrue(TestTrayDocking.Pump(ready.Task.WaitAsync(TimeSpan.FromSeconds(3))));
+        Assert.AreEqual((!paused, !paused), playback.Read(session, DateTimeOffset.UtcNow));
+        Assert.AreEqual(paused ? 2 : 1, reads);
+    }
+
+    [STATestMethod]
+    public void Bug623_PanelAndTitleCallbacksReuseOnlyTheLiveWrappersPlayback()
+    {
+        const string id = "Chrome";
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, local, _, first, _) = CreatePair(catalog, selection, monitor);
+        var tab = NewTab(id);
+        var sessions = new Dictionary<string, MediaSession> { [id] = tab };
+        var manager = Shell<MediaManager>();
+        Set(manager, "_CurrentMediaSessions", sessions);
+        Set(catalog, "_mediaManager", manager);
+        var metadata = new ConditionalWeakTable<MediaSession, SessionMetadataRead<GlobalSystemMediaTransportControlsSessionMediaProperties>>();
+        Set(media, "_sessionMetadata", metadata);
+        int stateReads = 0, clockReads = 0;
+        bool publishing = true;
+        var playback = new SessionOptionPlayback(_ =>
+        {
+            Assert.IsTrue(publishing, "The panel must not read the player even at Background priority.");
+            stateReads++;
+            return true;
+        }, _ =>
+        {
+            Assert.IsTrue(publishing, "Title completion must not read the browser clock.");
+            clockReads++;
+            return DateTimeOffset.UtcNow;
+        });
+        Set(media, "_optionPlayback", playback);
+        try
+        {
+            SettingsManager.Replace(new AppSettings { SmtcSourceFilter = new(false, [], true) });
+            Assert.IsTrue(selection.Select(id, [tab]));
+            var displayed = first with { SourceId = id, Title = "Now" };
+            Set(media, "_snapshotSession", tab);
+            Set(media, "_sessionSnapshot", displayed);
+            Set(media, "<CurrentSnapshot>k__BackingField", displayed);
+            Invoke(media, "PublishSessions", (object)new[] { tab });
+            publishing = false;
+            MediaSessionOption Read(Action? ready = null) =>
+                media.GetSelectableSessionsSnapshot(titlesReady: ready).Single(s => s.SourceId == id);
+            var initial = Read();
+            Assert.IsTrue(initial.IsSelected && initial.IsClaimedPlaying && initial.IsPlaying);
+            Assert.AreEqual("Now", initial.TrackTitle);
+            Assert.IsTrue(media.IsAnyPlaybackActive);
+            Set(media, "_optionsSampledAt", System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency * 60);
+            Assert.IsFalse(media.IsAnyPlaybackActive, "A missed pause event must allow the periodic background check.");
+            Assert.AreEqual((true, false), playback.Read(tab, DateTimeOffset.UtcNow.AddMinutes(1)));
+            Set(media, "<CurrentSnapshot>k__BackingField", displayed with { Title = "Next" });
+            for (int i = 0; i < 32; i++)
+            {
+                var current = Read();
+                Assert.IsTrue(current.IsPlaying);
+                Assert.AreEqual("Next", current.TrackTitle);
+            }
+            playback.NoteTimeline(tab, null);
+            var stale = Read();
+            Assert.IsTrue(stale.IsClaimedPlaying && !stale.IsPlaying);
+
+            // A replacement with the same AUMId cannot inherit the previous song, claim or clock.
+            var replacement = sessions[id] = NewTab(id);
+            var pending = metadata.GetOrCreateValue(replacement);
+            Assert.IsTrue(pending.TryBeginRead(false, DateTimeOffset.UtcNow, out var revision));
+            int callbacks = 0;
+            void TitlesReady()
+            {
+                callbacks++;
+                Assert.IsFalse(Read().IsClaimedPlaying);
+            }
+            var next = Read(TitlesReady);
+            Assert.IsFalse(next.IsPlaying || next.IsClaimedPlaying);
+            Assert.AreEqual(string.Empty, next.TrackTitle);
+            Assert.IsTrue(pending.TryComplete(revision, null, DateTimeOffset.UtcNow));
+            pending.NotifyTitleReaders();
+            Assert.AreEqual(1, callbacks);
+            Assert.AreEqual(1, stateReads);
+            Assert.AreEqual(1, clockReads);
+            SettingsManager.Replace(new AppSettings());
+            Assert.IsFalse(media.GetSelectableSessionsSnapshot().Any(s => s.SourceId == id));
+            media.SelectSession(local.ProviderKey);
+            Assert.AreEqual(first.SourceId, media.GetSelectableSessionsSnapshot().Single(s => s.IsSelected).SourceId);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    [STATestMethod]
+    public void Bug623_CompletedMenuReadFollowsASelectionMadeDuringTheReadAndPreservesNativeRefreshes()
+    {
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, _, _, _, _) = CreatePair(catalog, selection, monitor);
+        var tab = NewTab("Spotify.exe");
+        var manager = Shell<MediaManager>();
+        Set(manager, "_CurrentMediaSessions", new Dictionary<string, MediaSession> { [tab.Id] = tab });
+        Set(catalog, "_mediaManager", manager);
+        Set(media, "_sessionMetadata", new ConditionalWeakTable<MediaSession, SessionMetadataRead<GlobalSystemMediaTransportControlsSessionMediaProperties>>());
+        Set(media, "_optionPlayback", new SessionOptionPlayback(
+            _ => throw new AssertFailedException("Repeated playback query"),
+            _ => throw new AssertFailedException("Repeated timeline query")));
+        Set(media, "_pendingRefresh", 0);
+        var pending = typeof(MediaSessionService).GetField("_pendingRefresh", Members)!;
+        void Completed(bool menu) => Invoke(media, "RefreshAfterMetadata", tab, menu, ("Old", "", ""), ("New", "", ""), false);
+        var posted = new List<DispatcherOperation>();
+        void Capture(object? sender, DispatcherHookEventArgs e) => posted.Add(e.Operation);
+        var ui = Dispatcher.CurrentDispatcher;
+        try
+        {
+            SettingsManager.Replace(new AppSettings());
+            ui.Hooks.OperationPosted += Capture;
+            Completed(menu: true);
+            Assert.AreEqual(0, pending.GetValue(media));
+            Assert.IsTrue(media.CurrentSessionOptions.Any(option => option.SourceId == tab.Id));
+            Assert.IsTrue(selection.Select(tab.Id, [tab]));
+            Completed(menu: true);
+            Assert.AreEqual(1, pending.GetValue(media), "The newly selected player needs its snapshot.");
+            selection.ClearSelection();
+            Completed(menu: false);
+            Assert.AreEqual(2, pending.GetValue(media), "A native change must still run normal source selection.");
+            Assert.AreEqual(1, posted.Count, "The native change should upgrade the pending refresh in place.");
+        }
+        finally
+        {
+            ui.Hooks.OperationPosted -= Capture;
+            foreach (var operation in posted) operation.Abort();
+            SettingsManager.Replace(original);
+        }
     }
 
     [STATestMethod]

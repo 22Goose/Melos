@@ -272,12 +272,11 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Grid Background="Transparent" MinHeight="39">
-                            <StackPanel HorizontalAlignment="Center">
-                                <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" TextAlignment="Center"
-                                           Foreground="{TemplateBinding Foreground}" Margin="3,6,3,8" />
-                                <Border x:Name="Mark" Background="{TemplateBinding Foreground}"
-                                        Width="21" Height="2.5" Opacity="0" CornerRadius="1.25" />
-                            </StackPanel>
+                            <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" TextAlignment="Center"
+                                       VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" Margin="3,7" />
+                            <Border x:Name="Mark" Background="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                                    Width="21" Height="2.5" Opacity="0" CornerRadius="1.25" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -738,16 +737,20 @@
                             Click="Done_Click">
                             <ui:SymbolIcon FontSize="12" Symbol="Dismiss24" />
                         </Button>
-                        <UniformGrid Columns="3" HorizontalAlignment="Left" Width="246" Margin="-10,0,0,0"
-                                     KeyboardNavigation.DirectionalNavigation="Cycle" RadioButton.Checked="Page_Checked"
-                                     PreviewKeyDown="Page_PreviewKeyDown">
+                        <Grid Margin="-10,0,0,0" KeyboardNavigation.DirectionalNavigation="Cycle"
+                              RadioButton.Checked="Page_Checked" PreviewKeyDown="Page_PreviewKeyDown">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1.85*" />
+                            </Grid.ColumnDefinitions>
                             <RadioButton x:Name="DesignTab" IsChecked="True" Style="{StaticResource SheetPage}"
                                          Content="{DynamicResource Loc.Quick.Design}" />
-                            <RadioButton x:Name="LyricsTab" Style="{StaticResource SheetPage}"
+                            <RadioButton x:Name="LyricsTab" Grid.Column="1" Style="{StaticResource SheetPage}"
                                          Content="{DynamicResource Loc.Quick.Lyrics}" />
-                            <RadioButton x:Name="ControlsTab" Style="{StaticResource SheetPage}"
+                            <RadioButton x:Name="ControlsTab" Grid.Column="2" Style="{StaticResource SheetPage}"
                                          Content="{DynamicResource Loc.Quick.Controls}" />
-                        </UniformGrid>
+                        </Grid>
                     </DockPanel>
                     <Border x:Name="UpdateNoticeStrip"
                             Margin="16,8,16,2"
@@ -1362,32 +1365,13 @@
                                           Checked="CapsuleNextLine_Toggled"
                                           Unchecked="CapsuleNextLine_Toggled" />
                             </Grid>
-                            <Border Margin="0,0,0,8" Background="{DynamicResource AfSettingsWellBrush}"
+                            <Border Background="{DynamicResource AfSettingsWellBrush}"
                                     CornerRadius="11" Padding="10,7" SnapsToDevicePixels="False">
                                 <components:PanelLyricTimingControl x:Name="LyricTimingControl" />
                             </Border>
-                            <TextBlock Margin="2,10,0,8" Style="{StaticResource SectionTitle}"
-                                       Text="{DynamicResource Loc.Panel.Preferences.InterludeStyle}" />
-                            <UniformGrid x:Name="InterludeChoices" Columns="5" Margin="-3,0,-3,5"
-                                         AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.InterludeStyle}"
-                                         KeyboardNavigation.DirectionalNavigation="Cycle" />
-                            <TextBlock Margin="2,10,0,8" Style="{StaticResource SectionTitle}"
-                                       Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
-                            <UniformGrid x:Name="MelodyChoices" Columns="5" Margin="-3,0,-3,5"
-                                         AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MelodyStyle}"
-                                         KeyboardNavigation.DirectionalNavigation="Cycle" />
-                            <CheckBox x:Name="DotsInLyricLineCheckBox" Style="{StaticResource PanelToggle}"
-                                      Margin="0,2,0,0" ContentTemplate="{StaticResource WrapLabel}"
-                                      Content="{DynamicResource Loc.Panel.Preferences.DotsInLyricLine}"
-                                      AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.DotsInLyricLine}"
-                                      AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.DotsInLyricLineHint}"
-                                      ToolTip="{DynamicResource Loc.Panel.Preferences.DotsInLyricLineHint}"
-                                      Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
-                            <TextBlock x:Name="DotsInLyricLineNote" Style="{StaticResource Note}" Margin="2,0,2,5"
-                                       Text="{DynamicResource Loc.Panel.Preferences.DotsInLyricLineNote}" />
                         </StackPanel>
                         <StackPanel x:Name="ControlsPage" Visibility="Collapsed">
-                            <components:FullPanelSectionPicker x:Name="SectionPicker" Margin="0,3,0,4" />
+                            <components:FullPanelSectionPicker x:Name="SectionPicker" Margin="0,3,0,2" />
                             <Grid x:Name="SessionSourceRow" Margin="0,3,0,1" Visibility="Collapsed">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -1412,7 +1396,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Grid>
-                            <Grid Margin="2,8,0,1">
+                            <Grid Margin="2,2,0,1">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -1434,6 +1418,23 @@
                                         ValueChanged="Preference_ValueChanged" />
                                 </DockPanel>
                             </Grid>
+                            <TextBlock Margin="2,5,0,5" Style="{StaticResource RowLabel}"
+                                       Text="{DynamicResource Loc.Panel.Preferences.InterludeStyle}" />
+                            <UniformGrid x:Name="InterludeChoices" Columns="5" Margin="-3,0,-3,3"
+                                         AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.InterludeStyle}"
+                                         KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            <TextBlock Margin="2,5,0,5" Style="{StaticResource RowLabel}"
+                                       Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
+                            <UniformGrid x:Name="MelodyChoices" Columns="5" Margin="-3,0,-3,3"
+                                         AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MelodyStyle}"
+                                         KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            <CheckBox x:Name="DotsInLyricLineCheckBox" Style="{StaticResource PanelToggle}"
+                                      Visibility="Collapsed" ContentTemplate="{StaticResource WrapLabel}"
+                                      Content="{DynamicResource Loc.Panel.Preferences.DotsInLyricLine}"
+                                      AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.DotsInLyricLine}"
+                                      AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.DotsInLyricLineHint}"
+                                      ToolTip="{DynamicResource Loc.Panel.Preferences.DotsInLyricLineHint}"
+                                      Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>

@@ -15,6 +15,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -22,6 +23,7 @@ using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace AFMediaBar.Views.Windows;
@@ -136,6 +138,9 @@ public sealed class FocusLyricsWindow : Window
     }
 
     private readonly MediaSessionService _media;
+    private readonly AudioMonitorService _audio = AudioMonitorService.CreatePlayerOnly(
+        App.Services.GetRequiredService<ApplicationVolumeService>());
+    private readonly FocusMusicMeter _focusMeter = new();
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
     private readonly DispatcherTimer _occlusionTimer;
@@ -146,9 +151,7 @@ public sealed class FocusLyricsWindow : Window
     private FocusState? _lastState;
     private FocusPresentationPayload? _cachedPresentation;
     private LyricDocument? _lastDocument;
-    private BitmapSource? _sleeveSource;
-    private string _sleeveData = "";
-    private string? _sleeveAccent;
+    private AlbumSleeve? _sleeve;
     private bool _sleeveChanged;
     private PlaybackIdentity _displayedTrack;
     private long _trackId;
@@ -166,6 +169,13 @@ public sealed class FocusLyricsWindow : Window
     private int _suspendVersion;
     private int _seekVersion;
     private volatile bool _closed;
+    private uint _previousExecutionState;
+    private bool _wakeRequestFailed;
+    private bool _wakeReleaseFailureLogged;
+    private const uint ExecutionContinuous = 0x80000000;
+    private const uint ExecutionSystemRequired = 0x1;
+    private const uint ExecutionDisplayRequired = 0x2;
+
 
     private bool IsPageReady => _delivery.IsPageReady;
     private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned || _occluded;
@@ -224,6 +234,7 @@ public sealed class FocusLyricsWindow : Window
             _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
         }
         Loaded += InitializePage;
+        IsVisibleChanged += (_, _) => SyncScreenWake();
         Activated += OnWindowActivated;
         Deactivated += OnWindowDeactivated;
         DpiChanged += (_, _) =>
@@ -248,7 +259,8 @@ public sealed class FocusLyricsWindow : Window
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (_closed) return;
-        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation) and not nameof(AppSettings.Appearance))
+        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation) and
+            not nameof(AppSettings.Appearance) and not nameof(AppSettings.Interaction))
             return;
         if (Dispatcher.CheckAccess())
         {
@@ -649,6 +661,7 @@ public sealed class FocusLyricsWindow : Window
         // A reload replaces the JS listener even when its URL has not changed.
         _stateAckRetryTimer.Stop();
         _delivery.BeginNavigation(e.NavigationId);
+        SyncScreenWake();
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -713,11 +726,13 @@ public sealed class FocusLyricsWindow : Window
 
     private void DisposeBrowserHost()
     {
+        _audio.Dispose();
         _suspendVersion++;
         _suspendInFlight = false;
         _occlusionTimer.Stop();
         _stateAckRetryTimer.Stop();
         _delivery.Reset();
+        SyncScreenWake();
         if (_core is not null)
         {
             _core.NavigationStarting -= OnNavigationStarting;
@@ -747,6 +762,16 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
+                // A visible frame pulls the selected player's latest measurement.
+                // Keep these replies out of the lyrics/clock acknowledgement path.
+                case "focusPulse":
+                    if (snapshot is { IsConnected: true, IsPlaying: true } && !ShouldSuspendBrowser &&
+                        !_suspendInFlight && _core is { IsSuspended: false } && MatchesDisplayedTrack(message, snapshot))
+                    {
+                        var pulse = _focusMeter.Read(_audio, _trackId, snapshot.SourceId);
+                        _core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "focusPulse", trackId = _trackId, pulse }, JsonOptions));
+                    }
+                    break;
                 case "initializationFailed" when !IsPageReady:
                     var reason = message.TryGetProperty("reason", out var detail) && detail.ValueKind == JsonValueKind.String
                         ? detail.GetString() : null;
@@ -1145,13 +1170,44 @@ public sealed class FocusLyricsWindow : Window
         return NativeMethods.GetWindowRect(hwnd, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top;
     }
 
+    internal static bool ShouldKeepScreenOn(bool enabled, bool fullScreen, bool visible, bool pageActive,
+        MediaSnapshot? snapshot) =>
+        enabled && fullScreen && visible && pageActive && snapshot is { IsConnected: true, IsPlaying: true };
+
+    // The request belongs to the calling thread. Acquire and restore on the window dispatcher only.
+    private void SyncScreenWake()
+    {
+        bool enabled = SettingsManager.Current.Interaction.FocusKeepScreenOn;
+        if (!enabled && _previousExecutionState == 0 && !_wakeRequestFailed) return;
+        bool requested = ShouldKeepScreenOn(enabled, _fullScreen, IsVisible,
+            !_closed && !_browserDisposed && IsPageReady && !ShouldSuspendBrowser &&
+            !_suspendInFlight && _core is { IsSuspended: false }, _media.CurrentSnapshot);
+        if (!requested) _wakeRequestFailed = false;
+        if (requested == (_previousExecutionState != 0) || _wakeRequestFailed) return;
+        uint previous = NativeMethods.SetThreadExecutionState(requested
+            ? ExecutionContinuous | ExecutionDisplayRequired | ExecutionSystemRequired
+            : ExecutionContinuous | _previousExecutionState);
+        if (previous == 0)
+        {
+            _wakeRequestFailed = requested;
+            if (_wakeReleaseFailureLogged) return;
+            _wakeReleaseFailureLogged = !requested;
+            AppLogService.Current?.Warn("FocusLyrics", $"SetThreadExecutionState failed (keep awake: {requested})");
+            return;
+        }
+        _wakeReleaseFailureLogged = false;
+        _previousExecutionState = requested ? previous : 0;
+    }
+
     private void SyncBrowserSuspension()
     {
+        SyncScreenWake();
         if (_browser is null || _browserDisposed || _closed) return;
         var version = ++_suspendVersion;
         if (ShouldSuspendBrowser)
         {
             _delivery.OnSuspensionChanged(shouldSuspend: true);
+            _audio.StopPlayer();
             _stateAckRetryTimer.Stop();
             _browser.Visibility = Visibility.Hidden;
             if (_core is { IsSuspended: false } core && !_suspendInFlight)
@@ -1230,25 +1286,71 @@ public sealed class FocusLyricsWindow : Window
         }
     }
 
-    // A cover can arrive after lyrics. Never make the initial state/ack wait for a JPEG.
-    private async void RefreshSleeve(BitmapSource? source)
-    {
-        if (ReferenceEquals(source, _sleeveSource)) return;
-        _sleeveSource = source;
-        _sleeveData = "";
-        _sleeveAccent = null;
-        _sleeveChanged = true;
-        if (source is null) return;
+    internal sealed record AlbumPalette(string Start, string Mid, string End, string Accent, string Ink, bool Light);
 
+    // Each request owns its result. An earlier decode cannot repaint a newer
+    // song, even if the source image is reused with corrected album metadata.
+    internal sealed class AlbumSleeve
+    {
+        private readonly BitmapSource _source;
+        private readonly PanelColorFieldPolicy.CardAlbum _album;
+        private readonly (bool UseInk, bool Soften, bool HighContrast) _style;
+        internal string Data { get; private set; }
+        internal string? Accent { get; private set; }
+        internal AlbumPalette? Palette { get; private set; }
+
+        private AlbumSleeve(BitmapSource source, PanelColorFieldPolicy.CardAlbum album,
+            (bool, bool, bool) style, string data) => (_source, _album, _style, Data) = (source, album, style, data);
+
+        internal static AlbumSleeve? Select(MediaSnapshot snapshot, AlbumSleeve? previous,
+            bool useInk, bool soften, bool highContrast)
+        {
+            if (snapshot is not { IsConnected: true, Artwork: BitmapSource source }) return null;
+            var album = PanelColorFieldPolicy.CardAlbum.From(snapshot);
+            var style = (useInk, soften, highContrast);
+            if (previous is null || !ReferenceEquals(source, previous._source))
+                return new AlbumSleeve(source, album, style, "");
+            if (style == previous._style && !previous._album.ChangesPalette(album)) return previous;
+            return new AlbumSleeve(source, album, style, previous.Data);
+        }
+
+        internal async Task PrepareAsync()
+        {
+            var safe = _source.IsFrozen ? _source : (BitmapSource)_source.GetAsFrozen();
+            (Data, Accent, Palette) = await Task.Run(() =>
+            {
+                static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+                var data = Data.Length > 0 ? Data : EncodeSleeve(safe);
+                var rail = CapsuleGlowPolicy.ExtractArtworkProgressColors(safe);
+                var accent = rail is { IsChromatic: true } colors ? Hex(colors.Primary) : null;
+                var field = PanelColorFieldPolicy.ResolveFocusAlbum(safe, _album,
+                    _style.UseInk ? rail : null, _style.Soften, _style.HighContrast);
+                // Pale-pink lyrics rely on a native contour. On the page use its ink directly.
+                var ink = field.UsesCloudPink ? field.DockInkStrong : field.LyricSung;
+                return (data, accent, new AlbumPalette(Hex(field.FieldStart), Hex(field.FieldMid),
+                    Hex(field.FieldEnd), Hex(field.OuterAura), Hex(ink), field.IsLightSurface));
+            });
+        }
+    }
+
+    // A cover can arrive after lyrics. Never make the initial state/ack wait for a JPEG.
+    private void RefreshSleeve(MediaSnapshot snapshot)
+    {
+        var next = AlbumSleeve.Select(snapshot, _sleeve, BitmapHelper.UseAlbumArtAsAccentColor,
+            SettingsManager.Current.FullPanelPresentation.UseFocusPalette, SystemParameters.HighContrast);
+        if (ReferenceEquals(next, _sleeve)) return;
+        _sleeve = next;
+        // Clear a departed image immediately, but don't blank the same sleeve for a palette correction.
+        if (next is null || next.Data.Length == 0) _sleeveChanged = true;
+        if (next is not null) PrepareSleeveAsync(next);
+    }
+
+    private async void PrepareSleeveAsync(AlbumSleeve sleeve)
+    {
         try
         {
-            var safe = source.IsFrozen ? source : (BitmapSource)source.GetAsFrozen();
-            var (data, pigment) = await Task.Run(() =>
-                (EncodeSleeve(safe), CapsuleGlowPolicy.ExtractArtworkProgressColors(safe)));
-            if (_closed || !ReferenceEquals(source, _sleeveSource)) return;
-            _sleeveData = data;
-            _sleeveAccent = pigment is { IsChromatic: true } colors
-                ? $"#{colors.Primary.R:X2}{colors.Primary.G:X2}{colors.Primary.B:X2}" : null;
+            await sleeve.PrepareAsync();
+            if (_closed || !ReferenceEquals(sleeve, _sleeve)) return;
             _sleeveChanged = true;
             PublishState();
         }
@@ -1263,10 +1365,14 @@ public sealed class FocusLyricsWindow : Window
     {
         int edge = Math.Max(source.PixelWidth, source.PixelHeight);
         if (edge <= 0) return "";
-        double scale = Math.Min(1, 512.0 / edge);
+        // During a track change the art occupies the full height of the screen.
+        // Preserve available detail without upscaling small provider thumbnails.
+        double scale = Math.Min(1, 1024.0 / edge);
         var image = scale < 1 ? new TransformedBitmap(source, new ScaleTransform(scale, scale)) : source;
         var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
-        encoder.Frames.Add(BitmapFrame.Create(image));
+        // Only copy pixels. An unscaled frozen frame can still have metadata
+        // owned by the thread that decoded it.
+        encoder.Frames.Add(BitmapFrame.Create(image, null, null, null));
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return "data:image/jpeg;base64," + Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
@@ -1278,8 +1384,10 @@ public sealed class FocusLyricsWindow : Window
 
     private void PublishState(bool forceFullState, bool syncClock = false)
     {
+        SyncScreenWake();
         if (!IsPageReady || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
+        if (!snapshot.IsConnected || !snapshot.IsPlaying) _audio.StopPlayer();
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
@@ -1288,7 +1396,7 @@ public sealed class FocusLyricsWindow : Window
             _displayedTrack = PlaybackIdentity.From(snapshot);
             _trackId++;
         }
-        RefreshSleeve(snapshot.IsConnected ? snapshot.Artwork as BitmapSource : null);
+        RefreshSleeve(snapshot);
         var presentation = _cachedPresentation ??= BuildPresentationPayload(SettingsManager.Current);
         var state = new FocusState(_trackId, snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
@@ -1341,9 +1449,14 @@ public sealed class FocusLyricsWindow : Window
         try
         {
             if (_sleeveChanged || sendLyrics)
-                message = message with { Sleeve = _sleeveData, SleeveAccent = _sleeveAccent };
+                message = message with
+                {
+                    Sleeve = _sleeve?.Data ?? "",
+                    SleeveAccent = _sleeve?.Accent,
+                    AlbumPalette = _sleeve?.Palette
+                };
             _core.PostWebMessageAsJson(JsonSerializer.Serialize(message, JsonOptions));
-        _sleeveChanged = false;
+            _sleeveChanged = false;
             var sendDecision = _delivery.RecordStateSent(requiresAck: sendLyrics, newDocument: newDocument);
             if (sendDecision.ArmRetryTimer && !_stateAckRetryTimer.IsEnabled)
                 _stateAckRetryTimer.Start();
@@ -1371,6 +1484,7 @@ public sealed class FocusLyricsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        SyncScreenWake();
         _suspendVersion++;
         _current = null;
         PresentationChanged?.Invoke();
@@ -1630,5 +1744,6 @@ public sealed class FocusLyricsWindow : Window
         public IEnumerable<object>? Lyrics { get; init; }
         public string? Sleeve { get; init; }
         public string? SleeveAccent { get; init; }
+        public AlbumPalette? AlbumPalette { get; init; }
     }
 }

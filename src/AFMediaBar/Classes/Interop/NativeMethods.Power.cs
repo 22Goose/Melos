@@ -15,6 +15,9 @@ namespace AFMediaBar.Classes.Interop;
 /// </summary>
 public static partial class NativeMethods
 {
+    [DllImport("kernel32.dll")]
+    internal static extern uint SetThreadExecutionState(uint flags);
+
     // ── 电源广播 ──────────────────────────────────────────────────────────────
     /// <summary>电源管理广播消息。/ The power-management broadcast message.</summary>
     public const int WM_POWERBROADCAST = 0x0218;

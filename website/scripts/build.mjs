@@ -1,4 +1,4 @@
-import { verifyFile, verifyPublishedInstaller } from './verify-downloads.mjs';
+import { applyVerifiedMirrors, setDownloadMetadata, verifyFile, verifyPublishedInstaller } from './verify-downloads.mjs';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -34,8 +34,10 @@ const [installer, portable, source] = await Promise.all(
   [release.installerFilename, release.portableFilename, release.sourceFilename].map(downloadInfo),
 );
 const manifest = await readFile(new URL('../../docs/latest.json', import.meta.url), 'utf8');
-verifyPublishedInstaller(release.version, installer, JSON.parse(manifest));
+const published = JSON.parse(manifest);
+verifyPublishedInstaller(release.version, installer, published);
 const downloads = { installer, portable, source, checksums: `${releaseAssets}/${checksumFilename}` };
+applyVerifiedMirrors(release.version, downloads, published);
 const define = { __MELOS_DOWNLOADS__: JSON.stringify(downloads) };
 const cacheDir = 'node_modules/.vite-release';
 
@@ -56,7 +58,7 @@ const server = await createServer({
 try {
   const { App } = await server.ssrLoadModule('/src/App.tsx');
   const file = new URL('index.html', dist);
-  const template = await readFile(file, 'utf8');
+  const template = setDownloadMetadata(await readFile(file, 'utf8'), published.version, installer.href);
   const marker = '<div id="root"></div>';
   if (!template.includes(marker)) throw new Error('Could not find the page root in the production HTML.');
   const markup = renderToString(createElement(App));

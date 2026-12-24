@@ -160,6 +160,36 @@ public sealed class AimpAndDiagnosticPolicyTests
     }
 
     [TestMethod]
+    public void Bug688_ClassicITunesExplainsOnlyConfirmedFailuresAndPreservesSpecificActions()
+    {
+        const string repair = "Media.Diagnostic.Guide.ITunesRepair";
+        const string permissions = "Media.Diagnostic.Guide.ITunesPermissions";
+        var presence = new RunningPlayerDiagnosticService.Presence(["iTunes"], ["iTunes"], false);
+        var normal = SmtcSourceFilterSettings.Default;
+        var blocked = new SmtcSourceFilterSettings(true, ["Spotify.exe"]);
+        string Guide(string? status) => presence.Evaluate([], [], normal, [], status).Single().NextStepKey;
+        Assert.AreEqual(repair, Guide("itunes.typeLibraryMissing"));
+        Assert.AreEqual(repair, Guide("itunes.notRegistered"));
+        Assert.AreEqual(permissions, Guide("itunes.accessDenied"));
+        Assert.AreEqual("Media.Diagnostic.Guide.ITunes", Guide("itunes.noTrack"));
+        Assert.AreEqual(Guide(null), Guide("itunes.busy"));
+        Assert.AreEqual(0, presence.Evaluate(["iTunes.exe"], [], normal, [], "itunes.notRegistered").Count);
+        Assert.AreEqual("Panel.Connect.TitlePendingHint",
+            presence.Evaluate([], [], normal, ["iTunes.SMTC"], "itunes.accessDenied").Single().NextStepKey);
+        var disallowed = presence.Evaluate([], [], blocked, [], "itunes.notRegistered").Single();
+        Assert.AreEqual(RunningPlayerDiagnosticPolicy.FilteredByAllowListGuideKey, disallowed.NextStepKey);
+        Assert.AreEqual("iTunes.exe", disallowed.SourceId);
+        foreach (var register in new Action<LanguageTable>[] { StringsZhHans.Register, StringsZhHant.Register, StringsEn.Register })
+        {
+            var table = new LanguageTable();
+            register(table);
+            var strings = table.Build();
+            StringAssert.Contains(strings[repair], "iTunes");
+            StringAssert.Contains(strings[permissions], "Melos");
+        }
+    }
+
+    [TestMethod]
     public void Bug502_BitnessAdviceNeverReplacesWorkingSessionsOrSpecificRecoverySteps()
     {
         const string key = RunningPlayerDiagnosticPolicy.NetEase32BitGuideKey;

@@ -524,9 +524,12 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         (snapshot.IsPlaying || (previous.IsConnected &&
             string.Equals(previous.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase)));
 
+    internal bool CanDiscover =>
+        !_reading && !_selected && !_disposed && !_prunedSuspended && Environment.TickCount64 >= _nextDiscovery;
+
     internal void Discover(IEnumerable<string> nativeIds, IReadOnlySet<string>? playingBrowsers = null)
     {
-        if (_reading || _selected || _disposed || _prunedSuspended || Environment.TickCount64 < _nextDiscovery) return;
+        if (!CanDiscover) return;
         double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
         int baseCooldown = _idlePruned ? IdleDiscoveryCooldownMilliseconds : ActiveDiscoveryCooldownMilliseconds;
         _nextDiscovery = Environment.TickCount64 + (long)Math.Round(baseCooldown * multiplier);

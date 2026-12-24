@@ -28,6 +28,7 @@ public partial class DesktopMusicCardWindow
     internal void PrepareCardPull()
     {
         if (_pull != null || _isClosing) return;
+        _pointerAvoidance.Restore();
         var interop = new WindowInteropHelper(this);
         CloseTurntableZoom();
         PixelPoint? previous = IsVisible && NativeMethods.GetWindowRect(interop.Handle, out var rect)
@@ -164,11 +165,7 @@ public partial class DesktopMusicCardWindow
         var hwnd = new WindowInteropHelper(this).Handle;
         if (!commit && pull.Previous is { } previous)
             MovePulledCard(hwnd, previous);
-        var style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
-        NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE,
-            style & ~(NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT));
-        IsHitTestVisible = true;
-        ShowActivated = true;
+        ApplyDesktopInteraction();
         Topmost = SettingsManager.Current.DesktopCard.Topmost;
 
         var from = CardScale.ScaleX;

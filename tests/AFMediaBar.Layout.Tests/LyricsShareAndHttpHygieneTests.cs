@@ -96,8 +96,10 @@ public sealed class LyricsShareAndHttpHygieneTests
         }
 
         var kugouProviderCode = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Lyrics", "KugouLyricsProvider.cs"));
-        Assert.IsTrue(kugouProviderCode.Contains("LyricifyHttpTimeoutConfig.EnsureConfigured(_api)", StringComparison.Ordinal),
-            "KugouLyricsProvider must cap SDK HttpClient timeouts in its constructor (BUG-046).");
+        _ = new KugouLyricsProvider();
+        Assert.IsTrue(Lyricify.Lyrics.Decrypter.Krc.Helper.Client.Timeout <= LyricifyHttpTimeoutConfig.DefaultHttpTimeout,
+            "KugouLyricsProvider must cap the actual KRC search and download client timeout (BUG-046/648).");
+        Assert.IsTrue(kugouProviderCode.Contains("LyricifyHttpTimeoutConfig.EnsureConfigured(_searcher)", StringComparison.Ordinal));
         Assert.IsTrue(kugouProviderCode.Contains("AwaitObservingFaultAsync", StringComparison.Ordinal),
             "KugouLyricsProvider must observe late faults on abandoned SDK tasks when canceled.");
         Assert.IsFalse(kugouProviderCode.Contains(".WaitAsync(", StringComparison.Ordinal),

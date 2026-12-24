@@ -576,9 +576,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (candidate == IntPtr.Zero || candidate == taskbarHandle || IsDescendantOf(candidate, taskbarHandle))
                 return;
 
-            // 本程序自己的窗口（媒体栏、设置窗口、通知）不计入：媒体栏本身是任务栏的子窗口，而其余是我们自己的界面。
-            // This application's own windows (the bar, settings, notification) are ignored: the bar is a child of the taskbar and the
-            // rest are our own interface.
+            // 排除本进程窗口，独立停靠的胶囊不能占掉自己的位置。
+            // Exclude our windows so the independent capsule never counts itself as an obstacle.
             _ = GetWindowThreadProcessId(candidate, out var processId);
             if (processId == ownProcessId)
                 return;

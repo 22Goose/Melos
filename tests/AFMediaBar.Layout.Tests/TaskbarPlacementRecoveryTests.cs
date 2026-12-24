@@ -153,12 +153,12 @@ public sealed class TaskbarPlacementRecoveryTests
     [STATestMethod]
     public void Bug119_NativeResizeRejectsChangesDuringWindowPosChangedAndCanRecover()
     {
-        // Only hidden HWNDs from this process. The resize and parent switch are native.
+        // Off-screen process-local trays. Replacement invalidates the binding during a native resize.
         // DPI and placement invalidation are injected on a real nested WM_WINDOWPOSCHANGED.
         foreach (var change in new[] { "DPI", "Invalidated", "Parent" })
         {
-            using var parent = HiddenSource("First", 800, 40);
-            using var replacement = HiddenSource("Replacement", 800, 40);
+            using var parent = TestTrayDocking.VisibleTray("First");
+            using var replacement = TestTrayDocking.VisibleTray("Replacement");
             using var child = HiddenSource("Capsule", 150, 28);
             var dock = new TestDock();
             var placement = new TaskbarWindow.NativePlacement();
@@ -175,25 +175,52 @@ public sealed class TaskbarPlacementRecoveryTests
                     {
                         case "DPI": dock.Scale = 1.5; break;
                         case "Invalidated": placement.Invalidate(); break;
-                        case "Parent": dock.DockAndPump(hwnd, replacement.Handle); break;
+                        case "Parent": placement.Invalidate(); dock.DockAndPump(hwnd, replacement.Handle); break;
                     }
                 }
                 return IntPtr.Zero;
             });
-            Assert.IsFalse(placement.TryMeasure(dock, parent.Handle, child.Handle, initial, 1, out var stale), change);
+            Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, parent.Handle), initial, 1, out var stale), change);
             Assert.IsTrue(entered, change);
             Assert.AreEqual(default(RECT), stale, change);
 
             var expected = change == "Parent" ? replacement.Handle : parent.Handle;
-            Assert.AreEqual(expected, GetParent(child.Handle));
+            Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle), "Rebinding must leave the popup independent.");
             Assert.IsTrue(dock.TryGetTaskbarRect(expected, out var current));
-            Assert.IsTrue(placement.TryMeasure(dock, expected, child.Handle, current, dock.Scale, out var fresh), change);
+            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, expected), current, dock.Scale, out var fresh), change);
             Assert.AreEqual(current, fresh, change);
         }
     }
 
     [STATestMethod]
-    public void Bug119_DestroyedHiddenParentCannotPublishAndAReplacementCan()
+    public void Bug685_DeniedOrDestroyedNeighborMustNotCancelPlacementOrRaiseThePopup()
+    {
+        var dock = new TestDock();
+        using var tray = TestTrayDocking.VisibleTray("Independent tray");
+        using var other = HiddenSource("Other popup", 100, 30);
+        using var child = HiddenSource("Capsule", 150, 28);
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out var target));
+        nint neighbor = other.Handle;
+        bool Place(int error) => TaskbarDockService.TryPositionWithoutNeighbor(binding, target, true, neighbor, error);
+        Assert.IsFalse(Place(87), "An unrelated native error must still reject the placement.");
+        Assert.IsFalse(TaskbarDockService.TryPositionWithoutNeighbor(binding, target, true, -1, 5));
+        Assert.IsTrue(Place(5));
+        Assert.IsTrue(GetWindowRect(child.Handle, out var measured));
+        Assert.AreEqual(target, measured);
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+        Assert.AreEqual(0, GetWindowLong(child.Handle, GWL_EXSTYLE) & 0x8, "Never force topmost.");
+        Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle));
+        other.Dispose();
+        Assert.IsTrue(Place(1400));
+        Assert.IsTrue(TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, neighbor, 5));
+        tray.Dispose();
+        Assert.IsFalse(Place(1400));
+    }
+
+    [STATestMethod]
+    public void Bug119_DestroyedTrayCannotPublishAndAReplacementCan()
     {
         var dock = new TestDock();
         var placement = new TaskbarWindow.NativePlacement();
@@ -201,22 +228,23 @@ public sealed class TaskbarPlacementRecoveryTests
         IntPtr previousChild = child.Handle;
         IntPtr previousParent;
         RECT initial;
-        using (var parent = HiddenSource("First", 800, 40))
+        using (var parent = TestTrayDocking.VisibleTray("First"))
         {
             previousParent = parent.Handle;
             Assert.IsTrue(dock.DockAndPump(previousChild, previousParent));
             Assert.IsTrue(dock.TryGetTaskbarRect(previousParent, out initial));
-            Assert.IsTrue(placement.TryMeasure(dock, previousParent, previousChild, initial, 1, out _));
+            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, out _));
         }
+        Assert.AreEqual(previousChild, child.Handle, "Losing the tray must not destroy the popup.");
         Assert.IsFalse(dock.TryGetTaskbarRect(previousParent, out _));
-        Assert.IsFalse(placement.TryMeasure(dock, previousParent, previousChild, initial, 1, out _));
+        Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, out _));
 
-        using var replacement = HiddenSource("Replacement", 1200, 60);
+        using var replacement = TestTrayDocking.VisibleTray("Replacement", 1200, 60);
         using var freshChild = HiddenSource("New capsule", 150, 28);
         dock.Scale = 1.5;
         Assert.IsTrue(dock.DockAndPump(freshChild.Handle, replacement.Handle));
         Assert.IsTrue(dock.TryGetTaskbarRect(replacement.Handle, out var current));
-        Assert.IsTrue(placement.TryMeasure(dock, replacement.Handle, freshChild.Handle, current, 1.5, out var fresh));
+        Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(freshChild.Handle, replacement.Handle), current, 1.5, out var fresh));
         Assert.AreEqual(current, fresh);
     }
 
@@ -229,13 +257,13 @@ public sealed class TaskbarPlacementRecoveryTests
         var dock = new TestDock();
         Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
         TaskbarRecoveryPolicy.Target[] targets = [new("A", tray.Handle), new("B", other.Handle)];
-        var attached = new TaskbarRecoveryPolicy.Target("a", GetParent(child.Handle));
+        var attached = BoundHost("a", child.Handle, tray.Handle);
         CollectionAssert.AreEqual(new[] { 0, -1 },
             TaskbarRecoveryPolicy.MatchHosts(targets, [attached, new("B", IntPtr.Zero)]));
         using var second = HiddenSource("Restored secondary", 76, 35);
         Assert.IsTrue(dock.DockAndPump(second.Handle, other.Handle));
         CollectionAssert.AreEqual(new[] { 0, 1 }, TaskbarRecoveryPolicy.MatchHosts(targets,
-            [attached, new("B", GetParent(second.Handle))]));
+            [attached, BoundHost("B", second.Handle, other.Handle)]));
 
         var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "../../../../../src/AFMediaBar/Views/Windows/MainWindow.xaml.cs"));
@@ -258,7 +286,7 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.AreEqual(1, expected.Length, "The secondary monitor falls back to the primary tray.");
         using var child = HiddenSource("Hidden child", 80, 40);
         Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
-        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("a", GetParent(child.Handle))]));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [BoundHost("a", child.Handle, tray.Handle)]));
         child.Dispose();
         Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out _));
         Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("A", IntPtr.Zero)]));
@@ -266,7 +294,7 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild([], expected), "No repeated recovery while the shell is absent.");
         using var replacement = HiddenSource("Second child", 80, 40);
         Assert.IsTrue(dock.DockAndPump(replacement.Handle, tray.Handle));
-        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [new("A", GetParent(replacement.Handle))]));
+        Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(expected, [BoundHost("A", replacement.Handle, tray.Handle)]));
     }
 
     [TestMethod]
@@ -277,6 +305,14 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(targets, [new("A", 1), new("B", 1)]));
         Assert.IsTrue(TaskbarRecoveryPolicy.NeedsRebuild(targets, [new("C", 1), new("B", 2)]));
         Assert.IsFalse(TaskbarRecoveryPolicy.NeedsRebuild(targets, targets));
+    }
+
+    private static TaskbarRecoveryPolicy.Target BoundHost(string device, nint popup, nint tray)
+    {
+        var binding = TaskbarDockService.DockBinding.Capture(popup, tray);
+        Assert.IsTrue(binding.IsCurrent);
+        Assert.AreEqual(IntPtr.Zero, GetParent(popup));
+        return new(device, binding.Tray);
     }
 
     private static HwndSource HiddenSource(string name, int width, int height) =>

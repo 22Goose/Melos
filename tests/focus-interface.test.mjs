@@ -5,6 +5,56 @@ import { runInNewContext } from 'node:vm';
 
 const read = name => readFileSync(new URL('../src/AFMediaBar/Assets/Focus/' + name, import.meta.url), 'utf8');
 
+test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults', () => {
+  const viewer = read('viewer.js');
+  function block(from, until) {
+    const start = viewer.indexOf(from);
+    const end = viewer.indexOf(until, start);
+    assert.ok(start >= 0 && end > start);
+    return viewer.slice(start, end);
+  }
+  const model = [
+    block('const STUDIO_PRESETS', '// Runtime state'),
+    block('let inkOverride', 'let savedScene'),
+    block('function applyStudioPreset', 'function setCustomLyric'),
+    block('function chooseInk', 'function seekLine'),
+    'function scene(next) {', block('semanticMode = semanticChoice || next.semanticMode', ';'), '; }',
+    '({ applyStudioPreset, chooseInk, chooseMode, chooseBlur, scene, read: () => [semanticMode,mode,blurMode,inkOverride].join("/") })'
+  ].join('\n');
+  let stored;
+  const noop = () => {};
+  const open = (localStorage = {
+    getItem: key => stored?.[key],
+    setItem: (key, value) => { stored = { [key]: value }; }
+  }) => runInNewContext(model, {
+    localStorage, catalog: { INK_ENGINES: [{ id: 'test-ink' }] }, syncChrome: noop,
+    jumpLine: noop, closePopovers: noop, wake: noop, dockEl: {}, animationFrame: 1, bgNeedsRepaint: false
+  });
+  assert.equal(open().read(), 'cute/letters/smart/auto');
+  open().chooseBlur('crisp');
+  const automatic = open();
+  automatic.scene({ semanticMode: 'poetic' });
+  assert.equal(automatic.read(), 'poetic/letters/crisp/auto');
+  for (const [preset, state] of [['minimal','off/line/soft/auto'], ['poetic','poetic/letters/smart/auto'], ['vivid','cute/letters/smart/auto']]) {
+    open().applyStudioPreset(preset);
+    const reopened = open();
+    reopened.scene({ semanticMode: 'poetic' });
+    assert.equal(reopened.read(), state);
+  }
+  const customized = open();
+  customized.applyStudioPreset('minimal');
+  customized.chooseInk('test-ink');
+  customized.chooseMode('letters');
+  customized.chooseBlur('crisp');
+  assert.equal(open().read(), 'off/letters/crisp/test-ink');
+  for (const bad of ['{', 'null', '{"fx":"bad","ink":"removed","mode":"bad","blur":"bad"}'])
+    assert.equal(open({ getItem: () => bad }).read(), 'cute/letters/smart/auto');
+  const fail = () => { throw Error('Storage disabled'); };
+  const privateView = open({ getItem: fail, setItem: fail });
+  privateView.applyStudioPreset('minimal');
+  assert.equal(privateView.read(), 'off/line/soft/auto');
+});
+
 test('BUG-596 local pictures stay outside the scrolling list and only bounded pixels are kept', async () => {
   const html = read('focus.html');
   const viewer = read('viewer.js');
@@ -254,17 +304,21 @@ test('BUG-520 pointer scrubbing commits once, survives stale clocks and honors c
   assert.equal(sent.length, 1);
 });
 
-test('BUG-521 live verses show the catalog sticker only on the active lyric in vivid mode', () => {
+function mountVerses() {
   const window = loadViewerText();
   const drawn = [];
   window.focusEmojiStickers = { draw: (_, motif) => drawn.push(motif.id) };
   const document = { createElement() {
     return {
-      children: [], dataset: {}, classList: { toggle() {}, remove() {} },
-      style: { setProperty() {}, removeProperty() {} }, offsetHeight: 34, scrollHeight: 34,
+      children: [], dataset: {}, classList: { toggle() {}, remove(name) { delete this[name]; }, add(name) { this[name] = true; } },
+      style: { setProperty(name, value) { this[name] = value; }, removeProperty(name) { delete this[name]; } },
+      offsetHeight: 34, scrollHeight: 34,
       get firstElementChild() { return this.children[0]; },
       setAttribute() {}, addEventListener() {}, getContext() {},
-      insertBefore(child) { this.append(child); },
+      insertBefore(child, next) {
+        child.parent = this;
+        this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);
+      },
       append(child) { child.parent = this; this.children.push(child); },
       replaceChildren() { this.children = []; },
       remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
@@ -277,6 +331,11 @@ test('BUG-521 live verses show the catalog sticker only on the active lyric in v
   const stage = window.focusCatalog.resolveStage('sea');
   const stack = document.createElement();
   const verses = window.createFocusVerses(stack, () => {});
+  return { drawn, stage, stack, verses };
+}
+
+test('BUG-521 live verses show the catalog sticker only on the active lyric in vivid mode', () => {
+  const { drawn, stage, stack, verses } = mountVerses();
   const lines = ['咖啡 再续杯', '咖啡色', '晚安'].map((text, i) => ({ text, start: i * 5, end: i * 5 + 5 }));
   const show = (index, mode = stage.semanticMode) => {
     verses.render(lines, { index, age: 1 }, 5 * index + 1, 960, 540, false, true,
@@ -291,6 +350,44 @@ test('BUG-521 live verses show the catalog sticker only on the active lyric in v
   assert.equal(show(1), false);
   assert.equal(show(2), true);
   assert.deepEqual(drawn, ['coffee', 'sleep']);
+});
+
+test('the singing line keeps its center and outer previews sit closer to the adjacent lyrics', () => {
+  const { stack, verses, stage } = mountVerses();
+  const lines = Array.from({ length: 7 }, (_, i) => ({ text: String(i), start: i * 5, end: i * 5 + 5 }));
+  function positions(index, height) {
+    verses.render(lines, { index, age: 1 }, index * 5 + 1, 960, height, false, true,
+      false, stage, { scale: 1 }, true, 1);
+    const spacing = parseFloat(stack.style['--verse-slot']);
+    return stack.children.filter(row => !row.inert).map(row => spacing * row.style['--step']).sort((a, b) => a - b);
+  }
+  const full = positions(3, 720);
+  assert.equal(full.length, 5);
+  assert.equal(full[2], 0);
+  assert.ok(full[3] > 0 && full[4] > full[3] && full[4] - full[3] < full[3]);
+  assert.equal(full[0], -full[4]);
+  assert.equal(full[1], -full[3]);
+  assert.deepEqual(positions(4, 720), full);
+  const compact = positions(4, 450);
+  assert.equal(compact.length, 3);
+  assert.equal(compact[1], 0);
+  assert.equal(compact[0], -compact[2]);
+});
+
+test('CJK lines prefer a central pause without isolating a short introductory clause or losing word cues', () => {
+  const { stack, verses, stage } = mountVerses();
+  const lines = ['从前，有人时常站在这座老桥上等我', '風が吹いて、波が止まる', '走过那条小路，我们再回头']
+    .map((text, i) => ({ text, start: i * 5, end: i * 5 + 5 }));
+  const parts = ['走过那条小路，', '我们再回头'];
+  Object.assign(lines[2], { parts, partStarts: [0, 2] });
+  verses.render(lines, { index: 2, age: 1 }, 11, 820, 450, true, true,
+    true, stage, { scale: 1 }, true, 1);
+  const [lead, japanese, timed] = stack.children.map(row => row.firstElementChild);
+  assert.notEqual(lead.style.wordBreak, 'keep-all');
+  assert.equal(japanese.style.wordBreak, 'keep-all');
+  assert.equal(timed.style.wordBreak, 'keep-all');
+  assert.deepEqual(timed.children.map(span => span.textContent), parts);
+  assert.deepEqual(timed.children.map(span => Boolean(span.classList['is-ahead'])), [false, true]);
 });
 
 test('BUG-536 transport buttons skip recordings, independent of lyric lines or seek permission', () => {

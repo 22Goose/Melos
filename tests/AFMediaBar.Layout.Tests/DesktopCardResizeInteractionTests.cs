@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Windows;
@@ -22,6 +23,38 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class DesktopCardResizeInteractionTests
 {
+    [TestMethod]
+    public void ClickThrough_RestoringInputKeepsLayeredTopmostAndSecondaryActivationFlags()
+    {
+        const int otherStyles = 0x80008;
+        const int pass = NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE;
+        foreach (bool secondary in new[] { false, true })
+        {
+            int enabled = DesktopMusicCardWindow.ResolveDesktopInputStyle(otherStyles, true, secondary);
+            Assert.AreEqual(otherStyles | pass, enabled);
+            Assert.AreEqual(enabled, DesktopMusicCardWindow.ResolveDesktopInputStyle(enabled, true, secondary));
+            Assert.AreEqual(otherStyles | (secondary ? NativeMethods.WS_EX_NOACTIVATE : 0),
+                DesktopMusicCardWindow.ResolveDesktopInputStyle(enabled, false, secondary));
+        }
+    }
+
+    [TestMethod]
+    public void DesktopInput_OptInsAreIndependentAndPreservedAcrossSettingsRoundTrip()
+    {
+        for (int mask = 0; mask < 8; mask++)
+        {
+            var settings = GlobalInteractionSettings.Default with
+            {
+                DesktopCardPositionLocked = (mask & 1) != 0,
+                DesktopCardClickThrough = (mask & 2) != 0,
+                FocusKeepScreenOn = (mask & 4) != 0
+            };
+            if (mask == 0) Assert.AreEqual(GlobalInteractionSettings.Default, settings);
+            var text = System.Text.Json.JsonSerializer.Serialize(settings);
+            Assert.AreEqual(settings, System.Text.Json.JsonSerializer.Deserialize<GlobalInteractionSettings>(text).Normalize());
+        }
+    }
+
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private static readonly string[] ExpectedGripNames =

@@ -11,7 +11,7 @@ public sealed partial class MediaSessionService
 {
     private int _spotifySkip;
 
-    // BUG-612: a timeline reset acknowledges the command, not the new title.
+    // BUG-695: a timeline reset acknowledges the command, not the new title.
     // Poll only the selected long-lived session; never replay the transport command.
     private Task RecoverSpotifySkipAsync(MediaSession session, MediaSnapshot before, Func<bool> current) =>
         RecoverSpotifySkipAsync((before.Title, before.Artist), current,
@@ -47,7 +47,7 @@ public sealed partial class MediaSessionService
     private MediaSession? _snapshotSession;
 
     private SessionMetadataRead<MediaProperties> GetMetadata(
-        MediaSession session, GlobalSystemMediaTransportControlsSession control, bool refresh = false)
+        MediaSession session, GlobalSystemMediaTransportControlsSession control, bool refresh = false, bool titleOnly = false)
     {
         var state = _sessionMetadata.GetValue(session, static _ => new());
         var now = DateTimeOffset.UtcNow;
@@ -60,12 +60,12 @@ public sealed partial class MediaSessionService
         refresh |= _selection.SelectedKey == session.Id && state.NetEaseRetryDue(now) &&
                    (state.AlternateControl == null || !ReferenceEquals(state.AlternateControl, _observedAlternate));
         if (state.TryBeginRead(refresh, now, out var revision))
-            _ = ReadMetadataAsync(session, control, state, revision, _catalog.ConnectionVersion);
+            _ = ReadMetadataAsync(session, control, state, revision, _catalog.ConnectionVersion, titleOnly);
         return state;
     }
 
     private async Task ReadMetadataAsync(MediaSession session, GlobalSystemMediaTransportControlsSession control,
-        SessionMetadataRead<MediaProperties> state, int revision, int connection)
+        SessionMetadataRead<MediaProperties> state, int revision, int connection, bool titleOnly)
     {
         // Let the menu register its title callback even when Windows fails synchronously.
         await Task.Yield();
@@ -79,7 +79,12 @@ public sealed partial class MediaSessionService
             if (!state.IsCurrent(revision)) break;
             try
             {
-                properties = await MediaSessionGuard.ReadNativePropertiesAsync(control);
+                // Only the native call (including a possible Apple catalog lookup)
+                // leaves the dispatcher. The title readers and selection stay here.
+                properties = titleOnly
+                    ? await Task.Run(() => MediaSessionGuard.ReadNativePropertiesAsync(
+                        IsAppleMusic(session.Id) ? _catalog.GetUniqueNativeSession(IsAppleMusic) ?? control : control))
+                    : await MediaSessionGuard.ReadNativePropertiesAsync(control);
                 failure = null;
             }
             catch (Exception ex)
@@ -138,24 +143,39 @@ public sealed partial class MediaSessionService
             _lastAppleNativeEventAt = completedAt;
 
         if (failure is not null) LogRefreshError("metadata", failure);
+        RefreshAfterMetadata(session, titleOnly, (oldTitle, oldArtist, oldAlbum),
+            (properties?.Title, properties?.Artist, properties?.AlbumTitle),
+            NetEaseTransport.IsSource(session.Id) && properties?.Thumbnail is not null);
+        state.NotifyTitleReaders();
+    }
+
+    private void RefreshAfterMetadata(MediaSession session, bool titleOnly,
+        (string? Title, string? Artist, string? Album) previous,
+        (string? Title, string? Artist, string? Album) current, bool hasNetEaseThumbnail)
+    {
+        // A session the menu asked about can become the active source during the read.
         if (_selection.SelectedKey == session.Id)
         {
-            if (ShouldRefreshArtworkAfterMetadata(session.Id,
-                    (oldTitle, oldArtist, oldAlbum), (properties?.Title, properties?.Artist, properties?.AlbumTitle),
-                    _lastSnapshot.Artwork is not null))
+            if (ShouldRefreshArtworkAfterMetadata(session.Id, previous, current, _lastSnapshot.Artwork is not null, hasNetEaseThumbnail))
                 Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             ScheduleRefresh();
         }
-        else if (oldTitle != properties?.Title) ScheduleSessionsRefresh(refreshArtwork: false);
-        state.NotifyTitleReaders();
+        else if (previous.Title != current.Title)
+        {
+            // A first menu lookup is not a playback or selection event. A real
+            // media change invalidates this read and still triggers normal selection.
+            if (!titleOnly) ScheduleSessionsRefresh(refreshArtwork: false);
+            else if (_catalog.TryGetSnapshot(out var sessions) && sessions.Any(s => ReferenceEquals(s, session)))
+                PublishCachedSessions(FilterSessions(sessions));
+        }
     }
 
     internal static bool ShouldRefreshArtworkAfterMetadata(string sourceId,
         (string? Title, string? Artist, string? Album) previous,
-        (string? Title, string? Artist, string? Album) current, bool hasArtwork) =>
-        // BUG-566: Apple Music can publish the new title with the old thumbnail, then
+        (string? Title, string? Artist, string? Album) current, bool hasArtwork, bool hasNetEaseThumbnail = false) =>
+        // BUG-566 / BUG-677: both players can publish the new title with the old thumbnail, then
         // correct just the thumbnail. This runs on metadata reads, not timeline ticks.
-        IsAppleMusic(sourceId) || previous.Title is null || previous != current || !hasArtwork;
+        IsAppleMusic(sourceId) || hasNetEaseThumbnail || previous.Title is null || previous != current || !hasArtwork;
 
     private static Task<bool> HasNoTrackClockAsync(GlobalSystemMediaTransportControlsSession control) =>
         Task.Run(() =>
@@ -260,7 +280,7 @@ public sealed partial class MediaSessionService
             if (cached.IsReading) cached.WaitForTitle(titlesReady);
             return cached.PendingNetEaseTrack ? string.Empty : properties.Title?.Trim() ?? string.Empty;
         }
-        var state = GetMetadata(session, IsAppleMusic(session.Id) ? _catalog.GetUniqueNativeSession(IsAppleMusic) ?? control : control);
+        var state = GetMetadata(session, control, titleOnly: true);
         if (state.HasResult) return state.PendingNetEaseTrack ? string.Empty : state.Value?.Title?.Trim() ?? string.Empty;
         state.WaitForTitle(titlesReady);
         return null;
@@ -368,12 +388,13 @@ internal sealed class SessionMetadataRead<T> where T : class
     }
 
     // A track event or a newer menu lookup may finish while a native watchdog read is pending.
-    internal bool SeedFromExternalRead(T value, DateTimeOffset now, int revision)
+    internal bool SeedFromExternalRead(T value, DateTimeOffset now, int revision, bool thumbnailOnly = false)
     {
         if (IsReading || !IsCurrent(revision))
             return false;
         _invalidated = false;
-        NoteNetEaseRead(false, null);
+        // A late thumbnail must not sever a verified alternate CloudMusic session.
+        if (!thumbnailOnly) NoteNetEaseRead(false, null);
         Value = value;
         HasResult = true;
         CompletedAt = now;

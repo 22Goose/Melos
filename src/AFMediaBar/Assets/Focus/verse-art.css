@@ -1,0 +1,80 @@
+/* Keep one measure for preview and playback, so a line can move into focus
+   without changing its breaks. Brief lines have room for a little more air. */
+#verse-stack .verse-original[data-brief][data-script="cjk"] { --tracking: .12em; }
+#verse-stack .verse-original[data-brief][data-script="latin"] { --tracking: .015em; }
+/* Album colour belongs to the sung line. Leave the translation and adjacent lines
+   on a quieter, neutral ink. A timed word keeps its own progress mask. */
+.is-stardust #verse-stack {
+  color: color-mix(in srgb, var(--dust-crest) 38%, #f3f2f1);
+  text-shadow: none;
+  background: none;
+}
+.is-stardust #verse-stack[data-tone="sans"] .verse-original { font-weight: 750; }
+.is-stardust #verse-stack .verse-original[data-script="cjk"],
+.is-stardust #photo-line[data-script="cjk"] { --tracking: .018em; letter-spacing: var(--tracking); }
+.is-stardust #photo-line,
+.is-stardust .verse[aria-current="true"] .verse-original { color: var(--dust-crest); text-shadow: none; }
+@media (forced-colors: none) {
+  @supports (background-clip: text) {
+    .is-stardust #photo-line,
+    .is-stardust .verse[aria-current="true"] .verse-original:not(:has(> span)),
+    .is-stardust .verse[aria-current="true"] .verse-original > span {
+      background-color: color-mix(in srgb, var(--dust-body) 72%, var(--dust-crest));
+      background-image: var(--gold-leaf);
+      background-size: 54px 54px;
+      background-clip: text;
+      color: transparent;
+    }
+    .is-stardust .verse[aria-current="true"] .verse-original > .is-ahead {
+      background-color: var(--dust-crest);
+      opacity: .66;
+    }
+    .is-stardust .verse[aria-current="true"] .verse-original > :is(.is-held, span:not(.is-ahead):has(+ .is-ahead)) {
+      background-color: var(--dust-glint);
+    }
+  }
+}
+/* Keep the lyric in the accessibility tree and preserve its inline metrics.
+   Only its painted strokes move onto the row canvas. */
+.verse-ink {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+#verse-stack .has-verse-ink .verse-original,
+#verse-stack .has-verse-ink .verse-original > span {
+  color: transparent;
+  text-shadow: none;
+  background: none;
+}
+.verse-original:lang(ja), .verse-translation:lang(ja) {
+  word-break: auto-phrase;
+}
+.verse > .verse-translation {
+  margin-top: .36em;
+  opacity: .9;
+}
+@media (min-height: 535px) and (min-width: 920px) {
+  .verse[data-depth="2"] { --scale: .50; }
+  .verse[data-depth="off"] { --scale: .47; }
+}
+/* Two steps away, translated previews can shrink below 10px on a laptop.
+   Keep their space for the glide, and show them on hover or keyboard focus. */
+@media (min-height: 535px) and (max-height: 780px) {
+  .verse > .verse-translation { transition: opacity var(--verse-fade, 180ms) ease-out; }
+  .verse[data-depth="off"] > .verse-translation,
+  .verse[data-depth="2"]:not(:focus-visible) > .verse-translation { opacity: 0; }
+  body:not(.is-quiet) .verse[data-depth="2"]:hover > .verse-translation { opacity: 1; }
+}
+/* A real long note travels across the printed word. The unsung side keeps
+   the same contrast as the rest of the phrase. No movement of the glyphs. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .verse .verse-original .is-held {
+    transition: none;
+    mask-image: linear-gradient(to right, #000 42%, rgb(0 0 0 / .63) 58%);
+    mask-size: 240% 100%;
+    mask-repeat: no-repeat;
+  }
+}

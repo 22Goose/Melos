@@ -254,6 +254,7 @@
 }
 
 .dl-head__version span {
+  word-break: keep-all;
   color: var(--ink-faint);
   font-family: var(--font-mono);
   font-size: 0.76rem;
@@ -332,12 +333,14 @@
   line-height: 1.82;
   letter-spacing: 0.012em;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 .dl-col__foot {
   margin-top: auto;
   display: grid;
   gap: 14px;
+  container-type: inline-size;
 }
 
 .dl-col__actions {
@@ -347,9 +350,18 @@
   gap: 8px 18px;
 }
 
+/* Keep alternatives together, including when pause and cancel are visible. */
+@container (max-width: 31rem) {
+  .dl-col__actions .dl-btn { width: 100%; }
+}
+
+@container (max-width: 21rem) {
+  .dl-col__actions { column-gap: 12px; }
+}
+
 .dl-col__file {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -357,6 +369,32 @@
   font-family: var(--font-mono);
   font-size: 0.77rem;
   letter-spacing: 0.01em;
+}
+
+.dl-col__file > span { min-width: 0; }
+.dl-copy {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-family: var(--font-body, inherit);
+}
+.dl-copy:hover { color: var(--ink); }
+.dl-select, .dl-mobile-bridge__hint { user-select: text; overflow-wrap: anywhere; }
+.dl-select { user-select: all; }
+
+.dl-startup .hairline-details__body {
+  display: grid;
+  gap: 10px;
+}
+
+.dl-startup__path {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  color: var(--ink);
 }
 
 .dl-col__file code {
@@ -383,6 +421,61 @@
 }
 
 .dl-mirror { color: var(--ink-muted); }
+
+/* Pause and resume should stay under the pointer next to the native link. */
+.dl-transfer-action {
+  min-width: 4em;
+  justify-content: center;
+}
+
+.dl-col__actions button:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.dl-transfer {
+  position: relative;
+  min-width: 0;
+  color: var(--ink-muted);
+  font-size: 0.81rem;
+  line-height: 1.65;
+}
+
+.dl-transfer__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+
+.dl-transfer__stats {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dl-transfer progress {
+  position: absolute;
+  top: -9px;
+  left: 0;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+
+.dl-transfer progress::-webkit-progress-bar { background: transparent; }
+.dl-transfer progress::-webkit-progress-value {
+  background: color-mix(in srgb, var(--site-accent) 55%, var(--ink));
+  border-radius: inherit;
+}
+.dl-transfer progress::-moz-progress-bar { background: color-mix(in srgb, var(--site-accent) 55%, var(--ink)); }
 
 /* Single Calm Collapsible Utility Row (Changelog + SHA-256 + Releases) */
 .dl-utility {
@@ -754,7 +847,7 @@
   text-underline-offset: 3px;
 }
 
-/* Sponsor Dialog (Melos Creator + Upstream Credits Dual Tabs) */
+/* Support Melos */
 dialog.optical-dialog.sponsor-dialog {
   width: min(512px, calc(100vw - 28px));
   max-height: calc(100dvh - 32px);
@@ -762,21 +855,6 @@ dialog.optical-dialog.sponsor-dialog {
   overscroll-behavior: contain;
   background: #12151c;
   color: #f3f5f8;
-}
-
-.sponsor-dialog .sponsor-tabs {
-  width: 100%;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-
-.sponsor-dialog .sponsor-tabs .seg-control__btn {
-  color: #9ca6b8;
-  font-size: 0.78rem;
-}
-
-.sponsor-dialog .sponsor-tabs .seg-control__btn[aria-pressed="true"] {
-  color: #ffffff;
 }
 
 .sponsor-dialog__note {
@@ -1008,14 +1086,9 @@ dialog.optical-dialog.sponsor-dialog {
   .btn-support-quiet { width: 100%; }
 
   .sponsor-dialog .optical-dialog__surface { padding: 16px; gap: 12px; }
-  .sponsor-dialog .sponsor-tabs .seg-control__btn { font-size: 0.72rem; padding: 6px 6px; }
   .sponsor-dialog__codes { gap: 8px; }
   .sponsor-dialog__codes figure { padding: 7px; gap: 6px; }
   .sponsor-dialog__codes img { max-height: 196px; }
-}
-
-@media (max-width: 440px) {
-  .sponsor-dialog .sponsor-tabs .seg-control__btn { font-size: 0.68rem; padding: 6px 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

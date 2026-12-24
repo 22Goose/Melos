@@ -7,7 +7,7 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class SessionMetadataReadTests
 {
     [TestMethod]
-    public async Task Bug612_SkipIgnoresOldMetadataThenVerifiesOnlyTheNewCover()
+    public async Task Bug695_SkipIgnoresOldMetadataThenVerifiesOnlyTheNewCover()
     {
         var before = ("Wrong", "Artist");
         var shown = before;
@@ -26,7 +26,7 @@ public sealed class SessionMetadataReadTests
     }
 
     [TestMethod]
-    public async Task Bug612_NewerSkipOrSessionRetiresAnInFlightRead()
+    public async Task Bug695_NewerSkipOrSessionRetiresAnInFlightRead()
     {
         var before = ("A", "Artist");
         bool current = true;
@@ -45,7 +45,7 @@ public sealed class SessionMetadataReadTests
     }
 
     [TestMethod]
-    public async Task Bug612_AnEventWinsOverAnOlderReadAndStaleArtwork()
+    public async Task Bug695_AnEventWinsOverAnOlderReadAndStaleArtwork()
     {
         var before = ("A", "Artist");
         var shown = before;

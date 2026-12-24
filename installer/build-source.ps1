@@ -12,6 +12,7 @@ $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 $testInputs = @(
     '.github/workflows/build.yml', '.github/workflows/release.yml',
     'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs',
+    'website/index.html', 'website/src/data/verifiedDownload.ts', 'website/src/components/PackageActions.tsx',
     'docs/supporters.json', 'tools/supporters.mjs', 'tools/read-restart-evidence.ps1'
 )
 $inputs = @(

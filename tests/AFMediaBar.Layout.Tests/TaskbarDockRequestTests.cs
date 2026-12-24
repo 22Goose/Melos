@@ -16,8 +16,20 @@ internal static class TestTrayDocking
         Func<bool>? canAttach = null) =>
         Pump(service.DockWindowAsync(child, tray, canAttach ?? (() => true)));
 
-    internal static bool UndockAndPump(this ITaskbarDockService service, nint child) =>
-        Pump(service.UndockWindowAsync(child, () => true));
+    // Off-screen, non-activating tray for tests that require native visibility.
+    internal static HwndSource VisibleTray(string name, int width = 800, int height = 40)
+    {
+        var tray = new HwndSource(new HwndSourceParameters(name, width, height)
+        {
+            WindowStyle = WS_POPUP, ExtendedWindowStyle = WS_EX_NOACTIVATE | 0x80,
+            PositionX = -24000, PositionY = -24000
+        });
+        if (SetWindowPos(tray.Handle, 0, -24000, -24000, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOZORDER))
+            return tray;
+
+        tray.Dispose();
+        throw new InvalidOperationException("Failed to prepare a non-activating test tray.");
+    }
 
     internal static bool Pump(Task<bool> operation)
     {
@@ -109,25 +121,22 @@ public sealed class TaskbarDockRequestTests
             Assert.AreEqual(0, GetWindowRgn(child.Handle, region));
 
             Assert.IsTrue(service.DockAndPump(child.Handle, parent));
-            Assert.AreEqual(parent, GetParent(child.Handle));
+            Assert.AreEqual(owner.Handle, GetParent(child.Handle));
+            Assert.AreEqual(0, GetWindowLong(child.Handle, GWL_STYLE) & WS_CHILD);
             Assert.AreEqual(1, GetWindowRgn(child.Handle, region), "Empty until safe placement.");
             Assert.AreNotEqual(0, GetWindowLong(child.Handle, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
-            service.UndockAndPump(child.Handle);
-            Assert.AreEqual(owner.Handle, GetParent(child.Handle));
         }
         finally
         {
             release.Set();
             DeleteObject(region);
-            if (GetParent(child.Handle) == parent)
-                service.UndockAndPump(child.Handle);
             remote.BeginInvokeShutdown(DispatcherPriority.Send);
             Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(5)));
         }
     }
 
     [STATestMethod]
-    public void Bug493_StyleReentryCanRetireADockBeforeSetParent()
+    public void Bug493_StyleReentryCanRetireADockBeforePlacement()
     {
         using var tray = Hidden("Test tray");
         using var owner = Hidden("Local owner");
@@ -139,7 +148,7 @@ public sealed class TaskbarDockRequestTests
         child.AddHook((nint handle, int message, nint _, nint _, ref bool handled) =>
         {
             const int WM_STYLECHANGED = 0x007d;
-            if (message == WM_STYLECHANGED && (GetWindowLong(handle, GWL_STYLE) & WS_CHILD) != 0)
+            if (message == WM_STYLECHANGED && (GetWindowLong(handle, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0)
                 current = false;
             return 0;
         });
@@ -148,19 +157,25 @@ public sealed class TaskbarDockRequestTests
         Assert.AreEqual(owner.Handle, GetParent(child.Handle));
         Assert.AreEqual(style, GetWindowLong(child.Handle, GWL_STYLE));
         Assert.AreEqual(exStyle, GetWindowLong(child.Handle, GWL_EXSTYLE));
-        service.UndockAndPump(child.Handle);
-        Assert.AreEqual(owner.Handle, GetParent(child.Handle));
     }
 
     [TestMethod]
-    public void Bug558_Bug603_IndependentInputIsMandatoryOnWin10AndOptInOnWin11()
+    public void Bug670_DockingHasNoShellReparentOrPreferenceBypass()
     {
-        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(17763));
-        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(19045));
-        Assert.IsFalse(TaskbarDockService.NeedsIndependentDock(22000));
-        Assert.IsFalse(TaskbarDockService.NeedsIndependentDock(26100));
-        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(22631, requested: true));
-        Assert.IsTrue(TaskbarDockService.NeedsIndependentDock(26100, requested: true));
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar"));
+        string service = File.ReadAllText(Path.Combine(root, "Classes", "Services", "Taskbar", "TaskbarDockService.cs"));
+        string interop = File.ReadAllText(Path.Combine(root, "Classes", "Interop", "NativeMethods.cs"));
+        foreach (var text in new[] { service, interop })
+        {
+            Assert.IsFalse(text.Contains("SetParent("));
+            Assert.IsFalse(text.Contains("AttachThreadInput("));
+            Assert.IsFalse(text.Contains("GWLP_HWNDPARENT"));
+        }
+        Assert.IsFalse(File.ReadAllText(Path.Combine(root, "App.xaml.cs")).Contains("UseIndependentTaskbar"));
+        Assert.IsFalse(File.ReadAllText(Path.Combine(root, "Views", "Pages", "ApplicationPage.xaml")).Contains("IndependentTaskbarToggle"));
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, "Views", "Windows", "TaskbarWindow.xaml")), "ShowActivated=\"False\"");
+        StringAssert.Contains(service, "binding.IsCurrent");
+        StringAssert.Contains(service, "WS_EX_NOACTIVATE | ToolWindow");
     }
 
     [STATestMethod]
@@ -169,19 +184,18 @@ public sealed class TaskbarDockRequestTests
         using var owner = Hidden("Local owner");
         using var popup = Hidden("Standalone capsule", owner.Handle);
         var service = new TaskbarDockService(new DisplayMonitorService());
-        TaskbarDockService.ParkingTarget binding;
+        TaskbarDockService.DockBinding binding;
         using (var tray = Hidden("Simulated shell"))
         {
-            binding = TaskbarDockService.ParkingTarget.Capture(popup.Handle, tray.Handle, independent: true);
-            Assert.IsTrue(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => true, independent: true)));
+            binding = TaskbarDockService.DockBinding.Capture(popup.Handle, tray.Handle);
+            Assert.IsTrue(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => true)));
             Assert.AreEqual(owner.Handle, GetParent(popup.Handle));
             Assert.AreEqual(0, GetWindowLong(popup.Handle, GWL_STYLE) & WS_CHILD);
             Assert.AreNotEqual(0, GetWindowLong(popup.Handle, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
             Assert.AreEqual(1, GetWindowRgnBox(popup.Handle, out _), "An unplaced popup must have an empty region.");
             Assert.IsTrue(binding.IsCurrent);
-            Assert.IsFalse(TaskbarDockService.ParkingTarget.Capture(popup.Handle, tray.Handle).IsCurrent);
+            Assert.IsFalse((binding with { Owner = tray.Handle }).IsCurrent);
             Assert.IsFalse(TaskbarDockService.AlignIndependent(binding, default, false), "Hidden shell cannot reveal a popup.");
-            Assert.IsFalse(service.UndockAndPump(popup.Handle), "Never unparent a local popup on teardown.");
         }
         Assert.IsFalse(binding.IsCurrent);
         Assert.AreEqual(owner.Handle, GetParent(popup.Handle));
@@ -195,7 +209,7 @@ public sealed class TaskbarDockRequestTests
         using var owned = Hidden("Invalid shell-owned window", tray.Handle);
         using var popup = Hidden("Local popup");
         var service = new TaskbarDockService(new DisplayMonitorService());
-        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(owned.Handle, tray.Handle, () => true, independent: true)));
+        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(owned.Handle, tray.Handle, () => true)));
         int style = GetWindowLong(popup.Handle, GWL_STYLE);
         int extended = GetWindowLong(popup.Handle, GWL_EXSTYLE);
         bool current = true;
@@ -204,7 +218,7 @@ public sealed class TaskbarDockRequestTests
             if (msg == 0x007d) current = false; // WM_STYLECHANGED
             return 0;
         });
-        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => current, independent: true)));
+        Assert.IsFalse(TestTrayDocking.Pump(service.DockWindowAsync(popup.Handle, tray.Handle, () => current)));
         Assert.IsFalse(current);
         Assert.AreEqual(style, GetWindowLong(popup.Handle, GWL_STYLE));
         Assert.AreEqual(extended, GetWindowLong(popup.Handle, GWL_EXSTYLE));
@@ -232,10 +246,11 @@ public sealed class TaskbarDockRequestTests
         int motion = host.IndexOf("previous with { IsHidden = true, IsMoving = false }", nativeHide, StringComparison.Ordinal);
         int suspend = host.IndexOf("ApplyTaskbarPresentationState(previous);", motion, StringComparison.Ordinal);
         Assert.IsTrue(nativeHide >= 0 && motion > nativeHide && suspend > motion);
-        StringAssert.Contains(host, "DockWindowAsync(child, tray, Current, independent)");
-        StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.xaml.cs")), "!taskbar.HasIndependentDock &&");
-        StringAssert.Contains(File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.Preferences.cs")),
-            "_anchorTaskbar?.HasIndependentDock == true");
+        StringAssert.Contains(host, "DockWindowAsync(child, tray, Current)");
+        var preferences = File.ReadAllText(Path.Combine(windows, "TaskbarFullPanelWindow.Preferences.cs"));
+        StringAssert.Contains(preferences, "TransitionFor(ResolveContentMotion(), LightTaskbarEffects)");
+        StringAssert.Contains(preferences, "Environment.OSVersion.Version.Build < 22000");
+        Assert.IsFalse(preferences.Contains("HasIndependentDock"));
     }
 
     [TestMethod]
@@ -248,14 +263,13 @@ public sealed class TaskbarDockRequestTests
         Assert.AreEqual(1, source.Split("_taskBarService.DockWindowAsync(").Length - 1);
         StringAssert.Contains(source, "RequestDock(_lastTaskbarHandle);");
         StringAssert.Contains(source, "RequestDock(taskbarHandle);");
-        StringAssert.Contains(source, "_localParent is null && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }");
-        StringAssert.Contains(source, "if (_lastTaskbarHandle != IntPtr.Zero && GetParent(_windowHandle) == _lastTaskbarHandle)",
-            "Disable must check the native parent even if the docking continuation has not cleared the previous owner.");
+        StringAssert.Contains(source, "_independentDock.HasValue && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }");
+        StringAssert.Contains(source, "if (_independentDock is not { } dock)");
         var service = File.ReadAllText(Path.Combine(root.FullName, "src", "AFMediaBar", "Classes", "Services", "Taskbar", "TaskbarDockService.cs"));
         Assert.IsFalse(service.Contains("SHAppBarMessage(", StringComparison.Ordinal),
             "Missing geometry must not reintroduce an earlier synchronous shell probe.");
         foreach (string marker in new[] { "private void SyncCapsuleVisibility(", "internal void SuspendForEnvironmentRecovery(",
-                     "internal Task<bool> DetachFromTaskbarAsync(", "if (msg == WM_NCDESTROY)", "if (taskbarHandle != _lastTaskbarHandle)" })
+                     "if (msg == WM_NCDESTROY)", "if (taskbarHandle != _lastTaskbarHandle)" })
         {
             var start = source.IndexOf(marker, StringComparison.Ordinal);
             Assert.IsTrue(start >= 0, marker);

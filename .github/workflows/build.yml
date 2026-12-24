@@ -38,7 +38,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Architecture check failed.' }
           .\tests\verify-focus-assets.tests.ps1
           .\tests\relaunch-app.tests.ps1
-          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs
+          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs tests/cnb-release.test.mjs
 
       - name: Test layout, policies and settings
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore

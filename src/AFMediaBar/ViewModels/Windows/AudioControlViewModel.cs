@@ -63,6 +63,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private Task? _trayHintRead;
     private long _nextTrayValueRead;
     private bool _disposed;
+    private readonly CancellationTokenSource _refreshLifetime = new();
+    private int _spatialRead;
 
     public ObservableCollection<AudioDeviceOption> OutputDevices { get; } = [];
     public ObservableCollection<ApplicationVolumeItemViewModel> Applications { get; } = [];
@@ -71,6 +73,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _spatialAudioText = Translations.Get("Audio.Spatial.Unavailable");
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _deviceReadFailed;
 
     public ICommand RefreshCommand { get; }
     public ICommand OpenSpatialAudioSettingsCommand { get; }
@@ -129,6 +132,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.TooltipClosing += EndTrayHover;
         _audioInteraction.OutputMonitor.DefaultOutputChanged += OnDefaultOutputChanged;
         _mouseInputMonitor.Start();
+        _trayIconService.SetTrackHidden(SettingsManager.Current.Interaction.HideTrayTrackPreview);
         _trayIconService.UpdateTrack(_mediaSessionService.CurrentSnapshot);
         ApplyLightweightTrayHint();
     }
@@ -139,50 +143,65 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RefreshAsync()
     {
-        if (IsBusy)
-        {
-            return;
-        }
+        if (IsBusy || _disposed) return;
 
         IsBusy = true;
+        var output = OutputVersion;
+        var selection = _deviceApplyVersion;
+        bool Current() => !_disposed && output == OutputVersion && selection == _deviceApplyVersion;
         try
         {
-            var output = OutputVersion;
-            var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
-            if (_disposed) return;
-            if (output == OutputVersion)
-            {
-                ApplyOutputDevices(devices, output);
-                RefreshSpatialAudio();
-            }
-
+            var source = _mediaSessionService.SelectedSourceId;
+            var name = _mediaSessionService.SelectedSourceName;
             var editVersions = Applications.Where(row => !_volumeApplyVersions.ContainsKey(row.ProcessName))
                 .ToDictionary(row => row.ProcessName, row => row.EditVersion, StringComparer.OrdinalIgnoreCase);
-            var applications = await Task.Run(() => _volumeService.GetApplications(
-                _mediaSessionService.SelectedSourceId,
-                _mediaSessionService.SelectedSourceName)).WaitAsync(TimeSpan.FromSeconds(3));
-            var rows = applications.Select(application =>
-            {
-                var row = Applications.FirstOrDefault(existing => string.Equals(existing.ProcessName, application.ProcessName, StringComparison.OrdinalIgnoreCase));
-                if (row is null) return new ApplicationVolumeItemViewModel(application, QueueApplicationVolume);
-                row.Synchronize(application, !_volumeApplyVersions.ContainsKey(row.ProcessName) &&
-                    editVersions.TryGetValue(row.ProcessName, out var edit) && row.EditVersion == edit);
-                return row;
-            }).ToArray();
-            ReconcileItems(Applications, rows);
+            await AudioRefresh.RunAsync(_deviceService.GetDisplayDevicesAsync,
+                token => _volumeService.GetApplications(source, name, token),
+                devices =>
+                {
+                    if (!Current()) return;
+                    ApplyOutputDevices(devices, output);
+                    _ = RefreshSpatialAudioAsync(output);
+                    UpdateTooltipFromLoadedState();
+                },
+                applications =>
+                {
+                    if (!Current()) return;
+                    var rows = applications.Select(read =>
+                    {
+                        var application = read with { OutputVersion = output };
+                        var row = Applications.FirstOrDefault(existing => string.Equals(existing.ProcessName, application.ProcessName, StringComparison.OrdinalIgnoreCase));
+                        if (row is null) return new ApplicationVolumeItemViewModel(application, QueueApplicationVolume);
+                        row.Synchronize(application, !_volumeApplyVersions.ContainsKey(row.ProcessName) &&
+                            editVersions.TryGetValue(row.ProcessName, out var edit) && row.EditVersion == edit);
+                        return row;
+                    }).ToArray();
+                    ReconcileItems(Applications, rows);
 
-            StatusText = applications.Count == 0 ? Translations.Get("Audio.Status.NoSessions") : string.Empty;
-            UpdateTooltipFromLoadedState();
+                    StatusText = applications.Count == 0 ? Translations.Get("Audio.Status.NoSessions") : string.Empty;
+                    UpdateTooltipFromLoadedState();
+                },
+                part =>
+                {
+                    if (!Current()) return;
+                    if (part == AudioReadPart.Devices)
+                    {
+                        DeviceReadFailed = true;
+                        SpatialAudioText = Translations.Get("Audio.Spatial.Unavailable");
+                    }
+                    else StatusText = Translations.Get("Panel.FullPanel.VolumeUnavailable");
+                }, _refreshLifetime.Token);
         }
         catch (Exception exception)
         {
-            _isRefreshing = false;
-            StatusText = Translations.Format("Audio.Status.ReadFailed", exception.Message);
+            if (Current()) StatusText = Translations.Get("Panel.Feedback.ReadFailed");
             Debug.WriteLine($"[AudioControlViewModel] Refresh failed: {exception}");
         }
         finally
         {
             IsBusy = false;
+            if (!_disposed && (output != OutputVersion || selection != _deviceApplyVersion))
+                _ = RefreshAsync();
         }
     }
 
@@ -260,7 +279,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     internal async Task<ApplicationVolumeItemViewModel?> ReadMenuVolumeAsync(MediaSnapshot source)
     {
         if (!source.IsConnected) return null;
-        var volume = await Task.Run(() => _volumeService.GetCurrentMediaVolume(source.SourceId, source.SourceName))
+        var volume = await Task.Run(() => _audioInteraction.GetMediaVolume(source.SourceId, source.SourceName))
             .WaitAsync(TimeSpan.FromSeconds(3));
         return volume is null ? null : new ApplicationVolumeItemViewModel(volume, QueueApplicationVolume);
     }
@@ -329,6 +348,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         int version,
         TimeSpan delay)
     {
+        var snapshot = application.Snapshot;
+        var edit = application.EditVersion;
+        var mediaEdit = snapshot.SourceId is null ? 0 : _audioInteraction.BeginMediaEdit();
         bool IsCurrent() => !_disposed &&
             _volumeApplyVersions.TryGetValue(application.ProcessName, out var current) && current == version;
         string? error = null;
@@ -340,7 +362,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             }
 
             if (!await _volumeWrites.RunAsync(
-                    () => Task.Run(() => _volumeService.SetApplicationVolume(application.ProcessName, volumePercent)),
+                    () => Task.Run(() => _audioInteraction.ApplyVolumeChange(snapshot, volumePercent, false, mediaEdit,
+                        () => !_disposed && edit == application.EditVersion)),
                     IsCurrent, CancellationToken.None))
                 error = Translations.Get("Audio.Volume.Unavailable");
         }
@@ -491,6 +514,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _isRefreshing = true;
         try
         {
+            DeviceReadFailed = false;
             ReconcileItems(OutputDevices, devices);
             SelectedOutputDevice = selected;
             _listedOutputVersion = output;
@@ -540,11 +564,24 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void RefreshSpatialAudio()
+    private async Task RefreshSpatialAudioAsync(int output)
     {
-        SpatialAudioText = SelectedOutputDevice is null
-            ? Translations.Get("Audio.Spatial.NoDevice")
-            : _spatialAudioService.GetState(SelectedOutputDevice.Id).DisplayName;
+        var version = ++_spatialRead;
+        if (SelectedOutputDevice is not { } selected)
+        {
+            SpatialAudioText = Translations.Get("Audio.Spatial.NoDevice");
+            return;
+        }
+        string text;
+        try
+        {
+            text = await Task.Run(() => _spatialAudioService.GetState(selected.Id).DisplayName)
+                .WaitAsync(TimeSpan.FromSeconds(3), _refreshLifetime.Token);
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception) { text = Translations.Get("Audio.Spatial.Unavailable"); }
+        if (!_disposed && version == _spatialRead && output == OutputVersion && selected.Id == SelectedOutputDevice?.Id)
+            SpatialAudioText = text;
     }
 
     private void OpenSpatialAudioSettings()
@@ -683,7 +720,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnTrayTooltipOpening(object? sender, EventArgs e)
     {
-        if (_disposed || !TrayWheelHintsEnabled)
+        // The track preview consumes actual wheel results. Only a native tooltip
+        // needs to query devices and volume while the pointer is stationary.
+        if (_disposed || !TrayWheelHintsEnabled || _trayIconService.HasTrackPreview)
             return;
 
         // 每次气泡打开都从提示态开始，并启动按键轮询；指针离开图标后轮询自停。
@@ -719,6 +758,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _tooltipRefreshVersion++;
         _appliedTrayWheelSlot = null;
         _trayWheelResultShown = false;
+        _trayIconService.SetTrackHidden(SettingsManager.Current.Interaction.HideTrayTrackPreview);
+        _trayIconService.ClearWheelFeedback();
         if (!TrayWheelHintsEnabled)
         {
             _trayTooltipTimer.Stop();
@@ -887,7 +928,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayIconService.UpdateTooltip(text, volumePercent is int level
             ? new PreviewVolume(level, Modifier: _appliedTrayWheelSlot == WheelGestureSlot.Chord
                 ? SettingsManager.Current.Interaction.Normalize().Modifier : null)
-            : null);
+            : null, wheelFeedback: wheelFeedback);
     }
 
     /// <summary>
@@ -896,7 +937,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// </summary>
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
+        _refreshLifetime.Cancel();
+        _refreshLifetime.Dispose();
         _tooltipRefreshVersion++;
         _trayTooltipTimer.Stop();
         _trayTooltipTimer.Tick -= OnTrayTooltipTimerTick;

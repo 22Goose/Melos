@@ -114,6 +114,7 @@ internal sealed class SurfaceResetPlan
         });
         Add("Common.Group.ScreenAndPlacement", (a, b) =>
         {
+            a.CapsulePlacement = b.CapsulePlacement;
             a.LayoutOrientationMode = b.LayoutOrientationMode;
             a.TaskbarDock = b.TaskbarDock;
             a.TaskbarBarCrossAxisOffsetDip = b.TaskbarBarCrossAxisOffsetDip;

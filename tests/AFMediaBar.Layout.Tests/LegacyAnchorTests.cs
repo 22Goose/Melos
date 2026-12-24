@@ -162,11 +162,16 @@ public sealed class LegacyAnchorTests
     public void Bug043_AudioRefreshRechecksTheDispatcherAfterReadingDevices()
     {
         var refresh = Section("Views/Windows/TaskbarFullPanelWindow.Interactions.cs",
-            "await Task.Run(_audioInteractionService.GetCurrentMediaVolume)", "private void ApplyAudioRefreshResult(");
-        StringAssert.Contains(refresh, "if (_isClosing || Dispatcher.HasShutdownStarted || version != _audioRefreshVersion");
-        StringAssert.Contains(refresh, "if (!Dispatcher.CheckAccess()) { await Dispatcher.InvokeAsync(");
+            "private async Task RefreshAudioCoreAsync(", "private void ApplyAudioVolumeResult(");
+        StringAssert.Contains(refresh, "if (!Dispatcher.CheckAccess())");
+        StringAssert.Contains(refresh, "await Dispatcher.InvokeAsync(() => RefreshAudioCoreAsync(force)).Task.Unwrap()");
+        StringAssert.Contains(refresh, "if (_isClosing || Dispatcher.HasShutdownStarted || _interactionLifetime.IsCancellationRequested");
+        StringAssert.Contains(refresh, "version != _audioRefreshVersion || source != _snapshot.SourceId");
         StringAssert.Contains(refresh, "catch (ObjectDisposedException)");
-        StringAssert.Contains(refresh, "if (Dispatcher.CheckAccess()) ApplyFailure(); else _ = Dispatcher.BeginInvoke((Action)ApplyFailure);");
+        StringAssert.Contains(refresh, "if (Dispatcher.CheckAccess()) Commit(); else if (!Dispatcher.HasShutdownStarted) _ = Dispatcher.BeginInvoke((Action)Commit);");
+        StringAssert.Contains(refresh, "devices => Post(AudioReadPart.Devices");
+        StringAssert.Contains(refresh, "volume => Post(AudioReadPart.Volume");
+        StringAssert.Contains(refresh, "part => Post(part,");
     }
 
     [TestMethod]

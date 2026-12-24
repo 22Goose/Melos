@@ -15,16 +15,16 @@ namespace AFMediaBar.Classes.Services.Credits;
 public static class CreditLinks
 {
     /// <summary>仓库主页。/ The repository home page.</summary>
-    public const string RepositoryUrl = "https://github.com/Fervent-Tempo/AF-Media-Bar";
+    public const string RepositoryUrl = "https://github.com/" + RepositoryOwner + "/" + RepositoryName;
 
     /// <summary>议题页。/ The issue tracker.</summary>
-    public const string IssuesUrl = "https://github.com/Fervent-Tempo/AF-Media-Bar/issues";
+    public const string IssuesUrl = RepositoryUrl + "/issues";
 
     /// <summary>仓库所有者的 GitHub 账号。/ The GitHub account that owns the repository.</summary>
-    public const string RepositoryOwner = "Fervent-Tempo";
+    public const string RepositoryOwner = "Yourkaikai";
 
     /// <summary>仓库名。/ The repository name.</summary>
-    public const string RepositoryName = "AF-Media-Bar";
+    public const string RepositoryName = "Melos";
 
     /// <summary>默认分支名。/ The default branch name.</summary>
     public const string DefaultBranch = "main";

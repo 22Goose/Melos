@@ -34,6 +34,7 @@ internal sealed partial class GameCapsuleWindow : Window
     private nint _handle;
     private Pixel _position, _start, _origin, _last;
     private bool _moving, _closed;
+    private readonly DesktopPointerAvoidance _pointerAvoidance = new();
     private readonly TextBlock _cue = new()
     {
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
@@ -44,8 +45,9 @@ internal sealed partial class GameCapsuleWindow : Window
     private TurntableGesture? _route;
     internal bool Automatic => _foreground != 0;
     private bool _unlocked, _playbackOnly;
-    private Button? _fullscreenPress;
-    private Button? _button;
+    private Button? _pressedButton;
+    private nint? _fullscreenDragOwner;
+    private int _dropChecks;
     private MediaSnapshot? _snapshot, _atPress;
     internal TaskBarMediaControl Controls => _bar;
     private FloatingCapsuleSettingsWindow? _preferences;
@@ -84,10 +86,16 @@ internal sealed partial class GameCapsuleWindow : Window
         _face.Children.Add(_bar);
         if (!Automatic)
         {
+            MouseEnter += (_, _) =>
+            {
+                if (_unlocked && !_passive && TransportAvailable && !_dragGrip.HasValue &&
+                    !_animating && _preferences == null) _pointerAvoidance.TryHide(this);
+            };
             var rail = new ProgressSurface(this) { Background = Brushes.Transparent, Cursor = Cursors.Hand };
             _bar.AttachProgressInput(rail);
             _face.Children.Add(rail);
         }
+        _face.Children.Add(new TransportSurface(this) { Background = Brushes.Transparent, Cursor = Cursors.Hand });
         _face.Children.Add(_cue);
         _back.Child = _face;
         _back.SizeChanged += (_, e) => _back.CornerRadius = new CornerRadius(e.NewSize.Height / 2);
@@ -161,15 +169,17 @@ internal sealed partial class GameCapsuleWindow : Window
             handled = true;
             return IntPtr.Zero;
         }
-        if (!_playbackOnly || message != 0x0021) return IntPtr.Zero; // WM_MOUSEACTIVATE
+        if ((!_playbackOnly && !_unlocked) || message != 0x0021) return IntPtr.Zero; // WM_MOUSEACTIVATE
         handled = true;
         return new IntPtr(3); // MA_NOACTIVATE, deliver the click without switching focus.
     }
 
     internal void Update(MediaSnapshot snapshot, bool refreshPresentation = false)
     {
+        if (_atPress != null && !SameTrack(_atPress, snapshot)) CancelTransportPress();
         _snapshot = snapshot;
         if (refreshPresentation || !_bar.TryApplyTimelineSnapshot(snapshot)) _bar.UpdateSongInfo(snapshot);
+        if (_pressedButton is { IsEnabled: false } or { IsVisible: false }) CancelTransportPress();
         UpdateBackdrop();
     }
 
@@ -236,8 +246,9 @@ internal sealed partial class GameCapsuleWindow : Window
     {
         if (_unlocked == enable && _playbackOnly == playbackOnly) return;
         // Only change hit testing. Keep WS_EX_NOACTIVATE so a click never activates the overlay.
-        if (_playbackOnly) _atPress = null;
-        _fullscreenPress = null;
+        CancelTransportPress();
+        EndFullscreenMove(false);
+        StopDropChecks();
         _playbackOnly = playbackOnly;
         _bar.SetFullscreenTransport(playbackOnly);
         int style = NativeMethods.GetWindowLong(_handle,NativeMethods.GWL_EXSTYLE);
@@ -250,7 +261,7 @@ internal sealed partial class GameCapsuleWindow : Window
             _preferences?.Close();
             _back.ToolTip = null;
         }
-        Cursor = enable ? Cursors.SizeAll : Cursors.Arrow;
+        Cursor = enable || playbackOnly ? Cursors.SizeAll : Cursors.Arrow;
     }
 
     internal void SetPassive(bool fullscreen)
@@ -264,6 +275,20 @@ internal sealed partial class GameCapsuleWindow : Window
 
     private void Poll(object? sender,EventArgs e)
     {
+        if (_dropChecks > 0)
+        {
+            CheckDroppedPosition(sender, e);
+            if (_dropChecks <= 1) StopDropChecks();
+            else _dropChecks--;
+            if (!Automatic) return;
+        }
+        if (_fullscreenDragOwner.HasValue)
+        {
+            if (!CanContinueFullscreenMove()) EndFullscreenMove(false);
+            else if (!Held(SystemParameters.SwapButtons ? 2 : 1)) EndFullscreenMove(true);
+            else if (NativeMethods.GetCursorPos(out var cursor)) MoveFullscreen(new(cursor.X, cursor.Y));
+            if (!Automatic || _closed) return;
+        }
         if (Automatic)
         {
             if (_foreground != NativeMethods.GetForegroundWindow() ||
@@ -281,6 +306,79 @@ internal sealed partial class GameCapsuleWindow : Window
         TrackPointer();
     }
 
+    // Stay on the original screen. A game overlay never starts a desktop
+    // pickup, resize, taskbar return, seek or switch to fullscreen lyrics.
+    private void BeginFullscreenMove(Point point)
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (!SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable ||
+            (Automatic && foreground != _foreground) || !NativeMethods.GetWindowRect(_handle, out var bounds))
+            return;
+        var start = PointToScreen(point);
+        StopDropChecks();
+        // A non-activating overlay may be denied capture. The existing watch
+        // still follows the physical pointer and observes release outside it.
+        _ = CaptureMouse();
+        StopMotion();
+        _fullscreenDragOwner = foreground;
+        _start = new((int)Math.Round(start.X), (int)Math.Round(start.Y));
+        _origin = _position = _goal = new(bounds.Left, bounds.Top);
+        _moving = false;
+        _watch.Interval = TimeSpan.FromMilliseconds(28);
+        _watch.Start();
+    }
+
+    private bool CanContinueFullscreenMove() => !_closed && _playbackOnly &&
+        SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable &&
+        (!Automatic || SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled) &&
+        !Held(0x1B) && NativeMethods.GetForegroundWindow() == _fullscreenDragOwner;
+
+    private void MoveFullscreen(Pixel cursor)
+    {
+        if (!_moving && CapsuleCardGesture.WithinSlop(_start, cursor, _dpi)) return;
+        _moving = true;
+        _goal = GameCapsuleGesture.Constrain(new(_origin.X + cursor.X - _start.X, _origin.Y + cursor.Y - _start.Y),
+            Automatic ? _screen.monitorArea : DesktopBounds,
+            (int)Math.Ceiling(ActualWidth * _dpi), (int)Math.Ceiling(ActualHeight * _dpi), _dpi);
+        if (_goal != _position) MoveTo(_goal);
+    }
+
+    private void EndFullscreenMove(bool commit)
+    {
+        if (!_fullscreenDragOwner.HasValue) return;
+        _fullscreenDragOwner = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        if (_closed || !_moving)
+        {
+            StopDropChecks();
+            return;
+        }
+        _moving = false;
+        if (!commit) _goal = _origin;
+        if (_position != _goal) MoveTo(_goal);
+        // A stale layered frame can arrive between timer ticks. Check at the next
+        // paint too. The existing drag clock ends this even when rendering pauses.
+        if (_dropChecks == 0) CompositionTarget.Rendering += CheckDroppedPosition;
+        _dropChecks = 14;
+        _watch.Interval = TimeSpan.FromMilliseconds(16);
+    }
+
+    private void CheckDroppedPosition(object? sender, EventArgs e)
+    {
+        if (_dropChecks > 0 && !_closed && !_positioning && _position == _goal &&
+            NativeMethods.GetWindowRect(_handle, out var bounds) &&
+            (bounds.Left != _goal.X || bounds.Top != _goal.Y))
+            MoveTo(_goal);
+    }
+
+    private void StopDropChecks()
+    {
+        if (_dropChecks != 0) CompositionTarget.Rendering -= CheckDroppedPosition;
+        _dropChecks = 0;
+        if (Automatic) _watch.Interval = TimeSpan.FromMilliseconds(80);
+        else _watch.Stop();
+    }
+
     private void Pressure(double scale)
     {
         var animation = new DoubleAnimation(scale,TimeSpan.FromMilliseconds(
@@ -294,7 +392,7 @@ internal sealed partial class GameCapsuleWindow : Window
     // normal hover expansion and never activate a player on a missed drag.
     private Button? ButtonAt(Point p)
     {
-        bool Hit(Button b) => b.IsVisible && b.IsEnabled &&
+        bool Hit(Button b) => b.IsVisible &&
             new Rect(b.RenderSize).Contains(TranslatePoint(p,b));
         if (Hit(_bar.TaskbarRestPreviousButton)) return _bar.TaskbarRestPreviousButton;
         if (Hit(_bar.TaskbarRestPlayPauseButton)) return _bar.TaskbarRestPlayPauseButton;
@@ -302,9 +400,54 @@ internal sealed partial class GameCapsuleWindow : Window
         return null;
     }
 
-    // The bar itself stays passive so its taskbar hover panel never opens here.
-    // Only the live rail participates in WPF input. Capture follows the pointer
-    // outside the capsule without starting a second drag or changing focus.
+    // The original control stays passive so its taskbar hover panel never opens here.
+    // A button tap must not depend on window capture, cursor polling or the drag timer.
+    private bool TransportAvailable => !_closed && !_inFlight && !_returning && !_landing &&
+        _route == null && _resizeEdge == 0 && !_fullscreenDragOwner.HasValue &&
+        (_playbackOnly || (_unlocked && _landed));
+
+    private sealed class TransportSurface(GameCapsuleWindow owner) : Border
+    {
+        protected override HitTestResult? HitTestCore(PointHitTestParameters hit) =>
+            owner.TransportAvailable && owner.ButtonAt(TranslatePoint(hit.HitPoint, owner)) is { IsEnabled: true }
+                ? new PointHitTestResult(this, hit.HitPoint) : null;
+    }
+
+    private void CancelTransportPress()
+    {
+        _pressedButton = null;
+        _atPress = null;
+    }
+
+    internal bool BeginTransportPress(Point point)
+    {
+        CancelTransportPress();
+        if (!TransportAvailable || ButtonAt(point) is not { } button) return false;
+        _preferences?.Close();
+        // A disabled control is still not a drag handle.
+        if (!button.IsEnabled) return true;
+        _pressedButton = button;
+        _atPress = _snapshot;
+        return true;
+    }
+
+    internal bool ReleaseTransportPress(Point point, bool cancelled)
+    {
+        if (_pressedButton is not { } pressed) return false;
+        var song = _atPress;
+        CancelTransportPress();
+        if (!cancelled && TransportAvailable && pressed.IsEnabled && pressed == ButtonAt(point) &&
+            SameTrack(song, _snapshot) &&
+            (!_playbackOnly || SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable) &&
+            (!Automatic || _foreground == NativeMethods.GetForegroundWindow()))
+            pressed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        return true;
+    }
+
+    private static bool SameTrack(MediaSnapshot? song, MediaSnapshot? current) =>
+        song is { IsConnected: true } && current is { IsConnected: true } &&
+        PlaybackIdentity.From(song) == PlaybackIdentity.From(current);
+
     private sealed class ProgressSurface(GameCapsuleWindow owner) : Border
     {
         protected override HitTestResult? HitTestCore(PointHitTestParameters hit)
@@ -396,20 +539,23 @@ internal sealed partial class GameCapsuleWindow : Window
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        if (_playbackOnly && !_closed)
+        var point = e.GetPosition(this);
+        if (BeginTransportPress(point))
         {
-            _fullscreenPress = ButtonAt(e.GetPosition(this));
-            _atPress = _fullscreenPress == null ? null : _snapshot;
             e.Handled = true;
+            return;
+        }
+        if (_playbackOnly && TransportAvailable)
+        {
+            e.Handled = true;
+            BeginFullscreenMove(point);
             return;
         }
         if (!_unlocked || _closed || _resizeEdge != 0 || _route != null) return;
         _preferences?.Close();
-        var point = e.GetPosition(this);
-        var button = ButtonAt(point);
         int edge = ResizeEdge(point);
         // Dock before taking capture. Interactive targets keep their own gestures.
-        if (GameCapsuleGesture.ShouldDock(e.ClickCount, edge, button != null))
+        if (GameCapsuleGesture.ShouldDock(e.ClickCount, edge, ButtonAt(point) != null))
         {
             e.Handled = true;
             ReturnToDock();
@@ -420,8 +566,6 @@ internal sealed partial class GameCapsuleWindow : Window
         e.Handled = true;
         StopMotion();
         _origin = _position;
-        _button = button;
-        _atPress = _snapshot;
         _start = _last = new(p.X,p.Y);
         _anchorX = (_start.X-_origin.X)/_dpi;
         _anchorY = (_start.Y-_origin.Y)/_dpi;
@@ -436,16 +580,25 @@ internal sealed partial class GameCapsuleWindow : Window
         _route.Sample(_start,Environment.TickCount64);
         _watch.Interval = TimeSpan.FromMilliseconds(28);
         _watch.Start();
-        if (_button == null) Press();
+        Press();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_pressedButton != null && ButtonAt(e.GetPosition(this)) != _pressedButton)
+            CancelTransportPress();
         if (_playbackOnly)
         {
-            var over = ButtonAt(e.GetPosition(this));
-            if (over != _fullscreenPress) _fullscreenPress = null;
-            Cursor = over == null ? Cursors.Arrow : Cursors.Hand;
+            if (_fullscreenDragOwner.HasValue && !_positioning)
+            {
+                if (NativeMethods.GetCursorPos(out var cursor))
+                    MoveFullscreen(new(cursor.X, cursor.Y));
+                else
+                {
+                    var point = PointToScreen(e.GetPosition(this));
+                    MoveFullscreen(new((int)Math.Round(point.X), (int)Math.Round(point.Y)));
+                }
+            }
             return;
         }
         if (_resizeEdge != 0) return; // Coalesce layout work on the capture timer.
@@ -459,7 +612,6 @@ internal sealed partial class GameCapsuleWindow : Window
         if (_route == null || !NativeMethods.GetCursorPos(out var p)) { Finish(false); return; }
         Pixel cursor = new(p.X,p.Y);
         if (!_moving && CapsuleCardGesture.WithinSlop(_start,cursor,_dpi)) return;
-        if (!_moving && _button != null) Press();
         _moving = true;
         _route.Sample(cursor,Environment.TickCount64);
         if (_last != cursor)
@@ -476,40 +628,33 @@ internal sealed partial class GameCapsuleWindow : Window
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
-        _fullscreenPress = null;
-        if (_playbackOnly) _atPress = null;
+        CancelTransportPress();
         base.OnMouseLeave(e);
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (_playbackOnly)
+        if (_fullscreenDragOwner.HasValue)
         {
             e.Handled = true;
-            var pressed = _fullscreenPress;
-            _fullscreenPress = null;
-            bool sameTrack = _atPress?.SourceId == _snapshot?.SourceId && _atPress?.Title == _snapshot?.Title;
-            _atPress = null;
-            if (!_closed && sameTrack && pressed != null && pressed == ButtonAt(e.GetPosition(this)) &&
-                SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable &&
-                (!Automatic || _foreground == NativeMethods.GetForegroundWindow()))
-                pressed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            EndFullscreenMove(CanContinueFullscreenMove());
+            return;
+        }
+        if (_pressedButton != null)
+        {
+            e.Handled = ReleaseTransportPress(e.GetPosition(this), Held(0x1B));
             return;
         }
         if (_route == null && _resizeEdge == 0) return;
         e.Handled = true;
         if (_resizeEdge != 0) { TrackResize(); Finish(!Held(0x1B)); return; }
         TrackPointer();
-        bool commit = !Held(0x1B) && _route != null;
-        var button = _button;
-        bool tap = commit && !_moving && button != null && _atPress?.SourceId == _snapshot?.SourceId &&
-            _atPress?.Title == _snapshot?.Title && ButtonAt(e.GetPosition(this)) == button;
-        Finish(commit);
-        if (tap) button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Finish(!Held(0x1B) && _route != null);
     }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
     {
+        CancelTransportPress();
         if (!_unlocked || _closed) return;
         e.Handled = true;
         if (_route != null || _resizeEdge != 0) Finish(false);
@@ -520,6 +665,8 @@ internal sealed partial class GameCapsuleWindow : Window
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        CancelTransportPress();
+        EndFullscreenMove(false);
         Finish(false);
     }
 
@@ -529,8 +676,6 @@ internal sealed partial class GameCapsuleWindow : Window
         if (_route == null) return;
         var target = _route.Target;
         _route = null;
-        _button = null;
-        _atPress = null;
         _watch.Stop();
         if (IsMouseCaptured) ReleaseMouseCapture();
         if (_closed) return;
@@ -547,6 +692,10 @@ internal sealed partial class GameCapsuleWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _pointerAvoidance.Restore();
+        CancelTransportPress();
+        EndFullscreenMove(false);
+        StopDropChecks();
         // CreateCapsule also closes a window whose presentation failed before the hook was attached.
         if (_handle != IntPtr.Zero && HwndSource.FromHwnd(_handle) is { } source)
         {

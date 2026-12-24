@@ -96,15 +96,24 @@ internal sealed partial class GameCapsuleWindow
         using var operation = new UiFreezeWatchdog.Operation("Capsule.DropDpi");
         // A held window may have crossed back and forth. Use the final monitor, never
         // a cached WM_DPICHANGED pointer or the suggested origin from a previous frame.
-        _current = MonitorUtil.GetMonitorAt(new() { X = grip.Cursor.X, Y = grip.Cursor.Y });
+        ApplyDesktopDrop(grip, MonitorUtil.GetMonitorAt(new() { X = grip.Cursor.X, Y = grip.Cursor.Y }));
+    }
+
+    internal void ApplyDesktopDrop((Pixel Cursor, double X, double Y) grip, MonitorUtil.MonitorInfo destination)
+    {
+        _current = destination;
+        Pixel AtGrip(double scale) => new(grip.Cursor.X - (int)(grip.X * scale),
+            grip.Cursor.Y - (int)(grip.Y * scale));
+
         var dpi = _current.dpiX;
-        var scale = Math.Max(1, dpi / 96d);
-        var width = (int)Math.Ceiling(ActualWidth * scale);
-        var height = (int)Math.Ceiling(ActualHeight * scale);
-        var point = GameCapsuleGesture.Constrain(new(grip.Cursor.X - (int)(grip.X * scale),
-            grip.Cursor.Y - (int)(grip.Y * scale)), DesktopBounds, width, height, scale);
         if (dpi > 0 && dpi != Math.Round(96 * VisualTreeHelper.GetDpi(this).DpiScaleX))
         {
+            // The source screen may have narrowed the capsule. Suggest the destination width
+            // immediately so WPF does not paint one frame at the old right edge.
+            var scale = Math.Max(1, dpi / 96d);
+            var width = (int)Math.Ceiling(GameCapsuleGesture.FitWidth(_preferredWidth, DesktopBounds, scale) * scale);
+            var height = (int)Math.Ceiling(ActualHeight * scale);
+            var point = GameCapsuleGesture.Constrain(AtGrip(scale), DesktopBounds, width, height, scale);
             var rect = new NativeMethods.RECT { Left = point.X, Top = point.Y,
                 Right = point.X + width, Bottom = point.Y + height };
             NativeMethods.SendWindowDpiChange(_handle, NativeMethods.WM_DPICHANGED, (nint)(dpi | dpi << 16), ref rect);
@@ -112,9 +121,10 @@ internal sealed partial class GameCapsuleWindow
         }
         _dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         ApplyWidth(_preferredWidth);
-        _goal = point;
-        MoveTo(point);
-        ConfirmPosition(point);
+        // Constrain the measured size at the actual DPI, preserving the original grab point.
+        Place(AtGrip(_dpi), DesktopBounds);
+        _goal = _position;
+        ConfirmPosition(_position);
         SyncFocus();
     }
 
@@ -319,6 +329,11 @@ internal sealed partial class GameCapsuleWindow
     {
         if (!_landed || _closed || _returning || _inFlight || _landing) return;
         bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0;
+        if (_pointerAvoidance.IsHidden)
+        {
+            if (!covered && !_passive) return;
+            _pointerAvoidance.Restore();
+        }
         AcceptDrag(!_passive && !covered,
             _passive && !covered && SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
         if (Topmost == covered) Topmost = !covered;

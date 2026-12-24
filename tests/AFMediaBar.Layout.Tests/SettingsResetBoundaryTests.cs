@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Localization;
@@ -71,6 +72,49 @@ public sealed class SettingsResetBoundaryTests
         panel.DockButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         Assert.AreEqual(1, docked);
         Assert.AreEqual(before with { MediaFontSizePercent = 116 }, SettingsManager.Current.TaskbarExperience);
+    }
+
+    [TestMethod]
+    [DataRow(CapsuleHost.Island, CapsuleHost.Taskbar)]
+    [DataRow(CapsuleHost.Ball, CapsuleHost.Island)]
+    public void Bug625_HostAloneCanRestoreBuiltInOrPersonalPlacementAndUndo(CapsuleHost current, CapsuleHost target)
+    {
+        var scope = SettingsResetScope.DisplayModes;
+        SettingsManager.Replace(new AppSettings { CapsulePlacement = current, TaskbarBarEnabled = false });
+        if (target != CapsuleHost.Taskbar)
+            SettingsManager.SetUserDefaults(new AppSettings { CapsulePlacement = target });
+
+        Assert.IsTrue(SettingsManager.CanReset(scope));
+        var plan = new SurfaceResetPlan(scope);
+        Assert.IsTrue(plan.HasSelection);
+        Assert.AreEqual("Common.Group.ScreenAndPlacement", plan.Groups.Single().LabelKey);
+        var history = new SurfaceEditHistory();
+        Assert.IsTrue(history.Reset(plan));
+        Assert.AreEqual(target, SettingsManager.Current.CapsulePlacement);
+        Assert.AreEqual(target == CapsuleHost.Taskbar ? WindowMode.Taskbar : WindowMode.DynamicIsland, SettingsManager.Current.WindowMode);
+        Assert.IsFalse(SettingsManager.Current.TaskbarBarEnabled);
+        Assert.IsFalse(SettingsManager.CanReset(scope));
+
+        history.Undo(scope);
+        Assert.AreEqual(current, SettingsManager.Current.CapsulePlacement);
+        Assert.AreEqual(WindowMode.DynamicIsland, SettingsManager.Current.WindowMode);
+        Assert.IsFalse(SettingsManager.Current.TaskbarBarEnabled);
+    }
+
+    [TestMethod]
+    public void Bug625_ExternalDockDuringConfirmationOnlyBlocksSelectedPlacement()
+    {
+        SettingsManager.Current.CapsulePlacement = CapsuleHost.Ball;
+        var plan = new SurfaceResetPlan(SettingsResetScope.DisplayModes);
+        var history = new SurfaceEditHistory();
+        SettingsManager.Current.CapsulePlacement = CapsuleHost.Taskbar;
+        Assert.IsFalse(history.Reset(plan));
+        Assert.IsFalse(SettingsManager.Current.TaskbarExperience.CapsuleProgressSeekEnabled);
+
+        plan.Groups.Single(group => group.LabelKey == "Common.Group.ScreenAndPlacement").Selected = false;
+        Assert.IsTrue(history.Reset(plan));
+        Assert.IsTrue(SettingsManager.Current.TaskbarExperience.CapsuleProgressSeekEnabled);
+        Assert.AreEqual(CapsuleHost.Taskbar, SettingsManager.Current.CapsulePlacement);
     }
 
     [TestMethod]

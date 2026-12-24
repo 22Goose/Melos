@@ -20,7 +20,7 @@ public sealed class TaskbarObservationRecoveryTests
     [DataRow("displayOff", false)]
     [DataRow("suspended", false)]
     [DataRow("recovering", false)]
-    [DataRow("detached", false)]
+    [DataRow("idle", true)]
     [DataRow("closing", false)]
     public void Bug410_ResumeOnlyRestartsThePositionClockWhileTheBarIsHidden(string state, bool expected)
     {
@@ -34,10 +34,10 @@ public sealed class TaskbarObservationRecoveryTests
         Set("_taskbarMotionState", new TaskbarMotionState(true, default, 0, state == "moving", state != "moving"));
         Set("_capsuleDisabled", state == "disabled");
         Set("_isEnvironmentSuspended", state == "recovering");
-        Set("_isDetachedFromTaskbar", state == "detached");
         Set("_isClosing", state == "closing");
         Set("_backgroundPruneLevel", state switch
         {
+            "idle" => MemoryPruneLevel.Idle,
             "displayOff" => MemoryPruneLevel.DisplayOff,
             "suspended" => MemoryPruneLevel.Suspended,
             _ => MemoryPruneLevel.None

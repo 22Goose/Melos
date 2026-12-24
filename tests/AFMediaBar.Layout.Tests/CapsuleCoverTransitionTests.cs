@@ -30,7 +30,7 @@ public sealed class CapsuleCoverTransitionTests
     [STATestMethod]
     [DataRow(PlayerClickAction.OpenFullPanel)]
     [DataRow(PlayerClickAction.Disabled)]
-    public void Bug624_ExplicitPlayPauseButtonsBypassWholeCapsuleBinding(PlayerClickAction action)
+    public void Bug707_ExplicitPlayPauseButtonsBypassWholeCapsuleBinding(PlayerClickAction action)
     {
         var saved = SettingsManager.Current;
         try
@@ -63,7 +63,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug623_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
+    public void Bug706_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
     {
         var saved = SettingsManager.Current;
         try
@@ -103,7 +103,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug623_ChangingOutlineReplacesOldCornersWithoutResizingOrChangingTheHitBox()
+    public void Bug706_ChangingOutlineReplacesOldCornersWithoutResizingOrChangingTheHitBox()
     {
         var light = new CapsuleRimLight();
         var box = new Size(320, 36);
@@ -122,7 +122,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [TestMethod]
-    public void Bug623_LegacyCornerOverrideMigratesOnceAndDoesNotBlockLaterMaterialChanges()
+    public void Bug706_LegacyCornerOverrideMigratesOnceAndDoesNotBlockLaterMaterialChanges()
     {
         var migrated = (TaskbarExperienceSettings.Default with
         {
@@ -140,7 +140,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug621_LongTitleCanUseEllipsisWhileTheCapsuleStaysCenteredAndFixed()
+    public void Bug704_LongTitleCanUseEllipsisWhileTheCapsuleStaysCenteredAndFixed()
     {
         var saved = SettingsManager.Current;
         try
@@ -167,7 +167,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug619_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
+    public void Bug702_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
     {
         var saved = SettingsManager.Current;
         try

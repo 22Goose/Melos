@@ -1,4 +1,7 @@
 using System;
+using System.Diagnostics;
+using System.Reflection;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -12,6 +15,290 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class MemoryPrunePolicyTests
 {
+    [STATestMethod]
+    public void Bug671_ClickAndPowerChangesNeverWaitForTheProcessLock()
+    {
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(MemoryPruneCoordinator);
+        var apply = type.GetMethod("Apply", flags)!;
+        var worker = type.GetField("_trimWorkerActive", flags)!;
+        var trimGate = type.GetField("_trimGate", flags)!.GetValue(coordinator)!;
+        var gate = typeof(ProcessMemoryTrimmer).GetField("_processGate", flags)!.GetValue(trimmer)!;
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            lock (gate)
+            {
+                held.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+        }) { IsBackground = true };
+        holder.Start();
+        var ui = Environment.CurrentManagedThreadId;
+        var changes = new List<(int Thread, MemoryPruneLevel Level)>();
+        coordinator.LevelChanged += (_, e) => changes.Add((Environment.CurrentManagedThreadId, e.Level));
+
+        try
+        {
+            Assert.IsTrue(held.Wait(TimeSpan.FromSeconds(3)));
+            // No elapsed-time assertions. The lock owner is not released until
+            // after all these calls return, including the watchdog's sample.
+            Assert.IsNull(trimmer.TryCapture());
+            type.GetField("_level", flags)!.SetValue(coordinator, MemoryPruneLevel.Idle);
+            coordinator.ResumeOnPanelInput();
+            coordinator.ResumeOnPanelInput();
+            Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+            foreach (var level in new[] { MemoryPruneLevel.DisplayOff, MemoryPruneLevel.Idle })
+                apply.Invoke(coordinator, [level, default(MemoryPruneSignals)]);
+            coordinator.ResumeOnPanelInput();
+            CollectionAssert.AreEqual(new[] { (ui, MemoryPruneLevel.None), (ui, MemoryPruneLevel.DisplayOff),
+                (ui, MemoryPruneLevel.Idle), (ui, MemoryPruneLevel.None) }, changes);
+            Assert.IsTrue(holder.IsAlive);
+            lock (trimGate) Assert.IsTrue((bool)worker.GetValue(coordinator)!);
+        }
+        finally
+        {
+            release.Set();
+            Assert.IsTrue(holder.Join(TimeSpan.FromSeconds(3)));
+        }
+
+        Assert.IsTrue(SpinWait.SpinUntil(() =>
+        {
+            lock (trimGate) return !(bool)worker.GetValue(coordinator)!;
+        }, TimeSpan.FromSeconds(5)));
+        Assert.IsFalse((bool)typeof(ProcessMemoryTrimmer).GetField("_ecoQosEnabled", flags)!.GetValue(trimmer)!);
+        Assert.IsNotNull(trimmer.TryCapture());
+    }
+
+    [TestMethod]
+    [DataRow(MemoryTrimStrength.Gentle)]
+    [DataRow(MemoryTrimStrength.Deep)]
+    public void Bug683_StaleAutomaticReclaimStopsBeforeGcEvenIfThePlayerWasAlreadyActive(MemoryTrimStrength strength)
+    {
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        var input = typeof(MemoryPruneCoordinator).GetField("_panelInputVersion", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        int version = (int)input.GetValue(coordinator)!;
+        int checks = 0;
+        var result = trimmer.TrimWorkingSetIfCurrent(strength, () =>
+        {
+            if (++checks == 2) coordinator.ResumeOnPanelInput();
+            return version == (int)input.GetValue(coordinator)!;
+        });
+        Assert.IsNull(result);
+        Assert.AreEqual(2, checks);
+        Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+    }
+
+    [TestMethod]
+    public void Bug671_WakeDuringCounterReadCancelsDeepReclaimBeforeCompacting()
+    {
+        using var trimmer = new ProcessMemoryTrimmer();
+        int checks = 0;
+        var result = trimmer.ReclaimIfCurrent(MemoryPruneLevel.Suspended, () => ++checks == 1);
+        Assert.IsNull(result);
+        Assert.AreEqual(2, checks);
+    }
+
+    [TestMethod]
+    [DataRow(true, true, true, MemoryPruneLevel.Suspended)]
+    [DataRow(false, true, false, MemoryPruneLevel.DisplayOff)]
+    [DataRow(false, false, true, MemoryPruneLevel.DisplayOff)]
+    public void Bug622_PowerBroadcastDoesNotReadEitherPlaybackSource(
+        bool suspended, bool locked, bool displayOff, MemoryPruneLevel expected)
+    {
+        var now = DateTime.UtcNow;
+        var last = now.AddHours(-1);
+        int reads = 0;
+        bool Read() { reads++; return false; }
+        var actual = MemoryPruneCoordinator.ResolvePruneLevel(now, ref last, TimeSpan.FromHours(1),
+            suspended, locked, displayOff, Read, () => Read(), out var signals);
+        Assert.AreEqual(expected, actual);
+        Assert.AreEqual(0, reads);
+        Assert.AreEqual(TimeSpan.FromHours(1), signals.SinceLastMedia);
+    }
+
+    [TestMethod]
+    public void Bug622_PendingCheckDelaysPruningWithoutRestartingTheMediaIdleClock()
+    {
+        var now = DateTime.UtcNow;
+        var last = now.AddHours(-1);
+        MemoryPruneLevel Resolve(bool provider, Func<bool?> detector) =>
+            MemoryPruneCoordinator.ResolvePruneLevel(now, ref last, TimeSpan.FromHours(1),
+                false, false, false, () => provider, detector, out _);
+        Assert.AreEqual(MemoryPruneLevel.None, Resolve(false, () => null));
+        Assert.AreEqual(now.AddHours(-1), last);
+        Assert.AreEqual(MemoryPruneLevel.Idle, Resolve(false, () => false));
+        Assert.AreEqual(MemoryPruneLevel.None, Resolve(false, () => true));
+        Assert.AreEqual(now, last);
+        Assert.AreEqual(MemoryPruneLevel.None, Resolve(true, () => throw new AssertFailedException("Already playing")));
+    }
+
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug622_AnotherPausedEventKeepsIdleDuringOneFreshCheck(bool expired)
+    {
+        var ui = Dispatcher.CurrentDispatcher;
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        int calls = 0;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var probe = new PlayerPresenceProbe<MemoryPruneCoordinator.PlaybackCheck>(ui, () =>
+        {
+            int version = Interlocked.Increment(ref calls) - 1;
+            if (version != 0)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(4));
+            }
+            return new(version, 0, Stopwatch.GetTimestamp(), false);
+        });
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = coordinator.GetType();
+        var ready = new TaskCompletionSource<bool>();
+        probe.Read(() => ready.TrySetResult(true));
+        Assert.IsTrue(TestTrayDocking.Pump(ready.Task));
+        type.GetField("_playbackProbe", flags)!.SetValue(coordinator, probe);
+        type.GetField("_level", flags)!.SetValue(coordinator, MemoryPruneLevel.Idle);
+        type.GetField("_lastPlaybackCheck", flags)!.SetValue(coordinator, probe.Read(null));
+        if (expired)
+            probe.GetType().GetField("_published", flags)!.SetValue(probe, Stopwatch.GetTimestamp() - 2 * Stopwatch.Frequency);
+        type.GetMethod("RequestMediaEvaluation", flags)!.Invoke(coordinator, null);
+        var read = type.GetMethod("ReadSmtcPlayback", flags)!.CreateDelegate<Func<bool?>>(coordinator);
+        var now = DateTime.UtcNow;
+        var last = now.AddHours(-1);
+        MemoryPruneLevel Resolve(TimeSpan idle, bool published = false) =>
+            MemoryPruneCoordinator.ResolvePruneLevel(now, ref last, idle, false, false, false, () => published, read, out _);
+        var confirmed = new TaskCompletionSource<bool>();
+        try
+        {
+            var pending = Resolve(TimeSpan.FromHours(1));
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(1)), "An invalidated fresh sample must trigger a new check.");
+            Assert.AreEqual(MemoryPruneLevel.Idle, pending, "A new pending check must not wake a paused player.");
+            for (int i = 0; i < 30; i++) Assert.AreEqual(MemoryPruneLevel.Idle, Resolve(TimeSpan.FromHours(1)));
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual(MemoryPruneLevel.None, Resolve(TimeSpan.Zero));
+            Assert.AreEqual(MemoryPruneLevel.None, Resolve(TimeSpan.FromHours(1), published: true));
+            Assert.IsNull(probe.Read(() => confirmed.TrySetResult(true)));
+        }
+        finally { release.Set(); }
+        Assert.IsTrue(TestTrayDocking.Pump(confirmed.Task));
+        last = now.AddHours(-1);
+        Assert.AreEqual(MemoryPruneLevel.Idle, Resolve(TimeSpan.FromHours(1)));
+        Assert.AreEqual(2, calls);
+    }
+
+    [STATestMethod]
+    public void Bug622_TimeoutLeavesIdleOnceAndNeverQueuesBehindAStuckRead()
+    {
+        var ui = Dispatcher.CurrentDispatcher;
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int calls = 0, transitions = 0;
+        var resumed = new TaskCompletionSource<bool>();
+        var finished = new TaskCompletionSource<bool>();
+        using var probe = new PlayerPresenceProbe<MemoryPruneCoordinator.PlaybackCheck>(ui, () =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(4));
+            finished.TrySetResult(true);
+            return new(0, 0, Stopwatch.GetTimestamp(), false);
+        }, TimeSpan.FromMilliseconds(40), notifyUnavailable: true);
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = coordinator.GetType();
+        type.GetField("_level", flags)!.SetValue(coordinator, MemoryPruneLevel.Idle);
+        type.GetField("_playbackProbe", flags)!.SetValue(coordinator, probe);
+        var read = type.GetMethod("ReadSmtcPlayback", flags)!.CreateDelegate<Func<bool?>>(coordinator);
+        coordinator.LevelChanged += (_, e) =>
+        {
+            transitions++;
+            resumed.TrySetResult(e.Level == MemoryPruneLevel.None);
+        };
+        try
+        {
+            Assert.AreEqual(false, read());
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(1)));
+            Assert.IsTrue(TestTrayDocking.Pump(resumed.Task));
+            Assert.IsNull(read());
+            probe.GetType().GetField("_published", flags)!.SetValue(probe, 0L);
+            for (int i = 0; i < 30; i++) coordinator.Evaluate();
+            Assert.AreEqual(1, calls);
+        }
+        finally { release.Set(); }
+        Assert.IsTrue(TestTrayDocking.Pump(finished.Task));
+        Assert.AreEqual(1, transitions);
+        Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug622_StalledPlaybackCheckLeavesInputResponsiveAndRejectsSupersededResults(bool reconnected)
+    {
+        var ui = Dispatcher.CurrentDispatcher;
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(MemoryPruneCoordinator);
+        var activity = type.GetField("_mediaActiveAtUtc", fields)!;
+        var before = DateTime.UtcNow.AddMinutes(-1);
+        activity.SetValue(coordinator, before);
+        int calls = 0;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var rechecked = new TaskCompletionSource<bool>();
+        using var probe = new PlayerPresenceProbe<MemoryPruneCoordinator.PlaybackCheck>(ui, () =>
+        {
+            int attempt = Interlocked.Increment(ref calls);
+            var check = new MemoryPruneCoordinator.PlaybackCheck(0, catalog.ConnectionVersion, Stopwatch.GetTimestamp(), attempt == 1);
+            if (attempt > 1)
+            {
+                rechecked.TrySetResult(true);
+                return check;
+            }
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(4));
+            return check;
+        });
+        type.GetField("_playbackProbe", fields)!.SetValue(coordinator, probe);
+        coordinator.SetPlaybackActivityProvider(() => false);
+        var ready = new TaskCompletionSource<bool>();
+        try
+        {
+            for (int i = 0; i < 40; i++) coordinator.Evaluate();
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(1)));
+            Assert.IsNull(probe.Read(() => ready.TrySetResult(ui.CheckAccess())));
+            Assert.IsTrue(TestTrayDocking.Pump(ui.InvokeAsync(() => !ready.Task.IsCompleted, DispatcherPriority.Input).Task));
+            Assert.AreEqual(1, calls);
+            if (reconnected)
+                typeof(MediaSessionCatalog).GetField("_connectionVersion", fields)!.SetValue(catalog, 1);
+        }
+        finally { release.Set(); }
+
+        Assert.IsTrue(TestTrayDocking.Pump(ready.Task));
+        if (reconnected) Assert.IsTrue(TestTrayDocking.Pump(rechecked.Task));
+        Assert.AreEqual(reconnected ? 2 : 1, calls);
+        Assert.AreEqual(reconnected, before == (DateTime)activity.GetValue(coordinator)!);
+    }
+
     /// <summary>一切正常（有媒体、用户刚操作过）：不剪枝。/ Nothing to prune while media plays and the user is active.</summary>
     [TestMethod]
     public void ActivePlaybackAndActiveUserStayAtNone()

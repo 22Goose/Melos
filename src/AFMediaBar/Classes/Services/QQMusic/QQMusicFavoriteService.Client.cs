@@ -62,8 +62,26 @@ public sealed partial class QQMusicFavoriteService
             var token = _resolveCts.Token;
             _ = Task.Run(() => FollowMusicPlayer2Async(snapshot, token), token);
         }
-        else StartClientFavoriteUnlocked(snapshot, null);
+        else StartClientFavoriteUnlocked(snapshot, null, verifyAfterRead: netEase);
         return true;
+    }
+
+    // BUG-655: a NetEase footer may already display the next title while the
+    // button still shows the previous song. Only re-read, never repeat a toggle.
+    private async Task VerifyNetEaseHeartAsync(long operation, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(1200, token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (token.IsCancellationRequested || _disposed || _displayOff || _clientReading ||
+                    operation != _clientOperation || _state.IsBusy || _clientTrack is not { } track ||
+                    !SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection()) return;
+                StartClientFavoriteUnlocked(track, null);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     // Subscribe before the initial read. A change during an in-flight read or explicit
@@ -151,7 +169,7 @@ public sealed partial class QQMusicFavoriteService
         }
     }
 
-    private void StartClientFavoriteUnlocked(MediaSnapshot track, bool? target)
+    private void StartClientFavoriteUnlocked(MediaSnapshot track, bool? target, bool verifyAfterRead = false)
     {
         var operation = ++_clientOperation;
         var expectedSpotifyTrack = _clientSpotifyTrack;
@@ -197,7 +215,7 @@ public sealed partial class QQMusicFavoriteService
                 if (token.IsCancellationRequested || operation != _clientOperation)
                     return;
                 _clientReading = false;
-                if (applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync &&
+                if ((applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync || NetEaseTransport.IsSource(track.SourceId)) &&
                     (!SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection()))
                     return;
                 _clientSpotifyTrack = spotifyTrack;
@@ -211,6 +229,7 @@ public sealed partial class QQMusicFavoriteService
                         $"{track.SourceName} \"{track.Title}\" target={target?.ToString() ?? "read"} observed={actual?.ToString() ?? "unknown"}");
                 if (state != _state)
                     PublishUnlocked(state);
+                if (verifyAfterRead) _ = VerifyNetEaseHeartAsync(operation, token);
                 if (_playlistReadPending)
                 {
                     _playlistReadPending = false;

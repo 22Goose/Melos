@@ -9,9 +9,14 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class TaskbarFullPanelWindow
 {
-    private static readonly double Sin105 = Math.Sin(1.05);
-    private static readonly double Cos105 = Math.Cos(1.05);
-    private static readonly double Sin040 = Math.Sin(0.40);
+    // Normalized to the lyric area. The soft edge extends past the card so the
+    // visible shadow never forms a closed, moving spot behind the words.
+    internal static Point AlbumReflection(double seconds, double strength)
+    {
+        double phase = seconds * (Math.Tau / 20);
+        return new Point(.88 + .05 * strength * Math.Sin(phase),
+            .90 - .025 * strength * Math.Cos(phase));
+    }
 
     private readonly float[] _colorFieldSpectrumBuffer = new float[SpectrumComponentSettings.MaximumBandCount];
     private bool _musicLightSubscribed;
@@ -102,10 +107,10 @@ public partial class TaskbarFullPanelWindow
         }
 
         bool album = PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
-        ColorOrb2Shear.AngleX = album ? -16 : 0;
-        ColorOrb3Shear.AngleX = album ? 14 : 0;
+        ColorOrb2Shear.AngleX = album ? -15 : 0;
+        ColorOrb3Shear.AngleX = album ? -12 : 0;
         if (ColorOrbSilkRotate is not null)
-            ColorOrbSilkRotate.Angle = album ? -18 : -14;
+            ColorOrbSilkRotate.Angle = album ? -20 : -14;
         PositionAlbumAccents(width, height, animate: false);
         if (!album)
         {
@@ -120,27 +125,25 @@ public partial class TaskbarFullPanelWindow
         void PlaceInLyricArea(FrameworkElement light, double cx, double cy, double w, double h) =>
             Place(light, sleeve + (cx - w / 2) * width, (cy - h / 2) * height, w * width, h * height);
 
-        // Sculpted overlapping light clouds sized inside the reading stage so orbital counter-flow
-        // and subtle warm/cool color-temperature shifts remain clearly perceptible while staying soft.
-        PlaceInLyricArea(ColorOrb1, 0.81, 0.12, 0.98, 1.14);
-        PlaceInLyricArea(ColorOrb2, 0.35, 0.39, 1.11, 1.22);
-        PlaceInLyricArea(ColorOrb3, 0.63, 0.85, 1.22, 1.04);
-        PlaceInLyricArea(ColorOrbSilk, 0.45, 0.24, 1.28, 0.62);
+        // Account for the fixed overscan scales on the four XAML ellipses.
+        var rest = AlbumReflection(0, 0);
+        PlaceInLyricArea(ColorOrb1, .80, .06, 1.18 / 1.20, 1.36 / 1.18);
+        PlaceInLyricArea(ColorOrb2, .24, .58, 1.52 / 1.18, 1.46 / 1.18);
+        PlaceInLyricArea(ColorOrb3, rest.X, rest.Y, 1.22 / 1.16, 1 / 1.16);
+        PlaceInLyricArea(ColorOrbSilk, .51, .25, 1.53 / 1.16, .81 / 1.24);
     }
 
     private void PositionAlbumAccents(double width, double height, bool animate)
     {
         bool album = PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
-        void Move(TranslateTransform anchor, Point? sampled)
-        {
-            var center = album && sampled.HasValue ? sampled.Value : new Point(0.5, 0.5);
-            // Bias the wash toward the cover's composition while keeping its luminous core inside the stage.
-            var duration = TimeSpan.FromMilliseconds(780);
-            GlassControlMotion.Animate(anchor, TranslateTransform.XProperty, (center.X - 0.5) * width * 0.26, duration, animate);
-            GlassControlMotion.Animate(anchor, TranslateTransform.YProperty, (center.Y - 0.5) * height * 0.22, duration, animate);
-        }
-        Move(ColorOrb2Anchor, _activeColorField.AccentCenter);
-        Move(ColorOrb3Anchor, _activeColorField.ReflectionCenter);
+        var center = album && _activeColorField.AccentCenter is { } sampled ? sampled : new Point(.5, .5);
+        var duration = TimeSpan.FromMilliseconds(780);
+        GlassControlMotion.Animate(ColorOrb2Anchor, TranslateTransform.XProperty, (center.X - .5) * width * .08, duration, animate);
+        GlassControlMotion.Animate(ColorOrb2Anchor, TranslateTransform.YProperty, (center.Y - .5) * height * .06, duration, animate);
+        // Let the cover bias the resting position by at most 1% on either axis.
+        var shade = album && _activeColorField.ReflectionCenter is { } reflected ? reflected : new Point(.5, .5);
+        GlassControlMotion.Animate(ColorOrb3Anchor, TranslateTransform.XProperty, (shade.X - .5) * width * .02, duration, animate);
+        GlassControlMotion.Animate(ColorOrb3Anchor, TranslateTransform.YProperty, (shade.Y - .5) * height * .02, duration, animate);
     }
 
     private void UpdateMusicLightSubscription()
@@ -232,9 +235,8 @@ public partial class TaskbarFullPanelWindow
 
         double strength = preferences.MotionIntensityPercent / 100.0;
         if (preferences.UseFocusPalette) strength *= 0.55;
-        double tempo = 0.46 + 0.34 * strength + 0.24 * shapedEnergy * strength + 0.38 * _smoothedTrackSwell * strength;
         double motionCarry = Math.Max((previousSpeed + _smoothedSpeed) / 2.0, _smoothedTrackSwell * 0.55);
-        _colorFieldPhase += dt * motionCarry * tempo;
+        _colorFieldPhase += dt * motionCarry;
 
         ApplyColorFieldOrbTransforms(_colorFieldPhase, shapedEnergy, strength, _smoothedSpeed);
 
@@ -259,61 +261,54 @@ public partial class TaskbarFullPanelWindow
 
         double width = MediaControlsSection.Width;
         double height = HeroDeck.Height;
-        // Keep the light near the sleeve, let its reflection travel the far edge. A bounded
-        // excursion avoids driving both large washes out of the card at higher intensities.
-        double primary = Math.Sin(t * 0.92) * strength;
-        double primaryQuad = (1 - Math.Cos(t * 0.92)) * strength;
-        double counter = (Math.Sin(t * 0.76 + 1.05) - Sin105) * strength;
-        double counterQuad = (Math.Cos(t * 0.76 + 1.05) - Cos105) * strength;
-        double cross = Math.Sin(t * 1.18) * strength;
-        double drift = Math.Sin(t * 0.61) * strength;
-        double shimmer = (Math.Sin(t * 1.04 + 0.40) - Sin040) * strength;
-        double bass = energy * activity * strength;
-        double swell = _smoothedTrackSwell * strength;
+        // Phase advances with the transport. Bass only widens the light, so a kick
+        // cannot shift the shadow, reverse the drift or flash the reading surface.
+        // Ease away from the static composition only on first subscription.
+        // Pausing freezes the phase, so resuming does not restart this ramp.
+        double start = Math.Clamp(t / 1.2, 0, 1);
+        strength *= start * start * (3 - 2 * start);
+        double phase = t * (Math.Tau / 24);
+        double x = Math.Sin(phase) * strength;
+        double y = Math.Cos(phase) * strength;
+        double breath = Math.Sin(phase * 2) * strength;
+        double lift = (.035 * energy * activity + .04 * _smoothedTrackSwell) * strength;
 
-        // Secondary harmonic color-temperature glow weaving along an orthogonal diagonal (pure GPU matrix transforms, zero brush re-upload).
-        ColorOrb1Shift.X = width * (0.13 * counter + 0.055 * primary);
-        ColorOrb1Shift.Y = height * (0.14 * cross + 0.095 * primaryQuad);
-        ColorOrb1Scale.ScaleX = 1 + 0.20 * cross + 0.08 * bass + 0.04 * swell;
-        ColorOrb1Scale.ScaleY = 1 + 0.16 * drift + 0.06 * bass + 0.04 * swell;
-        ColorOrb1.Opacity = Math.Clamp(_colorOrb1BaseOpacity * (1 + 0.11 * shimmer + 0.06 * bass + 0.05 * swell), 0, 1);
-
-        // Primary luminous album bloom sweeping figure-eight across the lyric stage.
-        ColorOrb2Shift.X = width * (0.20 * primary - 0.045 * cross);
-        ColorOrb2Shift.Y = height * (0.085 * primaryQuad - 0.11 * cross);
-        ColorOrb2Scale.ScaleX = 1 + 0.24 * drift + 0.11 * bass + 0.07 * swell;
-        ColorOrb2Scale.ScaleY = 1 - 0.18 * drift + 0.09 * bass + 0.06 * swell;
-        ColorOrb2Shear.AngleX = -16 + 24 * primary + 10 * cross;
-        ColorOrb2.Opacity = Math.Clamp(_colorOrb2BaseOpacity * (1 + 0.085 * cross + 0.065 * bass + 0.05 * swell), 0, 1);
-
-        // Counter-flowing deep shadow pocket moving opposite the primary bloom for tidal light-and-dark depth.
-        ColorOrb3Shift.X = width * (-0.19 * primary + 0.12 * counter);
-        ColorOrb3Shift.Y = height * (-0.08 * primaryQuad + 0.10 * counterQuad);
-        ColorOrb3Scale.ScaleX = 1 - 0.20 * drift;
-        ColorOrb3Scale.ScaleY = 1 + 0.22 * drift - 0.06 * bass;
-        ColorOrb3Shear.AngleX = 14 - 20 * counter + 8 * cross;
-        ColorOrb3.Opacity = Math.Clamp(_colorOrb3BaseOpacity * (1 - 0.10 * cross + 0.08 * drift), 0, 1);
-
-        // Slender diagonal silk veil sweeping slowly across the field with axial scale breathing.
-        ColorOrbSilkShift.X = width * (0.19 * primary - 0.09 * counter);
-        ColorOrbSilkShift.Y = height * (0.11 * primaryQuad + 0.13 * cross);
-        if (_colorOrbSilkScale is not null)
+        if (ColorFieldDitherGrain.Effect is Components.SilverLightEffect silver)
+            silver.Move(x, y, lift);
+        else
         {
-            _colorOrbSilkScale.ScaleX = 1 + 0.11 * drift + 0.06 * bass + 0.08 * swell;
-            _colorOrbSilkScale.ScaleY = 1 - 0.08 * cross + 0.05 * bass + 0.05 * swell;
-        }
-        ColorOrbSilkRotate.Angle = -18 + 16 * primary + 9 * counter;
-        ColorOrbSilk.Opacity = Math.Clamp(_colorOrbSilkBaseOpacity * (1 + 0.12 * shimmer - 0.07 * drift + 0.08 * bass + 0.07 * swell), 0, 1);
+            ColorOrb1Shift.X = width * .06 * y;
+            ColorOrb1Shift.Y = height * .045 * x;
+            ColorOrb1Scale.ScaleX = 1 + .035 * x + lift;
+            ColorOrb1Scale.ScaleY = 1 - .035 * x + lift;
+            ColorOrb1.Opacity = Math.Min(1, _colorOrb1BaseOpacity * (1 + .035 * y + lift));
 
-        // Upper-right specular sheen & outer album halo breathe gently in phase with the internal clouds.
-        if (_cardTopSheenHost is not null)
-        {
-            _cardTopSheenHost.Opacity = Math.Clamp(1.0 - 0.08 * primaryQuad + 0.08 * shimmer + 0.06 * bass + 0.07 * swell, 0.72, 1.0);
+            ColorOrb2Shift.X = width * .075 * x;
+            ColorOrb2Shift.Y = -height * .06 * y;
+            ColorOrb2Scale.ScaleX = 1 + .04 * y + lift;
+            ColorOrb2Scale.ScaleY = 1 - .04 * y + lift;
+            ColorOrb2.Opacity = Math.Min(1, _colorOrb2BaseOpacity * (1 + .035 * x + lift));
+
+            var reflection = AlbumReflection(t, strength);
+            var rest = AlbumReflection(0, 0);
+            ColorOrb3Shift.X = width * (reflection.X - rest.X);
+            ColorOrb3Shift.Y = height * (reflection.Y - rest.Y);
+            ColorOrb3.Opacity = _colorOrb3BaseOpacity;
+
+            ColorOrbSilkShift.X = -width * .08 * x;
+            ColorOrbSilkShift.Y = height * .05 * breath;
+            if (_colorOrbSilkScale is not null)
+            {
+                _colorOrbSilkScale.ScaleX = 1 + .03 * breath + lift;
+                _colorOrbSilkScale.ScaleY = 1 - .03 * breath + lift;
+            }
+            ColorOrbSilk.Opacity = Math.Min(1, _colorOrbSilkBaseOpacity * (1 + .04 * breath + lift));
+
+            if (_cardTopSheenHost is not null)
+                _cardTopSheenHost.Opacity = Math.Min(1, 1 - .025 * (strength - y) + lift);
         }
         if (CardContourGlow is not null)
-        {
-            CardContourGlow.Opacity = Math.Clamp(_cardContourCurrentOpacity * (1.0 + 0.11 * drift * activity + 0.12 * bass + 0.14 * swell), 0, 1);
-        }
+            CardContourGlow.Opacity = Math.Min(1, _cardContourCurrentOpacity * (1 + .04 * x * activity + lift));
 
         if (StandbySleeveVisual is not null && ArtworkPlaceholder?.Visibility == Visibility.Visible)
             StandbySleeveVisual.SheenAngle = (t * 28.0 * strength) % 360.0;

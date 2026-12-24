@@ -50,8 +50,8 @@ internal static class NetEaseTransport
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
-                .AsTask(timeout.Token).WaitAsync(timeout.Token);
+            var manager = await MediaSessionGuard.WaitForReadAsync(
+                GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token);
             matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
                 (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
                     StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
@@ -74,7 +74,7 @@ internal static class NetEaseTransport
                 (target ? controls?.IsPlayEnabled : controls?.IsPauseEnabled) == true,
                 controls?.IsPlayPauseToggleEnabled == true);
         }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
-        if (result.Observed is { } observed && canDispatch()) await publish(observed);
+        if (result.Confirmed && result.Observed is { } observed && canDispatch()) await publish(observed);
         return ResolveSystemCommandResult(name, result.Accepted, result.Confirmed);
     }
 
@@ -95,7 +95,7 @@ internal static class NetEaseTransport
     // A manually pinned standalone provider can gain a native session without becoming the catalog selection.
     internal static async Task<MediaSnapshot?> ReadSnapshotAsync(Session session)
     {
-        var media = await session.TryGetMediaPropertiesAsync();
+        var media = await MediaSessionGuard.ReadNativePropertiesAsync(session);
         var playback = session.GetPlaybackInfo();
         if (media is null || playback is null) return null;
         var time = session.GetTimelineProperties();
@@ -161,14 +161,14 @@ internal static class NetEaseTransport
 
     // Starting cloudmusic.exe for ordinary playback can initialize BetterNCM twice.
     // The caller already tried the system session. Only use the existing window now.
-    internal static Task<bool?> TrySendAsync(string command, int playerId) =>
+    internal static Task<bool?> TrySendAsync(string command, int playerId, Func<bool> canDispatch) =>
         command is "play" or "pause" or "previous" or "next"
-            ? TrySendBackgroundAccessibleAsync(command, playerId)
+            ? TrySendBackgroundAccessibleAsync(command, playerId, canDispatch)
             : Task.FromResult<bool?>(null);
 
-    private static async Task<bool?> TrySendBackgroundAccessibleAsync(string command, int playerId)
+    private static async Task<bool?> TrySendBackgroundAccessibleAsync(string command, int playerId, Func<bool> canDispatch)
     {
-        if (playerId <= 0)
+        if (playerId <= 0 || !canDispatch())
             return null;
 
         if (!await AccessibleGate.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false))
@@ -184,7 +184,8 @@ internal static class NetEaseTransport
         var cleanupRegistered = false;
         try
         {
-            var workerTask = Task.Run(() => InvokeBackgroundTransportButton(command, playerId, token), token);
+            if (!canDispatch()) return null;
+            var workerTask = Task.Run(() => InvokeBackgroundTransportButton(command, playerId, canDispatch, token), token);
             var waitTask = workerTask.WaitAsync(token);
 
             // Transfer CTS disposal and AccessibleGate release to the worker's completion continuation so a timed-out
@@ -240,8 +241,10 @@ internal static class NetEaseTransport
         }
     }
 
-    private static bool? InvokeBackgroundTransportButton(string command, int playerId, CancellationToken token)
+    private static bool? InvokeBackgroundTransportButton(string command, int playerId, Func<bool> canDispatch,
+        CancellationToken token)
     {
+        if (!canDispatch()) return null;
         var host = FindHostWindow(playerId);
         if (host == 0)
         {
@@ -281,6 +284,7 @@ internal static class NetEaseTransport
                 for (var wakeAttempt = 0; wakeAttempt < 2; wakeAttempt++)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (!canDispatch()) return null;
                     var acquired = new List<IAccessible>();
                     var needsColdStartRetry = false;
                     try
@@ -297,27 +301,31 @@ internal static class NetEaseTransport
                         }
 
                         var anchor = NetEaseClientFavorite.Descendants(document, 18, token, acquired).Take(900)
+                            .TakeWhile(_ => canDispatch())
                             .FirstOrDefault(node =>
                                 IsTransportButtonRole(NetEaseClientFavorite.Role(node)) &&
                                 IsTransportAnchor(node, token, acquired));
+                        if (!canDispatch()) return null;
                         if (anchor?.accParent is not IAccessible transport)
                             break;
                         acquired.Add(transport);
 
                         var buttons = new List<IAccessible>();
-                        CollectButtonsForward(transport, 2, token, acquired, buttons);
+                        CollectButtonsForward(transport, 2, token, acquired, buttons, canDispatch);
                         if (buttons.Count == 0)
                             break;
 
                         var descriptors = new (string ButtonName, string? ImageName)[buttons.Count];
                         for (var i = 0; i < buttons.Count; i++)
                         {
+                            if (!canDispatch()) return null;
                             var buttonName = NetEaseClientFavorite.Name(buttons[i]);
                             var image = NetEaseClientFavorite.Descendants(buttons[i], 3, token, acquired)
                                 .FirstOrDefault(node => NetEaseClientFavorite.Role(node) == ImageRole);
                             descriptors[i] = (buttonName, image is null ? null : NetEaseClientFavorite.Name(image));
                         }
 
+                        if (!canDispatch()) return null;
                         var targetIndex = ResolveTargetButtonIndex(descriptors, command, out var alreadyInDesiredState);
                         if (alreadyInDesiredState)
                         {
@@ -329,16 +337,8 @@ internal static class NetEaseTransport
 
                         if (targetIndex < 0)
                             break;
-
-                        token.ThrowIfCancellationRequested();
-                        try
-                        {
-                            buttons[targetIndex].accDoDefaultAction(0);
-                        }
-                        catch (COMException)
-                        {
-                            // Repainting the CEF button during dispatch can disconnect the proxy after click delivery.
-                        }
+                        if (!TryInvokeBackgroundAction(canDispatch, token, () => buttons[targetIndex].accDoDefaultAction(0)))
+                            return null;
 
                         AppLogService.Current?.Info(
                             "Transport",
@@ -348,7 +348,7 @@ internal static class NetEaseTransport
                     finally
                     {
                         NetEaseClientFavorite.ReleaseAccessibles(acquired);
-                        if (needsColdStartRetry)
+                        if (needsColdStartRetry && canDispatch())
                         {
                             WaitForColdStartRetry(token);
                         }
@@ -374,6 +374,17 @@ internal static class NetEaseTransport
             "Transport",
             $"网易云未开启 SMTC 且后台未定位到播控按钮（可能已最小化或非前台窗口），建议在网易云设置中开启系统媒体控制 (SMTC) / NetEase SMTC off and transport button not found in background window (command={command}, pid={playerId}, renderers={renderers.Length}, visible={isVisible}, iconic={isIconic})");
         return null;
+    }
+
+    internal static bool TryInvokeBackgroundAction(Func<bool> canDispatch, CancellationToken token, Action click)
+    {
+        if (!canDispatch() || token.IsCancellationRequested) return false;
+        try { click(); }
+        catch (COMException)
+        {
+            // CEF can disconnect the proxy after receiving the click. Never retry it.
+        }
+        return true;
     }
 
     private static void WaitForColdStartRetry(CancellationToken token)
@@ -534,9 +545,11 @@ internal static class NetEaseTransport
         int depth,
         CancellationToken token,
         ICollection<IAccessible> acquired,
-        ICollection<IAccessible> buttons)
+        ICollection<IAccessible> buttons,
+        Func<bool> canDispatch)
     {
         token.ThrowIfCancellationRequested();
+        if (!canDispatch()) return;
         var count = Math.Min(node.accChildCount, 64);
         if (count <= 0)
             return;
@@ -555,6 +568,7 @@ internal static class NetEaseTransport
 
         foreach (var child in children)
         {
+            if (!canDispatch()) return;
             if (IsTransportButtonRole(NetEaseClientFavorite.Role(child)))
             {
                 buttons.Add(child);
@@ -562,7 +576,7 @@ internal static class NetEaseTransport
             }
 
             if (depth > 0)
-                CollectButtonsForward(child, depth - 1, token, acquired, buttons);
+                CollectButtonsForward(child, depth - 1, token, acquired, buttons, canDispatch);
         }
     }
 

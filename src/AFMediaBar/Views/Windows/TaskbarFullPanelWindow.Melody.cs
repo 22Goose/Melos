@@ -27,9 +27,6 @@ public partial class TaskbarFullPanelWindow
     private long _melodyLastFrame;
     private long _melodyNextFrame;
     private long _melodyLastSample;
-    private bool _melodyStageHovered;
-    private bool _melodyHintHovered;
-    private bool _melodyHintKeyboardFocused;
     private bool _melodyHoverQaOverride;
     private bool _melodyFadeOutPendingCollapse;
     private bool OffersMelodyStyles => _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
@@ -76,8 +73,7 @@ public partial class TaskbarFullPanelWindow
             // A late lyric document can switch an open menu from "no lyrics" to an interlude.
             if (menu.IsOpen) menu.IsOpen = false;
             string key = mode == PanelMelodyStageMode.NoLyrics ? "Loc.Panel.Melody.ChooseStyle" : "Loc.Panel.Melody.ChooseInterlude";
-            MelodyHintLabel.SetResourceReference(TextBlock.TextProperty, key);
-            MelodyHoverHintButton.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, key);
+            MelodyHoverHintButton.SetResourceReference(ToolTipProperty, key);
             menu.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, key);
         }
         var title = _snapshot.Title;
@@ -122,7 +118,7 @@ public partial class TaskbarFullPanelWindow
         _melodyLastPlaying = playing;
         _melodyLastHighContrast = highContrast;
 
-        var motion = ResolvePanelMotion();
+        var motion = ResolveContentMotion();
         bool allowTransitions = animate && IsVisible && motion.UseTransitions && !highContrast;
         bool allowContinuous = motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
 
@@ -197,7 +193,7 @@ public partial class TaskbarFullPanelWindow
             GlassControlMotion.Animate(MelodyStage, OpacityProperty, 1.0, TimeSpan.FromMilliseconds(220), true);
         }
 
-        UpdateMelodyHoverHintVisibility(allowTransitions);
+        SyncMelodyShortcut();
         UpdateMelodyStageRendering();
     }
 
@@ -237,52 +233,32 @@ public partial class TaskbarFullPanelWindow
         GlassControlMotion.Animate(PanelTranslationLyric, OpacityProperty, hideContext ? 0 : 0.78, duration, animate && !preview);
     }
 
-    private void UpdateMelodyHoverHintVisibility(bool animate)
+    private void SyncMelodyShortcut()
     {
-        if (MelodyHoverHintButton is null)
-            return;
-
-        // Keep the menu reachable when the user has switched the visualization off.
-        bool stageActive = OffersMelodyStyles &&
-                           LyricTheaterRoot?.Visibility == Visibility.Visible &&
-                           !HasTopStageOverlay;
-        if (!stageActive)
-        {
-            if (MelodyHoverHintButton.ContextMenu.IsOpen)
-                MelodyHoverHintButton.ContextMenu.IsOpen = false;
-            GlassControlMotion.Cancel(MelodyHoverHintButton, OpacityProperty);
-            MelodyHoverHintButton.Opacity = 0;
-            MelodyHoverHintButton.IsHitTestVisible = false;
-            MelodyHoverHintButton.IsTabStop = false;
-            MelodyHoverHintButton.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        bool reveal = _melodyStageHovered || _melodyHintHovered || _melodyHoverQaOverride || _melodyHintKeyboardFocused || MelodyHoverHintButton.ContextMenu.IsOpen;
-
-        MelodyHoverHintButton.Visibility = Visibility.Visible;
-        MelodyHoverHintButton.IsTabStop = true;
-
-        double targetOpacity = reveal ? 1.0 : 0.0;
-        if (MelodyHoverHintButton.IsHitTestVisible == reveal && (animate || MelodyHoverHintButton.Opacity == targetOpacity))
-            return;
-        MelodyHoverHintButton.IsHitTestVisible = reveal;
-        var duration = TimeSpan.FromMilliseconds(reveal ? 190 : 230);
-        GlassControlMotion.Animate(MelodyHoverHintButton, OpacityProperty, targetOpacity, duration, animate);
+        if (MelodyHoverHintButton is null) return;
+        // The picker remains reachable with the visualizer switched off.
+        bool available = OffersMelodyStyles && LyricTheaterRoot?.Visibility == Visibility.Visible && !HasTopStageOverlay;
+        if (!available && PanelMenuIsOpen) MelodyHoverHintButton.ContextMenu.IsOpen = false;
+        var next = available ? Visibility.Visible : Visibility.Collapsed;
+        if (MelodyHoverHintButton.Visibility != next) MelodyHoverHintButton.Visibility = next;
     }
+
+    internal static bool AllowMelodyLoop(MotionProfile content, bool visible, bool awaitingClickFrame,
+        double strength, bool highContrast) =>
+        visible && !awaitingClickFrame && content.UseContinuousMotion && strength > 0 && !highContrast;
 
     private void UpdateMelodyStageRendering()
     {
         if (MelodyStage is null)
             return;
 
-        var motion = ResolvePanelMotion();
+        var motion = ResolveContentMotion();
         bool highContrast = SystemParameters.HighContrast;
         bool stageVisible = !_surfaceDisposed && !_isClosing && IsVisible &&
                             LyricTheaterRoot.Visibility == Visibility.Visible &&
                             (ShowsMelody || _melodyFadeOutPendingCollapse);
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
-        bool allowLoop = stageVisible && !_clickForeground.HasValue && motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
+        bool allowLoop = AllowMelodyLoop(motion, stageVisible, _clickForeground.HasValue, PanelMotionStrength, highContrast);
         bool wanted = allowLoop && MelodyStage.ActiveStyle != PanelMelodyStyle.Dots && (playing || !EmphasizesNextLyric && MelodyStage.HasPendingMotion);
 
         MelodyStage.SetHighContrastMode(highContrast);
@@ -359,65 +335,13 @@ public partial class TaskbarFullPanelWindow
         _melodyRenderingSubscribed = false;
         _melodyLastFrame = _melodyNextFrame = _melodyLastSample = 0;
         Array.Clear(_melodySpectrumBuffer);
-        if (!IsVisible)
-        {
-            _melodyStageHovered = false;
-            _melodyHintHovered = false;
-            _melodyHintKeyboardFocused = false;
-        }
         if (resetVisual)
         {
-            _melodyStageHovered = false;
-            _melodyHintHovered = false;
-            _melodyHintKeyboardFocused = false;
             if (_melodyFadeOutPendingCollapse && !ShowsMelody && MelodyStage is not null)
                 CollapseMelodyStageImmediately();
             else
                 MelodyStage?.ResetToRest();
-            if (MelodyHoverHintButton is not null)
-            {
-                GlassControlMotion.Cancel(MelodyHoverHintButton, OpacityProperty);
-                MelodyHoverHintButton.Opacity = 0;
-                MelodyHoverHintButton.IsHitTestVisible = false;
-            }
         }
-    }
-
-    private void LyricTheaterRoot_MouseEnter(object sender, MouseEventArgs e)
-    {
-        _melodyStageHovered = true;
-        if (OffersMelodyStyles)
-            UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
-    }
-
-    private void LyricTheaterRoot_MouseLeave(object sender, MouseEventArgs e)
-    {
-        _melodyStageHovered = false;
-        if (OffersMelodyStyles)
-            UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
-    }
-
-    private void MelodyHoverHintButton_MouseEnter(object sender, MouseEventArgs e)
-    {
-        _melodyHintHovered = true;
-        if (OffersMelodyStyles)
-            UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
-    }
-
-    private void MelodyHoverHintButton_MouseLeave(object sender, MouseEventArgs e)
-    {
-        _melodyHintHovered = false;
-        if (OffersMelodyStyles)
-            UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
-    }
-
-    private void MelodyHoverHintButton_FocusChanged(object sender, RoutedEventArgs e)
-    {
-        // Only keep hint pinned for genuine keyboard Tab navigation, never sticky after a mouse click
-        _melodyHintKeyboardFocused = MelodyHoverHintButton.IsKeyboardFocused &&
-                                     InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        if (OffersMelodyStyles)
-            UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
     }
 
     private void MelodyHoverHintButton_Click(object sender, RoutedEventArgs e)
@@ -441,7 +365,7 @@ public partial class TaskbarFullPanelWindow
             item.Visibility = ConfiguredMelodyStyle == PanelMelodyStyle.Dots ? Visibility.Visible : Visibility.Collapsed;
             item.IsChecked = PanelPreferences.DotsInLyricLine;
         }
-        UpdateMelodyHoverHintVisibility(animate: false);
+        UpdateGearVisibility();
     }
 
     private void MelodyStyleItem_Click(object sender, RoutedEventArgs e)
@@ -463,7 +387,7 @@ public partial class TaskbarFullPanelWindow
 
     private void MelodyStyleMenu_Closed(object sender, RoutedEventArgs e)
     {
-        UpdateMelodyHoverHintVisibility(animate: ResolvePanelMotion().UseTransitions);
+        UpdateGearVisibility();
         ReviewPanelFocusAfterPopup();
     }
 
@@ -488,7 +412,8 @@ public partial class TaskbarFullPanelWindow
         MelodyStage.ConfigurePalette(ResolveMelodyColorField(_activeColorField), animate: false);
         MelodyStage.SetStaticPreviewState(_melodyEffectiveStyle, levels, focus, activity, isInterlude);
         UpdateMelodyInterludeClearance(animate: false);
-        UpdateMelodyHoverHintVisibility(animate: false);
+        SyncMelodyShortcut();
+        UpdateGearVisibility();
     }
 
     /// <summary>供 Nocturne.Preview 驱动真实 MapAcousticField + UpdateFrame 弹簧物理管线做动态快照验收。 / Drives the real MapAcousticField + UpdateFrame physics pipeline for QA captures.</summary>
@@ -521,6 +446,7 @@ public partial class TaskbarFullPanelWindow
         for (int i = 0; i < frames; i++)
             MelodyStage.UpdateFrame(fftBands, audioAvailable: true, playing: true, deltaSeconds: dt, motionStrength: 1.0);
         UpdateMelodyInterludeClearance(animate: false);
-        UpdateMelodyHoverHintVisibility(animate: false);
+        SyncMelodyShortcut();
+        UpdateGearVisibility();
     }
 }

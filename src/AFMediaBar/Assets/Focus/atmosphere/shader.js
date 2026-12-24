@@ -16,6 +16,7 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
   varying vec2 v_uv;
   uniform vec2 u_resolution;
   uniform float u_time;
+  uniform vec3 u_music;
   uniform float u_scroll;
   uniform vec2 u_pointer;
   uniform float u_pointer_presence;
@@ -141,20 +142,28 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
     vec2 warpPoint = field - vec2(0.0, u_scroll * u_warp_scroll);
     float warpA = warpFbm(warpPoint * 0.9 + u_warp_drift_a * time);
     float warpB = warpFbm(warpPoint * 1.05 + u_warp_drift_b * time + vec2(4.7, 9.3));
+    // Parallax between the two densities opens the edge of the fog.
+    // Low notes displace the near air, treble lights only its ridges.
+    float outside = smoothstep(0.12, 0.52, length(point * vec2(0.75, 1.5)));
     vec2 warp = (vec2(warpA, warpB) - 0.5) * u_warp_strength;
+    // A pressure front rolls through the near cloud. The back bank
+    // moves in counterpoint so a low note opens depth at the sides.
+    float roll = sin(point.x * 4.8 - point.y * 1.3 - u_time * 0.56 + warpA);
+    vec2 gust = outside * (u_music.z * 0.34 + u_music.x * 0.057) *
+      vec2(warp.y - 0.28 + 0.4 * roll, 0.55 + warp.x + 0.36 * roll);
 
     vec2 lightStep = u_light_step;
     float samples = clamp(floor(u_volume_samples + 0.5), 1.0, 6.0);
 
     vec2 backPoint = (field - vec2(0.0, u_scroll * u_back_scroll)) * u_back_scale
-      + warp * u_back_warp_mix + u_back_drift * time;
+      + warp * u_back_warp_mix + u_back_drift * time - gust * 0.35;
     float backDensity = cloudFbm(backPoint);
     float backMass = smoothstep(u_back_cover.x, u_back_cover.y, backDensity);
     float backShade = softShade(backPoint, lightStep * 1.4, u_back_shade_gain, samples);
     float backHighlight = max(backShade, 0.0) * backMass;
 
     vec2 frontPoint = (field - vec2(0.0, u_scroll * u_front_scroll)) * u_front_scale
-      + warp * u_front_warp_mix + u_front_drift * time + vec2(3.1, -1.7);
+      + warp * u_front_warp_mix + u_front_drift * time + vec2(3.1, -1.7) + gust;
     float frontDensity = cloudFbm(frontPoint);
     float frontMass = smoothstep(u_front_cover.x, u_front_cover.y, frontDensity);
     float frontDense = smoothstep(u_dense_cover.x, u_dense_cover.y, frontDensity);
@@ -180,6 +189,8 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
     color += u_color_front * frontMass * (0.4 + heightFade * 0.6);
     color -= u_color_shadow * shadow * heightFade * u_shadow_weight;
     color += u_color_rim * highlight * heightFade * u_front_highlight_weight;
+    color += u_color_rim * outside * (highlight * (0.94 * u_music.y + (1.31 + 0.58 * roll) * u_music.z)
+      + backHighlight * (0.56 * u_music.x + 1.02 * u_music.z));
     color += u_color_dense * highlight * frontDense * heightFade * u_dense_highlight_weight;
     color += u_color_violet * violetSide * frontMass * u_violet_weight;
     color += u_color_pointer * pointerGlow;

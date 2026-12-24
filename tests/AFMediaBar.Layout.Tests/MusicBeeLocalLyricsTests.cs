@@ -3,6 +3,7 @@ using System.IO.MemoryMappedFiles;
 using System.Text;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -70,6 +71,28 @@ public sealed class MusicBeeLocalLyricsTests
             int reads = 0;
             var switched = Local(() => ++reads == 1 ? file : null);
             Assert.IsNull(await switched.GetLyricsAsync(Song, default));
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task Bug618_VerifiedFlacOffersCalibrationWithoutSavingItsFilename()
+    {
+        var temp = Directory.CreateTempSubdirectory("Melos618-");
+        try
+        {
+            var path = Path.Combine(temp.FullName, "私有文件名.flac");
+            WriteFlac(path, "LYRICS");
+            var lyrics = await Local(() => path).GetLyricsAsync(Song, default);
+            var track = MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, SourceId = "MusicBee.exe", Title = Song.Title, Artist = Song.Artist, Lyrics = lyrics
+            };
+            var target = PanelLyricTimingTarget.FromSnapshot(track);
+            Assert.IsNotNull(target);
+            Assert.AreEqual("musicbee", target.Value.PlayerKey);
+            Assert.IsFalse(target.Value.Key.Contains("私有文件名", StringComparison.Ordinal));
+            Assert.IsNull(PanelLyricTimingTarget.FromSnapshot(track with { IsConnected = false }));
         }
         finally { temp.Delete(true); }
     }

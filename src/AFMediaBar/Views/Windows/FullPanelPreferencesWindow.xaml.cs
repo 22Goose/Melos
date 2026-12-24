@@ -321,8 +321,8 @@ public partial class FullPanelPreferencesWindow : Window
             }
             if (DotsInLyricLineCheckBox.IsChecked != preferences.DotsInLyricLine)
                 DotsInLyricLineCheckBox.IsChecked = preferences.DotsInLyricLine;
-            DotsInLyricLineNote.Visibility = preferences.InterludeStyle == PanelMelodyStyle.Dots ||
-                preferences.MelodyStyle == PanelMelodyStyle.Dots ? Visibility.Collapsed : Visibility.Visible;
+            DotsInLyricLineCheckBox.Visibility = ShowDotPlacement(preferences)
+                ? Visibility.Visible : Visibility.Collapsed;
             if (previous?.InterludeStyle != preferences.InterludeStyle || reconcileControls)
                 SelectMelody(InterludeChoices, preferences.InterludeStyle);
             if (previous?.MelodyStyle != preferences.MelodyStyle || reconcileControls)
@@ -554,6 +554,9 @@ public partial class FullPanelPreferencesWindow : Window
             e.Handled = true;
         }
     }
+
+    internal static bool ShowDotPlacement(FullPanelPresentationSettings preferences) =>
+        preferences.InterludeStyle == PanelMelodyStyle.Dots || preferences.MelodyStyle == PanelMelodyStyle.Dots;
 
     private void Page_Checked(object sender, RoutedEventArgs e)
     {

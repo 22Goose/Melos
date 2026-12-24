@@ -7,6 +7,20 @@ namespace AFMediaBar.Components;
 
 public partial class TaskBarMediaControl
 {
+    // Keep a final ideograph with its neighbours without inserting breaks into the original title.
+    internal static double BalancedSideCaption(string text, double available, double fontSize)
+    {
+        if (text.Length < 4 || !double.IsFinite(available) || fontSize <= 0) return available;
+        int columns = (int)Math.Floor(available / fontSize);
+        if (columns < 3 || text.Length <= columns || text.Length % columns != 1) return available;
+        foreach (char ch in text)
+            if (ch is < '\u3400' or > '\u9fff') return available;
+
+        int lines = (text.Length + columns - 1) / columns;
+        int balanced = (text.Length + lines - 1) / lines;
+        return Math.Min(available, balanced * fontSize + 1);
+    }
+
     private FontFamily? _capsuleTypographySource;
     private double _requestedTitleSize, _requestedArtistSize;
 

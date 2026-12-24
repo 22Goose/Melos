@@ -13,6 +13,130 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricsTextParserTests
 {
     [TestMethod]
+    [DataRow("-1200", 16.2)]
+    [DataRow("+150", 14.85)]
+    [DataRow(" 150 ", 14.85)]
+    [DataRow(" -1200 ", 16.2)]
+    [DataRow("150", 14.85)]
+    [DataRow("15400", -0.4)]
+    [DataRow("invalid", 15.0)]
+    [DataRow("9999999999", 15.0)]
+    [DataRow("-2147483648", 15.0)]
+    public void Bug616_LrcOffsetIsSignedMillisecondsAppliedOnce(string offset, double firstStart)
+    {
+        var lines = LyricsTextParser.Parse(
+            $"[offset:{offset}]\n[00:15.00]First\n[00:22.00]Second", filterInfoLines: false).Lines;
+
+        Assert.AreEqual(2, lines.Count);
+        Assert.AreEqual(firstStart, lines[0].Start, 0.000001);
+        Assert.AreEqual(firstStart + 7, lines[0].End, 0.000001);
+        Assert.AreEqual(firstStart + 7, lines[1].Start, 0.000001);
+    }
+
+    [TestMethod]
+    public void Bug616_JoinedMetadataUsesTheLastOffsetOnceAndKeepsRepeatedStamps()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[ti:Song][offset:150] [offset:-1200]\n[00:15.00][00:22.00]Chorus", filterInfoLines: false).Lines;
+
+        CollectionAssert.AreEqual(new[] { 16.2, 23.2 }, lines.Select(line => line.Start).ToArray());
+    }
+
+    [TestMethod]
+    public void Bug616_EachStreamHasItsOwnOffsetAndTimedTextStaysLiteral()
+    {
+        var line = LyricsTextParser.Parse(
+            "[ti:Song]\r\n[offset:-1200]\r\n[00:15.00]First [offset:+200]",
+            "[offset:+800]\n[00:17.00]第一句",
+            "[offset: -700 ]\n[00:15.50]first", filterInfoLines: false).Lines.Single();
+
+        Assert.AreEqual(16.2, line.Start);
+        Assert.AreEqual("First [offset:+200]", line.Text);
+        Assert.AreEqual("第一句", line.Translation);
+        Assert.AreEqual("first", line.Romanization);
+    }
+
+    [TestMethod]
+    public void Bug616_QrcKeepsNativeWordOffsetWhileMatchingShiftedLrc()
+    {
+        var line = LyricsTextParser.Parse(
+            "[offset:-1200]\n[15000,1000]First(15000,500)word(15500,500)",
+            "[offset:+800]\n[00:17.00]第一句", filterInfoLines: false).Lines.Single();
+
+        Assert.AreEqual(16.2, line.Start);
+        Assert.AreEqual(16.7, line.Words[1].Start);
+        Assert.AreEqual(17.2, line.Words[1].End);
+        Assert.AreEqual("第一句", line.Translation);
+    }
+
+    [TestMethod]
+    public void Bug617_ShortLinesKeepTheirOwnTranslationAndRomanizationWithFallback()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[00:01.00]Hello\n[00:01.35]you\n[00:05.50]there",
+            "[00:01.00]你好\n[00:05.50]//",
+            "[00:01.35]yu\n[00:05.50]／／", null, null, false,
+            "[00:01.35]你\n[00:05.50]此处",
+            "[00:01.00]he-lo\n[00:05.50]ther").Lines;
+
+        CollectionAssert.AreEqual(new[] { "你好", "你", "此处" }, lines.Select(line => line.Translation).ToArray());
+        CollectionAssert.AreEqual(new[] { "he-lo", "yu", "ther" }, lines.Select(line => line.Romanization).ToArray());
+    }
+
+    [TestMethod]
+    public void Bug617_SkippedLoadingRowCannotConsumeTheFirstSungLinesTranslation()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[00:01.00]歌词加载中\n[00:01.35]First\n[00:04.00]Second",
+            "[00:01.10]第一句", "[00:01.15]first", null, null, false).Lines;
+
+        Assert.AreEqual("First", lines[0].Text);
+        Assert.AreEqual("第一句", lines[0].Translation);
+        Assert.AreEqual("first", lines[0].Romanization);
+    }
+
+    [TestMethod]
+    public void Bug617_ProviderNoLyricsMessageDoesNotHideFallbackText()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[00:04.00]First\n[00:09.00]Second",
+            "[00:04.00]暂无歌词\n[00:09.00]A line about lyrics", "[00:04.00]No lyrics", null, null, false,
+            "[00:04.00]第一句", "[00:04.00]first").Lines;
+
+        Assert.AreEqual("第一句", lines[0].Translation);
+        Assert.AreEqual("first", lines[0].Romanization);
+        Assert.AreEqual("A line about lyrics", lines[1].Translation);
+    }
+
+    [TestMethod]
+    public void Bug617_ASecondaryLineOnlyBelongsToItsClosestStartAndPrimaryStillWins()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[00:01.00]Hello\n[00:01.35]you\n[00:01.60]there",
+            "[00:01.34]你", "[00:01.01]he-lo", null, null, false,
+            "[00:01.35]旧译", null).Lines;
+
+        Assert.IsNull(lines[0].Translation);
+        Assert.AreEqual("你", lines[1].Translation);
+        Assert.IsNull(lines[2].Translation);
+        Assert.AreEqual("he-lo", lines[0].Romanization);
+        Assert.IsNull(lines[1].Romanization);
+    }
+
+    [TestMethod]
+    public void Bug617_PlaceholdersDoNotBlockFallbackAndToleranceIsInclusive()
+    {
+        var lines = LyricsTextParser.Parse(
+            "[00:01.00]First\n[00:05.00]Second\n[00:10.00]Third",
+            "[00:01.00]//\n[00:05.00]—\n[00:10.00]&#47;&#47;", null, null, null, false,
+            "[00:00.500]第一句\n[00:05.500]第二句\n[00:10.501]超出", null).Lines;
+
+        Assert.AreEqual("第一句", lines[0].Translation);
+        Assert.AreEqual("第二句", lines[1].Translation);
+        Assert.IsNull(lines[2].Translation);
+    }
+
+    [TestMethod]
     public void Bug584_OpeningPartialCreditKeepsTheLyricsAndRespectsFilterSettings()
     {
         const string text = "[00:00.64]Ensemble - Alice/Bob/Carol/Dana\n[00:04.00]A line of music\n[00:08.00]A second line";

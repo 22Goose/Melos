@@ -261,11 +261,16 @@ public static class UpdatePresentationPolicy
     /// Channel description such as "GitHub 直连" or "加速站点 ghfast.top".
     /// </summary>
     /// <param name="source">正在使用的来源；为 null 时返回空字符串。/ Source in use, or an empty string when null.</param>
-    public static string ResolveChannelText(UpdateDownloadSource? source) => source is null
-        ? string.Empty
-        : source.IsAccelerated
-            ? Translations.Format("Update.Channel.Accelerated", source.HostName)
-            : Translations.Get("Update.Channel.Direct");
+    public static string ResolveChannelText(UpdateDownloadSource? source)
+    {
+        if (source is null) return string.Empty;
+        if (source.IsAccelerated) return Translations.Format("Update.Channel.Accelerated", source.HostName);
+        if (string.Equals(source.HostName, "cnb.cool", StringComparison.OrdinalIgnoreCase))
+            return Translations.Get("Update.Channel.Cnb");
+        return string.Equals(source.HostName, "github.com", StringComparison.OrdinalIgnoreCase)
+            ? Translations.Get("Update.Channel.Direct")
+            : source.HostName;
+    }
 
     internal static string ResolveInstallWaitText(UpdateState state) => Translations.Get(state.InstallMode switch
     {

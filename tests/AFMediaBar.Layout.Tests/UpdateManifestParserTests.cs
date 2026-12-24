@@ -26,16 +26,16 @@ public sealed class UpdateManifestParserTests
           "releaseDate": "2026-09-16",
           "minimumSupportedVersion": "1.0.0",
           "mandatory": true,
-          "title": "AF Media Bar 1.2.0",
+          "title": "Melos 1.2.0",
           "changelog": ["  新增安装程序  ", "", "更新下载器"],
-          "releaseNotesUrl": "https://github.com/Fervent-Tempo/AF-Media-Bar/releases/tag/v1.2.0",
-          "releasePageUrl": "https://github.com/Fervent-Tempo/AF-Media-Bar/releases/latest",
+          "releaseNotesUrl": "https://github.com/Yourkaikai/Melos/releases/tag/v1.2.0",
+          "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/latest",
           "packages": [
-            { "url": "https://github.com/Fervent-Tempo/AF-Media-Bar/releases/download/v1.2.0/AFMediaBar-Setup-v1.2.0-win-x64.exe",
+            { "url": "https://github.com/Yourkaikai/Melos/releases/download/v1.2.0/AFMediaBar-Setup-v1.2.0-win-x64.exe",
               "size": 72200000, "sha256": "812F7F61C772B5F4E1E11A4663177F3B2944A68402919EEC56602818039D141E" }
           ],
           "accelerators": ["https://ghfast.top", "https://gh-proxy.com/"],
-          "downloads": { "github": "https://github.com/Fervent-Tempo/AF-Media-Bar/releases/download/v1.2.0/AFMediaBar-v1.2.0-win-x64.zip" }
+          "downloads": { "github": "https://github.com/Yourkaikai/Melos/releases/download/v1.2.0/AFMediaBar-v1.2.0-win-x64.zip" }
         }
         """;
 
@@ -47,7 +47,7 @@ public sealed class UpdateManifestParserTests
         Assert.AreEqual(new DateOnly(2026, 9, 16), manifest.ReleaseDate);
         Assert.AreEqual("1.0.0", manifest.MinimumSupportedVersion);
         Assert.IsTrue(manifest.Mandatory);
-        Assert.AreEqual("AF Media Bar 1.2.0", manifest.Title);
+        Assert.AreEqual("Melos 1.2.0", manifest.Title);
         CollectionAssert.AreEqual(new[] { "新增安装程序", "更新下载器" }, manifest.Changelog.ToArray());
         Assert.AreEqual(1, manifest.Packages.Count);
         Assert.AreEqual(ValidSha, manifest.Packages[0].Sha256, "哈希统一按小写保存。");

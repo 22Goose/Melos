@@ -116,7 +116,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug613_BindingRenewsOnceAndSavesOnlyTheLocalId()
+    public async Task Bug696_BindingRenewsOnceAndSavesOnlyTheLocalId()
     {
         Seed(device: null);
         int grants = 0, reads = 0;
@@ -140,7 +140,7 @@ public sealed partial class SpotifyTransportTests
     [DataRow(401, "BindingExpired", 2)]
     [DataRow(403, "BindingDenied", 1)]
     [DataRow(429, "BindingLimited", 1)]
-    public async Task Bug613_BindingFailurePreservesPreviousDevice(int status, string reason, int expectedReads)
+    public async Task Bug696_BindingFailurePreservesPreviousDevice(int status, string reason, int expectedReads)
     {
         Seed();
         int reads = 0;

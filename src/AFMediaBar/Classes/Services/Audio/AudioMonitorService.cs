@@ -11,7 +11,7 @@ namespace AFMediaBar.Classes.Services;
 /// 通过 WASAPI 回环采集默认输出，并以复用缓冲区计算可变段数的 FFT 频谱。
 /// Captures the default render loopback and computes a variable-count FFT spectrum with reused buffers.
 /// </summary>
-public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
+public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
 {
     private const int FftSize = 512;
     private const int MelodyFftSize = 2048;
@@ -137,8 +137,20 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         try
         {
-            if (_disposed || !EnsureCapture()) return;
+            if (_disposed || _displaySuspended) return;
+            if (_processSource is not null && !IsCurrentPlayer(_processSource))
+            {
+                ReleaseCapture();
+                _nextProcessProbe = 0;
+            }
+            if (!EnsureCapture())
+            {
+                // An endpoint can refuse both loopback modes rather than deliver silent packets.
+                if (_captureFailureCount > 0 && !_displaySuspended) CheckSilentLoopback();
+                return;
+            }
             DrainCapturePackets();
+            CheckSilentLoopback();
             frame.Available = true;
             int minimum = slot == AudioCapturePump.Melody ? MelodyFftSize : FftSize;
             if (_isStreamSilent || _sampleCount < minimum || Environment.TickCount64 - _lastPacketTick > 180)
@@ -215,6 +227,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private void ResetDevice()
     {
         Interlocked.Exchange(ref _defaultRenderDeviceChanged, 0);
+        _nextProcessProbe = 0;
         ReleaseCapture();
         UnregisterEndpointNotificationClient();
         ReleaseComObject(ref _deviceEnumerator);
@@ -453,7 +466,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             return true;
         }
 
-        if (Environment.TickCount64 < _nextCaptureAttemptTick)
+        if (_processProbe is not null || Environment.TickCount64 < _nextCaptureAttemptTick)
         {
             return false;
         }
@@ -601,6 +614,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private void ReleaseCaptureAndScheduleRetry()
     {
         ReleaseCapture();
+        if (_captureFailureCount == 0) _lastPacketTick = Environment.TickCount64;
         _captureFailureCount = Math.Min(_captureFailureCount + 1, 4);
         var retryMilliseconds = _captureFailureCount switch
         {
@@ -1254,6 +1268,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
     private void ReleaseCapture()
     {
+        CancelProcessProbe();
+        _processSource = null;
         if (_audioClient is not null)
         {
             try

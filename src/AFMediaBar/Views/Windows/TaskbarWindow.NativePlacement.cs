@@ -39,8 +39,9 @@ public partial class TaskbarWindow
     private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
         _confirmedTaskbarViewport = null;
-        if (!_nativePlacement.TryMeasure(_taskBarService, parent, child, outerBefore, dpiScale, out var viewport, _independentDock) ||
-            HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
+        if (_independentDock is not { } binding || binding.Tray != parent || binding.Child != child ||
+            !_nativePlacement.TryMeasure(_taskBarService, binding, outerBefore, dpiScale, out var viewport) ||
+            _independentDock != binding || HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
             return false;
 
         _confirmedTaskbarViewport = new TaskbarClientViewport(child, parent, viewport, dpiScale);
@@ -61,17 +62,17 @@ public partial class TaskbarWindow
             _nextRequest = 0;
         }
 
-        internal bool TryMeasure(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore,
-            double dpiScale, out RECT viewport, TaskbarDockService.ParkingTarget? independent = null)
+        internal bool TryMeasure(ITaskbarDockService service, TaskbarDockService.DockBinding binding,
+            RECT outerBefore, double dpiScale, out RECT viewport)
         {
             viewport = default;
             var revision = Revision;
-            if (!TryReadTaskbarPlacement(service, parent, child, outerBefore, independent, out var area, out var childBounds) ||
+            if (!TryReadTaskbarPlacement(service, binding, outerBefore, out var area, out var childBounds) ||
                 revision != Revision)
                 return false;
 
             bool move = !IsChildRectAlignedWithTaskbar(childBounds, area);
-            if (!move && independent is { } aligned && !TaskbarDockService.AlignIndependent(aligned, area, false))
+            if (!move && !TaskbarDockService.AlignIndependent(binding, area, false))
                 return false;
             if (move)
             {
@@ -80,24 +81,16 @@ public partial class TaskbarWindow
                     return false;
 
                 _nextRequest = now + HostSettleSpacing;
-                if (independent is { } popup)
-                {
-                    if (!TaskbarDockService.AlignIndependent(popup, area, true))
-                        return false;
-                }
-                else
-                {
-                    service.SetWindowPosition(child, parent, outerBefore,
-                        area.Right - area.Left, area.Bottom - area.Top);
-                }
+                if (!TaskbarDockService.AlignIndependent(binding, area, true))
+                    return false;
 
                 if (revision != Revision ||
-                    !TryReadTaskbarPlacement(service, parent, child, outerBefore, independent, out area, out childBounds) ||
+                    !TryReadTaskbarPlacement(service, binding, outerBefore, out area, out childBounds) ||
                     !IsChildRectAlignedWithTaskbar(childBounds, area))
                     return false;
             }
 
-            if (service.GetTaskbarDpiScale(parent) != dpiScale || revision != Revision)
+            if (service.GetTaskbarDpiScale(binding.Tray) != dpiScale || revision != Revision)
                 return false;
 
             _nextRequest = 0;
@@ -106,15 +99,13 @@ public partial class TaskbarWindow
         }
     }
 
-    private static bool TryReadTaskbarPlacement(ITaskbarDockService service, IntPtr parent, IntPtr child, RECT outerBefore,
-        TaskbarDockService.ParkingTarget? independent, out RECT viewport, out RECT childBounds)
+    private static bool TryReadTaskbarPlacement(ITaskbarDockService service, TaskbarDockService.DockBinding binding,
+        RECT outerBefore, out RECT viewport, out RECT childBounds)
     {
         viewport = default;
         childBounds = default;
-        bool Attached() => independent is { } popup
-            ? popup.Independent && popup.Child == child && popup.Tray == parent && popup.IsCurrent
-            : GetParent(child) == parent;
-        if (!Attached() || !ReadTaskbarClientRect(parent, out var area) ||
+        var parent = binding.Tray;
+        if (!binding.IsCurrent || !ReadTaskbarClientRect(parent, out var area) ||
             area.Right <= area.Left || area.Bottom <= area.Top)
         {
             return false;
@@ -124,9 +115,9 @@ public partial class TaskbarWindow
         // MapWindowPoints can legitimately return zero when no translation was required.
         int delta = MapDockedTaskbarClientRect(parent, IntPtr.Zero, ref area, 2);
         if ((delta == 0 && Marshal.GetLastPInvokeError() != 0) ||
-            !GetWindowRect(child, out childBounds) ||
+            !GetWindowRect(binding.Child, out childBounds) ||
             !service.TryGetTaskbarRect(parent, out var outerAfter) ||
-            !outerBefore.Equals(outerAfter) || !Attached())
+            !outerBefore.Equals(outerAfter) || !binding.IsCurrent)
         {
             return false;
         }

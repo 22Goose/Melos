@@ -24,6 +24,8 @@ public sealed class AudioDeviceService
     private string? _cachedDefaultId;
     private long _cacheExpiresTick;
     private int _cacheVersion;
+    private Task<IReadOnlyList<AudioDeviceOption>>? _pendingList;
+    private Task<string?>? _pendingDefault;
 
     internal bool IsCurrentRenderList(IReadOnlyList<AudioDeviceOption> devices)
     {
@@ -38,6 +40,8 @@ public sealed class AudioDeviceService
         {
             _cacheVersion++;
             _cachedDevices = null;
+            _pendingList = null;
+            _pendingDefault = null;
         }
     }
 
@@ -47,13 +51,46 @@ public sealed class AudioDeviceService
     /// 异步枚举活动渲染设备，并返回可安全绑定到 UI 的不可变选项列表（带短周期缓存并在默认端点变化时自动失效，避免高频触发 WinRT PnP 枚举）。
     /// Asynchronously enumerates active render devices and returns an immutable option list safe for UI binding, with short-TTL caching invalidated on default-device changes.
     /// </summary>
-    public Task<IReadOnlyList<AudioDeviceOption>> GetRenderDevicesAsync() => Task.Run(EnumerateRenderDevicesAsync);
+    public Task<IReadOnlyList<AudioDeviceOption>> GetRenderDevicesAsync()
+    {
+        lock (_cacheGate)
+        {
+            if (_pendingList is { IsCompleted: false }) return _pendingList;
+            var version = _cacheVersion;
+            return _pendingList = Task.Run(() => EnumerateRenderDevicesAsync(version));
+        }
+    }
+
+    private Task<string?> GetDefaultIdAsync()
+    {
+        lock (_cacheGate)
+            return _pendingDefault is { IsCompleted: false } ? _pendingDefault : _pendingDefault = Task.Run(ReadDefaultId);
+    }
+
+    // Display only. Never use a partial list for wheel order or to confirm a write.
+    internal Task<IReadOnlyList<AudioDeviceOption>> GetDisplayDevicesAsync() =>
+        ReadForDisplayAsync(GetRenderDevicesAsync(), GetDefaultIdAsync, TimeSpan.FromSeconds(2));
+
+    internal static async Task<IReadOnlyList<AudioDeviceOption>> ReadForDisplayAsync(
+        Task<IReadOnlyList<AudioDeviceOption>> all, Func<Task<string?>> readDefault, TimeSpan limit)
+    {
+        try
+        {
+            return await all.WaitAsync(limit).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or COMException or UnauthorizedAccessException)
+        {
+            var id = await readDefault().WaitAsync(TimeSpan.FromMilliseconds(650)).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(id)) throw;
+            AppLogService.Current?.Warn("Audio", "read.Devices.defaultOnly");
+            return [new AudioDeviceOption(id, GetPolicyDeviceId(id), Translations.Get("Audio.Device.SystemDefault"), true)];
+        }
+    }
 
     // The default endpoint lookup is synchronous. Keep it off the input dispatcher, including on cache misses.
-    private async Task<IReadOnlyList<AudioDeviceOption>> EnumerateRenderDevicesAsync()
+    private async Task<IReadOnlyList<AudioDeviceOption>> EnumerateRenderDevicesAsync(int version)
     {
-        var defaultId = ReadDefaultId();
-        int version;
+        var defaultId = await GetDefaultIdAsync().ConfigureAwait(false);
         var nowTick = Environment.TickCount64;
         lock (_cacheGate)
         {
@@ -63,10 +100,12 @@ public sealed class AudioDeviceService
             {
                 return _cachedDevices;
             }
-            version = ++_cacheVersion;
         }
 
-        var devices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioRenderSelector());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var devices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioRenderSelector())
+            .AsTask(deadline.Token).ConfigureAwait(false);
+        defaultId = await GetDefaultIdAsync().ConfigureAwait(false);
         var resolved = devices
             .Where(device => device.IsEnabled)
             .Select(device => new AudioDeviceOption(

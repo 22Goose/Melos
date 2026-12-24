@@ -34,6 +34,7 @@ public sealed partial class MediaSessionService
 
     private bool IsDisplayedRecording(MediaSnapshot expected) => !_isDisposed && CurrentSnapshot is { } actual &&
         expected.SourceId == actual.SourceId && expected.Title == actual.Title && expected.Artist == actual.Artist &&
+        expected.ITunesRecordingId == actual.ITunesRecordingId &&
         expected.NetEaseRecordingId == actual.NetEaseRecordingId &&
         (expected.Duration <= 0 || actual.Duration <= 0 || Math.Abs(actual.Duration - expected.Duration) < 2);
 
@@ -138,7 +139,9 @@ public sealed partial class MediaSessionService
             try
             {
                 if (!StillSelected()) return;
-                var providerChanged = await repeatProvider.TryCycleRepeatModeAsync();
+                var providerChanged = repeatProvider is ITunesMediaProvider itunes
+                    ? await itunes.TryCycleRepeatModeAsync(() => !_isDisposed && sourceVersion == _transportSourceVersion)
+                    : await repeatProvider.TryCycleRepeatModeAsync();
                 AppLogService.Current?.Info("Transport",
                     $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
             }

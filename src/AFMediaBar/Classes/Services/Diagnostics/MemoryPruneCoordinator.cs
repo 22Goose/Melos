@@ -51,8 +51,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private readonly object _trimGate = new();
     private DateTime _lastTrimUtc;
     private bool _trimWorkerActive;
-    private (MemoryPruneLevel Level, string Reason, int Generation)? _pendingReclaim;
+    private readonly record struct LevelChange(MemoryPruneLevel Level, string Reason, int Generation);
+    private LevelChange? _pendingLevel;
     private int _levelGeneration;
+    private int _panelInputVersion;
 
     /// <summary>
     /// 启动后的那一次回收是否还在等待时机，以及负责判定的短周期计时器。
@@ -70,9 +72,12 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private Dispatcher? _dispatcher;
     private DispatcherTimer? _timer;
     private Func<bool>? _playbackActivityProvider;
+    private PlayerPresenceProbe<PlaybackCheck>? _playbackProbe;
+    private PlaybackCheck? _lastPlaybackCheck;
+    private int _mediaVersion;
     private DateTime _mediaActiveAtUtc = DateTime.UtcNow;
     private volatile MemoryPruneLevel _level = MemoryPruneLevel.None;
-    private bool _evaluationScheduled;
+    private int _evaluationScheduled;
     private bool _started;
     private volatile bool _disposed;
 
@@ -131,6 +136,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
     // the UI dispatcher without querying SMTC or treating input as media playback.
     internal void ResumeOnPanelInput()
     {
+        // Even while playing (level None), a pending automatic trim can evict
+        // the pages a reopening card is about to touch.
+        Interlocked.Increment(ref _panelInputVersion);
         if (_disposed || _level != MemoryPruneLevel.Idle ||
             _power.IsSuspended || _power.IsSessionLocked || _power.IsDisplayOff)
             return;
@@ -157,6 +165,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _started = true;
         Current = this;
         _dispatcher = Dispatcher.CurrentDispatcher;
+        _playbackProbe = new(_dispatcher, CheckPlayback, notifyUnavailable: true);
         ParticipantNames = _participants.Select(participant => participant.PruneParticipantName).ToArray();
 
         _timer = new DispatcherTimer(DispatcherPriority.Background)
@@ -218,6 +227,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
         var now = DateTime.UtcNow;
         var strength = MemoryTrimPolicy.ResolveStrength(trigger);
+        int input = Volatile.Read(ref _panelInputVersion);
         lock (_trimGate)
         {
             if (_trimWorkerActive)
@@ -234,7 +244,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             _trimWorkerActive = true;
         }
 
-        _ = Task.Run(() => RunTrimWorker(initialTrim: (trigger, strength)));
+        _ = Task.Run(() => RunTrimWorker(initialTrim: (trigger, strength, input)));
         return true;
     }
 
@@ -316,7 +326,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             _power.IsSessionLocked,
             _power.IsDisplayOff,
             Volatile.Read(ref _playbackActivityProvider),
-            DetectSmtcPlayback,
+            ReadSmtcPlayback,
             out var signals,
             LogStandalonePlaybackError);
         if (!MemoryPrunePolicy.ShouldApply(resolved, _level, _sinceLastDeepAction.Elapsed))
@@ -336,10 +346,11 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         _disposed = true;
+        _playbackProbe?.Dispose();
         Interlocked.Increment(ref _levelGeneration);
         lock (_trimGate)
         {
-            _pendingReclaim = null;
+            _pendingLevel = null;
         }
         Volatile.Write(ref _playbackActivityProvider, null);
         if (ReferenceEquals(Current, this))
@@ -382,69 +393,36 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
         }
 
-        var generation = Interlocked.Increment(ref _levelGeneration);
         _level = level;
         if (level >= MemoryPruneLevel.DisplayOff)
-        {
-            // 电源及锁屏回调只同步执行节流，压缩 GC 与工作集交还统一交给串行后台线程。
-            // Power and lock callbacks apply throttling here and queue compaction and working-set trimming on the serial worker.
-            _trimmer.ApplyIdleThrottling();
             _sinceLastDeepAction.Restart();
-            EnqueueDeepReclaim(level, reason, generation);
-            UpdateEvaluationInterval(level);
-            RaiseLevelChanged(level, reason);
-            return;
-        }
 
-        lock (_trimGate)
-        {
-            _pendingReclaim = null;
-        }
-
-        if (level == MemoryPruneLevel.Idle)
-        {
-            _trimmer.ApplyIdleThrottling();
-
-            // 空闲档只加一遍温和回收（后台 GC，不动工作集）：工作集交给"显示器关闭 / 睡眠"两档，
-            // 因为空闲档之后用户可能马上回来。
-            // The idle level adds one gentle reclaim — a background collection that leaves the working set alone — because the working set belongs to the
-            // display-off and suspend levels, and after the idle level the user may come straight back.
-            RequestTrim(MemoryTrimTrigger.IdleLevelEntered);
-        }
-        else
-        {
-            _trimmer.Restore();
-        }
-
+        // UI timers resume immediately. Even restoring process priority can wait
+        // for a native counter read or working-set trim on the process lock.
+        QueueProcessLevel(new(level, reason, Interlocked.Increment(ref _levelGeneration)));
         UpdateEvaluationInterval(level);
-        WriteLog(level, reason, reclaim: null);
         RaiseLevelChanged(level, reason);
     }
 
-    private void EnqueueDeepReclaim(MemoryPruneLevel level, string reason, int generation)
+    private void QueueProcessLevel(LevelChange change)
     {
-        bool startWorker;
         lock (_trimGate)
         {
-            // 档位路径即将执行深度回收，按需路径的节流也要跟着走：否则紧接着关掉一个浮层就会再收一遍。
-            // The level path is scheduling a deep reclaim, so the on-demand throttle has to move with it; otherwise closing a panel right afterwards
-            // would collect all over again.
-            _lastTrimUtc = DateTime.UtcNow;
-            _pendingReclaim = (level, reason, generation);
-            startWorker = !_trimWorkerActive;
-            if (startWorker)
-            {
-                _trimWorkerActive = true;
-            }
+            if (_disposed) return;
+            if (change.Level >= MemoryPruneLevel.DisplayOff)
+                _lastTrimUtc = DateTime.UtcNow;
+
+            // Coalesce transitions while a native call is in flight. The same
+            // worker applies the latest level last, including a return to None.
+            _pendingLevel = change;
+            if (_trimWorkerActive) return;
+            _trimWorkerActive = true;
         }
 
-        if (startWorker)
-        {
-            _ = Task.Run(() => RunTrimWorker(initialTrim: null));
-        }
+        _ = Task.Run(() => RunTrimWorker(initialTrim: null));
     }
 
-    private void RunTrimWorker((MemoryTrimTrigger Trigger, MemoryTrimStrength Strength)? initialTrim)
+    private void RunTrimWorker((MemoryTrimTrigger Trigger, MemoryTrimStrength Strength, int Input)? initialTrim)
     {
         var completed = false;
         try
@@ -453,8 +431,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
             {
                 try
                 {
-                    var result = _trimmer.TrimWorkingSet(trim.Strength);
-                    WriteTrimLog(trim.Trigger, result);
+                    bool Current() => !_disposed && (trim.Trigger == MemoryTrimTrigger.ManualRequest ||
+                        trim.Input == Volatile.Read(ref _panelInputVersion));
+                    if (_trimmer.TrimWorkingSetIfCurrent(trim.Strength, Current) is { } result)
+                        WriteTrimLog(trim.Trigger, result);
                 }
                 catch (Exception ex)
                 {
@@ -467,46 +447,29 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
             while (true)
             {
-                (MemoryPruneLevel Level, string Reason, int Generation) pending;
+                LevelChange pending;
                 lock (_trimGate)
                 {
-                    if (_disposed || _pendingReclaim is not { } next)
+                    if (_disposed || _pendingLevel is not { } next)
                     {
-                        _pendingReclaim = null;
+                        _pendingLevel = null;
                         _trimWorkerActive = false;
                         completed = true;
                         return;
                     }
 
                     pending = next;
-                    _pendingReclaim = null;
-                }
-
-                if (_disposed || Volatile.Read(ref _levelGeneration) != pending.Generation)
-                {
-                    continue;
+                    _pendingLevel = null;
                 }
 
                 try
                 {
-                    var reclaim = _trimmer.Reclaim(pending.Level);
-                    if (_disposed)
-                    {
-                        continue;
-                    }
-
-                    if (Volatile.Read(ref _levelGeneration) != pending.Generation)
-                    {
-                        ReconcileTrimmerAfterSupersededReclaim();
-                        continue;
-                    }
-
-                    WriteLog(pending.Level, pending.Reason, reclaim);
+                    ApplyProcessLevel(pending);
                 }
                 catch (Exception ex)
                 {
                     if (!_disposed)
-                        _log?.Warn("Prune", $"深度回收失败 / deep reclaim failed ({pending.Level}): {ex.Message}");
+                        _log?.Warn("Prune", $"进程档位调整失败 / process level change failed ({pending.Level}): {ex.Message}");
                 }
             }
         }
@@ -516,25 +479,45 @@ public sealed class MemoryPruneCoordinator : IDisposable
             {
                 lock (_trimGate)
                 {
-                    _pendingReclaim = null;
+                    _pendingLevel = null;
                     _trimWorkerActive = false;
                 }
             }
         }
     }
 
-    private void ReconcileTrimmerAfterSupersededReclaim()
+    private void ApplyProcessLevel(LevelChange change)
     {
-        var current = _level;
-        if (current == MemoryPruneLevel.None)
+        bool Current() => !_disposed && Volatile.Read(ref _levelGeneration) == change.Generation;
+        if (!Current()) return;
+
+        MemoryReclaimResult? result = null;
+        if (change.Level >= MemoryPruneLevel.DisplayOff)
         {
-            _trimmer.Restore();
-        }
-        else if (current == MemoryPruneLevel.Idle)
-        {
-            _trimmer.Restore();
             _trimmer.ApplyIdleThrottling();
+            result = _trimmer.ReclaimIfCurrent(change.Level, Current);
         }
+        else
+        {
+            // Both None and Idle leave the low memory priority used while asleep.
+            _trimmer.ApplyRunningPriority(idle: change.Level == MemoryPruneLevel.Idle);
+            if (change.Level == MemoryPruneLevel.Idle && Current())
+            {
+                const MemoryTrimTrigger trigger = MemoryTrimTrigger.IdleLevelEntered;
+                bool trim;
+                lock (_trimGate)
+                {
+                    var now = DateTime.UtcNow;
+                    trim = Current() && MemoryTrimPolicy.ShouldTrim(trigger, _lastTrimUtc, now);
+                    if (trim) _lastTrimUtc = now;
+                }
+                if (trim && _trimmer.TrimWorkingSetIfCurrent(MemoryTrimPolicy.ResolveStrength(trigger), Current) is { } idle)
+                    WriteTrimLog(trigger, idle);
+            }
+        }
+
+        if (Current())
+            WriteLog(change.Level, change.Reason, result);
     }
 
     private void UpdateEvaluationInterval(MemoryPruneLevel level)
@@ -630,15 +613,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
         return causes.Count == 0 ? "有媒体或用户操作 media or user activity present" : string.Join("；", causes);
     }
 
-    internal bool IsPlaybackActive() =>
-        DetectPlaybackActive(
-            Volatile.Read(ref _playbackActivityProvider),
-            DetectSmtcPlayback,
-            LogStandalonePlaybackError);
-
-    internal static bool DetectPlaybackActive(
+    internal static bool? DetectPlaybackActive(
         Func<bool>? playbackActivityProvider,
-        Func<bool> smtcPlaybackDetector,
+        Func<bool?> smtcPlaybackDetector,
         Action<Exception>? onExternalError = null)
     {
         if (playbackActivityProvider is not null)
@@ -667,11 +644,16 @@ public sealed class MemoryPruneCoordinator : IDisposable
         bool isSessionLocked,
         bool isDisplayOff,
         Func<bool>? playbackActivityProvider,
-        Func<bool> smtcPlaybackDetector,
+        Func<bool?> smtcPlaybackDetector,
         out MemoryPruneSignals signals,
         Action<Exception>? onExternalError = null)
     {
-        if (DetectPlaybackActive(playbackActivityProvider, smtcPlaybackDetector, onExternalError))
+        // BUG-622. Power broadcasts run inside the window procedure. These levels
+        // outrank playback, so neither the provider nor the Windows catalog is needed.
+        var active = isSuspended || isSessionLocked || isDisplayOff
+            ? false
+            : DetectPlaybackActive(playbackActivityProvider, smtcPlaybackDetector, onExternalError);
+        if (active == true)
         {
             mediaActiveAtUtc = nowUtc;
         }
@@ -680,7 +662,8 @@ public sealed class MemoryPruneCoordinator : IDisposable
             isSuspended,
             isSessionLocked,
             isDisplayOff,
-            nowUtc - mediaActiveAtUtc,
+            // A pending check prevents Idle without resetting the five-minute clock on every poll.
+            active is null ? TimeSpan.Zero : nowUtc - mediaActiveAtUtc,
             userIdle);
 
         return MemoryPrunePolicy.Resolve(signals);
@@ -689,18 +672,51 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private void LogStandalonePlaybackError(Exception ex) =>
         _log?.Warn("Prune", $"读取独立播放状态失败 / reading standalone playback status failed: {ex.Message}");
 
-    private bool DetectSmtcPlayback()
+    internal sealed record PlaybackCheck(int Version, int Connection, long Started, bool? Active);
+
+    // Unselected and filtered-out sessions still protect playback. Only this
+    // single-flight worker reads their native state, using the existing manager.
+    private PlaybackCheck CheckPlayback()
     {
-        if (!_catalog.TryGetSnapshot(out var sessions))
+        int version = Volatile.Read(ref _mediaVersion), connection = _catalog.ConnectionVersion;
+        return new(version, connection, Stopwatch.GetTimestamp(), DetectSmtcPlayback(version, connection));
+    }
+
+    private bool? ReadSmtcPlayback()
+    {
+        // An empty, ready catalog is conclusive, including during the first
+        // connection. No native read or worker is needed on the idle timer.
+        if (_catalog.TryGetSnapshot(out var sessions) && sessions.Length == 0)
         {
-            // 目录不可用（启动瞬间或正在重建）时按"有媒体"处理：宁可少剪一次，也不要误判成空闲把缓存全丢掉。
-            // While the catalog is unavailable — at startup or while it rebuilds — media is assumed to be present: skipping one prune is far
-            // better than mistaking it for idle and dropping every cache.
-            return true;
+            _lastPlaybackCheck = new(Volatile.Read(ref _mediaVersion), _catalog.ConnectionVersion, Stopwatch.GetTimestamp(), false);
+            return false;
         }
 
+        _lastPlaybackCheck = _playbackProbe?.Read(Evaluate, IsCurrentPlaybackCheck);
+        if (_lastPlaybackCheck is not null) return RecentSmtcPlayback();
+
+        // While checking, keep an existing Idle level only if the user is still
+        // idle. A timeout ends the wait and reports unknown, which restores None.
+        return _level == MemoryPruneLevel.Idle && _playbackProbe?.IsPending == true ? false : null;
+    }
+
+    private bool IsCurrentPlaybackCheck(PlaybackCheck check) =>
+        check.Version == Volatile.Read(ref _mediaVersion) && check.Connection == _catalog.ConnectionVersion;
+
+    private bool? RecentSmtcPlayback() =>
+        _lastPlaybackCheck is { } last && IsCurrentPlaybackCheck(last) &&
+        Stopwatch.GetElapsedTime(last.Started) < MemoryPrunePolicy.EvaluationInterval
+            ? last.Active : null;
+
+    private bool? DetectSmtcPlayback(int version, int connection)
+    {
+        if (!_catalog.TryGetSnapshot(out var sessions)) return null;
+
+        bool? result = false;
         foreach (var session in sessions)
         {
+            if (_disposed || version != Volatile.Read(ref _mediaVersion) || connection != _catalog.ConnectionVersion)
+                return null;
             if (!MediaSessionGuard.IsUsable(session))
             {
                 continue;
@@ -708,20 +724,18 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
             try
             {
-                if (MediaSessionGuard.ReportsPlaying(session))
-                {
-                    return true;
-                }
+                var active = MediaSessionGuard.ReadPlaying(session);
+                if (active == true) return true;
+                if (active is null) result = null;
             }
             catch (Exception ex)
             {
-                // 会话在读取过程中关闭是正常竞态，忽略即可；只有其他异常值得记一笔。
-                // A session closing mid-read is a normal race and is ignored; anything else is worth a line.
                 _log?.Warn("Prune", $"读取播放状态失败 / reading the playback status failed: {ex.Message}");
+                result = null;
             }
         }
 
-        return false;
+        return result;
     }
 
     private void OnEvaluationTick(object? sender, EventArgs e) => Evaluate();
@@ -752,7 +766,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         StopStartupTrimTimer();
         // The media cache already tells us about active playback. Do not do a synchronous
         // cross-process session query here or empty an actively rendering player's pages.
-        if (!DetectPlaybackActive(Volatile.Read(ref _playbackActivityProvider), static () => false, LogStandalonePlaybackError))
+        if (DetectPlaybackActive(Volatile.Read(ref _playbackActivityProvider), RecentSmtcPlayback, LogStandalonePlaybackError) == false)
             RequestTrim(MemoryTrimTrigger.StartupSettled);
     }
 
@@ -766,7 +780,11 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
     }
 
-    private void OnPowerStateChanged(object? sender, EventArgs e) => Evaluate();
+    private void OnPowerStateChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Increment(ref _mediaVersion);
+        Evaluate();
+    }
 
     private void OnAnySessionOpened(MediaSession session) => RequestMediaEvaluation();
 
@@ -783,23 +801,24 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// </summary>
     private void RequestMediaEvaluation()
     {
-        if (_disposed || _evaluationScheduled || _dispatcher is not { } dispatcher)
+        Interlocked.Increment(ref _mediaVersion);
+        if (_disposed || _dispatcher is not { } dispatcher ||
+            Interlocked.Exchange(ref _evaluationScheduled, 1) != 0)
         {
             return;
         }
 
-        _evaluationScheduled = true;
         try
         {
             dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                _evaluationScheduled = false;
+                Interlocked.Exchange(ref _evaluationScheduled, 0);
                 Evaluate();
             }));
         }
         catch (Exception ex)
         {
-            _evaluationScheduled = false;
+            Interlocked.Exchange(ref _evaluationScheduled, 0);
             _log?.Warn("Prune", $"投递媒体事件评估失败 / dispatching the media-triggered evaluation failed: {ex.Message}");
         }
     }

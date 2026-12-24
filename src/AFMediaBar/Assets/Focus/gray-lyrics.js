@@ -5,6 +5,8 @@
     ? new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
     : null;
   const wordSegmenter = segmenter && new Intl.Segmenter('zh-CN', { granularity: 'word' });
+  const japaneseWords = segmenter && new Intl.Segmenter('ja', { granularity: 'word' });
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const whitespace = /^\s+$/u;
   const latinWordChar = /^(?!.*\u20e3)[\p{Script=Latin}\p{Number}]/u;
   const wordJoiner = /^['’.‐‑-]$/u;
@@ -111,7 +113,9 @@
 
   function classifyBreaks(text, parts, chars, opens, closes) {
     const phraseEnds = new Set();
-    if (Array.isArray(parts) && parts.join('') === text) {
+    // Character-level timestamps are not phrase boundaries. Prefer pauses
+    // and whole words when a provider timestamps every individual syllable.
+    if (Array.isArray(parts) && parts.length < chars.length * .75 && parts.join('') === text) {
       let position = 0;
       for (const part of parts) {
         position += part.length;
@@ -119,7 +123,9 @@
       }
     }
     const wordEnds = new Set();
-    for (const { index } of wordSegmenter?.segment(text) || []) wordEnds.add(index);
+    const japanese = kana.test(text);
+    const words = japanese ? japaneseWords : wordSegmenter;
+    for (const { index } of words?.segment(text) || []) wordEnds.add(index);
 
     const breaks = [];
     let offset = 0;
@@ -135,8 +141,12 @@
         || (leftWord && wordJoiner.test(after) && latinWordChar.test(chars[i + 1] || ''))
         || (rightWord && wordJoiner.test(before) && latinWordChar.test(chars[i - 2] || ''))) continue;
 
-      const strongBreak = phraseEnds.has(offset) || whitespace.test(before) || clauseEnd.test(before);
-      breaks.push({ index: i, penalty: strongBreak ? 0 : wordEnds.has(offset) ? 1 : 2 });
+      if (japanese && /^[ぁぃぅぇぉっゃゅょァィゥェォッャュョー]$/u.test(after)) continue;
+      const word = wordEnds.has(offset);
+      const pause = whitespace.test(before) || clauseEnd.test(before);
+      // Keep a Japanese particle with the preceding word when possible.
+      const phrase = japanese ? word && /^[がをではにへともて]$/u.test(before) : phraseEnds.has(offset);
+      breaks.push({ index: i, penalty: pause ? 0 : phrase ? .25 : word ? .65 : 1.5 });
     }
     return breaks;
   }
@@ -144,11 +154,11 @@
   function chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, maxHeight) {
     const whole = measureRow(0, chars.length);
     const single = { rows: [whole], size: Math.min(preferredSize, safeWidth / Math.max(0.25, whole.emWidth)) };
-    if (single.size >= Math.min(72, preferredSize * 0.84)) return single;
+    if (single.size >= preferredSize * .84) return single;
 
     const breaks = classifyBreaks(text, parts, chars, opens, closes);
     const wrappedSize = preferredSize * 0.86;
-    const minWrappedSize = Math.min(30, wrappedSize * 0.72);
+    const minWrappedSize = wrappedSize * 0.72;
     const best = { 2: null, 3: null };
 
     function consider(rows, penalty) {
@@ -193,14 +203,49 @@
     return two && two.size > single.size * 1.04 ? two : single;
   }
 
-  function layout(ctx, frame, stage, inkStyle, reserveStickers = false) {
+  // Sample live line breaks once per layout. Coordinates are relative to
+  // the resting row, even mid-glide when the whole button is moving/scaling.
+  function measureVerse(row, frame) {
+    const text = row?.firstElementChild;
+    if (!text || row.classList.contains('has-overflow')) return null;
+    const box = row.getBoundingClientRect();
+    const scale = new DOMMatrix(getComputedStyle(row).transform).a;
+    if (!box.width || !scale) return null;
+    const style = getComputedStyle(text), size = parseFloat(style.fontSize);
+    const font = style.fontWeight + ' ' + size + 'px ' + style.fontFamily;
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    const range = document.createRange(), glyphs = [];
+    let rows = 0, previousY;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      let index = 0;
+      for (const char of splitGraphemes(node.data)) {
+        if (glyphs.length >= 180) return null;
+        range.setStart(node, index);
+        index += char.length;
+        range.setEnd(node, index);
+        const r = range.getBoundingClientRect();
+        const x = frame.w / 2 + (r.left + r.width / 2 - box.left - box.width / 2) / scale;
+        const y = frame.h / 2 + (r.top + r.height / 2 - box.top - box.height / 2) / scale;
+        if (!rows || Math.abs(previousY - y) > size * .65) rows++;
+        previousY = y;
+        glyphs.push({ char, x, y, baseline: y + size * .36, row: rows - 1, advance: r.width / scale });
+      }
+    }
+    return { glyphs, rows, font, size, width: box.width / scale, height: box.height / scale };
+  }
+
+  function layout(ctx, frame, stage, inkStyle, reserveStickers = false, measureOnly = false) {
+    const verse = frame.verse;
     const { w, h, text, parts } = frame;
+    const hasTranslation = reserveStickers && Boolean(frame.hasTranslation);
     const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
     const stageId = typeof stage === 'string' ? stage : (stage?.id || 'cyber');
     const styleKey = inkStyle || (typeof stage === 'object' ? stage?.inkStyle : null) || 'silk';
-    if (cached && cached.w === w && cached.h === h && cached.text === text &&
+    if (cached && cached.verse === verse && cached.w === w && cached.h === h && cached.text === text &&
         cached.stageId === stageId && cached.styleKey === styleKey && cached.density === density &&
-        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers) {
+        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers &&
+        cached.hasTranslation === hasTranslation) {
       if (cached.parts === parts) return cached;
       if (Array.isArray(parts) && parts.length === cached.parts?.length &&
           parts.every((part, index) => part === cached.parts[index])) {
@@ -209,8 +254,11 @@
       }
     }
 
-    recyclePlanGlyphs(cached);
-    cached = null;
+    // Measuring the neighbouring cue must not evict the live glyph masks.
+    if (!measureOnly) {
+      recyclePlanGlyphs(cached);
+      cached = null;
+    }
 
     const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
     const typo = resolveTypography(stageObj, styleKey);
@@ -224,6 +272,9 @@
       typo.weight = 400;
     }
     const chars = splitGraphemes(text);
+    const brief = chars.length <= 5;
+    if (brief && !(stageObj?.id === 'gold' && styleKey === 'stardust')) typo.tracking = Math.max(.11, typo.tracking);
+    else if (chars.length > 15) typo.tracking = Math.min(.055, typo.tracking);
     const faces = chars.map(ch => {
       if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;
       if (!flagSequence.test(ch)) return emojiFamily;
@@ -232,7 +283,7 @@
     });
 
     ctx.save();
-    const textFont = size => `${typo.weight} ${size}px ${typo.family}`;
+    const textFont = size => verse?.font || `${typo.weight} ${size}px ${typo.family}`;
     const glyphFont = (size, face) => face ? `400 ${size}px ${face}` : textFont(size);
 
     const spaces = chars.map(ch => whitespace.test(ch));
@@ -249,7 +300,7 @@
       const nextWest = !faces[i + 1] && westernGlyph.test(next);
       if (opens[i] || closes[i + 1]) return 0.012;
       // Display-scale Latin headlines look far cleaner with subtle optical tightening than loose CJK tracking.
-      if (curWest && nextWest) return -0.012;
+      if (curWest && nextWest) return brief ? .006 : -.012;
       // Mixed CJK <-> Latin boundary gets crisp editorial breathing room.
       if (curWest !== nextWest) return 0.065;
       return typo.tracking;
@@ -267,9 +318,11 @@
     }
 
     const safeWidth = Math.min(w * 0.82, h * 1.70);
-    const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.07 : 1;
+    const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.14 : 1;
     const preferredSize = Math.min(140, Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145) * (type?.scale || 1));
-    const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
+    const { rows: rowData, size } = verse
+      ? { rows: [measureRow(0, chars.length)], size: verse.size }
+      : chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
     const font = textFont(size);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -285,8 +338,8 @@
     const needsGap = hits?.some(hit => hit.focusIndex >= middle.start && hit.focusIndex < middle.end);
     const lineStep = needsGap ? Math.min(size * 1.98, (h * 0.48 - size) / 2) : size * 1.50;
     const centerX = w * 0.5;
-    const centerY = h * typo.centerFrac;
-    const maxLineWidth = Math.max(...rowData.map(row => row.emWidth)) * size;
+    const centerY = verse ? h * .5 : h * typo.centerFrac;
+    const maxLineWidth = verse?.width ?? Math.max(...rowData.map(row => row.emWidth)) * size;
 
     const glyphs = [];
     const colorGlyphs = [];
@@ -298,8 +351,7 @@
         : [ctx.measureText(chars.slice(row.textStart, row.textEnd).join(''))];
       const ascent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxAscent));
       const descent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxDescent));
-      const rowCenterY = centerY + (rowIdx - (rowData.length - 1) * 0.5) * lineStep;
-      const baselineY = rowCenterY + (ascent - descent) * 0.5;
+      const y = centerY + (rowIdx - (rowData.length - 1) * 0.5) * lineStep;
       const rowWidth = row.emWidth * size;
       let x = centerX - rowWidth * 0.5;
 
@@ -307,8 +359,11 @@
         const char = chars[index];
         // Edge spaces keep their source index so per-glyph motion and motifs stay aligned.
         const visibleAdvance = index >= row.textStart && index < row.textEnd;
-        const advance = visibleAdvance ? widths[index] * size : 0;
-        const cx = x + advance * 0.5;
+        const pos = verse?.glyphs[index];
+        const advance = pos ? pos.advance : visibleAdvance ? widths[index] * size : 0;
+        const cx = pos?.x ?? x + advance * 0.5;
+        const rowCenterY = pos?.y ?? y;
+        const baselineY = pos?.baseline ?? y + (ascent - descent) * 0.5;
         x += advance + (visibleAdvance && index < row.textEnd - 1 ? gaps[index] * size : 0);
 
         const m = metrics[index];
@@ -316,19 +371,24 @@
         const originY = Math.max(size * 1.04, m.actualBoundingBoxAscent + pad);
         const box = Math.ceil(Math.max(1, size * 1.56, 2 * (Math.max(m.actualBoundingBoxLeft, m.actualBoundingBoxRight) + pad), originY + m.actualBoundingBoxDescent + pad));
         const isEmoji = Boolean(faces[index]);
-        const { mask, g } = acquireMaskCanvas(Math.ceil(box * density), isEmoji);
-        g.scale(mask.width / box, mask.height / box);
-        g.font = glyphFont(size, faces[index]);
-        g.textAlign = 'center';
-        g.textBaseline = 'alphabetic';
-        g.fillStyle = '#ffffff';
-        g.fillText(char, box * 0.5, originY);
+        let mask;
+        if (!measureOnly) {
+          const stamp = acquireMaskCanvas(Math.ceil(box * density), isEmoji);
+          mask = stamp.mask;
+          const g = stamp.g;
+          g.scale(mask.width / box, mask.height / box);
+          g.font = glyphFont(size, faces[index]);
+          g.textAlign = 'center';
+          g.textBaseline = 'alphabetic';
+          g.fillStyle = '#ffffff';
+          g.fillText(char, box * 0.5, originY);
+        }
 
         const glyph = {
           char,
           isColorEmoji: !!faces[index],
           index,
-          row: rowIdx,
+          row: pos?.row ?? rowIdx,
           cx,
           cy: rowCenterY,
           nx: cx / Math.max(w, 1),
@@ -350,12 +410,13 @@
     });
 
     ctx.restore();
+    if (measureOnly) return { glyphs, font, size };
     cached = {
-      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers,
+      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers, hasTranslation,
       w, h,
       size,
       font,
-      rows: rowData.length,
+      verse, rows: verse?.rows ?? rowData.length,
       semanticHits: hits,
       centerX,
       centerY,
@@ -369,7 +430,7 @@
   }
 
   window.focusStageType = {
-    layout,
+    layout, measureVerse,
     clear() {
       recyclePlanGlyphs(cached);
       cached = null;

@@ -4,9 +4,12 @@ namespace AFMediaBar.Views.Windows;
 
 internal sealed class TaskbarVolumeSession
 {
-    internal sealed record Write(int SourceVersion, string ProcessName, int Percent);
+    internal sealed record Write(int SourceVersion, ApplicationVolumeSnapshot Volume, int Percent, int MediaEdit)
+    {
+        internal string ProcessName => Volume.ProcessName;
+    }
 
-    private Write? _latestWrite;
+    private volatile Write? _latestWrite;
     internal int SourceVersion { get; private set; }
     internal int EditVersion { get; private set; }
     internal int OutputVersion { get; private set; }
@@ -32,7 +35,7 @@ internal sealed class TaskbarVolumeSession
     internal bool AcceptRead(int version, ApplicationVolumeSnapshot? volume)
     {
         if (version != SourceVersion) return false;
-        if (!string.Equals(Current?.ProcessName, volume?.ProcessName, StringComparison.OrdinalIgnoreCase))
+        if (Current?.SameRoute(volume) != true)
             Pending = _latestWrite = null;
         Current = volume;
         return true;
@@ -45,12 +48,12 @@ internal sealed class TaskbarVolumeSession
         return true;
     }
 
-    internal void Queue(int percent)
+    internal void Queue(int percent, int mediaEdit = 0)
     {
         if (Current is { } volume)
         {
             EditVersion++;
-            Pending = _latestWrite = new Write(SourceVersion, volume.ProcessName, Math.Clamp(percent, 0, 100));
+            Pending = _latestWrite = new Write(SourceVersion, volume, Math.Clamp(percent, 0, 100), mediaEdit);
         }
     }
 
@@ -63,11 +66,17 @@ internal sealed class TaskbarVolumeSession
 
     internal bool IsCurrent(Write write) => ReferenceEquals(write, _latestWrite);
 
+    internal void CancelPending()
+    {
+        Pending = _latestWrite = null;
+        EditVersion++;
+    }
+
     internal void FinishWrite() => _latestWrite = null;
 
     internal void ConfirmPercent(int percent)
     {
         EditVersion++;
-        if (Current is { } current) Current = current with { VolumePercent = percent, IsMuted = false };
+        if (Current is { } current) Current = current with { VolumePercent = percent, IsMuted = percent == 0 && current.IsMuted };
     }
 }

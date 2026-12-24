@@ -229,7 +229,7 @@ internal static class QQMusicProgress
             }
             catch (TimeoutException ex)
             {
-                return Unconfirmed($"footer unavailable ({ex.Message})");
+                return Unconfirmed($"seek timed out ({ex.Message})");
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or
                                        Win32Exception or ArgumentException or UnauthorizedAccessException)
@@ -258,9 +258,10 @@ internal static class QQMusicProgress
         bool HasTrack() => QQMusicTrackPreviewWindow.Matches(window, owner.Pid, track);
         if (owner.Pid != processId || !HasTrack()) return Unconfirmed("window or recording changed");
         bool Responsive() => QQMusicFooterReader.Responsive(window, processId);
-        if (!Responsive()) return Unconfirmed("window unresponsive before layout");
         AppLogService.Current?.Info("QQSeek",
             $"Window visible={NativeMethods.IsWindowVisible(window)} minimized={NativeMethods.IsIconic(window)} dpi={GetDpiForWindow(window)} prewarm={Volatile.Read(ref _prewarmRunning)}");
+        // Probe responsiveness only after the cancelled read exits. Its current
+        // provider call can block WM_NULL longer than the 120ms probe timeout.
         // A single in-flight TXGui call can outlast a quick press/release. Cancel the
         // hover at its next boundary and resume immediately when it actually returns.
         long layoutStarted = Stopwatch.GetTimestamp();
@@ -373,12 +374,24 @@ internal static class QQMusicProgress
             async Task<Bar?> ReadClockAsync()
             {
                 if (clockTimedOut) return null;
+                if (!Responsive())
+                {
+                    clockTimedOut = true;
+                    return null;
+                }
                 try
                 {
                     return await ReadFooterAsync(window, snapshot.Duration, stillSelected, OptionalFooterBudget).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
+                    clockTimedOut = true;
+                    return null;
+                }
+                catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
+                {
+                    // A rebuilding TXGui subtree can disappear between FindAll and
+                    // reading a clock. Leave confirmation to fresh SMTC samples.
                     clockTimedOut = true;
                     return null;
                 }
@@ -485,7 +498,6 @@ internal static class QQMusicProgress
                 if (attempt >= 19 && !nativeVerifiedAttempted)
                 {
                     nativeVerifiedAttempted = true;
-                    if (!Responsive()) return Unconfirmed("window unresponsive during readback");
                     if (await ReadClockAsync().ConfigureAwait(false) is { } verifyBar)
                     {
                         lastNativeElapsed = verifyBar.Elapsed;
@@ -516,9 +528,13 @@ internal static class QQMusicProgress
                                 dispatchedAt, verifyBar.Elapsed, nowUtc) &&
                             await StateMatchesAsync().ConfigureAwait(false))
                         {
+                            if (!Responsive())
+                            {
+                                clockTimedOut = true;
+                                continue;
+                            }
+                            if (!CanSend() || !bar.Layout.IsCurrent(window)) return Unconfirmed("selection or layout changed before retry");
                             dispatchedAt = DateTimeOffset.UtcNow;
-                            if (!Responsive()) return Unconfirmed("window unresponsive before retry");
-                            if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before retry");
                             (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
                             if (!pressed || !released) return Unconfirmed("incomplete pointer retry");
                             retried = true;
@@ -533,7 +549,7 @@ internal static class QQMusicProgress
                 {
                     lateNativeVerifiedAttempted = true;
 
-                    if (nativeClockConfirmed is null && Responsive() && await ReadClockAsync().ConfigureAwait(false) is { } lateBar)
+                    if (nativeClockConfirmed is null && await ReadClockAsync().ConfigureAwait(false) is { } lateBar)
                     {
                         var observedNow = DateTimeOffset.UtcNow;
                         lastNativeElapsed = lateBar.Elapsed;
@@ -578,7 +594,7 @@ internal static class QQMusicProgress
                     return true;
                 }
 
-                if (nativeClockConfirmed is null && Responsive() && await ReadClockAsync().ConfigureAwait(false) is { } finalBar)
+                if (nativeClockConfirmed is null && await ReadClockAsync().ConfigureAwait(false) is { } finalBar)
                 {
                     var observedNow = DateTimeOffset.UtcNow;
                     lastNativeElapsed = finalBar.Elapsed;
@@ -833,10 +849,11 @@ internal static class QQMusicProgress
     private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync(
         MediaSnapshot expected, bool verifyTrack)
     {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(timeout.Token).ConfigureAwait(false);
+            var manager = await MediaSessionGuard.WaitForReadAsync(
+                GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
@@ -853,15 +870,9 @@ internal static class QQMusicProgress
             {
                 if (candidate is null)
                     continue;
-                GlobalSystemMediaTransportControlsSessionMediaProperties? props;
-                try
-                {
-                    props = await candidate.TryGetMediaPropertiesAsync().AsTask(timeout.Token).ConfigureAwait(false);
-                }
-                catch
-                {
-                    return null;
-                }
+                timeout.Token.ThrowIfCancellationRequested();
+                var props = await MediaSessionGuard.WaitForReadAsync(
+                    candidate.TryGetMediaPropertiesAsync(), timeout.Token).ConfigureAwait(false);
 
                 if (props is null || QQMusicTrackPreview.Track.From(props.Title, props.Artist) != track)
                 {
@@ -874,6 +885,11 @@ internal static class QQMusicProgress
             }
 
             return matched;
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            // No fresh evidence. End the seek without another click or a stale-session fallback.
+            throw new TimeoutException("QQ session read expired", ex);
         }
         catch
         {

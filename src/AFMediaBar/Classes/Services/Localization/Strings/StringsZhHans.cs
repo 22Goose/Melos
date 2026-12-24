@@ -114,7 +114,6 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.ThemeHint.Aurora", "舒展流动的极光光幕，随封面变色。");
         table.Add("Panel.Preferences.InterludeStyle", "前奏、间奏和尾奏");
         table.Add("Panel.Preferences.DotsInLyricLine", "圆点显示在歌词行中");
-        table.Add("Panel.Preferences.DotsInLyricLineNote", "在上方选择“圆点”后，此设置生效。");
         table.Add("Panel.Preferences.DotsInLyricLineHint", "选择“圆点”后，圆点和歌词左对齐。尾奏时保留最后一句，关闭后圆点居中。");
         table.Add("Panel.Preferences.MelodyStyle", "无歌词");
         table.Add("Panel.Preferences.MelodyStyle.Auto", "自动");
@@ -260,7 +259,7 @@ internal static class StringsZhHans
         table.Add("Credits.Reason.SchemaTooNew", "赞助名单的结构版本（{0}）高于本程序支持的版本（{1}）");
         table.Add("Credits.Reason.SponsorsShape", "赞助名单结构不正确");
         table.Add("Credits.Sponsors.Count", "共 {0} 位赞助者");
-        table.Add("Credits.Sponsors.None", "暂无赞助者。如果这份名单没有出现，请点「重试」，或在仓库的 docs/sponsors.json 里补充");
+        table.Add("Credits.Sponsors.None", "感谢每一位支持 Melos 的朋友，也谢谢没有留下名字的你。");
         table.Add("Credits.SponsorSeparator", "、");
         table.Add("Credits.Status.Failed", "暂时无法获取名单：{0}");
         table.Add("Credits.Status.Partial", "部分名单暂时无法获取：{0}");
@@ -373,6 +372,8 @@ internal static class StringsZhHans
         table.Add("Audio.Spatial.Unsupported", "此设备不支持");
         table.Add("Audio.Status.AdjustApplicationVolumeFailed", "调节 {0} 音量失败：{1}");
         table.Add("Audio.Device.NoneAvailable", "没有可用的输出设备");
+        table.Add("Audio.Device.ReadFailed", "暂时无法读取输出设备");
+        table.Add("Audio.Device.SystemDefault", "系统默认输出");
         table.Add("Audio.Status.NoSessions", "当前没有应用音频会话");
         table.Add("Audio.Status.OpenSoundSettingsFailed", "无法打开系统声音设置：{0}");
         table.Add("Audio.Status.ReadFailed", "读取音频状态失败：{0}");
@@ -410,7 +411,7 @@ internal static class StringsZhHans
         table.Add("Quick.IdentifySongHint", "在浏览器打开 Shazam，点击识别并自行选择是否允许麦克风。");
         table.Add("Quick.Design", "样式");
         table.Add("Quick.Lyrics", "歌词");
-        table.Add("Quick.Controls", "控制");
+        table.Add("Quick.Controls", "控制与动效");
         table.Add("Quick.Card", "卡片示例");
         table.Add("Quick.Capsule", "胶囊示例");
         table.Add("Quick.PreviousLine", "One more night");
@@ -436,7 +437,7 @@ internal static class StringsZhHans
         table.Add("Common.Group.Application", "常用");
         table.Add("Common.Group.ChooseDisplayMode", "显示模式");
         table.Add("Common.Group.Fonts", "字体");
-        table.Add("Common.Group.InAppRestLayer", "任务栏胶囊点击与滚轮");
+        table.Add("Common.Group.InAppRestLayer", "胶囊与桌面卡片");
         table.Add("Common.Group.IslandAppearance", "灵动岛外观");
         table.Add("Common.Group.Licenses", "开源许可");
         table.Add("Common.Group.LyricsAlignment", "歌词对齐");
@@ -798,7 +799,7 @@ internal static class StringsZhHans
 
         // ---- Interaction ----
         table.Add("Interaction.Header.Subtitle", "为媒体栏与托盘上的每种操作指定结果");
-        table.Add("Interaction.InApp.Group.Description", "选择点击封面、标题和滚动滚轮时的操作。");
+        table.Add("Interaction.InApp.Group.Description", "设置点击、悬停、拖出和滚轮操作。");
         table.Add("Interaction.Hidden.Capsule", "胶囊已关闭，前往显示设置");
         table.Add("Interaction.Hidden.Text", "竖栏放不下文字，前往调整方向");
         table.Add("Interaction.Hidden.NoRoom", "任务栏没有空位，前往调整停靠位置");
@@ -816,6 +817,25 @@ internal static class StringsZhHans
         table.Add("Interaction.Row.TextClick.Title", "点击标题或歌词");
         table.Add("Interaction.Row.TrayClick.Description", "右键始终打开托盘菜单。");
         table.Add("Interaction.Row.TrayClick.Title", "左键点击托盘图标");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Title", "悬停时显示音乐卡片");
+        table.Add("Interaction.Row.CapsuleTrackPreview.Description", "鼠标停在歌名或歌词上时显示。关闭后仍可长按拖出胶囊。");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Title", "拖出后保留任务栏胶囊");
+        table.Add("Interaction.Row.KeepTaskbarCapsule.Description", "关闭后只显示悬浮胶囊。双击或拖回任务栏即可收回。");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Title", "鼠标经过时自动避让");
+        table.Add("Interaction.Row.DesktopPointerAvoidance.Description", "桌面上的悬浮胶囊和音乐卡片会暂时隐藏。按住 Ctrl 可操作。");
+        table.Add("Interaction.Group.DesktopFocus", "桌面卡片与全屏专注");
+        table.Add("Search.Interaction.DesktopFocus.Description", "卡片位置、鼠标穿透和全屏亮屏。");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Title", "锁定卡片位置");
+        table.Add("Interaction.Row.DesktopCardPositionLocked.Description", "防止拖动或缩放，仍可切歌和调进度。");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Title", "鼠标穿透卡片");
+        table.Add("Interaction.Row.DesktopCardClickThrough.Description", "卡片仍可见，鼠标能操作下方窗口。右键托盘图标可恢复。");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Title", "全屏专注时保持亮屏");
+        table.Add("Interaction.Row.FocusKeepScreenOn.Description", "只在播放时生效。暂停、最小化或退出全屏后恢复系统设置。");
+        table.Add("Tray.RestoreDesktopCardInput", "恢复桌面卡片操作");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Title", "Shift + 右键打开设置");
+        table.Add("Interaction.Row.ShiftRightClickSettings.Description", "关闭后，按住 Shift 右键点击胶囊也会打开菜单。");
+        table.Add("Interaction.Row.TrayTrackPreview.Title", "悬停时显示音乐卡片");
+        table.Add("Interaction.Row.TrayTrackPreview.Description", "关闭后，托盘提示也会隐藏歌名和歌手。");
         table.Add("Interaction.SharedModifier.Callout", "按住鼠标键滚动后，松开不会触发点击或弹出菜单。");
         table.Add("Interaction.SharedModifier.Group.Description", "同样的滚动操作，在胶囊和托盘上可以有不同的作用。");
         table.Add("Interaction.Disabled", "禁用");
@@ -898,6 +918,26 @@ internal static class StringsZhHans
         table.Add("Lyrics.Separators.Remove", "删除此分隔符");
         table.Add("Lyrics.Separators.Row.Description", "按输入原样精确匹配");
         table.Add("Lyrics.Separators.Title", "艺术家分隔符");
+        table.Add("Lyrics.Choose.Title", "当前歌曲");
+        table.Add("Lyrics.Choose.Open", "更换歌词");
+        table.Add("Lyrics.Choose.Close", "收起");
+        table.Add("Lyrics.Choose.Cancel", "取消查找");
+        table.Add("Lyrics.Choose.Restore", "恢复自动");
+        table.Add("Lyrics.Choose.Current", "正在使用");
+        table.Add("Lyrics.Choose.Use", "用这版");
+        table.Add("Lyrics.Choose.Loading", "正在从已开启的来源查找歌词…");
+        table.Add("Lyrics.Choose.None", "没有找到其他可用歌词。可以在下方「歌词来源」检查开关，或试试歌曲链接。");
+        table.Add("Lyrics.Choose.Hint", "选择后只为这首歌记住这一版。没有固定条目的歌词仅本次生效。");
+        table.Add("Lyrics.Choose.Applied", "已为这首歌记住选择。");
+        table.Add("Lyrics.Choose.Temporary", "已更换本次歌词，切歌后恢复自动匹配。");
+        table.Add("Lyrics.Choose.Restored", "已恢复自动匹配。");
+        table.Add("Lyrics.Choose.Idle", "播放一首歌，获取时长后即可选择歌词。");
+        table.Add("Lyrics.Choose.Untimed", "无时间轴");
+        table.Add("Lyrics.Choose.Word", "逐字");
+        table.Add("Lyrics.Choose.Line", "逐行");
+        table.Add("Lyrics.Choose.Translated", "含翻译");
+        table.Add("Lyrics.Choose.Changed", "歌曲或来源已变更，请重新查找。");
+        table.Add("Lyrics.Choose.Unavailable", "暂时无法获取歌词，请稍后重试。");
         table.Add("Lyrics.Source.Kugou", "酷狗音乐");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
         table.Add("Lyrics.Source.LocalEmbedded", "内嵌歌词");
@@ -1207,6 +1247,8 @@ internal static class StringsZhHans
         table.Add("Panel.FullPanel.PanoramicSleeve", "宽幅封面");
         table.Add("Panel.FullPanel.SquareSleeve", "方形唱片");
         table.Add("Panel.FullPanel.LyricsHide", "隐藏面板歌词");
+        table.Add("Panel.FullPanel.HideTranslation", "只看原文");
+        table.Add("Panel.FullPanel.ShowTranslation", "显示译文或音译");
         table.Add("Panel.FullPanel.Untitled", "无标题");
         table.Add("Panel.FullPanel.LyricsToggle", "显示面板歌词");
         table.Add("Panel.FullPanel.LyricsEmpty", "暂无歌词");
@@ -1279,9 +1321,9 @@ internal static class StringsZhHans
         table.Add("Search.DisplayModes.MediaBarWidth.Description", "调整胶囊位置、宽度和材质，选择全屏时是否显示胶囊和允许点击。");
         table.Add("Search.DisplayModes.RestLayer.Description", "封面、文字对齐、设备与音量按钮");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "显示器、位置锁定与偏移");
-        table.Add("Search.Interaction.InAppRestLayer.Description", "点击任务栏胶囊时的动作：点封面、点文字、滚轮");
+        table.Add("Search.Interaction.InAppRestLayer.Description", "设置点击、悬停、拖出和滚轮操作。");
         table.Add("Search.Interaction.SharedModifier.Description", "媒体栏与托盘共用的组合滚轮按键");
-        table.Add("Search.Interaction.TrayIcon.Description", "托盘图标的点击与滚轮行为");
+        table.Add("Search.Interaction.TrayIcon.Description", "托盘图标的点击、悬停和滚轮操作");
         table.Add("Search.Lyrics.Alignment.Description", "歌词靠左、居中还是靠右");
         table.Add("Search.Lyrics.Display.Description", "歌词开关、逐字高亮、语言模式、3D 滚轮与胶囊下句预告");
         table.Add("Search.Lyrics.Sources.Description", "来源优先顺序与匹配规则");
@@ -1302,7 +1344,9 @@ internal static class StringsZhHans
         table.Add("Service.MediaSource.SaltPlayer", "椒盐音乐");
         table.Add("Service.MediaSource.NeriPlayer", "音理音理");
         table.Add("Service.MediaSource.HuaweiMusic", "华为音乐");
-        table.Add("Media.Diagnostic.Guide.ITunes", "旧版 iTunes 可能不会向 Windows 发送歌曲信息。请确认系统媒体卡片能显示正在播放的歌曲。");
+        table.Add("Media.Diagnostic.Guide.ITunes", "请在 Windows 版 iTunes 里播放音乐。如果 iTunes 只显示播客和有声书，请改用 Apple Music 播放音乐。");
+        table.Add("Media.Diagnostic.Guide.ITunesRepair", "iTunes 的连接组件不可用。请重启 iTunes，若仍读不到歌名，请修复 iTunes 安装。");
+        table.Add("Media.Diagnostic.Guide.ITunesPermissions", "Windows 阻止了连接。请退出两个应用，再以普通用户身份打开 iTunes 和 Melos。");
         table.Add("Service.MediaSource.SodaMusic", "汽水音乐");
         table.Add("Service.MediaSource.Unknown", "未知来源");
         table.Add("Service.Startup.ExecutablePathUnavailable", "无法确定程序路径，无法写入启动项");
@@ -1347,7 +1391,7 @@ internal static class StringsZhHans
         table.Add("Interaction.Preview.Hint", "点表格里的操作即可修改。预览不会切歌、调音量或切换设备。");
         table.Add("Interaction.Preview.Normal", "滚动");
         table.Add("Interaction.Preview.Chord", "＋ 滚动");
-        table.Add("Settings.Panel.Shared", "此配色也用于桌面卡片。");
+        table.Add("Settings.Panel.Shared", "桌面卡片选择「跟随」时沿用此配色。水纹和极光动效可在桌面卡片中单独开启。");
         table.Add("Settings.Capsule.SpectrumLink", "调整频谱");
         table.Add("Settings.Capsule.TextLink", "调整字号");
         table.Add("Settings.Save.Failed", "更改尚未保存。当前仍然有效，退出后可能丢失。请检查磁盘空间或文件权限。");
@@ -1458,6 +1502,7 @@ internal static class StringsZhHans
         table.Add("Update.Reason.InstallerStartFailed", "安装程序未启动。安装包已保留，可以重试。");
         table.Add("Update.Status.ReadyPortable", "安装包 {0} 已通过校验。打开安装向导后，当前便携版将退出。");
         table.Add("Update.Channel.Accelerated", "加速站点 {0}");
+        table.Add("Update.Channel.Cnb", "CNB 国内直连");
         table.Add("Update.Channel.Direct", "GitHub 直连");
         table.Add("Update.Install.Blocked.OtherInstances", "程序还有其它实例在运行");
         table.Add("Update.Install.Blocked.Portable", "当前是便携版，无法自动安装");
@@ -1625,7 +1670,7 @@ internal static class StringsZhHans
         table.Add("Thanks.Register", "留下一个代号");
         table.Add("Thanks.How", "署名完全自愿。无论刚刚支持，还是很久以前，都可以私信我补登记，不需要再付款。想匿名的话，什么都不用做。");
         table.Add("Thanks.Alias", "公开显示的代号");
-        table.Add("Thanks.Rules", "最多 16 个字，支持中英文、数字、空格、短横线、下划线和间隔号。请不要填真名或联系方式。");
+        table.Add("Thanks.Rules", "最多 16 字，可用中英文、数字、空格和「-」「_」「·」。请勿填真名或联系方式。");
         table.Add("Thanks.Invalid", "请用文字或数字开头，至少包含一个文字，最多 16 个字，连续数字不超过 4 位。");
         table.Add("Thanks.Consent", "我同意在 Melos 软件、官网和公开仓库的感谢名单中展示这个代号。");
         table.Add("Thanks.Preview", "私信预览");
@@ -1698,6 +1743,7 @@ internal static class StringsZhHans
         table.Add("DesktopCard.Material.Title", "桌面卡片材质");
         table.Add("DesktopCard.Material.Description", "默认跟随展开卡片，选其他材质可单独设置。方形黑胶优先显示封面。");
         table.Add("DesktopCard.Material.Follow", "跟随");
+        table.Add("DesktopCard.Material.Motion", "跟随水纹和极光动效");
         table.Add("DesktopCard.Material.DarkText", "透明时使用深色文字");
         table.Add("DesktopCard.Settings.Topmost.Title", "始终置顶显示");
         table.Add("DesktopCard.Settings.Topmost.Description", "让桌面卡片保持在其他普通窗口上方，边看文档边看歌词。");
@@ -1755,7 +1801,7 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Corner.Title", "贴齐任务栏左下角");
         table.Add("DisplayModes.Corner.Description", "左下角有空位时靠左停放。选择其他停靠位置会取消贴齐。");
         table.Add("DisplayModes.GameCapsule.Click.Title", "全屏时允许点击");
-        table.Add("DisplayModes.GameCapsule.Click.Description", "点击悬浮胶囊上的播放和切歌按钮。关闭后，鼠标会穿透胶囊。");
+        table.Add("DisplayModes.GameCapsule.Click.Description", "点按钮控制播放，拖动封面或文字移动胶囊。关闭后鼠标穿透。");
         table.Add("DisplayModes.GameCapsule.Title", "全屏时保留胶囊");
         table.Add("DisplayModes.GameCapsule.Description", "在无边框游戏或全屏应用中自动显示胶囊，退出全屏后收起。");
         table.Add("FloatingCapsule.Return", "松手收回任务栏");
@@ -1836,11 +1882,6 @@ internal static class StringsZhHans
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "性能模式");
         table.Add("About.SoftwareRendering.Title", "软件渲染");
-        table.Add("About.IndependentTaskbar.Title", "独立停靠胶囊");
-        table.Add("About.IndependentTaskbar.Description", "点开卡片时任务栏也卡住，可试用此选项。重启 Melos 后生效。");
-        table.Add("About.IndependentTaskbar.EnablePending", "重启 Melos 后，胶囊将独立显示在任务栏上。");
-        table.Add("About.IndependentTaskbar.DisablePending", "胶囊仍在独立显示。重启 Melos 后恢复默认停靠。");
-        table.Add("About.IndependentTaskbar.Active", "胶囊正独立显示在任务栏上。关闭后需重启 Melos。");
         table.Add("About.SoftwareRendering.Description", "胶囊或卡片显示异常时可试用。重启 Melos 后生效，可能增加 CPU 占用。");
         table.Add("About.SoftwareRendering.EnablePending", "重启 Melos 后，胶囊和卡片将改用软件渲染，CPU 占用可能增加。");
         table.Add("About.SoftwareRendering.DisablePending", "当前仍在使用软件渲染。重启 Melos 后恢复默认渲染方式。");

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Views.Windows;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -12,6 +14,36 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class DesktopCardSettingsTests
 {
+    [TestMethod]
+    public void DesktopMotionOnlyFollowsVisibleWaterAndAuroraMaterials()
+    {
+        Assert.IsFalse(JsonSerializer.Deserialize<DesktopCardSettings>("{}")!.FollowPanelMotion);
+        var enabled = DesktopCardSettings.Default with { FollowPanelMotion = true };
+        var saved = JsonSerializer.Deserialize<DesktopCardSettings>(JsonSerializer.Serialize(enabled))!.Normalize();
+        Assert.IsTrue(saved.FollowPanelMotion);
+        foreach (var theme in Enum.GetValues<PlayerVisualTheme>())
+        {
+            Assert.IsFalse(DesktopCardSettings.Default.UsesPanelMotion(theme, false, false));
+            Assert.AreEqual(theme is PlayerVisualTheme.Aurora or PlayerVisualTheme.Caustics,
+                saved.UsesPanelMotion(theme, false, false));
+            Assert.IsFalse(saved.UsesPanelMotion(theme, true, false));
+            Assert.IsFalse(saved.UsesPanelMotion(theme, false, true));
+            foreach (var material in Enum.GetValues<DesktopCardMaterial>().Where(m => m != DesktopCardMaterial.FollowPanel))
+                Assert.IsFalse((saved with { Material = material }).UsesPanelMotion(theme, false, false));
+        }
+    }
+
+    [TestMethod]
+    public void DesktopMotionStopsDuringIdleSleepPauseAndReducedPower()
+    {
+        foreach (var level in Enum.GetValues<MemoryPruneLevel>())
+            Assert.AreEqual(level == MemoryPruneLevel.None, DesktopMusicCardWindow.AllowsDesktopFrames(level, true, true, true, 20));
+        Assert.IsFalse(DesktopMusicCardWindow.AllowsDesktopFrames(MemoryPruneLevel.None, false, true, true, 30));
+        Assert.IsFalse(DesktopMusicCardWindow.AllowsDesktopFrames(MemoryPruneLevel.None, true, false, true, 30));
+        Assert.IsFalse(DesktopMusicCardWindow.AllowsDesktopFrames(MemoryPruneLevel.None, true, true, false, 30));
+        Assert.IsFalse(DesktopMusicCardWindow.AllowsDesktopFrames(MemoryPruneLevel.None, true, true, true, 0));
+    }
+
     [TestMethod]
     public void LandscapeVinylPreservesOldStyleIdsAndKeepsItsSleeveSquareAtEveryScale()
     {

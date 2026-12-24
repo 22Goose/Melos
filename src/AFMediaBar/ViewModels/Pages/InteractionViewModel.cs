@@ -55,6 +55,54 @@ public partial class InteractionViewModel : ObservableObject
         set => Update(Current with { DisableWheelHints = !value });
     }
 
+    public bool TrayTrackPreviewEnabled
+    {
+        get => !Current.HideTrayTrackPreview;
+        set => Update(Current with { HideTrayTrackPreview = !value });
+    }
+
+    public bool CapsuleTrackPreviewEnabled
+    {
+        get => !Current.HideCapsuleTrackPreview;
+        set => Update(Current with { HideCapsuleTrackPreview = !value });
+    }
+
+    public bool KeepTaskbarCapsuleEnabled
+    {
+        get => !Current.HideTaskbarWhenFloating;
+        set => Update(Current with { HideTaskbarWhenFloating = !value });
+    }
+
+    public bool DesktopPointerAvoidanceEnabled
+    {
+        get => Current.AvoidPointerOnDesktop;
+        set => Update(Current with { AvoidPointerOnDesktop = value });
+    }
+
+    public bool DesktopCardPositionLocked
+    {
+        get => Current.DesktopCardPositionLocked;
+        set => Update(Current with { DesktopCardPositionLocked = value });
+    }
+
+    public bool DesktopCardClickThrough
+    {
+        get => Current.DesktopCardClickThrough;
+        set => Update(Current with { DesktopCardClickThrough = value });
+    }
+
+    public bool FocusKeepScreenOn
+    {
+        get => Current.FocusKeepScreenOn;
+        set => Update(Current with { FocusKeepScreenOn = value });
+    }
+
+    public bool ShiftRightClickSettingsEnabled
+    {
+        get => !Current.UseMenuOnShiftRightClick;
+        set => Update(Current with { UseMenuOnShiftRightClick = !value });
+    }
+
     public TrayClickAction TrayClickAction
     {
         get => Current.TrayClickAction;
@@ -144,14 +192,15 @@ public partial class InteractionViewModel : ObservableObject
     private void Update(GlobalInteractionSettings settings)
     {
         SettingsManager.SetInteractionSettings(settings.Normalize());
-        RaiseAll();
     }
 
     public void ResetInteraction() => SettingsManager.ResetInteraction();
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
-        if (e.ResetScope is SettingsResetScope.Interaction or SettingsResetScope.All)
+        // A tray recovery updates the same settings while this page can still be open.
+        if (e.PropertyName is null or nameof(AppSettings.Interaction) ||
+            e.ResetScope is SettingsResetScope.Interaction or SettingsResetScope.All)
             RaiseAll();
         if (e.PropertyName is null or nameof(AppSettings.TaskbarBarEnabled) or nameof(AppSettings.LayoutOrientationMode)
             or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.TaskbarTargetMonitorDeviceIds)
@@ -179,6 +228,14 @@ public partial class InteractionViewModel : ObservableObject
         OnPropertyChanged(nameof(Modifier));
         OnPropertyChanged(nameof(ChordWheelAction));
         OnPropertyChanged(nameof(TrayClickAction));
+        OnPropertyChanged(nameof(TrayTrackPreviewEnabled));
+        OnPropertyChanged(nameof(CapsuleTrackPreviewEnabled));
+        OnPropertyChanged(nameof(KeepTaskbarCapsuleEnabled));
+        OnPropertyChanged(nameof(DesktopPointerAvoidanceEnabled));
+        OnPropertyChanged(nameof(DesktopCardPositionLocked));
+        OnPropertyChanged(nameof(DesktopCardClickThrough));
+        OnPropertyChanged(nameof(FocusKeepScreenOn));
+        OnPropertyChanged(nameof(ShiftRightClickSettingsEnabled));
         OnPropertyChanged(nameof(TrayPrimaryWheelAction));
         OnPropertyChanged(nameof(TrayChordWheelAction));
         OnPropertyChanged(nameof(PrimaryWheelGuide));

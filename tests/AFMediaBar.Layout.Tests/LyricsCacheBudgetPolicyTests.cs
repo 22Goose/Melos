@@ -44,6 +44,58 @@ public sealed class LyricsCacheBudgetPolicyTests
         Assert.AreSame(hit, cached);
     }
 
+    [TestMethod]
+    public void Bug612_RepeatedMissesBackOffOnlyWhileTheSameRecordingStaysSelected()
+    {
+        var clock = new TestClock();
+        var cache = new LyricsCache(clock);
+        foreach (var delay in new[] { 30, 60, 120, 120 })
+        {
+            cache.Set("same", null);
+            clock.Elapsed += TimeSpan.FromSeconds(delay - 1);
+            Assert.IsTrue(cache.TryGetValue("same", out var missing));
+            Assert.IsNull(missing);
+            cache.Set("same", null); // Duplicate reports do not move the deadline.
+            clock.Elapsed += TimeSpan.FromSeconds(1);
+            Assert.IsFalse(cache.TryGetValue("same", out _));
+        }
+
+        cache.Set("same", null);
+        Assert.IsFalse(cache.TryGetValue("other", out _));
+        clock.Elapsed += LyricsCache.MissRetryDelay;
+        Assert.IsFalse(cache.TryGetValue("same", out _));
+        cache.Set("same", null);
+        clock.Elapsed += LyricsCache.MissRetryDelay;
+        Assert.IsFalse(cache.TryGetValue("same", out _));
+        cache.Set("same", null);
+        cache.Clear();
+        Assert.IsFalse(cache.TryGetValue("same", out _));
+        cache.Set("same", null);
+        clock.Elapsed += LyricsCache.MissRetryDelay;
+        Assert.IsFalse(cache.TryGetValue("same", out _));
+    }
+
+    [TestMethod]
+    public void Bug612_HitsManualRemovalAndLongBreaksResetNegativeCacheDelay()
+    {
+        var clock = new TestClock();
+        var cache = new LyricsCache(clock);
+        var found = new LyricsResult("QQMusic", LyricDocument.Empty);
+        cache.Set("a", null);
+        clock.Elapsed += LyricsCache.MissRetryDelay;
+        cache.Set("a", null);
+        cache.Set("a", found);
+        Assert.IsTrue(cache.TryGetValue("a", out var hit));
+        Assert.AreSame(found, hit);
+        cache.Remove("a");
+        cache.Set("a", null);
+        clock.Elapsed += TimeSpan.FromHours(1);
+        Assert.IsFalse(cache.TryGetValue("a", out _));
+        cache.Set("a", null);
+        clock.Elapsed += LyricsCache.MissRetryDelay;
+        Assert.IsFalse(cache.TryGetValue("a", out _));
+    }
+
     private sealed class TestClock : TimeProvider
     {
         public TimeSpan Elapsed { get; set; }

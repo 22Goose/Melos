@@ -30,7 +30,7 @@ public static class CreditsSourcePolicy
 
     /// <summary>仓库里的赞助名单。/ The sponsor list in the repository.</summary>
     public static string SponsorsUrl =>
-        $"https://raw.githubusercontent.com/{CreditLinks.RepositoryOwner}/{CreditLinks.RepositoryName}/{CreditLinks.DefaultBranch}/docs/sponsors.json";
+        $"https://raw.githubusercontent.com/{CreditLinks.RepositoryOwner}/{CreditLinks.RepositoryName}/{CreditLinks.DefaultBranch}/docs/supporters.json";
 
     /// <summary>
     /// jsDelivr 镜像地址；它把分支文件缓存最长 12 小时，因此只能作为备用。
@@ -167,13 +167,13 @@ public static class CreditsSourcePolicy
         ResolveOverride(ContributorsSnapshotUrlOverrideVariable).Length > 0;
 
     /// <summary>
-    /// 赞助名单的完整尝试序列，已包含覆盖变量。
-    /// The full attempt sequence for the sponsor list, including the override variable.
+    /// 仅调试覆盖可指定名单来源。日用版使用随包提供的代号，避免为显示署名额外联网。
+    /// Only a diagnostic override may request another list. Normal builds use the bundled aliases offline.
     /// </summary>
     /// <param name="accelerators">加速模板。/ Accelerator templates.</param>
     /// <returns>尝试序列。/ The attempt sequence.</returns>
     public static IReadOnlyList<string> BuildSponsorsPlan(IReadOnlyList<string>? accelerators) =>
-        BuildPlanWithOverride(SponsorsUrlOverrideVariable, SponsorsUrl, accelerators);
+        ResolveOverride(SponsorsUrlOverrideVariable) is { Length: > 0 } endpoint ? [endpoint] : [];
 
     /// <summary>
     /// 贡献者快照的完整尝试序列，已包含覆盖变量。

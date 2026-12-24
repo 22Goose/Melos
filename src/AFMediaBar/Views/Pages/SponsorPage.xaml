@@ -8,6 +8,11 @@
     xmlns:viewModels="clr-namespace:AFMediaBar.ViewModels.Pages"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
     FontFamily="{DynamicResource AfSettingsTypeface}"
+    UseLayoutRounding="True"
+    SnapsToDevicePixels="False"
+    TextOptions.TextFormattingMode="Ideal"
+    TextOptions.TextRenderingMode="Grayscale"
+    TextOptions.TextHintingMode="Animated"
     ScrollViewer.CanContentScroll="False">
 
     <Page.Resources>
@@ -239,13 +244,13 @@
                                                 <ui:SymbolIcon
                                                     Margin="0,0,5,0"
                                                     VerticalAlignment="Center"
-                                                    FontSize="11.5"
+                                                    FontSize="12"
                                                     Foreground="{DynamicResource SponsorHeroChipFgBrush}"
                                                     Symbol="Sparkle16" />
                                                 <TextBlock
                                                     VerticalAlignment="Center"
-                                                    FontSize="11"
-                                                    FontWeight="SemiBold"
+                                                    FontSize="12"
+                                                    FontWeight="Medium"
                                                     Foreground="{DynamicResource SponsorHeroChipFgBrush}"
                                                     Text="{DynamicResource Loc.Sponsor.Hero.Badge}" />
                                             </StackPanel>
@@ -253,8 +258,8 @@
 
                                         <TextBlock
                                             Margin="0,7,0,0"
-                                            FontSize="19.5"
-                                            FontWeight="SemiBold"
+                                            FontSize="20"
+                                            FontWeight="Bold"
                                             Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                             Text="{DynamicResource Loc.Sponsor.Hero.Title}"
                                             TextWrapping="Wrap" />
@@ -264,7 +269,7 @@
                                 <TextBlock
                                     Margin="0,12,0,0"
                                     FontSize="13"
-                                    LineHeight="20.5"
+                                    LineHeight="21"
                                     LineStackingStrategy="MaxHeight"
                                     Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                     Text="{DynamicResource Loc.Sponsor.Hero.Body}"
@@ -293,14 +298,14 @@
                                             <TextBlock
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="12.5"
-                                                FontWeight="SemiBold"
+                                                FontSize="13"
+                                                FontWeight="Medium"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Coffee.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="11"
+                                                FontSize="12"
                                                 Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Coffee.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
@@ -322,14 +327,14 @@
                                             <TextBlock
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="12.5"
-                                                FontWeight="SemiBold"
+                                                FontSize="13"
+                                                FontWeight="Medium"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.MilkTea.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="11"
+                                                FontSize="12"
                                                 Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.MilkTea.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
@@ -351,14 +356,14 @@
                                             <TextBlock
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="12.5"
-                                                FontWeight="SemiBold"
+                                                FontSize="13"
+                                                FontWeight="Medium"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Meal.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="11"
+                                                FontSize="12"
                                                 Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Meal.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
@@ -381,14 +386,14 @@
                                             <TextBlock
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="12.5"
-                                                FontWeight="SemiBold"
+                                                FontSize="13"
+                                                FontWeight="Medium"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Spirit.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
                                                 Margin="0,2,0,0"
                                                 HorizontalAlignment="Center"
-                                                FontSize="11"
+                                                FontSize="12"
                                                 Style="{StaticResource SponsorTreatSubtitleStyle}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Spirit.Sub}"
                                                 TextTrimming="CharacterEllipsis" />
@@ -432,8 +437,8 @@
                                         <TextBlock
                                             Grid.Column="1"
                                             AutomationProperties.LiveSetting="Polite"
-                                            FontSize="12.5"
-                                            LineHeight="18.5"
+                                            FontSize="12"
+                                            LineHeight="18"
                                             LineStackingStrategy="MaxHeight"
                                             Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                             Text="{Binding ViewModel.ActiveWhisper}"
@@ -538,7 +543,7 @@
                                                         <TextBlock
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
-                                                            FontWeight="SemiBold"
+                                                            FontWeight="Medium"
                                                             Foreground="{DynamicResource SponsorWeChatInkBrush}"
                                                             Text="{DynamicResource Loc.Sponsor.Qr.WeChat.Title}" />
                                                     </StackPanel>
@@ -679,7 +684,7 @@
                                                         <TextBlock
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
-                                                            FontWeight="SemiBold"
+                                                            FontWeight="Medium"
                                                             Foreground="{DynamicResource SponsorAlipayInkBrush}"
                                                             Text="{DynamicResource Loc.Sponsor.Qr.Alipay.Title}" />
                                                     </StackPanel>
@@ -817,7 +822,7 @@
                                     <ui:SymbolIcon
                                         Margin="0,0,6,0"
                                         VerticalAlignment="Center"
-                                        FontSize="13.5"
+                                        FontSize="14"
                                         Foreground="{DynamicResource SponsorEmblemFgBrush}"
                                         Symbol="ShieldCheckmark16" />
                                     <TextBlock
@@ -833,7 +838,7 @@
                                     <ui:SymbolIcon
                                         Margin="0,0,6,0"
                                         VerticalAlignment="Center"
-                                        FontSize="13.5"
+                                        FontSize="14"
                                         Foreground="{DynamicResource SponsorEmblemFgBrush}"
                                         Symbol="DrinkCoffee16" />
                                     <TextBlock
@@ -849,7 +854,7 @@
                                     <ui:SymbolIcon
                                         Margin="0,0,6,0"
                                         VerticalAlignment="Center"
-                                        FontSize="13.5"
+                                        FontSize="14"
                                         Foreground="{DynamicResource SponsorEmblemFgBrush}"
                                         Symbol="Heart16" />
                                     <TextBlock

@@ -30,6 +30,8 @@ internal sealed class UpdateDownloadStart(
     internal bool YieldedToBackup { get; private set; }
     private long _windowBytes;
     private TimeSpan _windowStart;
+    private readonly Queue<(double At, long Bytes)> _recent = new();
+    private double _nextSample;
 
     // Protect progress on large downloads. Check only the first selected response, never its retries.
     internal bool TryYieldToBackup(long received, long? size, TimeSpan networkTime)
@@ -37,6 +39,20 @@ internal sealed class UpdateDownloadStart(
         if (FastBackup is null || size is null || size - received < 8 * 1024 * 1024 ||
             received > Math.Clamp(size.Value / 20, 2 * 1024 * 1024, 6 * 1024 * 1024))
             return false;
+
+        // Count actual network time and all range workers together. Only abandon
+        // a small prefix for an already measured backup, never for a guess.
+        var now = networkTime.TotalSeconds;
+        if (now >= _nextSample)
+        {
+            _nextSample = now + 0.5;
+            while (_recent.Count > 0 && now - _recent.Peek().At > 4) _recent.Dequeue();
+            _recent.Enqueue((now, received));
+            var sample = _recent.Peek();
+            if (now >= 10 && now - sample.At >= 3 && received >= sample.Bytes &&
+                received - sample.Bytes < 100 * 1024 * (now - sample.At))
+                return YieldedToBackup = true;
+        }
 
         // A fast first MiB can hide a subsequent trickle for minutes. Measure the
         // next interval independently; never discard a large partial installer.
@@ -70,11 +86,17 @@ internal sealed class UpdateDownloadStart(
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
         using var race = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-        // Give a preferred accelerator a short head start. A slow or unreachable
-        // mirror still competes with the origin before the sampling deadline.
-        var attempts = plan.Take(MaxCandidates).Select(s => SampleAsync(client, s, race.Token,
-            plan[0].IsAccelerated && !s.IsAccelerated && GitHubAcceleratorPolicy.CanAccelerate(s.Url)
-                ? TimeSpan.FromMilliseconds(Math.Min(500, timeout.TotalMilliseconds / 4)) : TimeSpan.Zero)).ToArray();
+        // Prefer verified direct routes when available. On legacy manifests keep
+        // the previous accelerator head start. No extra connections or deadline.
+        var directPair = UpdateSourcePlanPolicy.IsDomesticPair(plan[0], plan[1]) ||
+            UpdateSourcePlanPolicy.IsDomesticPair(plan[1], plan[0]);
+        var headStart = TimeSpan.FromMilliseconds(Math.Min(500, timeout.TotalMilliseconds / 4));
+        var attempts = plan.Take(MaxCandidates).Select(s =>
+        {
+            var wait = directPair ? s.IsAccelerated :
+                plan[0].IsAccelerated && !s.IsAccelerated && GitHubAcceleratorPolicy.CanAccelerate(s.Url);
+            return SampleAsync(client, s, race.Token, wait ? headStart : TimeSpan.Zero);
+        }).ToArray();
         var pending = attempts.ToList();
         UpdateDownloadStart? winner = null;
         try

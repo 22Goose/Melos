@@ -9,16 +9,10 @@ public static class TaskbarRecoveryPolicy
     /// <summary>最大恢复尝试次数。/ Maximum recovery attempts.</summary>
     public const int MaximumAttempts = 8;
 
-    // 保留常规重试时序，超时后只允许一次由系统回执唤醒的复核。
-    // Keep normal timings and budget for one last check on a native reply.
-    internal const int ParkingCheckLimit = MaximumAttempts + 1;
     internal const uint ExplorerResponsiveTimeoutMs = 120;
 
     internal static bool FreshReply(long? tick, long now) =>
         tick.HasValue && now - tick.Value is >= 0 and <= ExplorerResponsiveTimeoutMs;
-
-    internal static bool NeedsParkingReply(int checks, bool pendingHide, bool freshResponse) =>
-        checks == MaximumAttempts && (pendingHide || !freshResponse);
 
     /// <summary>初次恢复等待毫秒数。/ Initial recovery delay in milliseconds.</summary>
     public const int InitialDelayMilliseconds = 900;
@@ -30,6 +24,29 @@ public static class TaskbarRecoveryPolicy
     /// <summary>返回指定尝试的恢复延迟。/ Returns the recovery delay for the specified attempt.</summary>
     public static TimeSpan GetDelay(int attempt) =>
         TimeSpan.FromMilliseconds(attempt == 0 ? InitialDelayMilliseconds : RetryDelayMilliseconds);
+
+    // Position, animation and media updates can all ask to reveal the same popup.
+    // Only an unanswered probe should hold off the next one, and only for this binding.
+    internal struct VisibilityProbe
+    {
+        private TaskbarDockService.DockBinding? _target;
+        private long _retryAfter;
+        private bool _pending;
+
+        internal bool TryStart(TaskbarDockService.DockBinding target, long now)
+        {
+            if (_pending || (_target == target && now < _retryAfter)) return false;
+            _target = target;
+            _pending = true;
+            return true;
+        }
+
+        internal void Complete(long? reply, long now)
+        {
+            _pending = false;
+            _retryAfter = reply.HasValue ? 0 : now + RetryDelayMilliseconds;
+        }
+    }
 
     internal readonly record struct Target(string DeviceId, IntPtr Handle);
 

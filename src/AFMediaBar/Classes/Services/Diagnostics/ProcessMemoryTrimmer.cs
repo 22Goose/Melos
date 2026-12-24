@@ -108,32 +108,39 @@ public sealed class ProcessMemoryTrimmer : IDisposable
     /// Reads the current process's memory and handle counters, refreshing the cached process snapshot first so repeated gentle trims never report stale figures.
     /// </summary>
     /// <returns>内存读数。/ The memory reading.</returns>
-    public ProcessMemoryCounters Capture()
+    public ProcessMemoryCounters Capture() => ReadCounters(Timeout.Infinite) ?? default;
+
+    // A stall warning must not queue behind the operation it is diagnosing.
+    internal ProcessMemoryCounters? TryCapture() => ReadCounters(0);
+
+    private ProcessMemoryCounters? ReadCounters(int timeout)
     {
+        if (!Monitor.TryEnter(_processGate, timeout)) return null;
         try
         {
-            lock (_processGate)
+            if (_disposed)
             {
-                if (_disposed)
-                {
-                    return default;
-                }
-
-                _process.Refresh();
-                return new ProcessMemoryCounters(
-                    _process.WorkingSet64,
-                    _process.PrivateMemorySize64,
-                    GC.GetTotalMemory(forceFullCollection: false),
-                    _process.HandleCount,
-                    _process.Threads.Count);
+                return default;
             }
+
+            _process.Refresh();
+            return new ProcessMemoryCounters(
+                _process.WorkingSet64,
+                _process.PrivateMemorySize64,
+                GC.GetTotalMemory(forceFullCollection: false),
+                _process.HandleCount,
+                _process.Threads.Count);
         }
         catch (Exception ex)
         {
             // 进程对象在极端情况下（句柄被回收）会失败，读数只是诊断，不能影响剪枝本身。
             // The process object can fail in edge cases; the reading is diagnostics only and must never break the prune itself.
             _log?.Warn("Prune", $"读取内存读数失败 / cannot read memory counters: {ex.Message}");
-            return default;
+            return null;
+        }
+        finally
+        {
+            Monitor.Exit(_processGate);
         }
     }
 
@@ -158,9 +165,14 @@ public sealed class ProcessMemoryTrimmer : IDisposable
     /// </summary>
     /// <param name="strength">回收强度。/ The reclaim strength.</param>
     /// <returns>本次回收的结果与前后读数。/ The result of this reclaim with the readings before and after.</returns>
-    public WorkingSetTrimResult TrimWorkingSet(MemoryTrimStrength strength)
+    public WorkingSetTrimResult TrimWorkingSet(MemoryTrimStrength strength) =>
+        TrimWorkingSetIfCurrent(strength, static () => true)!.Value;
+
+    internal WorkingSetTrimResult? TrimWorkingSetIfCurrent(MemoryTrimStrength strength, Func<bool> current)
     {
+        if (!current()) return null;
         var before = Capture();
+        if (!current()) return null;
         if (strength == MemoryTrimStrength.Gentle)
         {
             // 温和路径刻意不交还工作集：它用在"刚关掉一个窗口、用户随时可能再打开"的场合，
@@ -172,6 +184,7 @@ public sealed class ProcessMemoryTrimmer : IDisposable
         }
 
         ForceCompactingCollection();
+        if (!current()) return null;
         var returned = ReturnWorkingSet();
         return new WorkingSetTrimResult(strength, before, Capture(), returned);
     }
@@ -183,8 +196,12 @@ public sealed class ProcessMemoryTrimmer : IDisposable
     /// <param name="level">必须是 <see cref="MemoryPruneLevel.DisplayOff"/> 或更高；更低档位只做节流。
     /// Must be <see cref="MemoryPruneLevel.DisplayOff"/> or higher; lower levels only throttle.</param>
     /// <returns>本次回收的结果与前后读数。/ The result of this reclaim with the readings before and after.</returns>
-    public MemoryReclaimResult Reclaim(MemoryPruneLevel level)
+    public MemoryReclaimResult Reclaim(MemoryPruneLevel level) =>
+        ReclaimIfCurrent(level, static () => true)!.Value;
+
+    internal MemoryReclaimResult? ReclaimIfCurrent(MemoryPruneLevel level, Func<bool> current)
     {
+        if (!current()) return null;
         if (level < MemoryPruneLevel.DisplayOff)
         {
             var idleBefore = Capture();
@@ -193,15 +210,20 @@ public sealed class ProcessMemoryTrimmer : IDisposable
 
         var before = Capture();
 
+        // The display can wake while reading the counters. Never start a stale
+        // compaction or evict pages that the next click is already touching.
+        if (!current()) return null;
         // 先压缩再交还工作集，避免 GC 立即重新访问刚交还的页。
         // Compact first so GC does not immediately touch the pages just returned.
         ForceCompactingCollection();
 
+        if (!current()) return null;
         var priority = level >= MemoryPruneLevel.Suspended
             ? NativeMethods.MemoryPriorityVeryLow
             : NativeMethods.MemoryPriorityLow;
         var priorityApplied = TrySetMemoryPriority(priority);
         var ecoQos = SetEcoQos(enabled: true);
+        if (!current()) return null;
         var emptied = ReturnWorkingSet();
 
         return new MemoryReclaimResult(
@@ -219,11 +241,13 @@ public sealed class ProcessMemoryTrimmer : IDisposable
     /// needs no restore, because it is read back on demand.
     /// </summary>
     /// <returns>是否确实处于正常运行状态（未开启节流且优先级为默认）。/ Whether normal operation is in effect: throttling off and the default priority.</returns>
-    public bool Restore()
+    public bool Restore() => ApplyRunningPriority(idle: false);
+
+    internal bool ApplyRunningPriority(bool idle)
     {
         var priorityRestored = TrySetMemoryPriority(NativeMethods.MemoryPriorityNormal);
-        var throttlingCleared = SetEcoQos(enabled: false);
-        return priorityRestored && throttlingCleared;
+        var throttlingApplied = SetEcoQos(enabled: idle);
+        return priorityRestored && throttlingApplied;
     }
 
     /// <summary>释放缓存的进程对象。/ Releases the cached process object.</summary>

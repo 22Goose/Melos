@@ -1,7 +1,14 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Pixel = System.Drawing.Point;
 
@@ -57,6 +64,80 @@ public sealed class CapsuleFlightTests
         Assert.AreEqual(480, restored.FloatingCapsuleWidth);
         Assert.AreEqual(236, GameCapsuleGesture.FitWidth(restored.FloatingCapsuleWidth, new(-512,0,512,720), 2));
         Assert.AreEqual(480, GameCapsuleGesture.FitWidth(restored.FloatingCapsuleWidth, new(0,0,1920,1080), 1.75));
+    }
+
+    [TestMethod]
+    [TestCategory("BUG-662")]
+    public void Bug662_MaximumWidthFitsTheSyntheticDestinationBeforeNativeLimits()
+    {
+        var target = new Rect(0, 0, 1920, 1080);
+        const double dpi = 1.75;
+        var width = (int)Math.Ceiling(GameCapsuleGesture.FitWidth(640, target, dpi) * dpi);
+        Assert.AreEqual(1120, width);
+        var origin = GameCapsuleGesture.Constrain(new Pixel(1830 - 455, 465), target, width, 70, dpi);
+        Assert.AreEqual((782, 1902), (origin.X, origin.X + width));
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-662")]
+    public void Bug629_CrossScreenDropFitsTheRestoredWidthAndKeepsTheGrip()
+    {
+        // Translate both synthetic displays offscreen. The window stays passive and transparent.
+        const int x = -20000, y = -20000;
+        var narrow = new MonitorUtil.MonitorInfo { workArea = new Rect(x - 1080, y, 1080, 1920), dpiX = 192, dpiY = 192 };
+        var wide = new MonitorUtil.MonitorInfo { workArea = new Rect(x, y, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var before = SettingsManager.Current;
+        GameCapsuleWindow? window = null;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with { FloatingCapsuleWidth = 640 }
+            };
+            window = new GameCapsuleWindow(0, narrow,
+                (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+                { Left = x, Top = y, Topmost = false, Opacity = 0 };
+            window.Present(MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, SourceId = "test", Title = "海边的月亮", Artist = "Melos"
+            }, 640);
+            var hwnd = new WindowInteropHelper(window).Handle;
+            Assert.AreEqual(520, window.ActualWidth, 1);
+
+            void Drop(MonitorUtil.MonitorInfo target, int cursor, int grip, int left, int right)
+            {
+                window.ApplyDesktopDrop((new Pixel(x + cursor, y + 500), grip, 20), target);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var first));
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var settled));
+                Assert.AreEqual((left, right), (settled.Left - x, settled.Right - x));
+                Assert.AreEqual(500 - 20 * (int)target.dpiY / 96, settled.Top - y);
+                Assert.AreEqual((first.Left, first.Top), (settled.Left, settled.Top));
+            }
+
+            Drop(wide, 1830, 260, 1270, 1910);
+            Drop(narrow, -540, 320, -1060, -20);
+            Drop(wide, 900, 260, 640, 1280);
+            Drop(narrow, -540, 320, -1060, -20);
+            wide.dpiX = wide.dpiY = 168;
+            // The real HWND is still subject to the host desktop's tracking limit even
+            // when WM_DPICHANGED is sent for our synthetic 1920 px destination.
+            const int smCxVirtualScreen = 78;
+            if (NativeMethods.GetSystemMetrics(smCxVirtualScreen) >= 1120)
+            {
+                Drop(wide, 1830, 260, 782, 1902);
+                Drop(narrow, -540, 320, -1060, -20);
+            }
+
+            // Reproduce the 1044 px host limit independently of the real screen.
+            window.MaxWidth = 1044 / 1.75;
+            Drop(wide, 1830, 260, 858, 1902);
+        }
+        finally
+        {
+            window?.Close();
+            SettingsManager.Current = before;
+        }
     }
 
     [TestMethod]

@@ -26,6 +26,42 @@ public partial class TaskbarFullPanelWindow
     private double? _panelLyricLatchedPosition;
     private DateTimeOffset _panelLyricLatchedAt;
     private bool _panelLyricLatchedPlaying;
+    private LyricDocument? _translationDocument;
+    private LyricsLanguageMode? _translationButtonMode;
+    private LyricsLanguageMode _resumeBilingualMode = LyricsLanguageMode.Bilingual;
+
+    internal static bool HasSecondaryLyrics(LyricDocument? document) =>
+        document?.Lines.Any(line => LyricLanguagePresentationPolicy
+            .ResolveLine(line, LyricsLanguageMode.Bilingual).SecondaryText.Length > 0) == true;
+
+    private void SyncTranslationButton(LyricDocument? document)
+    {
+        if (PanelTranslationButton is null) return;
+        // Check the whole song once, not the line currently passing through the drum.
+        if (!ReferenceEquals(_translationDocument, document))
+        {
+            _translationDocument = document;
+            bool available = HasSecondaryLyrics(document);
+            PanelTranslationButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var language = SettingsManager.Current.LyricsLanguageMode;
+        if (_translationButtonMode == language) return;
+        _translationButtonMode = language;
+        bool enabled = language != LyricsLanguageMode.OriginalOnly;
+        if (enabled) _resumeBilingualMode = language;
+        PanelTranslationFill.Visibility = enabled ? Visibility.Visible : Visibility.Hidden;
+        PanelTranslationButton.SetResourceReference(ToolTipProperty, enabled
+            ? "Loc.Panel.FullPanel.HideTranslation"
+            : "Loc.Panel.FullPanel.ShowTranslation");
+    }
+
+    private void PanelTranslationButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_isClosing || PanelTranslationButton.Visibility != Visibility.Visible) return;
+        SettingsManager.SetLyricsLanguageMode(SettingsManager.Current.LyricsLanguageMode == LyricsLanguageMode.OriginalOnly
+            ? _resumeBilingualMode : LyricsLanguageMode.OriginalOnly);
+    }
 
     private void SyncPanelLyricsToggle()
     {
@@ -53,6 +89,7 @@ public partial class TaskbarFullPanelWindow
     private void UpdatePanelLyricLine()
     {
         if (_isClosing || _panelLyricMotionDisposed || PanelCurrentLyric is null) return;
+        SyncTranslationButton(PanelPreferences.LyricsVisible ? _snapshot.Lyrics?.Document : null);
         if (!PanelPreferences.LyricsVisible)
         {
             _lyricPresenter.Update(null, 0);
@@ -372,10 +409,11 @@ public partial class TaskbarFullPanelWindow
             bilingual ? (compact ? 16 : 17) : 20;
         PanelPrevSubLyric.LineHeight = PanelNextSubLyric.LineHeight = PanelNext2SubLyric.LineHeight = compact ? 12 : 13;
         PrevLyricHost.MinHeight = NextLyricHost.MinHeight = Next2LyricHost.MinHeight = contextHeight;
-        PrevLyricHost.Margin = new Thickness(0, 0, tail ? 0 : 32, gap);
-        LiveLyricsCard.Margin = new Thickness(0, 0, head ? 32 : 0, 0);
+        double toolbar = CompactTrackHeader?.Visibility == Visibility.Visible ? 0 : PanelActionWidth + 2;
+        PrevLyricHost.Margin = new Thickness(0, 0, tail ? 0 : toolbar, gap);
+        LiveLyricsCard.Margin = new Thickness(0, 0, head ? toolbar : 0, 0);
         NextLyricHost.Margin = new Thickness(0, gap, 0, 0);
-        Next2LyricHost.Margin = tail ? new Thickness(0, 0, 32, gap) : new Thickness(0, gap, 0, 0);
+        Next2LyricHost.Margin = tail ? new Thickness(0, 0, toolbar, gap) : new Thickness(0, gap, 0, 0);
         PanelTranslationLyric.Margin = new Thickness(0, compact ? 1 : 2, 0, 0);
     }
 

@@ -16,6 +16,105 @@ namespace AFMediaBar.Layout.Tests;
 /// <summary>短竖栏的空位、进度和恢复。 / Short sidebars, timeline reservation and recovery.</summary>
 public sealed partial class SettingsPersistenceServiceTests
 {
+    [STATestMethod]
+    [DataRow(100, 1.25, true)]
+    [DataRow(100, 1.5, true)]
+    [DataRow(100, 1.75, true)]
+    [DataRow(100, 2d, true)]
+    [DataRow(48, 1d, true)]
+    [DataRow(48, 1.5, false)]
+    [DataRow(48, 2d, false)]
+    public void Bug657_MeasureASidebarBeforeHidingItsTextOrClippingItsCover(int pixels, double scale, bool room)
+    {
+        SettingsManager.Replace(new AppSettings());
+        double percent = TaskbarVerticalLayout.ResolveThicknessScalePercent(pixels / scale, 100);
+        var bar = new TaskBarMediaControl();
+        var frame = new Border { Child = bar };
+        var text = (FrameworkElement)bar.FindName("SongInfoStackPanel");
+        var cover = (FrameworkElement)bar.FindName("SongImageBorder");
+        var title = (TextBlock)bar.FindName("SongTitle");
+        double requested = 0;
+        bar.DesiredSizeChanged += (_, e) => requested = e.Request.Height;
+        bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Vertical, 100, percent);
+        var song = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, Duration = 156, Title = "小夜曲", Artist = "Mozart"
+        };
+        bar.UpdateSongInfo(song);
+        double width = bar.CurrentLayout!.Canvas.Width;
+        Assert.IsTrue(width * scale <= pixels + 0.001, $"width={width}");
+        void Fit(double height, bool showTitle)
+        {
+            bar.ApplyPrimaryLength(height);
+            frame.Height = height;
+            frame.Width = width;
+            frame.Measure(new Size(width, height));
+            frame.Arrange(new Rect(0, 0, width, height));
+            frame.UpdateLayout();
+            Assert.AreEqual(showTitle, text.Visibility == Visibility.Visible, $"size={width}×{height}");
+            var disc = cover.TranslatePoint(new Point(), frame);
+            Assert.IsTrue(disc.X >= -0.01 && disc.Y >= -0.01 && disc.X + cover.ActualWidth <= width + 0.01 &&
+                          disc.Y + cover.ActualHeight <= height + 0.01, $"cover={disc}, {cover.ActualWidth}×{cover.ActualHeight}");
+            Assert.AreEqual(!showTitle, bar.IsCardPullTarget(cover, false));
+            if (!showTitle)
+            {
+                StringAssert.Contains(((ToolTip)cover.ToolTip).Content.ToString(), song.Title);
+                var original = SettingsManager.Current.Interaction;
+                SettingsManager.SetInteractionSettings(original with { HideCapsuleTrackPreview = true });
+                bar.RefreshWheelTooltip();
+                Assert.IsFalse(ToolTipService.GetIsEnabled(cover));
+                Assert.AreEqual(string.Empty, ((ToolTip)cover.ToolTip).Content);
+                SettingsManager.SetInteractionSettings(original);
+                bar.RefreshWheelTooltip();
+                return;
+            }
+            var origin = title.TranslatePoint(new Point(), text);
+            Assert.IsTrue(title.ActualHeight > 0 && origin.Y >= -0.01 && origin.Y + title.ActualHeight <= text.Height + 0.01,
+                $"title={origin} height={title.ActualHeight}, slot={text.Height}");
+        }
+        var full = requested;
+        Fit(full, room);
+        Fit(TaskbarVerticalLayout.MinimumCoverHeightDip, false);
+        Fit(full, room);
+        bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, 100);
+        Assert.IsFalse(bar.IsCardPullTarget(cover, false));
+    }
+
+    [TestMethod]
+    public void Bug657_TightSlotsDoNotStretchTheEmptyCoverOrSplitTheLastCharacter()
+    {
+        Assert.AreEqual(0d, TaskbarVerticalLayout.FitSlot(44, 17, true, 20, 40));
+        Assert.AreEqual(28d, TaskbarVerticalLayout.FitSlot(44, 28, true, 20, 40));
+        Assert.AreEqual(44d, TaskbarVerticalLayout.FitSlot(44, 60, true, 20, 40));
+        double titleHeight = TaskbarVerticalLayout.ResolveTextGeometry(44, true).HeightWithText(20);
+        Assert.AreEqual(titleHeight, TaskbarVerticalLayout.FitSlot(44, titleHeight + 9, true, 20, 40));
+        Assert.AreEqual(240d, TaskbarVerticalLayout.FitSlot(44, 240, true, 20, 40));
+        Assert.AreEqual(21d, TaskBarMediaControl.BalancedSideCaption("海上月光", 32, 10));
+        Assert.AreEqual(32d, TaskBarMediaControl.BalancedSideCaption("Moon", 32, 10));
+        Assert.AreEqual(32d, TaskBarMediaControl.BalancedSideCaption("月光落在窗前", 32, 10));
+    }
+
+    [TestMethod]
+    public void Bug657_LeftAndRightSidebarsReuseTheMeasuredPrimaryHeightForThePreview()
+    {
+        var displays = new FakeDisplayMonitorService();
+        var limits = new TaskbarLengthConstraintsService();
+        var settings = new AppSettings();
+        var host = new object();
+        const double width = 44;
+        var minimum = TaskbarVerticalLayout.ResolveTextGeometry(width, true).HeightWithText(34);
+        foreach (var edge in new[] { TaskbarEdge.Left, TaskbarEdge.Right })
+        {
+            foreach (var height in new[] { minimum - 1, minimum, 170d, 30d })
+            {
+                limits.ReportLayout(host, "DISPLAY1", edge, width, height, true, 34, 50);
+                var reported = limits.ResolveDirection(settings, displays.GetMonitors());
+                Assert.AreEqual(height >= minimum, reported.WideVertical);
+                Assert.AreEqual(height >= minimum && height < minimum + 16, reported.TitleOnly);
+            }
+        }
+    }
+
     [TestMethod]
     [DataRow(68d, 88d, true)]
     [DataRow(68d, 84d, false)]

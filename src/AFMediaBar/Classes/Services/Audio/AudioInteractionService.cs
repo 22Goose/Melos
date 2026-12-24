@@ -53,14 +53,60 @@ public sealed class AudioInteractionService
     public Task<IReadOnlyList<AudioDeviceOption>> GetOutputDevicesAsync() =>
         _deviceService.GetRenderDevicesAsync();
 
+    internal Task<IReadOnlyList<AudioDeviceOption>> GetDisplayDevicesAsync() =>
+        _deviceService.GetDisplayDevicesAsync();
+
     public IReadOnlyList<ApplicationVolumeSnapshot> GetApplications() =>
         _volumeService.GetApplications(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
 
     public ApplicationVolumeSnapshot? GetCurrentMediaVolume() =>
         GetMediaVolume(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
 
-    internal ApplicationVolumeSnapshot? GetMediaVolume(string? sourceId, string? sourceName) =>
-        _volumeService.GetCurrentMediaVolume(sourceId, sourceName);
+    internal ApplicationVolumeSnapshot? GetMediaVolume(string? sourceId, string? sourceName,
+        CancellationToken cancellation = default)
+    {
+        var context = CurrentVolumeContext;
+        var volume = _volumeService.GetCurrentMediaVolume(sourceId, sourceName, cancellation);
+        if (volume is null || context != CurrentVolumeContext ||
+            _mediaSessionService.CurrentSnapshot is not { IsConnected: true } selected ||
+            !string.Equals(selected.SourceId, sourceId, StringComparison.OrdinalIgnoreCase)) return null;
+        return volume with { SourceId = sourceId, SourceVersion = context.SourceVersion, OutputVersion = context.OutputVersion };
+    }
+
+    // All surfaces share this service. A newer edit retires a delayed slider value
+    // (including zero). Consecutive wheel deltas still have to accumulate in order.
+    private int _mediaEdit;
+    private int _wheelBatch;
+
+    internal int BeginMediaEdit()
+    {
+        Interlocked.Increment(ref _wheelBatch);
+        return Interlocked.Increment(ref _mediaEdit);
+    }
+
+    internal int BeginWheelStep()
+    {
+        Interlocked.Increment(ref _mediaEdit);
+        return Volatile.Read(ref _wheelBatch);
+    }
+
+    internal bool IsLatestEdit(int edit) => edit == Volatile.Read(ref _mediaEdit);
+    internal bool IsCurrentWheelBatch(int batch) => batch == Volatile.Read(ref _wheelBatch);
+
+    internal bool ApplyVolumeChange(ApplicationVolumeSnapshot expected, int? percent, bool mute, int edit, Func<bool> current)
+    {
+        bool OutputCurrent() => expected.OutputVersion == _audioMonitorService.DefaultOutputVersion && current();
+        // A mixer row targets an explicit application even if the selected player changes.
+        if (expected.SourceId is null)
+            return _volumeService.ApplyToProcess(expected.ProcessName, percent, mute, expected, OutputCurrent);
+
+        bool MediaCurrent() => IsLatestEdit(edit) && OutputCurrent() && expected.SourceVersion == _mediaSessionService.TransportSourceVersion &&
+            _mediaSessionService.CurrentSnapshot is { IsConnected: true } selected &&
+            string.Equals(expected.SourceId, selected.SourceId, StringComparison.OrdinalIgnoreCase);
+        if (!MediaCurrent()) return false;
+        var actual = GetCurrentMediaVolume();
+        return actual is not null && _volumeService.ApplyToSessions(expected, actual, percent, mute, MediaCurrent);
+    }
 
     public bool SetApplicationVolume(string processName, int volumePercent) =>
         _volumeService.SetApplicationVolume(processName, volumePercent);
@@ -91,25 +137,27 @@ public sealed class AudioInteractionService
         if (_mediaSessionService.CurrentSnapshot is not { IsConnected: true } source)
             return unavailable;
 
+        var batch = BeginWheelStep();
+        bool Current() => IsCurrentWheelBatch(batch) && context == CurrentVolumeContext;
         await _volumeGate.WaitAsync();
         try
         {
             var result = await Task.Run(() =>
             {
-                if (context != CurrentVolumeContext) return unavailable;
+                if (!Current()) return unavailable;
                 var current = GetMediaVolume(source.SourceId, source.SourceName);
-                if (current is null || context != CurrentVolumeContext ||
+                if (current is null || !Current() ||
                     _mediaSessionService.CurrentSnapshot is not { IsConnected: true } selected ||
                     !string.Equals(selected.SourceId, source.SourceId, StringComparison.OrdinalIgnoreCase))
                     return unavailable;
 
                 var next = Math.Clamp(current.VolumePercent + signedSteps * AudioApplyPolicy.MediaVolumeStepPercent, 0, 100);
-                return SetApplicationVolume(current.ProcessName, next)
+                return _volumeService.ApplyToSessions(current, current, next, false, Current)
                     ? new VolumeAdjustmentResult(Translations.Format("Audio.Volume.Value", current.DisplayName, next),
                         next, current.VolumePercent) { ProcessName = current.ProcessName }
                     : unavailable;
             });
-            return context == CurrentVolumeContext ? result : unavailable;
+            return Current() ? result : unavailable;
         }
         catch (Exception exception)
         {

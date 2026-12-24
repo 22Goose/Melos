@@ -15,13 +15,18 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 internal static class MediaSessionGuard
 {
+    // WinRT Cancel() can itself block. Release the reader even while native cancellation is still in progress.
+    internal static Task<T> WaitForReadAsync<T>(Windows.Foundation.IAsyncOperation<T> operation, CancellationToken cancellationToken) =>
+        cancellationToken.IsCancellationRequested ? Task.FromCanceled<T>(cancellationToken) :
+            operation.AsTask(cancellationToken).WaitAsync(cancellationToken);
+
     // Bound all passive metadata reads, including QQ. One stuck operation must not
     // keep a reader busy forever and silence subsequent session notifications.
     internal static async Task<GlobalSystemMediaTransportControlsSessionMediaProperties?> ReadNativePropertiesAsync(
         GlobalSystemMediaTransportControlsSession session)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        return await session.TryGetMediaPropertiesAsync().AsTask(timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
+        return await WaitForReadAsync(session.TryGetMediaPropertiesAsync(), timeout.Token).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -33,9 +38,11 @@ internal static class MediaSessionGuard
 
     // A catalog entry can be closed after IsUsable. Both the control and its playback
     // information are optional during that transition. The caller handles other COM errors.
-    internal static bool ReportsPlaying(MediaSession session) =>
-        session.ControlSession?.GetPlaybackInfo()?.PlaybackStatus ==
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+    internal static bool? ReadPlaying(MediaSession session) =>
+        session.ControlSession?.GetPlaybackInfo()?.PlaybackStatus is { } status
+            ? status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing : null;
+
+    internal static bool ReportsPlaying(MediaSession session) => ReadPlaying(session) == true;
 
     /// <summary>
     /// 返回与 SMTC 来源标识等价的稳定字符串；<c>Id</c> 由 <c>SourceAppUserModelId</c> 在构造时写入且不再变更，

@@ -48,7 +48,20 @@ internal static class QQMusicCatalogLookup
                 if (detail?.Code != 0 || song?.Mid != mid || string.IsNullOrWhiteSpace(song.Id) ||
                     song.Singer is null || song.Album is null)
                     return null;
-                return new QQMusicSearchResult(song);
+                var candidate = new QQMusicSearchResult(song);
+                var expected = ArtistSeparatorPolicy.Split(request.Artist,
+                    request.ArtistSeparators ?? ArtistSeparatorSettings.Default.Separators);
+                if (candidate.Artists is { } names && names.Length == expected.Length &&
+                    song.Singer.Count() == names.Length && request.MatchStrictness != LyricsMatchStrictness.Exact &&
+                    LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0)
+                {
+                    // Lyricify keeps only Name. QQ sometimes publishes the player's
+                    // spelling in Title instead. Never mix credits across singers.
+                    foreach (var (singer, i) in song.Singer.Select((value, i) => (value, i)))
+                        if (!SameText(expected[i], names[i]) && SameText(expected[i], singer.Title))
+                            names[i] = singer.Title;
+                }
+                return candidate;
             });
 
     internal static async Task<(QQMusicSearchResult? Candidate, bool Ambiguous)> FindCandidateAsync(
@@ -61,7 +74,9 @@ internal static class QQMusicCatalogLookup
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1500));
         var cleanedTitle = LyricsMatchPolicy.SearchTitleHint(request.Title);
-        var primaryArtist = LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators);
+        var primaryArtist = QQMusicDesktopCatalog.SearchArtist(request, compact: true);
+        if (SameText(primaryArtist, request.Artist))
+            primaryArtist = LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators);
         var queries = BuildSmartboxQueries(request, cleanedTitle, primaryArtist);
 
         try
@@ -134,7 +149,7 @@ internal static class QQMusicCatalogLookup
     {
         var list = new List<string>(2);
         var compact = LyricsSearch.HasLongCredits(request.Artist, request.ArtistSeparators);
-        var exact = $"{request.Title} {(compact ? primaryArtist : request.Artist)}".Trim();
+        var exact = $"{request.Title} {QQMusicDesktopCatalog.SearchArtist(request)}".Trim();
         var cleaned = $"{cleanedTitle} {primaryArtist}".Trim();
         if (compact) (exact, cleaned) = (cleaned, exact);
         if (exact.Length > 0) list.Add(exact);
@@ -181,7 +196,7 @@ internal static class QQMusicCatalogLookup
             var singers = text?.Split('/');
             if (SameArtists(request, singers, allowAlias)) return true;
             return singers is { Length: 4 } && expected.Length > singers.Length &&
-                singers.Zip(expected).All(pair => QQMusicDesktopCatalog.SameLabel(pair.First, pair.Second, allowAlias));
+                singers.Zip(expected).All(pair => QQMusicDesktopCatalog.SameArtist(pair.First, pair.Second, allowAlias));
         }
 
         return items.Where(s => !string.IsNullOrWhiteSpace(s.Mid) &&
@@ -204,7 +219,7 @@ internal static class QQMusicCatalogLookup
         var allowAlias = expectedMs is > 0 && request.MatchStrictness != LyricsMatchStrictness.Exact;
         return QQMusicDesktopCatalog.SameTitle(request, title, allowAlias, expectedMs, durationMs) &&
             SameArtists(request, artists, allowAlias) &&
-            (string.IsNullOrWhiteSpace(request.Album) || QQMusicDesktopCatalog.SameLabel(request.Album, album, allowAlias)) &&
+            (string.IsNullOrWhiteSpace(request.Album) || QQMusicDesktopCatalog.SameAlbum(request.Album, album, allowAlias)) &&
             (expectedMs is null || durationMs is > 0 && Math.Abs(durationMs.Value - expectedMs.Value) <= 2000);
     }
 
@@ -217,12 +232,12 @@ internal static class QQMusicCatalogLookup
     {
         if (singers is not { Length: > 0 })
             return false;
-        if (QQMusicDesktopCatalog.SameLabel(request.Artist, string.Join("/", singers), allowAlias))
+        if (QQMusicDesktopCatalog.SameLabel(request.Artist, string.Join("/", singers), false))
             return true;
 
         var separators = request.ArtistSeparators ?? ArtistSeparatorSettings.Default.Separators;
         var expected = ArtistSeparatorPolicy.Split(request.Artist, separators);
         return expected.Length == singers.Length &&
-            expected.Zip(singers, (exp, act) => QQMusicDesktopCatalog.SameLabel(exp, act, allowAlias)).All(match => match);
+            expected.Zip(singers, (exp, act) => QQMusicDesktopCatalog.SameArtist(exp, act, allowAlias)).All(match => match);
     }
 }

@@ -32,7 +32,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug618_LocalModeFollowsWindowsAndRejectsAReplacedTrack()
+    public async Task Bug701_LocalModeFollowsWindowsAndRejectsAReplacedTrack()
     {
         Seed();
         var player = new PlayerState();
@@ -48,7 +48,7 @@ public sealed partial class SpotifyTransportTests
     [DataRow(177.0, true)]
     [DataRow(176.0, false)]
     [DataRow(183.0, false)]
-    public async Task Bug614_DesktopClockCanOmitThreeSecondsFromTheSameTrack(double duration, bool accepted)
+    public async Task Bug697_DesktopClockCanOmitThreeSecondsFromTheSameTrack(double duration, bool accepted)
     {
         Seed();
         int writes = 0;
@@ -61,6 +61,179 @@ public sealed partial class SpotifyTransportTests
         var snapshot = Song with { Duration = duration, Artist = "One" };
         Assert.AreEqual(accepted, await Create(http).SendAsync("next", () => true, snapshot));
         Assert.AreEqual(accepted ? 1 : 0, writes);
+    }
+
+    [TestMethod]
+    [DataRow("zh-CN", 1)]
+    [DataRow("en-US", 2)]
+    public async Task Bug689_ChineseArtistSupportsTransportAndVerifiedLibraryOnTheSameRecording(string language, int reads)
+    {
+        Seed(scope: SpotifyAuthorization.Scope);
+        var song = Song with { Title = "音樂", Artist = "陳僖儀" };
+        var player = new PlayerState { Name = song.Title };
+        var commands = new List<string>();
+        var languages = new List<string>();
+        bool liked = false;
+        using var http = new HttpClient(new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/v1/me/player")
+            {
+                var header = request.Headers.AcceptLanguage.ToString();
+                languages.Add(header);
+                player.Artists = [header == "zh-CN" ? song.Artist : "Sita Chan"];
+                return Task.FromResult(player.Read());
+            }
+            Assert.AreEqual(0, request.Headers.AcceptLanguage.Count);
+            if (path == "/api/token") return Task.FromResult(Json(new { access_token = "token", expires_in = 3600 }));
+            if (path.StartsWith("/v1/me/library", StringComparison.Ordinal))
+            {
+                Assert.AreEqual(TrackUri, HttpUtility.ParseQueryString(request.RequestUri.Query)["uris"]);
+                if (request.Method == HttpMethod.Get) return Task.FromResult(Json(new[] { liked }));
+                Assert.AreEqual(HttpMethod.Put, request.Method);
+                liked = true;
+            }
+            else
+            {
+                Assert.AreEqual(LocalId, HttpUtility.ParseQueryString(request.RequestUri.Query)["device_id"]);
+                commands.Add(path);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }));
+        var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", language);
+        var track = await service.ReadTrackAsync(song);
+        Assert.IsNotNull(track);
+        Assert.AreEqual(reads, languages.Count);
+        Assert.AreEqual(language, languages[0]);
+        Assert.AreEqual(false, await service.ReadFavoriteAsync(song, track));
+        Assert.AreEqual(true, await service.SetFavoriteAsync(song, track, true, () => true));
+        foreach (var action in new[] { "pause", "play", "previous", "next" })
+            Assert.AreEqual(true, await service.SendAsync(action, () => true, song, track));
+        CollectionAssert.AreEqual(new[] { "/v1/me/player/pause", "/v1/me/player/play", "/v1/me/player/previous", "/v1/me/player/next" }, commands);
+        Assert.IsTrue(languages.Skip(1).All(l => l == "zh-CN"));
+    }
+
+    [TestMethod]
+    [DataRow("play")]
+    [DataRow("toggle")]
+    public async Task Bug689_IdleResumeWithDisplayedSongCanUseWindowsButNeverAStaleOrKnownRemoteSession(string action)
+    {
+        Seed();
+        var paused = Song with { IsPlaying = false };
+        bool selected = true;
+        Func<HttpResponseMessage> read = () => new(HttpStatusCode.NoContent);
+        using var http = PlayerHttp(() => read(), _ => throw new AssertFailedException("Unexpected Connect write"));
+        var service = Create(http);
+        Task<bool?> Resume() => service.SendAsync(action, () => selected, paused);
+        Assert.IsNull(await Resume());
+        read = () => new PlayerState { Device = Device(LocalId, active: false) }.Read();
+        Assert.IsNull(await Resume());
+        read = () => new PlayerState { Device = Device("phone") }.Read();
+        Assert.AreEqual(false, await Resume());
+        read = () => new(HttpStatusCode.NoContent);
+        Assert.AreEqual(false, await Resume());
+        read = () => new PlayerState { Device = Device(LocalId, restricted: true) }.Read();
+        Assert.IsNull(await Resume());
+        read = () => { selected = false; return new(HttpStatusCode.NoContent); };
+        Assert.AreEqual(false, await Resume());
+    }
+
+    [TestMethod]
+    [DataRow("track")]
+    [DataRow("device")]
+    [DataRow("idle")]
+    [DataRow("selection")]
+    [DataRow("unmatched")]
+    public async Task Bug689_LanguageRetryCannotApproveAnotherRecordingOrAnUnverifiedDesktop(string change)
+    {
+        Seed();
+        var song = Song with { Artist = "王菲" };
+        var player = new PlayerState { Artists = ["Faye Wong"] };
+        int reads = 0;
+        bool selected = true;
+        using var http = PlayerHttp(() =>
+        {
+            if (++reads == 2)
+            {
+                if (change != "unmatched") player.Artists = [song.Artist];
+                if (change == "track") player.Uri = "spotify:track:1234567890ABCDEFGHIJKM";
+                if (change == "device") player.Device = Device("other");
+                if (change == "idle") return new(HttpStatusCode.NoContent);
+                if (change == "selection") selected = false;
+            }
+            return player.Read();
+        }, _ => throw new AssertFailedException("No write after an inconclusive second read"));
+        var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "en-US");
+        Assert.AreEqual(false, await service.SendAsync("play", () => selected, song));
+        Assert.AreEqual(2, reads);
+    }
+
+    [TestMethod]
+    public async Task Bug689_LocalizedTitleRetryUsesOneReadAfterRefreshAndKeepsSeekAndRepeatOnTheSameUri()
+    {
+        Seed();
+        var player = new PlayerState { Name = "中文歌名" };
+        int grants = 0, writes = 0;
+        var languages = new List<string>();
+        using var http = new HttpClient(new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/token") return Task.FromResult(Json(new { access_token = "token" + ++grants, expires_in = 3600 }));
+            if (path == "/v1/me/player")
+            {
+                languages.Add(request.Headers.AcceptLanguage.ToString());
+                if (languages.Count == 1) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+                Assert.AreEqual("token2", request.Headers.Authorization!.Parameter);
+                if (languages[^1] != "zh-CN") player.Name = Song.Title;
+                return Task.FromResult(player.Read());
+            }
+            Assert.AreEqual(LocalId, HttpUtility.ParseQueryString(request.RequestUri.Query)["device_id"]);
+            if (path == "/v1/me/player/seek") player.Position = 30000;
+            else if (path == "/v1/me/player/repeat") player.Repeat = "context";
+            else Assert.Fail(path);
+            writes++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }));
+        var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "zh-CN");
+        var track = await service.ReadTrackAsync(Song);
+        Assert.IsNotNull(track);
+        Assert.AreEqual(2, grants);
+        Assert.AreEqual(3, languages.Count);
+        Assert.AreEqual(true, await service.SeekAsync(Song, 30, () => true, track));
+        Assert.AreEqual(MediaRepeatMode.All, (await service.CycleModeAsync(Song, track, () => true))?.Mode);
+        Assert.AreEqual(2, writes);
+        Assert.IsTrue(languages.Skip(2).All(string.IsNullOrEmpty));
+    }
+
+    [TestMethod]
+    public async Task Bug689_RestrictedDesktopKeepsOnlyEnabledSystemButtonsAndRejectsStaleAndUnconfirmedActions()
+    {
+        Seed();
+        var player = new PlayerState { Device = Device(LocalId, restricted: true) };
+        var song = Song with { CanPlayPause = true, CanSkipNext = true, CanSkipPrevious = false };
+        Func<HttpResponseMessage> read = player.Read;
+        int writes = 0;
+        using var http = PlayerHttp(() => read(), _ => { writes++; throw new HttpRequestException("reply lost"); });
+        var service = Create(http);
+        var track = await service.ReadTrackAsync(song);
+        Assert.IsNotNull(track);
+        Assert.IsTrue(track.CanPlayPause && track.CanSkipNext && !track.CanSkipPrevious);
+        Assert.IsNull(await service.SendAsync("pause", () => true, song, track));
+        player.Actions = new { disallows = new { skipping_next = true } };
+        Assert.AreEqual(false, await service.SendAsync("next", () => true, song, track));
+        player.Actions = new { };
+        player.Device = Local;
+        Assert.AreEqual(false, await service.SendAsync("next", () => true, song, track));
+        Assert.AreEqual(1, writes);
+        player.Device = Device(LocalId, active: false);
+        player.Uri = "spotify:track:1234567890ABCDEFGHIJKM";
+        Assert.AreEqual(false, await service.SendAsync("play", () => true, song, track));
+        foreach (var status in new[] { HttpStatusCode.NoContent, HttpStatusCode.Forbidden, HttpStatusCode.ServiceUnavailable })
+        {
+            read = () => new(status);
+            Assert.AreEqual(false, await service.SendAsync("next", () => true, song, track));
+        }
+        Assert.AreEqual(1, writes);
     }
 
     [TestMethod]
@@ -207,7 +380,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug615_LocalSkipRequiresVerifiedDeviceAndHonorsRestrictionsAcrossTrackChanges()
+    public async Task Bug698_LocalSkipRequiresVerifiedDeviceAndHonorsRestrictionsAcrossTrackChanges()
     {
         Seed();
         var player = new PlayerState { Actions = new { disallows = new { skipping_prev = true } } };
@@ -225,7 +398,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug620_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
+    public async Task Bug703_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
     {
         Seed();
         var player = new PlayerState();
@@ -249,7 +422,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug620_InactiveDesktopCanResumeUnlessRestricted()
+    public async Task Bug703_InactiveDesktopCanResumeUnlessRestricted()
     {
         Seed();
         var player = new PlayerState { Device = Device(LocalId, active: false) };
@@ -263,7 +436,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug616_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
+    public async Task Bug699_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
     {
         Seed();
         var player = new PlayerState { Actions = new { disallows = new { resuming = true } } };
@@ -281,7 +454,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug617_LocalSeekRequiresTheSameSeekableRecordingEvenWhenPaused()
+    public async Task Bug700_LocalSeekRequiresTheSameSeekableRecordingEvenWhenPaused()
     {
         Seed();
         var player = new PlayerState();

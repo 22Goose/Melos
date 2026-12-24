@@ -52,6 +52,8 @@ public static partial class NativeMethods
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_MOUSEHWHEEL = 0x020E;
     public const int MK_SHIFT = 0x0004;
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_OBJECT_FOCUS = 0x8005;
     public const uint EVENT_OBJECT_SHOW = 0x8002;
     public const uint EVENT_OBJECT_HIDE = 0x8003;
     public const uint EVENT_OBJECT_REORDER = 0x8004;
@@ -336,9 +338,6 @@ public static partial class NativeMethods
     public static partial uint GetWindowThreadProcessId(IntPtr hWnd, out int processId);
 
     [LibraryImport("user32.dll", SetLastError = true)]
-    public static partial IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-
-    [LibraryImport("user32.dll", SetLastError = true)]
     public static partial IntPtr GetParent(IntPtr hWnd);
 
     [LibraryImport("user32.dll", SetLastError = true)]
@@ -356,6 +355,10 @@ public static partial class NativeMethods
     /// <summary>获取当前前台窗口。 / Gets the current foreground window.</summary>
     [LibraryImport("user32.dll")]
     public static partial IntPtr GetForegroundWindow();
+
+    /// <summary>取得当前桌面窗口，用于识别顶层窗口的排序通知。/ Identifies the desktop that reports top-level window reordering.</summary>
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetDesktopWindow();
 
     /// <summary>判断窗口是否可见。 / Determines whether a window is visible.</summary>
     [LibraryImport("user32.dll")]

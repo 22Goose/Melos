@@ -16,7 +16,7 @@
   <p>
     <a href="https://github.com/Yourkaikai/Melos/releases/latest"><img src="https://img.shields.io/github/v/release/Yourkaikai/Melos?style=flat-square&label=Release&color=111111" alt="Latest Release"></a>
     <img src="https://img.shields.io/badge/Windows-10%201809%2B%20%2F%2011%20x64-27272A?style=flat-square" alt="Windows 10 1809+ / 11 x64">
-    <a href="COPYING"><img src="https://img.shields.io/github/license/Yourkaikai/Melos?style=flat-square&color=3F3F46" alt="License"></a>
+    <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3F3F46?style=flat-square" alt="GPL-3.0-or-later"></a>
     <a href="https://github.com/Yourkaikai/Melos/stargazers"><img src="https://img.shields.io/github/stars/Yourkaikai/Melos?style=flat-square&color=18181B" alt="Stars"></a>
     <a href="https://github.com/Yourkaikai/Melos/releases"><img src="https://img.shields.io/github/downloads/Yourkaikai/Melos/total?style=flat-square&label=Downloads&color=27272A" alt="Downloads"></a>
   </p>
@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe"><b>Direct Installer (V2.0.13)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe"><b>Direct Installer (V2.0.20)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.20">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -36,13 +36,14 @@
 
 </div>
 
-## Download Melos V2.0.13
+## Download Melos V2.0.20
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.13.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe) (121.7 MiB) | Per-user install by default, one-click updates in the app |
-| **Portable ZIP** | [Download `Melos-V2.0.13-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip) (144.9 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
-| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Choose `Melos-Setup-V2.0.13.exe`. Use GitHub if the mirror has not synced yet. |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.20.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe) (121.8 MiB) | Per-user install by default, one-click updates in the app |
+| **Portable ZIP** | [Download `Melos-V2.0.20-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip) (145.0 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
+| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.20.exe` is missing from the folder. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
@@ -85,18 +86,18 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V2.0.13.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
+1. **Install**: Run **`Melos-Setup-V2.0.20.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
 2. **Play a song** in one of the supported players listed below. Ordinary browser tabs do not take over the capsule automatically.
 3. **No song title?** Right-click the Melos tray icon and choose **Switch media source**. If a player is listed with a troubleshooting message, select that entry. Otherwise, choose **Can't see song title? Connection guide**. Follow the steps for your player, then select **Done, reconnect now**.
 
 <details>
 <summary><b>How do I check my download?</b></summary>
 
-The **V2.0.13 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.13 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13).
+The **V2.0.20 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.20 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.20).
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.13.exe -Algorithm SHA256
-# 1f01fc5ce7facca56f58012a7c5d2635e9e07965371a93c490e971d0e552cda5
+Get-FileHash .\Melos-Setup-V2.0.20.exe -Algorithm SHA256
+# 2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570
 ```
 
 A matching checksum confirms that the file contents agree. If the values differ or Windows blocks the installer, stop the installation, leave Windows protection enabled and report the filename and warning to the project.
@@ -126,6 +127,7 @@ Since V2.0 you can enable **Allow web browsers & other players** under **Setting
 | --- | --- | --- | :---: | :---: | :---: | --- |
 | **Spotify** | Windows SMTC | Enable *Show desktop overlay when using media keys* under *Settings → Display* if available. For favorites, use the desktop app, authorize a Premium account under **Media & alerts → Spotify Connect** in Melos and choose **Bind this PC**. | ✅ | ✅ | ✅ | Online synced |
 | **Apple Music (Windows)** | Windows SMTC | Microsoft Store app works out of the box; V1.3 fixes clock-drift lyric lag, pause/resume stalls, and adds Favorites. | ✅ | ✅ | ✅ | Online synced |
+| **iTunes (classic Windows app, preview)** | Windows media controls or the iTunes desktop interface | Start a song in iTunes. If it only shows podcasts and audiobooks, use Apple Music. Repeat and shuffle depend on the active playlist. | ✅ | ✅ | Seekable tracks with a timeline | Online matching |
 | **YouTube Music (PWA / Desktop)** | Windows SMTC (first-class) | Auto-detected; strips `- YouTube` / `Official MV` / `- Topic` noise, supports Favorites and manual source selection. | ✅ | ✅ | ✅ | Online synced |
 | **NetEase Cloud Music** | Windows SMTC (preferred) / caption fallback | In v3.x: Settings -> System -> check *Enable SMTC* and skip tracks. Silent SMTC transport + local Favorites & QR login. | ✅ | With SMTC | With SMTC | Online synced |
 | **QQ Music** | Windows SMTC | Settings -> General -> Notifications -> enable *Show System Media Transport Controls (SMTC)*; QR Favorites, 4-state repeat, and seek. | ✅ | ✅ | ✅ | QQ / Online synced |
@@ -154,16 +156,21 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ## Privacy and Security
 
+- When components are missing, you can uncheck the online installation option in Setup. It only runs completed downloads with a trusted signature from Microsoft Corporation. Some features may remain unavailable until you run Setup again while online.
+- **Settings → Lyrics → Choose lyrics** uses only enabled sources and the same song metadata as automatic matching. Up to 64 selections are kept locally as a recording fingerprint, source and entry ID. Selections contain no lyric text. Entries without a stable ID apply only to the current playback. Choose **Use automatic** to clear the current selection.
+
+- **China mirror** downloads the file through CNB and its distribution network. They receive your IP address and the file path. The website cannot read a file saved by your browser. You can check its SHA-256 against the release.
+- **Fast download** contacts third-party mirrors only when clicked (`v4.gh-proxy.org`, `cdn.gh-proxy.org`, `gh-proxy.com`). They receive your IP address, the public GitHub URL and the requested byte ranges. Requests omit credentials and the referring page. The browser checks the full SHA-256 before saving. You can resume in the same tab after a pause or interruption. Refreshing, closing or cancelling discards unfinished data.
 - Melos reads playback state and controls volume locally. It has no ads, telemetry or analytics.
 - After you choose **Download update**, Melos reuses a valid local installer when possible. Otherwise it may sample up to four sources in parallel, including third-party accelerators. They receive your IP address and the public installer URL. Melos reads up to 512 KiB per source and continues on the selected connection. It fetches the manifest only from official sources and verifies the full installer against its SHA-256 before installation.
-- Automatic update checks and online lyric sources are on by default. You can disable both in Settings. Lyric lookups may send track titles, artists, albums, durations or track IDs to providers. To stop automatic online lyric lookups, turn off every online lyric source. Hiding lyrics in the capsule alone still allows lookups.
+- Automatic update checks and online lyric sources are on by default. You can disable both in Settings. If none of the three GitHub endpoints supplies a valid update manifest, Melos tries its own CNB repository. The service receives your IP address, the file path and your Melos version. Update checks do not send listening history. Lyric lookups may send track titles, artists, albums, durations or track IDs to providers. To stop automatic online lyric lookups, turn off every online lyric source. Hiding lyrics in the capsule alone still allows lookups.
 - For missing or low-resolution covers, Melos may automatically query QQ Music or NetEase Cloud Music. Artwork lookup works independently of lyric sources and has no separate switch.
 - Favorites depend on the player and account access. NetEase can use local state from the desktop app or a QR sign-in. For QQ Music, sign in to the matching account by QR code or cookie. If Spotify Connect has no bundled client ID, create a Spotify Web API app, register the redirect URI shown in Settings and enter its client ID before completing OAuth in your browser. Sign-in and syncing contact the relevant music service.
 - Melos runs with current-user privileges. Report security issues privately via [SECURITY.md](SECURITY.md).
 
 ### Code signing policy
 
-The V2.0.13 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
+The V2.0.20 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
 
 - **Team roles**:
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -172,6 +179,8 @@ The V2.0.13 Windows installer is unsigned. For details about the signing program
 - **Privacy policy** — By default, Melos checks for updates and may request lyrics and cover art online. Account sign-in and syncing contact the relevant music service. See **Privacy and Security** above for the available controls.
 
 ## Building from Source
+
+Use the [V2.0.20 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.20.zip).
 
 You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run from the repository root:
 
@@ -205,12 +214,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Include your 
 
 ## License and Credits
 
-Melos is maintained by Yourkaikai under [GPL-3.0-or-later](COPYING). Upstream projects retain their original notices and licenses:
+Melos is maintained by Yourkaikai under [GPL-3.0-or-later](COPYING). Third-party code retains its original notices and licenses.
 
-- AF Media Bar by AmorFate under [MIT License](LICENSE). [Upstream repository](https://github.com/Fervent-Tempo/AF-Media-Bar) · [Upstream contributors](docs/contributors.json)
+- [MIT notice for included code](LICENSE)
 - FluentFlyout components under GPL-3.0-or-later. [FluentFlyout](https://github.com/unchihugo/FluentFlyout)
 - GradFlow shaders by Meer Bahadin under MIT License. [GradFlow](https://github.com/meerbahadin/gradflow) · [GradFlow license notice](src/AFMediaBar/Resources/Shaders/GradFlow-LICENSE.txt)
 
 ## Sponsorship
 
-Use the site's **Support Melos** dialog or the in-app **Support** page to support Melos. Upstream creator AmorFate accepts contributions on [Afdian](https://ifdian.net/a/amorfate).
+Use the site's **Support Melos** dialog or the in-app **Support** page to support Melos.

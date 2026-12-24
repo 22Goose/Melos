@@ -683,6 +683,14 @@ public sealed class SettingsPersistenceService : IDisposable
         };
         merged.LyricsSource = new LyricsSourceSettings(MergePriority(before.LyricsSource.EnabledSourceIds,
             after.LyricsSource.EnabledSourceIds, saved.LyricsSource.EnabledSourceIds, LyricsSourceCatalog.DefaultOrder));
+        // A choice made while the settings file was locked must not replace the
+        // whole list. Discard superseded entries only for recordings we edited.
+        var changedTracks = before.SongLyricsChoices.Except(after.SongLyricsChoices)
+            .Select(entry => entry.Track).ToHashSet(StringComparer.Ordinal);
+        merged.SongLyricsChoices = [
+            .. after.SongLyricsChoices.Except(before.SongLyricsChoices),
+            .. saved.SongLyricsChoices.Where(entry => !changedTracks.Contains(entry.Track))
+        ];
         merged.LyricsSecondaryLine = new LyricsSecondaryLineSettings(MergePriority(before.LyricsSecondaryLine.Order,
             after.LyricsSecondaryLine.Order, saved.LyricsSecondaryLine.Order, LyricsSecondaryLinePolicy.DefaultOrder));
         // RestComponentOrder and IdleComponents are complete layout choices. In particular,

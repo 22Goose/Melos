@@ -138,7 +138,8 @@ public static class RunningPlayerDiagnosticPolicy
         IReadOnlyCollection<string> discoveredSourceIds,
         SmtcSourceFilterSettings filterSettings,
         IReadOnlyCollection<string>? emptyTitleSessionSourceIds = null,
-        bool activeNetEaseIs32Bit = false)
+        bool activeNetEaseIs32Bit = false,
+        string? iTunesStatus = null)
     {
         if (runningProcessNames.Count == 0)
         {
@@ -179,7 +180,7 @@ public static class RunningPlayerDiagnosticPolicy
                 : null;
             // With no Windows session the desktop fallback respects the allow-list
             // before it ever reads a track. Offer the same unblock action in that case.
-            if (spec.PlayerId == "kugou" && normalizedFilter.Enabled &&
+            if ((spec.PlayerId is "kugou" or "itunes") && normalizedFilter.Enabled &&
                 !MediaSourceFilterPolicy.IsAllowed(spec.DefaultSourceId, normalizedFilter))
                 filteredSourceId ??= spec.DefaultSourceId;
             var filteredByAllowList = !string.IsNullOrWhiteSpace(filteredSourceId);
@@ -212,6 +213,16 @@ public static class RunningPlayerDiagnosticPolicy
                 !discoveredSourceIds.Any(id => MediaSourceKindPolicy.MatchesSourceId(id, spec.SourceTokens)))
             {
                 guideKey = NetEase32BitGuideKey;
+            }
+
+            if (spec.PlayerId == "itunes" && !filteredByAllowList && !connectedEmptyTitle)
+            {
+                guideKey = iTunesStatus switch
+                {
+                    "itunes.typeLibraryMissing" or "itunes.notRegistered" => "Media.Diagnostic.Guide.ITunesRepair",
+                    "itunes.accessDenied" => "Media.Diagnostic.Guide.ITunesPermissions",
+                    _ => guideKey
+                };
             }
 
             results.Add(new UnconnectedPlayerDiagnostic(
@@ -287,8 +298,8 @@ public sealed class RunningPlayerDiagnosticService
     {
         internal IReadOnlyList<UnconnectedPlayerDiagnostic> Evaluate(
             IReadOnlyCollection<string> active, IReadOnlyCollection<string> discovered,
-            SmtcSourceFilterSettings filter, IReadOnlyCollection<string>? empty) =>
-            RunningPlayerDiagnosticPolicy.Evaluate(Running, Audible, active, discovered, filter, empty, NetEase32);
+            SmtcSourceFilterSettings filter, IReadOnlyCollection<string>? empty, string? iTunesStatus = null) =>
+            RunningPlayerDiagnosticPolicy.Evaluate(Running, Audible, active, discovered, filter, empty, NetEase32, iTunesStatus);
     }
 
     internal Presence Scan()

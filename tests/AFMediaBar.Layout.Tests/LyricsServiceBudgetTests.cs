@@ -23,6 +23,99 @@ public sealed class LyricsServiceBudgetTests
         new(source, LyricDocument.Empty, score);
 
     [TestMethod]
+    public async Task Bug648_OnlyBorrowUnusedTimeForKugouWhenNoOtherSourceHits()
+    {
+        var release = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var solo = new LyricsService(new StubProvider("Kugou", _ => release.Task));
+        var only = solo.GetLyricsAsync(Request(), default);
+        CancellationToken pending = default;
+        var withBackup = new LyricsService(new StubProvider("Kugou", token =>
+        {
+            pending = token;
+            return release.Task;
+        }), new StubProvider("SodaMusic", _ => Task.FromResult<LyricsResult?>(Hit("SodaMusic", 85))));
+        var ready = await withBackup.GetLyricsAsync(Request(), default).WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.AreEqual("SodaMusic", ready?.Source);
+        Assert.IsTrue(pending.IsCancellationRequested);
+        Assert.IsFalse(only.IsCompleted);
+        release.SetResult(Hit("Kugou"));
+        Assert.AreEqual("Kugou", (await only)?.Source);
+    }
+
+    [TestMethod]
+    public async Task Bug648_CustomTimeoutAndTrackCancellationStillStopKugou()
+    {
+        var wait = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new StubProvider("Kugou", _ => wait.Task);
+        var custom = new LyricsService(PerSource, TimeSpan.FromSeconds(5), provider);
+        Assert.IsNull(await custom.GetLyricsAsync(Request(), default).WaitAsync(TimeSpan.FromSeconds(2)));
+        using var cancellation = new CancellationTokenSource();
+        var pending = new LyricsService(provider).GetLyricsAsync(Request(), cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        wait.SetResult(null);
+    }
+
+    [TestMethod]
+    public async Task Bug612_NativeQqWordsCanArriveWithoutQueryingFourOtherCatalogs()
+    {
+        var fallbackCalls = 0;
+        var words = new LyricsResult("QQMusic", LyricsTextParser.Parse(
+            "[1000,800]你(1000,400)好(1400,400)\n[3000,800]再(3000,400)见(3400,400)"), 85);
+        ILyricsProvider Backup(string id) => new StubProvider(id, _ =>
+        {
+            Interlocked.Increment(ref fallbackCalls);
+            return Task.FromResult<LyricsResult?>(null);
+        });
+        var service = new LyricsService(new StubProvider("QQMusic", async token =>
+        {
+            await Task.Delay(340, token);
+            return words;
+        }), Backup("NeteaseSearch"), Backup("Kugou"), Backup("SodaMusic"), Backup("LRCLIB"));
+
+        var result = await service.GetLyricsAsync(Request("Tencent.QQMusic"), CancellationToken.None);
+        Assert.AreSame(words, result);
+        Assert.AreEqual(0, fallbackCalls);
+    }
+
+    [TestMethod]
+    public async Task Bug612_NativeMissStartsBackupImmediatelyAndCancellationDoesNotStartIt()
+    {
+        var calls = 0;
+        var native = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new LyricsService(new StubProvider("QQMusic", _ => native.Task),
+            new StubProvider("Kugou", _ =>
+            {
+                calls++;
+                return Task.FromResult<LyricsResult?>(Hit("Kugou"));
+            }));
+        using var stop = new CancellationTokenSource();
+        var cancelled = service.GetLyricsAsync(Request("Tencent.QQMusic"), stop.Token);
+        stop.Cancel();
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => cancelled);
+        Assert.AreEqual(0, calls);
+        native.SetResult(null);
+        var retry = service.GetLyricsAsync(Request("Tencent.QQMusic"), CancellationToken.None);
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual("Kugou", (await retry)?.Source);
+    }
+
+    [TestMethod]
+    public async Task Bug612_ShortTotalBudgetStillLeavesTimeForBackupWhenQqStalls()
+    {
+        var native = new TaskCompletionSource<LyricsResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new LyricsService(TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(120),
+            new StubProvider("QQMusic", _ => native.Task),
+            new StubProvider("Kugou", _ => Task.FromResult<LyricsResult?>(Hit("Kugou"))));
+        try
+        {
+            var result = await service.GetLyricsAsync(Request("Tencent.QQMusic"), CancellationToken.None);
+            Assert.AreEqual("Kugou", result?.Source);
+        }
+        finally { native.TrySetResult(null); }
+    }
+
+    [TestMethod]
     [DataRow(2, 100, "Kugou")]
     [DataRow(280, 100, "QQMusic")]
     [DataRow(2, 70, "QQMusic")]

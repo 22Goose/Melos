@@ -207,6 +207,46 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.CapsuleTrackPreview.Description}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Title="{DynamicResource Loc.Interaction.Row.CapsuleTrackPreview.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.CapsuleTrackPreview.Title}"
+                                IsChecked="{Binding ViewModel.CapsuleTrackPreviewEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.KeepTaskbarCapsule.Description}"
+                            Icon="{ui:SymbolIcon DesktopArrowRight24}"
+                            Title="{DynamicResource Loc.Interaction.Row.KeepTaskbarCapsule.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.KeepTaskbarCapsule.Title}"
+                                IsChecked="{Binding ViewModel.KeepTaskbarCapsuleEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.DesktopPointerAvoidance.Description}"
+                            Icon="{ui:SymbolIcon CursorClick24}"
+                            Title="{DynamicResource Loc.Interaction.Row.DesktopPointerAvoidance.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.DesktopPointerAvoidance.Title}"
+                                IsChecked="{Binding ViewModel.DesktopPointerAvoidanceEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.ShiftRightClickSettings.Description}"
+                            Icon="{ui:SymbolIcon Keyboard24}"
+                            Title="{DynamicResource Loc.Interaction.Row.ShiftRightClickSettings.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.ShiftRightClickSettings.Title}"
+                                IsChecked="{Binding ViewModel.ShiftRightClickSettingsEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
                             Description="{Binding ViewModel.PrimaryWheelGuide}"
                             Icon="{ui:SymbolIcon Cursor24}"
                             Title="{DynamicResource Loc.Interaction.Wheel.Primary.Title}">
@@ -243,6 +283,39 @@
                 </components:SettingsGroup>
 
                 <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
+                    Header="{DynamicResource Loc.Interaction.Group.DesktopFocus}" Icon="{ui:SymbolIcon Window24}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.DesktopCardPositionLocked.Description}"
+                            Icon="{ui:SymbolIcon LockClosed24}"
+                            Title="{DynamicResource Loc.Interaction.Row.DesktopCardPositionLocked.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.DesktopCardPositionLocked.Title}"
+                                IsChecked="{Binding ViewModel.DesktopCardPositionLocked, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.DesktopCardClickThrough.Description}"
+                            Icon="{ui:SymbolIcon CursorClick24}"
+                            Title="{DynamicResource Loc.Interaction.Row.DesktopCardClickThrough.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.DesktopCardClickThrough.Title}"
+                                IsChecked="{Binding ViewModel.DesktopCardClickThrough, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.FocusKeepScreenOn.Description}"
+                            Icon="{ui:SymbolIcon Desktop24}"
+                            Title="{DynamicResource Loc.Interaction.Row.FocusKeepScreenOn.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.FocusKeepScreenOn.Title}"
+                                IsChecked="{Binding ViewModel.FocusKeepScreenOn, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup Style="{StaticResource AfSettingsFoldoutStyle}"
                     Header="{DynamicResource Loc.Common.TrayIcon}" Icon="{ui:SymbolIcon Apps24}">
                     <StackPanel>
                         <components:SettingsDiagram Margin="0,0,0,12" x:Name="TrayGestureDiagram" Kind="TrayOverflow" ButtonBase.Click="ChooseClickAction" />
@@ -262,6 +335,16 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.TrayAction.OpenContextMenu}" Tag="{x:Static settings:TrayClickAction.OpenContextMenu}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:TrayClickAction.Disabled}" />
                             </ComboBox>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.TrayTrackPreview.Description}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Title="{DynamicResource Loc.Interaction.Row.TrayTrackPreview.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.TrayTrackPreview.Title}"
+                                IsChecked="{Binding ViewModel.TrayTrackPreviewEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
 
                         <components:SettingsRow

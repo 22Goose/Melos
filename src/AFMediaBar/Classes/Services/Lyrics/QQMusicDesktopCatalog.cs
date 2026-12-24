@@ -120,16 +120,36 @@ internal static class QQMusicDesktopCatalog
         SearchLabel(request.Title, allowHanOnly: !string.IsNullOrWhiteSpace(request.Album) &&
             request.MatchStrictness != LyricsMatchStrictness.Exact && LyricsSearch.ToDurationMilliseconds(request.DurationSeconds) is > 0);
 
-    private static string SearchArtist(LyricsRequest request) =>
-        LyricsSearch.HasLongCredits(request.Artist, request.ArtistSeparators)
-            ? LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators) : SearchLabel(request.Artist);
+    internal static string SearchArtist(LyricsRequest request, bool compact = false)
+    {
+        var artists = ArtistSeparatorPolicy.Split(request.Artist,
+            request.ArtistSeparators ?? ArtistSeparatorSettings.Default.Separators);
+        if (artists.Length > 4)
+            return ArtistName(LyricsSearch.CleanArtist(request.Artist, request.ArtistSeparators));
+        // A short query helps QQ find the actual performer after label credits.
+        // Selection below still checks every credit, including the labels.
+        var primary = artists.Select(ArtistName).ToArray();
+        if (primary.SequenceEqual(artists.Select(Normalize)))
+            return Normalize(request.Artist);
+        return compact ? primary[^1] : string.Join(" ", primary);
+    }
+
+    // These two QQ label credits precede the sole vocalist on Key soundtrack
+    // releases. Never infer that an arbitrary multi-artist credit is a label.
+    internal static string? SoundtrackVocalist(string? artist, IReadOnlyList<string>? separators)
+    {
+        if (artist?.StartsWith("VISUAL ARTS", StringComparison.OrdinalIgnoreCase) != true) return null;
+        var names = ArtistSeparatorPolicy.Split(artist, separators ?? ArtistSeparatorSettings.Default.Separators);
+        return names.Length == 3 && SameArtist("VISUAL ARTS", names[0], false) &&
+               SameArtist("Key Sounds Label", names[1], true) ? ArtistName(names[2]) : null;
+    }
 
     internal static string BuildQuery(LyricsRequest request) => string.Join(" ",
         new[] { SearchTitle(request), SearchArtist(request), SearchLabel(request.Album) }
             .Where(text => text.Length != 0));
 
     internal static string BuildAlbumFreeQuery(LyricsRequest request) => string.Join(" ",
-        new[] { LyricsMatchPolicy.SearchTitleHint(request.Title), SearchArtist(request) }
+        new[] { LyricsMatchPolicy.SearchTitleHint(request.Title), SearchArtist(request, compact: true) }
             .Where(text => text.Length != 0));
 
     internal static (QQMusicSearchResult? Candidate, bool Ambiguous) SelectRecording(
@@ -146,18 +166,22 @@ internal static class QQMusicDesktopCatalog
             song.Id > 0 && song.Interval is >= 0 and <= int.MaxValue / 1000 && !string.IsNullOrWhiteSpace(song.Mid) &&
             SameTitle(request, song.Title, allowAlias, duration, song.Interval * 1000d) &&
             song.Album is { } album &&
-            (SameLabel(request.Album, album.Title, allowAlias) ||
-             SameLabel(request.Album, album.Name, allowAlias)) &&
+            (SameAlbum(request.Album, album.Title, allowAlias) ||
+             SameAlbum(request.Album, album.Name, allowAlias)) &&
             song.Singer is { Length: > 0 } singers &&
-            (SameLabel(request.Artist, string.Join("/", singers.Select(singer => singer.Name)), allowAlias) ||
+            (SameLabel(request.Artist, string.Join("/", singers.Select(singer => singer.Name)), false) ||
              requestArtists.Length == singers.Length && requestArtists.Zip(singers,
-                 (expected, singer) => SameLabel(expected, singer.Title, allowAlias) ||
-                                       SameLabel(expected, singer.Name, allowAlias)).All(static same => same)) &&
+                 (expected, singer) => SameArtist(expected, singer.Title, allowAlias) ||
+                                       SameArtist(expected, singer.Name, allowAlias)).All(static same => same)) &&
             (duration is null || song.Interval > 0 && Math.Abs(song.Interval * 1000d - duration.Value) <= 2000))
             .ToArray();
 
-        // The track number only has meaning within a verified album. Some releases omit it entirely.
-        if (request.QQTrackNumber > 0 && matches.Any(song => song.TrackNumber > 0))
+        // The player and a multi-disc catalog may count tracks differently. A number
+        // breaks ties; never let it veto a single, independently timed recording.
+        var uniqueTimedMatch = request.MatchStrictness == LyricsMatchStrictness.Balanced && duration is > 0 &&
+            matches.Length > 0 && matches.All(song => song.Id == matches[0].Id && song.Mid == matches[0].Mid &&
+                Math.Abs(song.Interval * 1000d - duration.Value) < 1500);
+        if (!uniqueTimedMatch && request.QQTrackNumber > 0 && matches.Any(song => song.TrackNumber > 0))
         {
             matches = matches.Where(song => song.TrackNumber == request.QQTrackNumber).ToArray();
             if (matches.Length == 0)
@@ -182,6 +206,40 @@ internal static class QQMusicDesktopCatalog
     }
 
     private static string Normalize(string? text) => (text ?? "").Trim().Normalize(NormalizationForm.FormKC);
+
+    private static string AlbumName(string? name) => name?.Contains('/') == true
+        ? string.Join("/", name.Split('/', StringSplitOptions.TrimEntries)) : name ?? "";
+
+    internal static bool SameAlbum(string? expected, string? actual, bool allowAlias) =>
+        SameLabel(AlbumName(expected), AlbumName(actual), allowAlias);
+
+    internal static bool SameArtist(string? expected, string? actual, bool allowAlias)
+    {
+        var left = Normalize(expected);
+        var right = Normalize(actual);
+        if (left.Length == 0 || right.Length == 0) return false;
+        if (left.Equals(right, StringComparison.OrdinalIgnoreCase)) return true;
+        return allowAlias && (ArtistName(left).Equals(right, StringComparison.OrdinalIgnoreCase) ||
+                              ArtistName(right).Equals(left, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Readings belong to individual singer fields only. A title or an album
+    // ending in Japanese text can identify a different recording.
+    private static string ArtistName(string text)
+    {
+        var normalized = Normalize(text);
+        var parts = TranslatedLabel.Match(normalized);
+        if (!parts.Success) return normalized;
+        var primary = parts.Groups[1].Value.TrimEnd();
+        var reading = parts.Groups[2].Value.Trim();
+        var original = GetScript(primary);
+        var alias = GetScript(reading);
+        if (primary.IndexOfAny(['(', ')']) >= 0 || original == LabelScript.Unknown ||
+            alias == LabelScript.Unknown || original == alias ||
+            LyricsMatchPolicy.IsVersionLabel(reading) || reading.Equals("DJ", StringComparison.OrdinalIgnoreCase))
+            return normalized;
+        return primary;
+    }
 
     // Both callers also verify every artist and the album when the player supplies it.
     // A Kanji-only title is never evidence for removing a suffix on an artist or album.
@@ -237,7 +295,7 @@ internal static class QQMusicDesktopCatalog
         "라이브", "버전", "반주", "커버", "리믹스", "연주", "무반주"
     ];
 
-    private enum LabelScript { Unknown, Latin, Korean, Han }
+    private enum LabelScript { Unknown, Latin, Korean, Han, Japanese }
 
     private static LabelScript GetScript(string text)
     {
@@ -248,10 +306,13 @@ internal static class QQMusicDesktopCatalog
             var script = ch switch
             {
                 >= '\uac00' and <= '\ud7a3' => LabelScript.Korean,
+                >= '\u3041' and <= '\u3096' or >= '\u30a1' and <= '\u30fa' or '\u30fc' => LabelScript.Japanese,
                 >= '\u3400' and <= '\u9fff' => LabelScript.Han,
                 >= 'A' and <= 'Z' or >= 'a' and <= 'z' => LabelScript.Latin,
                 _ => LabelScript.Unknown
             };
+            if (script == LabelScript.Han && result == LabelScript.Japanese) continue;
+            if (script == LabelScript.Japanese && result == LabelScript.Han) result = LabelScript.Japanese;
             if (script == LabelScript.Unknown || result != LabelScript.Unknown && result != script)
                 return LabelScript.Unknown;
             result = script;
