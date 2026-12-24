@@ -30,6 +30,45 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private volatile bool _knownRemote;
     private volatile Playback? _localPlayback;
 
+    // Negative evidence survives an inconclusive read. Missing metadata is not a reason to
+    // queue a Windows command behind the Web API. Never fall through after dispatch.
+    private volatile Playback? _desktopPolicy;
+
+    internal bool AllowsDesktopCommand(MediaSnapshot snapshot, string action)
+    {
+        if (_knownRemote || !snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId)) return false;
+        var policy = _desktopPolicy;
+        if (policy is null || policy.Device?.Id != _connection?.DeviceId) return true;
+        if (policy.Device?.IsRestricted == true) return false;
+        if (policy.Item is { Name.Length: > 0 } item && !SameText(item.Name, snapshot.Title)) return true;
+        // Connect normally disallows resuming while playing (and pausing while paused).
+        // That tells us nothing about a newer, opposite Windows state.
+        if (action == "resuming" && policy.IsPlaying == true || action == "pausing" && policy.IsPlaying == false)
+            return true;
+        return !policy.Blocks(action);
+    }
+
+    internal bool AllowsModeChange(MediaSnapshot snapshot, MediaRepeatMode mode, MediaRepeatMode next)
+    {
+        if (SystemPlaybackModePolicy.IsShuffle(mode) != SystemPlaybackModePolicy.IsShuffle(next))
+            return AllowsDesktopCommand(snapshot, "toggling_shuffle");
+        var from = SystemPlaybackModePolicy.Repeat(mode);
+        var to = SystemPlaybackModePolicy.Repeat(next);
+        return (from != Windows.Media.MediaPlaybackAutoRepeatMode.Track && to != Windows.Media.MediaPlaybackAutoRepeatMode.Track ||
+                AllowsDesktopCommand(snapshot, "toggling_repeat_track")) &&
+               (from != Windows.Media.MediaPlaybackAutoRepeatMode.List && to != Windows.Media.MediaPlaybackAutoRepeatMode.List ||
+                AllowsDesktopCommand(snapshot, "toggling_repeat_context"));
+    }
+
+    internal async Task<bool> DispatchDesktopAsync(MediaSnapshot snapshot, string action,
+        Func<bool> current, Func<Task<bool>>? windows, Func<Task<bool>> connect)
+    {
+        if (!current() || !AllowsDesktopCommand(snapshot, action)) return false;
+        if (windows is null) return await connect();
+        try { return await windows(); }
+        catch (TimeoutException) { return false; }
+    }
+
     internal MediaRepeatMode? LocalModeTarget(MediaSnapshot snapshot, SpotifyTrackState expected, MediaRepeatMode current)
     {
         var local = _localPlayback;
@@ -298,7 +337,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (response.StatusCode != HttpStatusCode.OK) return default;
 
             var playback = await response.Content.ReadFromJsonAsync<Playback>(Json).ConfigureAwait(false);
-            if (playback?.Device is not { } device) return default;
+            if (stillSelected?.Invoke() == false || playback?.Device is not { } device) return default;
             // The Windows media session can also control a remote Connect device.
             // An inconclusive response, including 204, must not forget that device.
             if (device.Id != pinned || !IsThisComputer(device))
@@ -310,6 +349,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 return default;
             }
             if (retryUri is not null && playback.Item?.Uri != retryUri) return default;
+            _desktopPolicy = playback;
             if (device.IsActive != true)
             {
                 if (device.IsActive != false || retryUri is not null || playback.Blocks("resuming")) return default;
@@ -389,6 +429,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             _cachedTrack = null;
             _verifiedIdle = null;
             _localPlayback = null;
+            _desktopPolicy = null;
             _connectionGeneration++;
             ConnectionChanged?.Invoke();
         }

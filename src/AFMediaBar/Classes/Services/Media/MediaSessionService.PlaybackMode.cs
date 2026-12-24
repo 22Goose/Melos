@@ -5,6 +5,8 @@ namespace AFMediaBar.Classes.Services;
 
 public sealed partial class MediaSessionService
 {
+    private long _spotifyRevision;
+    private readonly SemaphoreSlim _spotifyModeClicks = new(1, 1);
     private readonly SemaphoreSlim _nativeModeAccess = new(1, 1);
     private string? _nativeModeSource;
     private MediaRepeatMode _nativeMode;
@@ -44,6 +46,7 @@ public sealed partial class MediaSessionService
         lock (_publishGate)
         {
             if (_isDisposed || CurrentSnapshot is not { } snapshot || !SpotifyTransport.IsDesktopSource(snapshot.SourceId)) return;
+            Interlocked.Increment(ref _spotifyRevision);
             _spotifyTrack = null;
             _spotifySeekClock = null;
             _spotifyReadAt = default;
@@ -127,6 +130,43 @@ public sealed partial class MediaSessionService
             CurrentSnapshot is { IsConnected: true, CanChangeRepeat: true } latest && latest.SourceId == displayedSource;
         if (CurrentSnapshot is not { } current || !StillSelected()) return;
 
+        if (SpotifyTransport.IsDesktopSource(displayedSource))
+        {
+            // Polls hold _nativeModeAccess across HTTP. Serialize Windows clicks separately.
+            await _spotifyModeClicks.WaitAsync();
+            try
+            {
+                if (!StillSelected() || !HasUniqueSpotifySession || !IsDisplayedRecording(current) ||
+                    !TryGetSelectedControlSession(out var control) || control.GetPlaybackInfo() is not { Controls: { } controls } info)
+                    return;
+                var mode = SystemPlaybackModePolicy.From(info.AutoRepeatMode, info.IsShuffleActive);
+                bool repeat = controls.IsRepeatEnabled && info.AutoRepeatMode.HasValue;
+                bool shuffle = controls.IsShuffleEnabled && info.IsShuffleActive.HasValue;
+                var next = repeat && shuffle && _spotifyTrack is { } known
+                    ? SpotifyTransport.Current.LocalModeTarget(current, known, mode) ?? SystemPlaybackModePolicy.Next(mode, repeat, shuffle)
+                    : SystemPlaybackModePolicy.Next(mode, repeat, shuffle);
+                if (next != mode)
+                {
+                    bool Current() => StillSelected() && HasUniqueSpotifySession && IsDisplayedRecording(current) &&
+                        TryGetSelectedControlSession(out var live) && ReferenceEquals(live, control);
+                    if (!Current() || !SpotifyTransport.Current.AllowsModeChange(current, mode, next)) return;
+                    var accepted = await SetSystemModeAsync(control, mode, next);
+                    AppLogService.Current?.Info("Transport", $"Spotify mode route=selected-smtc target={next} accepted={accepted}");
+                    if (!accepted) return;
+                    for (int i = 0; i < 12 && Current(); i++)
+                    {
+                        var state = control.GetPlaybackInfo();
+                        if (SystemPlaybackModePolicy.From(state?.AutoRepeatMode, state?.IsShuffleActive) == next) break;
+                        await Task.Delay(40);
+                    }
+                    if (Current()) ScheduleRefresh();
+                    return;
+                }
+                if (!ObservesPlaybackMode(displayedSource)) return;
+            }
+            finally { _spotifyModeClicks.Release(); }
+        }
+
         // Native-mode sources (NetEase standalone "cloudmusic" or SMTC "cloudmusic.exe", QQ, Kugou) route to their dedicated
         // native playback-mode controller instead of falling into the default IMediaSourceProvider.TryCycleRepeatModeAsync() no-op.
         var repeatProvider = MediaRepeatAvailability.ShouldUseProviderRepeatControl(displayedSource)
@@ -180,36 +220,6 @@ public sealed partial class MediaSessionService
                 var expected = _spotifyTrack ?? await RefreshSpotifyTrackAsync(displayed);
                 if (expected is null || !StillSelected()) return;
                 if (!HasUniqueSpotifySession || !IsDisplayedRecording(displayed)) return;
-                if (TryGetSelectedControlSession(out var control) &&
-                    control.GetPlaybackInfo() is { AutoRepeatMode: { } repeat, IsShuffleActive: { } shuffle } info &&
-                    (info.PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused ||
-                     _playerDiagnostics is not null && await Task.Run(() => _playerDiagnostics.HasActiveAudioSession("Spotify"))))
-                {
-                    bool Current() => StillSelected() && IsDisplayedRecording(displayed) && HasUniqueSpotifySession &&
-                        TryGetSelectedControlSession(out var live) && ReferenceEquals(live, control);
-                    if (!Current()) return;
-                    var modeNow = SystemPlaybackModePolicy.From(repeat, shuffle);
-                    if (SpotifyTransport.Current.LocalModeTarget(displayed, expected, modeNow) is { } next &&
-                        (SystemPlaybackModePolicy.IsShuffle(next) != shuffle
-                            ? info.Controls.IsShuffleEnabled : info.Controls.IsRepeatEnabled))
-                    {
-                        var accepted = await SetSystemModeAsync(control, modeNow, next);
-                        AppLogService.Current?.Info("Transport", $"Spotify mode route=selected-smtc target={next} accepted={accepted}");
-                        if (accepted)
-                        {
-                            // Wait for the local event before a second click can advance the same switch.
-                            for (int i = 0; i < 12 && Current(); i++)
-                            {
-                                var state = control.GetPlaybackInfo();
-                                if (SystemPlaybackModePolicy.From(state?.AutoRepeatMode, state?.IsShuffleActive) == next) break;
-                                await Task.Delay(40);
-                            }
-                            if (Current()) ScheduleRefresh();
-                            return;
-                        }
-                        if (!Current()) return;
-                    }
-                }
                 var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => StillSelected() && IsDisplayedRecording(displayed));
                 if (StillSelected()) PublishSpotifyTrack(displayed, actual);
                 return;
@@ -371,8 +381,13 @@ public sealed partial class MediaSessionService
 
     private async Task<SpotifyTrackState?> RefreshSpotifyTrackAsync(MediaSnapshot snapshot)
     {
+        var version = _transportSourceVersion;
+        var revision = Volatile.Read(ref _spotifyRevision);
+        bool Current() => revision == Volatile.Read(ref _spotifyRevision) && !_isDisposed &&
+            version == _transportSourceVersion;
         var actual = _catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource)
-            ? await SpotifyTransport.Current.ReadTrackAsync(snapshot) : null;
+            ? await SpotifyTransport.Current.ReadTrackAsync(snapshot, Current) : null;
+        if (!Current() || !HasUniqueSpotifySession || !IsDisplayedRecording(snapshot)) return null;
         PublishSpotifyTrack(snapshot, actual);
         return actual;
     }
@@ -406,6 +421,7 @@ public sealed partial class MediaSessionService
         lock (_publishGate)
         {
             if (!IsDisplayedRecording(expected)) return;
+            Interlocked.Increment(ref _spotifyRevision);
             _spotifyTrack = actual;
             _spotifyReadAt = DateTimeOffset.UtcNow;
             result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
