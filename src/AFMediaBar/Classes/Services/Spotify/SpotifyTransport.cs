@@ -25,7 +25,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private string? _accessToken;
     private DateTimeOffset _expiresAt, _rateLimitUntil;
     private string _playerLanguage = playerLanguage ?? CultureInfo.CurrentUICulture.Name;
-    private sealed record IdleRead((string Source, string Title, string Artist) Track, string Device, long Generation);
+    private sealed record IdleRead(RecordingKey Track, string Device, long Generation);
     private volatile IdleRead? _verifiedIdle;
     private volatile bool _knownRemote;
     private volatile Playback? _localPlayback;
@@ -89,7 +89,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         else if (track is not null && (track.DeviceId != pinned || track.ConnectionGeneration != _connectionGeneration))
             reason = "binding-changed";
         else if (local is null && _verifiedIdle is { } idle && idle.Device == pinned &&
-            idle.Generation == _connectionGeneration && idle.Track == TrackKey(snapshot))
+            idle.Generation == _connectionGeneration && idle.Track.Matches(snapshot))
         {
             // Connect can drop the active player during a long pause.
             reason = "connect-unavailable";

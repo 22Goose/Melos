@@ -482,6 +482,44 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    [DataRow(240d, false, false)]
+    [DataRow(240d, true, false)]
+    [DataRow(177d, false, true)]
+    [DataRow(183d, false, true)]
+    [DataRow(0d, false, true)]
+    public async Task Bug721_IdleAndReadCacheDistinguishSameNameEditions(double duration, bool late, bool compatible)
+    {
+        Seed();
+        var reply = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        using var http = new HttpClient(new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/token")
+                return Task.FromResult(Json(new { access_token = "token", expires_in = 3600 }));
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            if (++reads > 1)
+                return Task.FromResult(new PlayerState { Device = Device("other", "Phone", "Smartphone") }.Read());
+            started.SetResult();
+            return reply.Task;
+        }));
+        var service = Create(http);
+        var b = Song with { Duration = duration };
+        var a = service.ReadTrackAsync(Song);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (late) Assert.IsFalse(service.CanResumeLocally(null, b, out _));
+        reply.SetResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        Assert.IsNull(await a);
+        Assert.IsTrue(service.CanResumeLocally(null, Song, out _));
+        bool idle = service.CanResumeLocally(null, b, out _);
+        Assert.IsNull(await service.ReadTrackAsync(b));
+        Assert.AreEqual(compatible ? 1 : 2, reads, "A distinct edition must query the device again.");
+        Assert.AreEqual(compatible, idle, "An idle response belongs only to a compatible recording.");
+        Assert.AreEqual(compatible, service.CanResumeLocally(null, b, out var reason));
+        if (!compatible) Assert.AreEqual("known-remote", reason);
+    }
+
+    [TestMethod]
     public async Task Bug718_SameSongNeedsFreshEvidenceAfterFailedRecheckOrDisconnect()
     {
         Seed();

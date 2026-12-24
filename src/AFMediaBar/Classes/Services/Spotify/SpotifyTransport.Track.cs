@@ -46,7 +46,7 @@ internal sealed partial class SpotifyTransport
 {
     private const string Library = "https://api.spotify.com/v1/me/library";
     private long _connectionGeneration;
-    private (string Source, string Title, string Artist) _trackCacheKey;
+    private RecordingKey _trackCacheKey;
     private DateTimeOffset _trackCacheUntil, _favoriteCacheUntil;
     private SpotifyTrackState? _cachedTrack;
     private string? _favoriteUri;
@@ -167,20 +167,30 @@ internal sealed partial class SpotifyTransport
         return _favorite;
     }
 
-    private static (string, string, string) TrackKey(MediaSnapshot snapshot) =>
-        (snapshot.SourceId, snapshot.Title, snapshot.Artist);
+    private readonly record struct RecordingKey(string Source, string Title, string Artist, double Duration)
+    {
+        internal bool Matches(MediaSnapshot snapshot)
+        {
+            if (Source != snapshot.SourceId || Title != snapshot.Title || Artist != snapshot.Artist) return false;
+            // Either desktop observation can be the shorter clock (BUG-704).
+            return Duration <= 0 || snapshot.Duration <= 0 ||
+                CompatibleClockDifference(Math.Abs(Duration - snapshot.Duration));
+        }
+    }
+
+    private static RecordingKey TrackKey(MediaSnapshot snapshot) =>
+        new(snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.Duration);
 
     private SpotifyTrackState? LastObservedTrack(MediaSnapshot snapshot) =>
-        _trackCacheKey == TrackKey(snapshot) ? _cachedTrack : null;
+        _trackCacheKey.Matches(snapshot) ? _cachedTrack : null;
 
     private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh, Func<bool>? current = null)
     {
         if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is not { Length: > 0 } pinned)
             return null;
         if (current?.Invoke() == false) return null;
-        var key = TrackKey(snapshot);
-        if (!fresh && _trackCacheKey == key && _trackCacheUntil > DateTimeOffset.UtcNow) return _cachedTrack;
-        _trackCacheKey = key;
+        if (!fresh && _trackCacheKey.Matches(snapshot) && _trackCacheUntil > DateTimeOffset.UtcNow) return _cachedTrack;
+        _trackCacheKey = TrackKey(snapshot);
         _cachedTrack = null;
         _trackCacheUntil = DateTimeOffset.UtcNow.AddSeconds(5);
         var read = await ReadPlayerLockedAsync(pinned, snapshot, current).ConfigureAwait(false);
@@ -203,11 +213,11 @@ internal sealed partial class SpotifyTransport
 
     // BUG-704: during playback the desktop SMTC clock can exclude exactly
     // three seconds included in Spotify's duration_ms. Pausing restores the full length.
-    private static bool DurationMatches(double desktop, int apiMilliseconds)
-    {
-        double difference = apiMilliseconds / 1000d - desktop;
-        return Math.Abs(difference) <= 2 || Math.Abs(difference - 3) <= 0.05;
-    }
+    private static bool CompatibleClockDifference(double difference) =>
+        Math.Abs(difference) <= 2 || Math.Abs(difference - 3) <= 0.05;
+
+    private static bool DurationMatches(double desktop, int apiMilliseconds) =>
+        CompatibleClockDifference(apiMilliseconds / 1000d - desktop);
 
     private static bool IsTrackCandidate(MediaSnapshot snapshot, Playback state) =>
         snapshot.IsConnected && IsDesktopSource(snapshot.SourceId) && state.Device?.Id is { Length: > 0 } &&
