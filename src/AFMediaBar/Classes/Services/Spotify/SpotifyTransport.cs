@@ -22,7 +22,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private volatile SpotifyConnection? _connection = store.Load();
     private string? _accessToken;
     private DateTimeOffset _expiresAt, _rateLimitUntil;
-    private bool _knownRemote;
+    private volatile bool _knownRemote;
     private volatile Playback? _localPlayback;
 
     internal MediaRepeatMode? LocalModeTarget(MediaSnapshot snapshot, SpotifyTrackState expected, MediaRepeatMode current)
@@ -33,6 +33,31 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             return null;
         var next = NextMode(local, current);
         return next == current ? null : next;
+    }
+
+    // Only for a unique, selected Windows session that explicitly reports Paused.
+    internal bool CanResumeLocally(SpotifyTrackState? track, MediaSnapshot snapshot, out string reason)
+    {
+        var local = _localPlayback;
+        if (_knownRemote) reason = "known-remote";
+        else if (_connection?.DeviceId is not { Length: > 0 } pinned) reason = "unbound";
+        else if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId)) reason = "source-changed";
+        else if (track is not null && (track.DeviceId != pinned || track.ConnectionGeneration != _connectionGeneration))
+            reason = "binding-changed";
+        else if (local is null)
+        {
+            // Connect can drop the active player during a long pause.
+            reason = "connect-unavailable";
+            return true;
+        }
+        else if (local.Device?.IsRestricted != false) reason = "restricted";
+        else if (CanControlLocally("play", track, snapshot))
+        {
+            reason = "verified-local";
+            return true;
+        }
+        else reason = "track-or-capability-mismatch";
+        return false;
     }
 
     internal bool CanControlLocally(string action, SpotifyTrackState? track, MediaSnapshot snapshot)
@@ -176,14 +201,14 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (!stillSelected()) return false;
             if (token is null) return snapshot is null ? LocalFallback : false;
             expectedTrack ??= snapshot is null ? null : LastObservedTrack(snapshot);
-            var playback = await ReadLocalPlayerAsync(token, pinned).ConfigureAwait(false);
+            var playback = await ReadLocalPlayerAsync(token, pinned, action == "play").ConfigureAwait(false);
             // A 401 on the preflight GET invalidates the cached token. Refresh once
             // and verify the very same device and track before the first write.
             if (playback is null && _accessToken is null && stillSelected() && _connection?.DeviceId == pinned)
             {
                 token = await AccessTokenAsync(CancellationToken.None).ConfigureAwait(false);
                 if (token is null || !stillSelected() || _connection?.DeviceId != pinned) return false;
-                playback = await ReadLocalPlayerAsync(token, pinned).ConfigureAwait(false);
+                playback = await ReadLocalPlayerAsync(token, pinned, action == "play").ConfigureAwait(false);
             }
             if (playback is null) return snapshot is null ? LocalFallback : false;
             if (snapshot is not null)
@@ -211,6 +236,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             _trackCacheUntil = default;
             using var reply = await http.SendAsync(command, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             Observe(reply);
+            if (action == "play")
+                AppLogService.Current?.Info("Transport", $"Spotify resume connect-write http={(int)reply.StatusCode}");
             if (reply.IsSuccessStatusCode) return true;
             return reply.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
                 or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests ? null : false;
@@ -226,21 +253,31 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private bool IsThisComputer(Device device) => string.Equals(device.Type, "Computer", StringComparison.OrdinalIgnoreCase)
         && string.Equals(device.Name?.Trim(), computerName, StringComparison.OrdinalIgnoreCase);
 
-    private async Task<Playback?> ReadLocalPlayerAsync(string token, string pinned)
+    private async Task<Playback?> ReadLocalPlayerAsync(string token, string pinned, bool logResume = false)
     {
         using var read = ApiRequest(HttpMethod.Get, Player, token);
         using var response = await http.SendAsync(read).ConfigureAwait(false);
         Observe(response);
-        _localPlayback = null;
-        if (response.StatusCode != HttpStatusCode.OK) return null;
-        var playback = await response.Content.ReadFromJsonAsync<Playback>(Json).ConfigureAwait(false);
-        if (playback?.Device is not { IsActive: true } device) return null;
+        var playback = response.StatusCode == HttpStatusCode.OK
+            ? await response.Content.ReadFromJsonAsync<Playback>(Json).ConfigureAwait(false) : null;
+        if (logResume)
+            AppLogService.Current?.Info("Transport",
+                $"Spotify resume connect-read http={(int)response.StatusCode} active={playback?.Device?.IsActive} restricted={playback?.Device?.IsRestricted}");
+        if (playback?.Device is not { } device)
+        {
+            _localPlayback = null;
+            return null;
+        }
         // Desktop's Windows media session can itself control another Spotify Connect device.
         if (device.Id is { Length: > 0 } && device.Id != pinned ||
             device.Name is { Length: > 0 } && !string.Equals(device.Name?.Trim(), computerName, StringComparison.OrdinalIgnoreCase) ||
             device.Type is { Length: > 0 } && !string.Equals(device.Type, "Computer", StringComparison.OrdinalIgnoreCase))
             _knownRemote = true;
-        if (device.Id != pinned || !IsThisComputer(device)) return null;
+        if (device.IsActive != true || device.Id != pinned || !IsThisComputer(device))
+        {
+            _localPlayback = device.IsRestricted == true ? playback : null;
+            return null;
+        }
         _knownRemote = false;
         _localPlayback = playback;
         return playback;

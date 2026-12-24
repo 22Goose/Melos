@@ -28,6 +28,145 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
+    [DataRow(PlayerClickAction.OpenFullPanel)]
+    [DataRow(PlayerClickAction.Disabled)]
+    public void Bug624_ExplicitPlayPauseButtonsBypassWholeCapsuleBinding(PlayerClickAction action)
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    WholeCapsuleClick = true, CapsuleAction = action, FullLayerEnabled = true
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            var requests = new List<bool>();
+            int panels = 0;
+            bar.OpenFullPanelRequested += (_, _) => panels++;
+            bar.RequestPlaybackAsync = (_, play) => { requests.Add(play); return Task.FromResult(true); };
+            var song = Track(0xFF285980) with { CanPlayPause = true, IsPlaying = false };
+            bar.UpdateSongInfo(song);
+            bar.TaskbarRestPlayPauseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            bar.UpdateSongInfo(song with { IsPlaying = true });
+            bar.TaskbarPlayPauseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            CollectionAssert.AreEqual(new[] { true, false }, requests);
+            Assert.AreEqual(0, panels);
+            bar.ActivateCorner();
+            Assert.AreEqual(action == PlayerClickAction.OpenFullPanel ? 1 : 0, panels);
+            Assert.AreEqual(2, requests.Count);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    public void Bug623_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.UpdateSongInfo(Track(0xFF285980));
+            bar.SetTaskbarCorner(true);
+            bar.SetScreenEdges(new(true, false, false, false));
+            foreach (var mode in Enum.GetValues<CapsuleBackgroundMode>())
+            {
+                SettingsManager.Current.TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    Shape = CapsuleShape.Docked, ShapeRadius = 10, CapsuleBackgroundMode = mode,
+                    CapsuleRimLightEnabled = false, InkMode = CapsuleInkMode.Custom, InkHex = "#172B39"
+                };
+                bar.ApplyTaskbarExperienceSettings();
+                bar.ApplyPrimaryLength(334);
+                bar.UpdateCapsuleAppearance(false, immediate: true);
+                bar.Measure(new Size(400, 48));
+                bar.Arrange(new Rect(0, 0, 334, 48));
+                bar.UpdateLayout();
+                Assert.AreEqual(Visibility.Visible, bar.CapsuleShellHost.Visibility, mode.ToString());
+                Assert.AreEqual(Color.FromRgb(23, 43, 57), ((SolidColorBrush)bar.SongTitle.Foreground).Color);
+                var outline = bar.CapsuleRimGlow.ShellGeometry;
+                Assert.IsTrue(outline.FillContains(new Point(1, 1)));
+                Assert.IsFalse(outline.FillContains(new Point(333, 1)));
+                Assert.AreEqual(333, outline.Bounds.Width, 0.01);
+                bar.SetScreenEdges(new(false, false, true, false));
+                Assert.IsFalse(outline.FillContains(new Point(1, 1)));
+                Assert.IsTrue(outline.FillContains(new Point(333, 1)));
+                bar.SetScreenEdges(new(true, false, false, false));
+            }
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    public void Bug623_ChangingOutlineReplacesOldCornersWithoutResizingOrChangingTheHitBox()
+    {
+        var light = new CapsuleRimLight();
+        var box = new Size(320, 36);
+        var shell = light.ShellGeometry;
+        light.UpdateShellGeometry(box, null);
+        Assert.IsFalse(shell.FillContains(new Point(5, 3)));
+        light.UpdateShellGeometry(box, new CornerRadius(6));
+        Assert.IsTrue(shell.FillContains(new Point(5, 3)));
+        Assert.IsFalse(shell.FillContains(new Point(1, 1)));
+        light.UpdateShellGeometry(box, new CornerRadius(0));
+        Assert.IsTrue(shell.FillContains(new Point(1, 1)));
+        Assert.IsTrue(shell.FillContains(new Point(319, 35)));
+        light.UpdateShellGeometry(box, null);
+        Assert.IsFalse(shell.FillContains(new Point(319, 35)));
+        Assert.AreEqual(319d, shell.Bounds.Width, .01);
+    }
+
+    [TestMethod]
+    public void Bug623_LegacyCornerOverrideMigratesOnceAndDoesNotBlockLaterMaterialChanges()
+    {
+        var migrated = (TaskbarExperienceSettings.Default with
+        {
+            TaskbarCornerEnabled = true, HideCornerBackground = true,
+            CapsuleBackgroundMode = CapsuleBackgroundMode.AlbumColor
+        }).Normalize();
+        Assert.AreEqual(CapsuleBackgroundMode.Transparent, migrated.CapsuleBackgroundMode);
+        Assert.IsFalse(migrated.CapsuleRimLightEnabled);
+        var edited = (migrated with { CapsuleBackgroundMode = CapsuleBackgroundMode.FrostedGlass }).Normalize();
+        Assert.AreEqual(CapsuleBackgroundMode.FrostedGlass, edited.CapsuleBackgroundMode);
+        var edges = new CapsuleOutline(true, false, false, true);
+        var bar = edited with { Shape = CapsuleShape.Docked, ShapeRadius = 24 };
+        Assert.AreEqual(new CornerRadius(0, 15, 0, 0), edges.Resolve(bar, 334, 30));
+        Assert.AreEqual(new CornerRadius(0, 15, 15, 0), edges.Resolve(bar with { AutoShapeEdges = false }, 334, 30));
+    }
+
+    [STATestMethod]
+    public void Bug621_LongTitleCanUseEllipsisWhileTheCapsuleStaysCenteredAndFixed()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    LengthMode = TaskbarLengthMode.Fixed, FixedLengthDip = 285,
+                    ScrollLongTitles = false, MediaTextAlignment = TaskbarMediaTextAlignment.Center
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, 90);
+            bar.UpdateSongInfo(Track(0xFF407080) with { Title = new string('W', 80) });
+            bar.ApplyPrimaryLength(285);
+            bar.ApplyMarqueeLayout(90);
+            var title = (TextBlock)bar.FindName("SongTitle");
+            Assert.AreEqual(System.Windows.TextTrimming.CharacterEllipsis, title.TextTrimming);
+            Assert.AreEqual(System.Windows.TextAlignment.Center, title.TextAlignment);
+            Assert.AreEqual(285d, bar.CurrentLayout!.Canvas.Width);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
     public void Bug619_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
     {
         var saved = SettingsManager.Current;

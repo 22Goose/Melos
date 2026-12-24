@@ -189,7 +189,7 @@ namespace AFMediaBar.Components
             InitializeCapsuleVisualThemes();
             InitializeCapsuleVolumeWater();
             InitializeCapsuleUpdateOverlay();
-            MainBorder.SizeChanged += (_, e) => CapsuleRimGlow.UpdateShellGeometry(e.NewSize);
+            MainBorder.SizeChanged += (_, e) => SyncCapsuleShellGeometry(e.NewSize.Width, e.NewSize.Height);
             Loaded += (_, _) =>
             {
                 SettingsManager.InteractionSettingsChanged += OnWheelHintSettingsChanged;
@@ -316,7 +316,7 @@ namespace AFMediaBar.Components
 
         /// <summary>底部进度条悬停/拖拽跳转时的实时目标时间提示（mm:ss / mm:ss）。/ Live target-time tooltip shown above the cursor while hovering or scrubbing the bottom progress rail.</summary>
         private readonly ToolTip _progressSeekTooltip;
-        private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled, bool EfficiencyReflection)? _lastCapsuleStyleKey;
+        private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled, bool EfficiencyReflection, CapsuleInkMode Ink, string Hex, bool AlbumInk)? _lastCapsuleStyleKey;
         private bool _isProgressRailHovered;
         private UIElement? _progressCapture;
         private bool _isProgressScrubbing;
@@ -1375,13 +1375,13 @@ namespace AFMediaBar.Components
             ApplyCapsuleTypography();
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var capsuleStyleKey = (
-                experience.CapsuleBackgroundMode,
+                SurfaceExperience.CapsuleBackgroundMode,
                 experience.CapsuleFrostedIntensityPercent,
                 experience.CapsuleAlbumOpacityPercent,
                 experience.CapsuleSolidColor,
                 experience.CapsuleSolidOpacityPercent,
-                experience.CapsuleRimLightEnabled,
-                experience.CapsuleRimLightInEfficiency);
+                SurfaceExperience.CapsuleRimLightEnabled,
+                experience.CapsuleRimLightInEfficiency, experience.InkMode, experience.InkHex, experience.FollowAlbumInk);
             bool capsuleStyleChanged = _lastCapsuleStyleKey != capsuleStyleKey;
             _lastCapsuleStyleKey = capsuleStyleKey;
             if (RefreshCapsuleAlbumField() || capsuleStyleChanged)
@@ -1943,7 +1943,16 @@ namespace AFMediaBar.Components
                 : (double.IsFinite(MainBorder.Height) && MainBorder.Height > 0 ? MainBorder.Height : MainBorder.ActualHeight);
             if (double.IsFinite(width) && width > 0 && double.IsFinite(height) && height > 0)
             {
-                CapsuleRimGlow.UpdateShellGeometry(new Size(width, height));
+                CornerRadius? shape = null;
+                if (_currentMode == WindowMode.Taskbar && _isConnected && SurfaceExperience.Shape != CapsuleShape.Pill)
+                {
+                    var corners = _screenEdges.Resolve(SurfaceExperience, width, height);
+                    shape = corners;
+                    MainBorder.CornerRadius = TopBorder.CornerRadius = corners;
+                    AmbientGlow.CornerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(corners);
+                    if (ArtworkAuroraGlow is not null) ArtworkAuroraGlow.CornerRadius = AmbientGlow.CornerRadius;
+                }
+                CapsuleRimGlow.UpdateShellGeometry(new Size(width, height), shape);
             }
         }
 
@@ -2120,8 +2129,21 @@ namespace AFMediaBar.Components
         /// 任务栏胶囊的圆角半径：横向为胶囊高度的一半，竖向空闲为圆形、连接媒体时为柔和圆角卡片以避免底部换行文字被裁切。
         /// Taskbar capsule radius: half the capsule height in horizontal mode, full circle when vertical idle, and a soft rounded rectangle when connected vertically so wrapped text is never clipped by a semicircular bottom cap.
         /// </summary>
+        private CapsuleOutline _screenEdges;
+
+        internal void SetScreenEdges(CapsuleOutline edges)
+        {
+            if (_screenEdges == edges) return;
+            _screenEdges = edges;
+            if (SurfaceExperience.Shape == CapsuleShape.Docked)
+                SyncCapsuleShellGeometry();
+        }
+
         private CornerRadius ResolveCapsuleCornerRadius()
         {
+            if (_currentMode == WindowMode.Taskbar && _isConnected && SurfaceExperience.Shape != CapsuleShape.Pill &&
+                double.IsFinite(MainBorder.Width) && double.IsFinite(MainBorder.Height))
+                return _screenEdges.Resolve(SurfaceExperience, MainBorder.Width, MainBorder.Height);
             if (!_isVertical)
                 return new CornerRadius(ResolveHorizontalTaskbarHeight() / 2);
 
@@ -2533,7 +2555,7 @@ namespace AFMediaBar.Components
 
             // 先于 ApplyTaskbarSectionGeometry 落地权威边框厚度，确保 contentHeight、封面同心圆顶距与文字/播控中轴完全一致。
             // Commit the authoritative border thickness before ApplyTaskbarSectionGeometry so contentHeight, concentric disc top, and row centering stay exact.
-            var target = _isConnected && !IsTaskbarCorner && !MatchesCornerInsets
+            var target = _isConnected
                 ? new Thickness(TaskbarVerticalLayout.ConnectedBorderDip) : new Thickness(0);
             if (MainBorder.BorderThickness != target)
                 MainBorder.BorderThickness = target;
@@ -2741,7 +2763,7 @@ namespace AFMediaBar.Components
         /// Indicates whether the capsule currently needs exterior paint padding for rim light; when inactive, keeping zero padding avoids invisible rim hit margins.
         /// </summary>
         internal bool NeedsExteriorRimLightRegion =>
-            !IsTaskbarCorner && _currentMode == WindowMode.Taskbar &&
+            _currentMode == WindowMode.Taskbar &&
             _isConnected &&
             SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled &&
             !SystemParameters.HighContrast &&
@@ -2763,10 +2785,20 @@ namespace AFMediaBar.Components
                 Mouse.Capture(null);
         }
 
+        internal void ActivateCorner() => ExecuteSurfaceClick(PlayerClickAction.OpenFullPanel);
+
+        private bool _surfacePressed;
+
+        private bool IsCapsuleBackground(DependencyObject? source) =>
+            !IsNonDraggableControl(source) && !IsPerformanceComponentClick(source);
+
         private void MainBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (_currentMode == WindowMode.Taskbar)
+            {
+                _surfacePressed = IsCapsuleBackground(e.OriginalSource as DependencyObject);
                 e.Handled = true;
+            }
         }
 
         private void MainBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -2780,7 +2812,16 @@ namespace AFMediaBar.Components
             }
 
             if (_currentMode == WindowMode.Taskbar)
+            {
+                if (_surfacePressed && _isConnected && IsCapsuleBackground(e.OriginalSource as DependencyObject) &&
+                    !ShouldSuppressSurfaceClick())
+                {
+                    var bar = SettingsManager.Current.TaskbarExperience;
+                    ExecuteSurfaceClick(TaskbarSpectrumHoverSurface.IsMouseOver ? bar.SpectrumAction : bar.GapAction);
+                }
+                _surfacePressed = false;
                 e.Handled = true;
+            }
         }
 
         private void ApplyTimerSuspensionState()
@@ -2987,7 +3028,7 @@ namespace AFMediaBar.Components
                 : null;
             var presentation = PlayerForegroundPolicy.ResolveForHost(
                 _currentMode, isDark, _taskbarBackdropIsDark,
-                appearance.PlayerForegroundMode, SystemParameters.HighContrast, _adaptiveForegroundDecision);
+                EffectiveInkMode, SystemParameters.HighContrast, _adaptiveForegroundDecision);
             Color? capsuleInk = null;
             Color? clearLyricInk = null;
             if (solidStyle is { } solid)
@@ -3027,9 +3068,34 @@ namespace AFMediaBar.Components
                     ? Colors.White : CapsuleContrastPolicy.DarkText));
             }
 
+            if (_currentMode == WindowMode.Taskbar && !presentation.UsesSystemColors &&
+                taskbarExperience.InkMode == CapsuleInkMode.Custom &&
+                AFMediaBar.Classes.Utils.ColorHex.TryParse(taskbarExperience.InkHex, out var custom))
+                foreground = CreateFrozenSolidBrush(custom);
+
             SongTitle.Foreground = foreground;
+            if (!_isConnected && CurrentInk.HasValue)
+            {
+                CurrentInk = null;
+                InkChanged?.Invoke(this, EventArgs.Empty);
+            }
+            if (_isConnected && _currentMode == WindowMode.Taskbar && foreground is SolidColorBrush actual)
+            {
+                string basis = presentation.UsesSystemColors ? "System" :
+                    EffectiveInkMode != PlayerForegroundMode.Automatic ? "Manual" :
+                    isSolidCapsule ? "Solid" : isFrostedCapsule ? "Frost" :
+                    taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+                    _snapshot.Artwork != null && taskbarExperience.FollowAlbumInk ? "Album" :
+                    _adaptiveForegroundDecision.HasValue ? "Backdrop" : "Theme";
+                var current = (basis, presentation.UsesLightText, actual.Color);
+                if (CurrentInk != current)
+                {
+                    CurrentInk = current;
+                    InkChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
             // A manual ink choice belongs to the text and controls. Keep the album pigments for the glass and spectrum.
-            Brush lyricInk = !isSolidCapsule && appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
+            Brush lyricInk = !isSolidCapsule && EffectiveInkMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
                 ? CreateFrozenSolidBrush(clearLyricInk ?? album.LyricSung) : foreground;
             _inlineLyricForeground = lyricInk;
             CapsuleGlyphInk.AlbumField = isSolidCapsule ? null : _capsuleField;
@@ -4191,9 +4257,15 @@ namespace AFMediaBar.Components
                 SettingsManager.Current.Interaction,
                 artwork: true,
                 supportsFullPanel: _currentMode == WindowMode.Taskbar);
-            ExecutePlayerClickAction(action);
+            ExecuteSurfaceClick(action);
             e.Handled = true;
         }
+
+        // Only surface bindings can be remapped. Both transport buttons already specify their action.
+        private void ExecuteSurfaceClick(PlayerClickAction region) =>
+            ExecutePlayerClickAction(_currentMode == WindowMode.Taskbar
+                ? SettingsManager.Current.TaskbarExperience.ResolveCapsuleClick(region)
+                : region);
 
         /// <summary>
         /// 执行静置层的点击绑定。每个动作只发一个请求，因此封面与文字可以绑到不同结果而不会互相触发。
@@ -5006,7 +5078,7 @@ namespace AFMediaBar.Components
             _adaptiveForegroundDecision?.ExposedBackground ?? CapsuleContrastPolicy.ReferenceTaskbar(_taskbarBackdropIsDark);
 
         private Color ResolveSolidTextColor(Color fill) =>
-            CapsuleContrastPolicy.SolidInk(fill, SolidCapsuleBackdrop, SettingsManager.Current.Appearance.PlayerForegroundMode);
+            CapsuleContrastPolicy.SolidInk(fill, SolidCapsuleBackdrop, EffectiveInkMode);
 
         /// <summary>计算 sRGB 颜色的 WCAG 相对亮度（0 = 纯黑，1 = 纯白）。 / Computes WCAG relative luminance [0, 1] for an sRGB color.</summary>
         internal static double ComputeRelativeLuminance(Color color)
@@ -5160,7 +5232,7 @@ namespace AFMediaBar.Components
                 SettingsManager.Current.Interaction,
                 artwork: false,
                 supportsFullPanel: _currentMode == WindowMode.Taskbar);
-            ExecutePlayerClickAction(action);
+            ExecuteSurfaceClick(action);
             e.Handled = true;
         }
 

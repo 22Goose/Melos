@@ -225,6 +225,44 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    public async Task Bug620_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
+    {
+        Seed();
+        var player = new PlayerState();
+        bool idle = false;
+        using var http = PlayerHttp(() => idle ? new HttpResponseMessage(HttpStatusCode.NoContent) : player.Read(),
+            _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        var track = await service.ReadTrackAsync(Song);
+        Assert.IsNotNull(track);
+        var paused = Song with { IsPlaying = false, Duration = 177 };
+        idle = true;
+        Assert.IsNull(await service.ReadTrackAsync(paused with { Title = "Refresh" }));
+        Assert.IsTrue(service.CanResumeLocally(track, paused, out _));
+        Assert.IsFalse(service.CanControlLocally("seek", track, paused));
+        idle = false;
+        player.Device = Device("other", name: "Remote");
+        await service.ReadTrackAsync(Song);
+        idle = true;
+        await service.ReadTrackAsync(paused with { Title = "Refresh" });
+        Assert.IsFalse(service.CanResumeLocally(null, paused, out _));
+    }
+
+    [TestMethod]
+    public async Task Bug620_InactiveDesktopCanResumeUnlessRestricted()
+    {
+        Seed();
+        var player = new PlayerState { Device = Device(LocalId, active: false) };
+        using var http = PlayerHttp(player.Read, _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        await service.ReadTrackAsync(Song);
+        Assert.IsTrue(service.CanResumeLocally(null, Song, out _));
+        player.Device = Device(LocalId, active: false, restricted: true);
+        await service.ReadTrackAsync(Song with { Title = "Other" });
+        Assert.IsFalse(service.CanResumeLocally(null, Song, out _));
+    }
+
+    [TestMethod]
     public async Task Bug616_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
     {
         Seed();

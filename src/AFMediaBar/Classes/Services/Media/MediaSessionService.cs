@@ -646,14 +646,23 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                         route = "spotify-ambiguous";
                         return false;
                     }
-                    // Pausing releases the render session. A paused Windows session and
-                    // the same verified Connect recording can still resume locally.
                     var localAction = name == "toggle" ? (_sessionSnapshot.IsPlaying ? "pause" : "play") : name;
-                    bool resume = localAction == "play" && controlSession.GetPlaybackInfo()?.PlaybackStatus ==
-                        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused;
-                    if (SupportsTransport(_sessionSnapshot, command) &&
-                        (resume || _sessionSnapshot.IsPlaying && _playerDiagnostics is not null &&
-                            await Task.Run(() => _playerDiagnostics.HasActiveAudioSession("Spotify"))))
+                    if (localAction == "play")
+                    {
+                        var info = controlSession.GetPlaybackInfo();
+                        string reason;
+                        if (info?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
+                            reason = "not-paused";
+                        else if (info.Controls is not ({ IsPlayEnabled: true } or { IsPlayPauseToggleEnabled: true }))
+                            reason = "play-disabled";
+                        else
+                            nativeReadback = SpotifyTransport.Current.CanResumeLocally(_spotifyTrack, _sessionSnapshot, out reason);
+                        AppLogService.Current?.Info("Transport",
+                            $"Spotify resume windows={nativeReadback} status={info?.PlaybackStatus} reason={reason}");
+                    }
+                    else if (SupportsTransport(_sessionSnapshot, command) &&
+                        _sessionSnapshot.IsPlaying && _playerDiagnostics is not null &&
+                        await Task.Run(() => _playerDiagnostics.HasActiveAudioSession("Spotify")))
                     {
                         if (!StillSelected() || !_catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource) ||
                             !TryGetSelectedControlSession(out var live) || !ReferenceEquals(live, controlSession))
