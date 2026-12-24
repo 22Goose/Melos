@@ -32,7 +32,7 @@ public sealed class SettingsKeyboardRouteTests
                 (string?)el.Attribute("Value") == "False"), name);
         }
         foreach (var page in new[] { "Views/Pages/LyricsPage.xaml", "Views/Pages/ExtraFeaturesPage.xaml",
-            "Views/Pages/AboutPage.xaml", "Components/TaskbarMonitorPicker.xaml" })
+            "Views/Pages/AboutPage.xaml", "Views/Pages/ThanksPage.xaml", "Components/TaskbarMonitorPicker.xaml" })
             foreach (var list in Nodes(Load(page), "ItemsControl"))
                 Assert.IsTrue((string?)list.Attribute("Focusable") == "False" || (string?)list.Attribute("IsTabStop") == "False",
                     page + " / " + list.Attribute("ItemsSource"));

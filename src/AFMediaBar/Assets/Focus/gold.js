@@ -377,6 +377,10 @@ window.focusGold = (() => {
     const image = g.createImageData(side, side), data = image.data;
     const ratio = box / side;
     const marks = [];
+    // Tight strokes on small and wrapped lines need a firmer center. Keep
+    // the same flying specks, but let less of a neighboring pixel bleed in.
+    const detail = Math.min(1, Math.max(.38, size / 70));
+    const spread = .46 * detail;
     const step = Math.max(1, Math.round(size / ratio / (low ? 24 : 38)));
     const left = Math.max(3, Math.floor((inkBounds.left - glyph.left) / ratio) - 3);
     const right = Math.min(side - 3, Math.ceil((inkBounds.right - glyph.left) / ratio) + 3);
@@ -386,7 +390,7 @@ window.focusGold = (() => {
       for (let x = left; x < right; x++) {
         const i = (y * side + x) * 4;
         const near = i + ((random() * 7 | 0) - 3 + side * ((random() * 7 | 0) - 3)) * 4;
-        const opacity = m[i + 3] * .54 + m[near + 3] * .46;
+        const opacity = m[i + 3] * (1 - spread) + m[near + 3] * spread;
         if (opacity < 1) continue;
         const fleck = random(), fire = random();
         data[i + 3] = opacity * (fleck < .08 ? fleck * 3 : .71 + .29 * fire);
@@ -406,7 +410,7 @@ window.focusGold = (() => {
     p.save();
     for (const [radius, strength] of [[.028, .94], [.118, .71]]) {
       p.filter = 'blur(' + radius * size / ratio + 'px)';
-      p.globalAlpha = strength;
+      p.globalAlpha = strength * (.38 + detail * .62);
       p.drawImage(mask, 0, 0);
     }
     p.restore();

@@ -87,7 +87,10 @@ public partial class TaskbarWindow : Window
     private static readonly TimeSpan TaskbarMotionSampleInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan TaskbarPostRevealVerifyDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan TaskbarHiddenTrimDelay = TimeSpan.FromSeconds(30);
-    private static readonly long DragUpdateMinIntervalTicks = Math.Max(1L, Stopwatch.Frequency * 14 / 1000);
+    // Keep the existing 14 ms direct-manipulation budget on ordinary displays.
+    // On fast displays a small move shouldn't wait for several frames.
+    internal static long DragIntervalTicks(int rate) =>
+        Math.Min(Stopwatch.Frequency * 14 / 1000, Stopwatch.Frequency / Math.Clamp(rate, 30, 240));
     private const int DragImmediateStepPixels = 48;
 
     private readonly ITaskbarDockService _taskBarService;
@@ -133,6 +136,11 @@ public partial class TaskbarWindow : Window
     /// lives in FullscreenSuspensionPolicy (unit-tested); this only performs the native queries and forwards.
     /// </summary>
     private bool _fullscreenGameFocused;
+    private bool _fullscreenCoversTaskbar;
+    private IntPtr _foregroundBoundsHook;
+    private IntPtr _watchedForeground;
+    private static readonly TimeSpan FullscreenPollInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan FullscreenChangeDelay = TimeSpan.FromMilliseconds(64);
     private DispatcherTimer _fullscreenProbeTimer = null!;
 
     private IntPtr _lastTaskbarHandle;
@@ -223,6 +231,7 @@ public partial class TaskbarWindow : Window
     private int _dragPrimaryLimit;
     private TaskbarDragPlacement? _dragPreview;
     private long _lastDragLayoutTicks;
+    private readonly DispatcherTimer _dragTail = new(DispatcherPriority.Input);
     private int _lastAppliedDragCursorPrimary;
     private int _pendingDragCursorPrimary;
     private bool _hasPendingDragCursor;
@@ -349,6 +358,7 @@ public partial class TaskbarWindow : Window
         // Shell 展开期间 Background 优先级可能被布局与合成工作饿住，表现成任务栏已经出现而媒体栏迟到近一秒。
         // Input priority keeps the bounded stability probe responsive without running it at re-entrant Send priority.
         _dockPressRecheck.Tick += RecheckAfterTaskbarPress;
+        _dragTail.Tick += FlushDragTail;
         _taskbarMotionSettleTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TaskbarMotionSampleInterval };
         _taskbarMotionSettleTimer.Tick += (_, _) => ObserveTaskbarMotion(fromSettleTimer: true);
         _taskbarPostRevealVerifyTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TaskbarPostRevealVerifyDelay };
@@ -403,8 +413,12 @@ public partial class TaskbarWindow : Window
         // 全屏游戏探测：2 秒一次的前台窗口分类（纯 user32/shell32 查询，微秒级），变化才下发控件。
         // Fullscreen-game probe: a 2-second foreground window classification (pure user32/shell32 queries,
         // microseconds each), forwarded to the control only on change.
-        _fullscreenProbeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _fullscreenProbeTimer.Tick += (_, _) => ProbeFullscreenForeground();
+        _fullscreenProbeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = FullscreenPollInterval };
+        _fullscreenProbeTimer.Tick += (_, _) =>
+        {
+            ProbeFullscreenForeground();
+            _fullscreenProbeTimer.Interval = FullscreenPollInterval;
+        };
         if (IsBackgroundPruned)
             ApplyBackgroundPruneLevel(_backgroundPruneLevel);
         else
@@ -586,7 +600,8 @@ public partial class TaskbarWindow : Window
     private bool CanPresentCapsule => !HiddenByFloatingCapsule && CanPresentDock;
     private bool CanPresentDock => TaskbarHostVisibilityPolicy.ResolveForPlacement(
         _taskbarMotionState, MediaControl.ShouldHideTaskbarWindow, _hasSafePlacement,
-        TryGetConfirmedTaskbarViewport(out _), HostUnavailable, SettingsManager.Current.TaskbarBarEnabled) == TaskbarHostVisibility.Visible;
+        TryGetConfirmedTaskbarViewport(out _), HostUnavailable, SettingsManager.Current.TaskbarBarEnabled,
+        _fullscreenCoversTaskbar) == TaskbarHostVisibility.Visible;
 
     private void RegisterTaskbarLocationHook(IntPtr taskbarHandle)
     {
@@ -597,15 +612,30 @@ public partial class TaskbarWindow : Window
         _taskbarLocationCallback ??= (hook, eventType, hwnd, objectId, childId, eventThread, _) =>
         {
             if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled) return;
+            // The out-of-context hook runs on our dispatcher. Coalesce resize bursts;
+            // never classify windows, move the dock or change focus in the callback.
+            if (eventType == EVENT_SYSTEM_FOREGROUND || hook == _foregroundBoundsHook)
+            {
+                if ((eventType == EVENT_SYSTEM_FOREGROUND ||
+                     (hwnd == _watchedForeground && objectId == OBJID_WINDOW && childId == 0)) &&
+                    _fullscreenProbeTimer.IsEnabled && _fullscreenProbeTimer.Interval == FullscreenPollInterval)
+                    _fullscreenProbeTimer.Interval = FullscreenChangeDelay;
+                if (hook == _foregroundBoundsHook) return;
+                // BUG-699: Win/Esc and clicking away from a flyout may deliver only
+                // a foreground change. The returning window need not belong to Explorer.
+                if (hook != IntPtr.Zero && hook == _taskbarForegroundHook &&
+                    objectId == OBJID_WINDOW && childId == 0 &&
+                    _independentDock is { } bound && bound.Tray == _hookedTaskbarHandle &&
+                    !IsTaskbarPresentationSuspended && !_isDragging && IsVisible && !_fullscreenCoversTaskbar)
+                    BeginDockOrderChecks(bound);
+                return;
+            }
             // BUG-686: the shell changed Z order, not the taskbar rectangle or its buttons.
             if (TaskbarHostMessagePolicy.IsDesktopReorder(eventType, hwnd, objectId, childId))
             {
                 if (hook == _taskbarLocationHook && _independentDock is { } current &&
                     current.ThreadId == eventThread && current.Tray == _hookedTaskbarHandle)
-                {
-                    if (_pressedDock == current) _remainingDockPressChecks = 1;
                     QueueDockOrderRepair(current);
-                }
                 return;
             }
             if (_independentDock is { } dock && hwnd != IntPtr.Zero &&
@@ -666,8 +696,22 @@ public partial class TaskbarWindow : Window
         if (_taskbarLocationHook == IntPtr.Zero) return;
         _hookedTaskbarHandle = taskbarHandle;
         _taskbarForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
-            IntPtr.Zero, _taskbarLocationCallback, unchecked((uint)processId), threadId,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            IntPtr.Zero, _taskbarLocationCallback, 0, 0, WINEVENT_OUTOFCONTEXT);
+    }
+
+    // F11 and video fullscreen can resize the same HWND without changing focus.
+    // Observe only that foreground thread, never global location changes.
+    private void WatchForegroundBounds(IntPtr hwnd, uint threadId)
+    {
+        if (_watchedForeground == hwnd && (_foregroundBoundsHook != IntPtr.Zero || hwnd == IntPtr.Zero))
+            return;
+        if (_foregroundBoundsHook != IntPtr.Zero)
+            UnhookWinEvent(_foregroundBoundsHook);
+        _foregroundBoundsHook = IntPtr.Zero;
+        _watchedForeground = hwnd;
+        if (hwnd != IntPtr.Zero && threadId != 0 && _taskbarLocationCallback != null && _taskbarLocationHook != IntPtr.Zero)
+            _foregroundBoundsHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
+                IntPtr.Zero, _taskbarLocationCallback, 0, threadId, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     }
 
     private readonly DispatcherTimer _dockPressRecheck = new(DispatcherPriority.Input)
@@ -682,11 +726,16 @@ public partial class TaskbarWindow : Window
             !DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = x, Y = y }))
             return;
 
+        BeginDockOrderChecks(dock);
+    }
+
+    private void BeginDockOrderChecks(TaskbarDockService.DockBinding dock)
+    {
         QueueDockOrderRepair(dock);
-        // A second press just before the deadline needs its own settling time.
+        // A second press or a flyout closing just before the deadline needs its own settling time.
         _pressedDock = dock;
-        // Keep one trailing check after a desktop reorder. Without a notification,
-        // cover late shell work for up to six ticks, never poll while idle.
+        // A first reorder can precede the final flyout transition. It must not
+        // cancel the remaining checks. Bound the whole burst to six ticks.
         _remainingDockPressChecks = 6;
         _dockPressRecheck.Stop();
         _dockPressRecheck.Start();
@@ -713,7 +762,8 @@ public partial class TaskbarWindow : Window
         {
             Interlocked.Exchange(ref _dockOrderQueued, 0);
             if (_independentDock != dock || dock.Tray != _lastTaskbarHandle ||
-                HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible) return;
+                HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
+                _fullscreenCoversTaskbar || IsBackgroundPruned) return;
             TaskbarDockService.AlignIndependent(dock, default, move: false);
         }, DispatcherPriority.Input);
     }
@@ -744,6 +794,7 @@ public partial class TaskbarWindow : Window
 
     private void UnregisterTaskbarLocationHook()
     {
+        WatchForegroundBounds(IntPtr.Zero, 0);
         _dockPressRecheck.Stop();
         _pressedDock = null;
         _taskbarButtonsSettleTimer.Stop();
@@ -1096,6 +1147,7 @@ public partial class TaskbarWindow : Window
             _pendingDock = null;
             _independentDock = null;
             _windowHandle = IntPtr.Zero;
+            _dragTail.Stop();
             _isDragging = false;
             _isDragPending = false;
             _isTaskManagerClickPending = false;
@@ -1326,6 +1378,8 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
+            // An app can already be fullscreen when Melos starts or Explorer rebinds.
+            if (!IsBackgroundPruned) ProbeFullscreenForeground();
             _independentDock = target;
             AppLogService.Current?.Info("Taskbar", "Independent input host ready.");
             ApplyCapsuleAlphaSurface();
@@ -1737,10 +1791,18 @@ public partial class TaskbarWindow : Window
                              !string.Equals(_lastSnapshot.SourceName, snapshot.SourceName, StringComparison.OrdinalIgnoreCase);
         bool appearanceChanged = wasConnected != snapshot.IsConnected || sourceChanged ||
                                  !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
+        bool startedPlaying = snapshot.IsConnected && snapshot.IsPlaying && (!wasConnected || !_lastSnapshot.IsPlaying);
         _lastSnapshot = snapshot;
+        if (startedPlaying && _fullscreenGameFocused && _gameCapsule == null && _floating == null &&
+            SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled &&
+            _fullscreenProbeTimer.IsEnabled && _fullscreenProbeTimer.Interval == FullscreenPollInterval)
+        {
+            // Recheck foreground and monitor ownership before showing anything on resume.
+            _fullscreenProbeTimer.Interval = FullscreenChangeDelay;
+        }
         if (!snapshot.IsConnected)
         {
-            DismissGameCapsule();
+            _gameCapsule?.DeferDisconnect();
             CloseFloatingCapsule();
         }
         else
@@ -2379,12 +2441,17 @@ public partial class TaskbarWindow : Window
 
         if (!IsBackgroundPruned)
         {
-            if (!_isClosing && !_isEnvironmentSuspended && !_capsuleDisabled) _fullscreenProbeTimer.Start();
+            if (!HostUnavailable && !_capsuleDisabled)
+            {
+                _fullscreenProbeTimer.Start();
+                ProbeFullscreenForeground();
+            }
             ResumeOperationalTimers();
             return;
         }
 
         _fullscreenProbeTimer.Stop();
+        WatchForegroundBounds(IntPtr.Zero, 0);
         DismissGameCapsule();
         StopSizeAnimation();
         _foregroundSamplingSession.Invalidate(clearDecision: false);
@@ -3465,23 +3532,41 @@ public partial class TaskbarWindow : Window
             MediaControl.SuppressNextSurfaceClick();
         }
 
+        TrackDragCursor(cursorPrimary);
+        e.Handled = true;
+    }
+
+    private void TrackDragCursor(int cursorPrimary)
+    {
         _pendingDragCursorPrimary = cursorPrimary;
         _hasPendingDragCursor = true;
         long nowTicks = Stopwatch.GetTimestamp();
-        if (!ShouldApplyDragFrame(
-                _lastDragLayoutTicks,
-                nowTicks,
-                DragUpdateMinIntervalTicks,
-                _lastAppliedDragCursorPrimary,
-                cursorPrimary,
-                DragImmediateStepPixels))
+        long interval = DragIntervalTicks(DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
+        if (ShouldApplyDragFrame(_lastDragLayoutTicks, nowTicks, interval,
+                _lastAppliedDragCursorPrimary, cursorPrimary, DragImmediateStepPixels))
         {
-            e.Handled = true;
-            return;
+            _dragTail.Stop();
+            ApplyDragCursorPrimary(cursorPrimary, nowTicks);
         }
+        else if (cursorPrimary == _lastAppliedDragCursorPrimary)
+        {
+            _hasPendingDragCursor = false;
+            _dragTail.Stop();
+        }
+        else if (!_dragTail.IsEnabled)
+        {
+            // Do not require a second mouse move or a button-up to paint the final sample.
+            _dragTail.Interval = Stopwatch.GetElapsedTime(nowTicks, _lastDragLayoutTicks + interval);
+            _dragTail.Start();
+        }
+    }
 
-        ApplyDragCursorPrimary(cursorPrimary, nowTicks);
-        e.Handled = true;
+    private void FlushDragTail(object? sender, EventArgs e)
+    {
+        _dragTail.Stop();
+        if (_isDragging && _hasPendingDragCursor && !HostUnavailable && !IsTaskbarPresentationSuspended &&
+            !SettingsManager.Current.TaskbarBarPositionLocked)
+            ApplyDragCursorPrimary(_pendingDragCursorPrimary, Stopwatch.GetTimestamp());
     }
 
     private void ApplyDragCursorPrimary(int cursorPrimary, long timestampTicks)
@@ -3928,6 +4013,7 @@ public partial class TaskbarWindow : Window
         if (!_isDragging && !_isDragPending && !_isTaskManagerClickPending)
             return;
 
+        _dragTail.Stop();
         var preview = _dragPreview;
         _isDragging = false;
         _isDragPending = false;
@@ -3957,6 +4043,7 @@ public partial class TaskbarWindow : Window
 
     private void EndTaskbarDrag(bool releaseCapture = true, bool commitPreview = true, bool triggerPositionUpdate = true)
     {
+        _dragTail.Stop();
         if (_isDragging && commitPreview && _hasPendingDragCursor && _pendingDragCursorPrimary != _lastAppliedDragCursorPrimary)
         {
             ApplyDragCursorPrimary(_pendingDragCursorPrimary, Stopwatch.GetTimestamp());
@@ -4162,21 +4249,23 @@ public partial class TaskbarWindow : Window
     /// </summary>
     private void ProbeFullscreenForeground()
     {
-        if (_isClosing)
+        if (HostUnavailable || _capsuleDisabled || IsBackgroundPruned)
             return;
 
         try
         {
             var hwnd = NativeMethods.GetForegroundWindow();
-            if (hwnd == IntPtr.Zero)
+            if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
             {
+                WatchForegroundBounds(IntPtr.Zero, 0);
                 SyncGameCapsule(0);
                 SetFullscreenGameFocused(false);
                 return;
             }
 
-            NativeMethods.GetWindowThreadProcessId(hwnd, out var processId);
+            uint foregroundThread = NativeMethods.GetWindowThreadProcessId(hwnd, out var processId);
             var isOwnProcess = processId == Environment.ProcessId;
+            WatchForegroundBounds(isOwnProcess ? IntPtr.Zero : hwnd, foregroundThread);
             var classNameBuilder = new System.Text.StringBuilder(256);
             _ = NativeMethods.GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
             var className = classNameBuilder.ToString();
@@ -4193,32 +4282,38 @@ public partial class TaskbarWindow : Window
                 var monitorInfo = new NativeMethods.MONITORINFOEX { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MONITORINFOEX>() };
                 if (monitor != IntPtr.Zero && NativeMethods.GetMonitorInfo(monitor, ref monitorInfo))
                 {
-                    var windowWidth = (double)Math.Max(0, Math.Min(windowRect.Right, monitorInfo.rcMonitor.Right) -
-                        Math.Max(windowRect.Left, monitorInfo.rcMonitor.Left));
-                    var windowHeight = (double)Math.Max(0, Math.Min(windowRect.Bottom, monitorInfo.rcMonitor.Bottom) -
-                        Math.Max(windowRect.Top, monitorInfo.rcMonitor.Top));
-                    var monitorWidth = (double)Math.Max(1, monitorInfo.rcMonitor.Right - monitorInfo.rcMonitor.Left);
-                    var monitorHeight = (double)Math.Max(1, monitorInfo.rcMonitor.Bottom - monitorInfo.rcMonitor.Top);
-                    var coverage = windowWidth * windowHeight / (monitorWidth * monitorHeight);
-                    suspended = FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                        isOwnProcess,
-                        isToolWindow,
-                        hasCaption,
-                        className,
-                        coverage,
-                        IsExclusiveFullscreenReported()) &&
+                    const int wsMaximize = 0x0100_0000;
+                    bool maximized = (style & wsMaximize) != 0;
+                    var frame = PhysicalRect(windowRect);
+                    var display = PhysicalRect(monitorInfo.rcMonitor);
+                    var client = Rect.Empty;
+                    if (hasCaption && ForegroundFullscreenPolicy.IsFullscreen(frame, display) &&
+                        ReadTaskbarClientRect(hwnd, out var area) &&
+                        (MapDockedTaskbarClientRect(hwnd, IntPtr.Zero, ref area, 2) != 0 || Marshal.GetLastPInvokeError() == 0))
+                        client = PhysicalRect(area);
+                    suspended = !isOwnProcess && !isToolWindow &&
+                        (FullscreenSuspensionPolicy.CoversDisplay(frame, client, display,
+                             PhysicalRect(monitorInfo.rcWork), hasCaption, maximized) ||
+                         IsExclusiveFullscreenReported()) &&
                         !DisplayMonitorService.IsShellSurface(className, processId);
-                    if (suspended && _lastTaskbarHandle != IntPtr.Zero &&
-                        NativeMethods.GetWindowRect(_lastTaskbarHandle, out var tray))
-                        gameOnOtherMonitor = FullscreenSuspensionPolicy.IsUncoveredTaskbar(
-                            windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
-                            tray.Left, tray.Top, tray.Right, tray.Bottom);
+                    if (suspended && _lastTaskbarHandle != IntPtr.Zero)
+                    {
+                        // Auto-hide can move the tray off its own display. Use the display
+                        // instead of that moving rectangle. Include spanning games, not a
+                        // neighbouring frame that extends a few pixels across the seam.
+                        var trayMonitor = MonitorFromWindow(_lastTaskbarHandle, MONITOR_DEFAULTTONEAREST);
+                        if (trayMonitor != IntPtr.Zero && trayMonitor != monitor &&
+                            GetMonitorInfo(trayMonitor, ref monitorInfo))
+                            gameOnOtherMonitor = FullscreenSuspensionPolicy.IsUncoveredTaskbar(
+                                client.IsEmpty ? frame : client, PhysicalRect(monitorInfo.rcMonitor));
+                    }
                 }
             }
 
             SetFullscreenGameFocused(suspended, gameOnOtherMonitor);
             SyncGameCapsule(suspended && !isOwnProcess && !isToolWindow ? hwnd : 0);
-            CheckCapsuleGuide(suspended);
+            if (suspended || _fullscreenProbeTimer.Interval == FullscreenPollInterval)
+                CheckCapsuleGuide(suspended);
         }
         catch
         {
@@ -4228,6 +4323,11 @@ public partial class TaskbarWindow : Window
             // skipped detection beat.
         }
     }
+
+    private static Rect PhysicalRect(RECT bounds) =>
+        bounds.Right > bounds.Left && bounds.Bottom > bounds.Top
+            ? new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top)
+            : Rect.Empty;
 
     /// <summary>shell 是否宣告 D3D 独占全屏（QUNS_RUNNING_D3D_FULL_SCREEN）。/ Whether the shell reports D3D exclusive fullscreen (QUNS_RUNNING_D3D_FULL_SCREEN).</summary>
     private static bool IsExclusiveFullscreenReported()
@@ -4248,11 +4348,23 @@ public partial class TaskbarWindow : Window
     private void SetFullscreenGameFocused(bool focused, bool gameOnOtherMonitor = false)
     {
         MediaControl.SetFullscreenGameSuspension(focused, gameOnOtherMonitor);
-        if (_fullscreenGameFocused == focused)
+        // BUG-695: this host no longer inherits Explorer's visibility. Moving a
+        // fullscreen app between screens changes coverage without changing focus.
+        bool covered = focused && !gameOnOtherMonitor;
+        bool coverageChanged = _fullscreenCoversTaskbar != covered;
+        if (_fullscreenGameFocused == focused && !coverageChanged)
             return;
 
         _fullscreenGameFocused = focused;
-        if (_independentDock is { } dock && IsVisible && !_isDragging)
+        _fullscreenCoversTaskbar = covered;
+        if (coverageChanged)
+        {
+            if (covered)
+                ApplyMediaBarVisibility(); // collapse and release the native hit region
+            else
+                UpdatePosition(); // rebuild the region and recheck every visibility gate
+        }
+        else if (_independentDock is { } dock && IsVisible && !_isDragging)
             TaskbarDockService.AlignIndependent(dock, default, move: false);
         UpdateAudioSampling();
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
@@ -4265,6 +4377,8 @@ public partial class TaskbarWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        _dragTail.Stop();
+        _dragTail.Tick -= FlushDragTail;
         DismissCapsuleGuide();
         CancelCardGesture();
         _windowSource?.RemoveHook(WindowProc);

@@ -36,6 +36,9 @@ public enum SettingsPageKey
 
     /// <summary>请喝奶茶（赞赏）页：互动投喂口味、微信与支付宝赞赏码及爱发电入口。/ Sponsor (Tip Jar) page: playful treat picks, WeChat &amp; Alipay tip codes, and Afdian link.</summary>
     Sponsor,
+
+    /// <summary>感谢名单页：公开致谢名单实时同步与自愿留名补登记。/ Supporters page: live public thank-you roll and opt-in alias registration.</summary>
+    Thanks,
 }
 
 /// <summary>

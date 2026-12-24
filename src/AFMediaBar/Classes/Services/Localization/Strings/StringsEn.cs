@@ -1631,6 +1631,8 @@ internal static class StringsEn
         table.Add("Update.Capsule.Tooltip.PreviewDone", "Update preview finished · Click to open window");
         table.Add("Update.Capsule.Tooltip.Ready", "Melos {0} is ready · Click to open and install");
         table.Add("Update.Capsule.Tooltip.Verifying", "Checking Melos {0} installer · Click to expand update window");
+        table.Add("Update.History.Title", "Release notes");
+        table.Add("Update.History.Version", "Version");
         table.Add("Update.PreviewCard.Description", "Preview the turntable and taskbar capsule without installing an update.");
         table.Add("Update.PreviewCard.Title", "Update window preview");
 
@@ -1650,6 +1652,7 @@ internal static class StringsEn
 
         // ---- Sponsor ----
         table.Add("Common.Page.Sponsor", "Tip Jar");
+        table.Add("Common.Page.Thanks", "Supporters");
         table.Add("Search.Sponsor.More.Description", "Afdian support page and transparent funding commitments");
         table.Add("Search.Sponsor.Qr.Description", "WeChat Pay & Alipay tip codes to buy the developer a milk tea or coffee");
         table.Add("Sponsor.Afdian.Action", "Open Afdian");
@@ -1665,10 +1668,32 @@ internal static class StringsEn
         table.Add("Thanks.Open", "View thanks");
         table.Add("Thanks.After", "Request a credit");
         table.Add("Thanks.Back", "Back to support");
-        table.Add("Thanks.Title", "Thanks for keeping Melos playing");
-        table.Add("Thanks.Note", "Thank you for the drinks, the suggestions and the evenings you spent testing new versions. A special thank you to everyone who supported Melos without leaving a name.");
-        table.Add("Thanks.Register", "Choose a name");
-        table.Add("Thanks.How", "Credits are optional. Whether you just donated or supported Melos years ago, you can request a credit without paying again. To stay anonymous, do nothing.");
+        table.Add("Thanks.Title", "for keeping Melos playing");
+        table.Add("Thanks.Note", "This gold record is for you.");
+        table.Add("Thanks.Anonymous", "And thank you to everyone who stayed anonymous.");
+        table.Add("Thanks.AmountNote", "Every bit of support means a lot. Any amount is welcome, and amounts are never shown or ranked.");
+        table.Add("Thanks.Wall.Group", "Supporters");
+        table.Add("Thanks.Wall.Description", "Optional supporter names, checked automatically when you open this page");
+        table.Add("Thanks.Empty", "No public names yet.");
+        table.Add("Thanks.Refresh", "Refresh");
+        table.Add("Thanks.Status.Updating", "Updating…");
+        table.Add("Thanks.Status.SyncedCount", "Supporters · {0}");
+        table.Add("Thanks.Status.SyncedEmpty", "Supporters");
+        table.Add("Thanks.Status.CachedCount", "Supporters · {0}");
+        table.Add("Thanks.Status.CachedEmpty", "Supporters");
+        table.Add("Thanks.Status.Offline", "Unable to refresh. Try again.");
+        table.Add("Thanks.Heading", "Thank you");
+        table.Add("Thanks.Search", "Find your name");
+        table.Add("Thanks.Clear", "Clear search");
+        table.Add("Thanks.NotFound", "No matches. Try part of the name.");
+        table.Add("Thanks.Previous", "Previous page");
+        table.Add("Thanks.Next", "Next page");
+        table.Add("Thanks.FormTitle", "Your public name");
+        table.Add("Thanks.Results", "Matches · {0}");
+        table.Add("Thanks.AlreadyListed", "This name is already on the list. If it belongs to someone else, try a different one.");
+        table.Add("Thanks.Register", "Add my name");
+        table.Add("Thanks.Register.Description", "Past supporters are welcome. No second payment needed.");
+        table.Add("Thanks.How", "Send me the message below. Once I confirm your payment, I’ll add the name you chose.");
         table.Add("Thanks.Alias", "Public name");
         table.Add("Thanks.Rules", "Up to 16 characters. Use letters, numbers, spaces, hyphens, underscores or ·. Avoid real names and contact details.");
         table.Add("Thanks.Invalid", "Start with a letter or digit. Include a letter, use up to 16 characters and avoid five consecutive digits.");
@@ -1676,7 +1701,7 @@ internal static class StringsEn
         table.Add("Thanks.Preview", "Message preview");
         table.Add("Thanks.Template", "I supported Melos. Once you confirm receipt, I consent to being credited as “{0}” in the app, on the website and in the public repository.");
         table.Add("Thanks.Copy", "Copy message");
-        table.Add("Thanks.Send", "Send the message privately to the Melos author on Bilibili or Xiaohongshu. Add the payment service and approximate time. No full receipt needed. Confirmed names appear in a future update.");
+        table.Add("Thanks.Send", "Send the message privately to the Melos author on Bilibili or Xiaohongshu. Add the payment service and approximate time. No full receipt needed. Confirmed names appear after the next list update.");
         table.Add("Thanks.Copied", "Copied, not sent. Message the author privately with the payment service and approximate time for verification.");
         table.Add("Thanks.Privacy", "To change or remove a name, reply in the same private conversation. Older versions and repository history may retain it.");
         table.Add("Sponsor.Menu.Label", "Pick a virtual treat (just for fun — zero obligation)");
@@ -1805,7 +1830,7 @@ internal static class StringsEn
         table.Add("DisplayModes.GameCapsule.Click.Title", "Allow clicks in fullscreen");
         table.Add("DisplayModes.GameCapsule.Click.Description", "Use the playback buttons or drag the artwork or text to move. Turn off to pass clicks through.");
         table.Add("DisplayModes.GameCapsule.Title", "Keep capsule in fullscreen");
-        table.Add("DisplayModes.GameCapsule.Description", "Show the capsule automatically in fullscreen apps and borderless games until you exit fullscreen.");
+        table.Add("DisplayModes.GameCapsule.Description", "Show while music plays in fullscreen apps or borderless games. Hide shortly after pausing or when you exit fullscreen.");
         table.Add("FloatingCapsule.Return", "Release to dock");
         table.Add("FloatingCapsule.Left", "← Left");
         table.Add("FloatingCapsule.Right", "Right →");

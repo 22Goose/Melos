@@ -439,6 +439,11 @@
             </ui:NavigationView.ItemTemplate>
 
             <ui:NavigationView.MenuItems>
+                <ui:NavigationViewItem x:Name="ThanksNavigationItem"
+                    Style="{StaticResource SettingsCategory}"
+                    Icon="{ui:SymbolIcon Heart20, FontSize=15}"
+                    Content="{DynamicResource Loc.Common.Page.Thanks}"
+                    TargetPageType="{x:Type pages:ThanksPage}" />
                 <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
                     Icon="{ui:SymbolIcon PlayCircle20, FontSize=15}"
                     Content="{DynamicResource Loc.Common.Page.DisplayModes}"

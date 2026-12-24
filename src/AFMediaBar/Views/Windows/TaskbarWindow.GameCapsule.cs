@@ -68,12 +68,17 @@ public partial class TaskbarWindow
             return;
         }
         if (foreground == 0 || _capsuleDisabled || _isClosing || _isEnvironmentSuspended ||
-            !_lastSnapshot.IsConnected || !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+            !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
             !SettingsManager.Current.TaskbarBarEnabled || FocusFlightTransitionWindow.IsFlightActive)
         {
             DismissGameCapsule();
             return;
         }
+
+        // BUG-698: a paused session can stay connected throughout an entire movie.
+        // Never create an overlay for it, including after changing screens.
+        bool playing = _lastSnapshot.IsConnected && _lastSnapshot.IsPlaying;
+        if (_gameCapsule == null && !playing) return;
 
         // Use a single owner even when the taskbar has been enabled on several
         // monitors. Do not depend on Explorer keeping the covered host visible.
@@ -91,13 +96,21 @@ public partial class TaskbarWindow
             return;
         }
         if (_gameCapsule != null && !_gameCapsule.Matches(foreground,screen)) DismissGameCapsule();
-        if (_gameCapsule != null) return;
+        if (!_lastSnapshot.IsConnected)
+        {
+            // Only a matching, already-present overlay can wait through a track change.
+            _gameCapsule?.DeferDisconnect();
+            return;
+        }
+        if (_gameCapsule != null || !playing) return;
         _gameCapsule = CreateCapsule(foreground,screen);
     }
 
-    private GameCapsuleWindow CreateCapsule(nint foreground, MonitorUtil.MonitorInfo screen)
+    private GameCapsuleWindow CreateCapsule(nint foreground, MonitorUtil.MonitorInfo screen) =>
+        PresentCapsule(new GameCapsuleWindow(foreground, screen, _mediaSessions));
+
+    private GameCapsuleWindow PresentCapsule(GameCapsuleWindow window)
     {
-        var window = new GameCapsuleWindow(foreground,screen,_mediaSessions);
         if (!window.Automatic)
         {
             window.Controls.ProgressSeekRequested += MediaControl_ProgressSeekRequested;

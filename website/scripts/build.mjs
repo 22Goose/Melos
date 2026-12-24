@@ -1,4 +1,5 @@
 import { applyVerifiedMirrors, setDownloadMetadata, verifyFile, verifyPublishedInstaller } from './verify-downloads.mjs';
+import { validate as validateSupporters } from '../../tools/supporters.mjs';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -36,6 +37,8 @@ const [installer, portable, source] = await Promise.all(
 const manifest = await readFile(new URL('../../docs/latest.json', import.meta.url), 'utf8');
 const published = JSON.parse(manifest);
 verifyPublishedInstaller(release.version, installer, published);
+const supportersJson = await readFile(new URL('../../docs/supporters.json', import.meta.url), 'utf8');
+validateSupporters(JSON.parse(supportersJson));
 const downloads = { installer, portable, source, checksums: `${releaseAssets}/${checksumFilename}` };
 applyVerifiedMirrors(release.version, downloads, published);
 const define = { __MELOS_DOWNLOADS__: JSON.stringify(downloads) };
@@ -46,6 +49,7 @@ await build({ define, cacheDir });
 await writeFile(new URL('release.json', dist), JSON.stringify({ ...release, downloads }, null, 2) + '\n');
 await copyFile(new URL('../../COPYING', import.meta.url), new URL('COPYING.txt', dist));
 await writeFile(new URL('latest.json', dist), manifest);
+await writeFile(new URL('supporters.json', dist), supportersJson);
 
 // Embed the same download links in the HTML served to browsers without JavaScript.
 const server = await createServer({

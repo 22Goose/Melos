@@ -32,7 +32,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug701_LocalModeFollowsWindowsAndRejectsAReplacedTrack()
+    public async Task Bug708_LocalModeFollowsWindowsAndRejectsAReplacedTrack()
     {
         Seed();
         var player = new PlayerState();
@@ -48,7 +48,7 @@ public sealed partial class SpotifyTransportTests
     [DataRow(177.0, true)]
     [DataRow(176.0, false)]
     [DataRow(183.0, false)]
-    public async Task Bug697_DesktopClockCanOmitThreeSecondsFromTheSameTrack(double duration, bool accepted)
+    public async Task Bug704_DesktopClockCanOmitThreeSecondsFromTheSameTrack(double duration, bool accepted)
     {
         Seed();
         int writes = 0;
@@ -380,7 +380,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug698_LocalSkipRequiresVerifiedDeviceAndHonorsRestrictionsAcrossTrackChanges()
+    public async Task Bug705_LocalSkipRequiresVerifiedDeviceAndHonorsRestrictionsAcrossTrackChanges()
     {
         Seed();
         var player = new PlayerState { Actions = new { disallows = new { skipping_prev = true } } };
@@ -398,7 +398,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug703_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
+    public async Task Bug710_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
     {
         Seed();
         var player = new PlayerState();
@@ -422,7 +422,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug703_InactiveDesktopCanResumeUnlessRestricted()
+    public async Task Bug710_InactiveDesktopCanResumeUnlessRestricted()
     {
         Seed();
         var player = new PlayerState { Device = Device(LocalId, active: false) };
@@ -436,7 +436,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug699_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
+    public async Task Bug706_LocalPauseAndResumeFollowWindowsWhileConnectStillReportsPlaying()
     {
         Seed();
         var player = new PlayerState { Actions = new { disallows = new { resuming = true } } };
@@ -454,7 +454,7 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
-    public async Task Bug700_LocalSeekRequiresTheSameSeekableRecordingEvenWhenPaused()
+    public async Task Bug707_LocalSeekRequiresTheSameSeekableRecordingEvenWhenPaused()
     {
         Seed();
         var player = new PlayerState();

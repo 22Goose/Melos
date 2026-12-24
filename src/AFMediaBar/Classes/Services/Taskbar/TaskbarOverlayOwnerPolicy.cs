@@ -33,6 +33,7 @@ public static class TaskbarOverlayOwnerPolicy
         "SearchApp",
         "SearchHost",
         "ShellExperienceHost",
+        "ShellHost",
         "StartMenuExperienceHost"
     };
 

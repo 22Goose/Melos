@@ -1631,6 +1631,8 @@ internal static class StringsZhHant
         table.Add("Update.Capsule.Tooltip.PreviewDone", "更新示範已完成 · 點擊展開視窗");
         table.Add("Update.Capsule.Tooltip.Ready", "Melos {0} 已準備就緒 · 點擊展開並安裝");
         table.Add("Update.Capsule.Tooltip.Verifying", "正在核對 Melos {0} 安裝程式 · 點擊展開更新視窗");
+        table.Add("Update.History.Title", "更新日誌");
+        table.Add("Update.History.Version", "查看版本");
         table.Add("Update.PreviewCard.Description", "試試唱片上的下載進度和工作列膠囊，不會安裝新版本。");
         table.Add("Update.PreviewCard.Title", "更新視窗預覽");
 
@@ -1650,6 +1652,7 @@ internal static class StringsZhHant
 
         // ---- Sponsor ----
         table.Add("Common.Page.Sponsor", "請喝奶茶");
+        table.Add("Common.Page.Thanks", "感謝名單");
         table.Add("Search.Sponsor.More.Description", "愛發電贊助主頁與透明用途說明");
         table.Add("Search.Sponsor.Qr.Description", "微信和支付寶讚賞碼，隨緣請主播喝杯奶茶或咖啡");
         table.Add("Sponsor.Afdian.Action", "前往愛發電");
@@ -1665,10 +1668,32 @@ internal static class StringsZhHant
         table.Add("Thanks.Open", "查看感謝頁");
         table.Add("Thanks.After", "想留名或補登記");
         table.Add("Thanks.Back", "返回請喝奶茶");
-        table.Add("Thanks.Title", "謝謝你，讓 Melos 繼續播放");
-        table.Add("Thanks.Note", "謝謝每一位支持過 Melos 的朋友。謝謝你們請的奶茶、寄來的建議，還有深夜幫忙試過的每一個版本。也想特別謝謝沒有留下名字的你。");
-        table.Add("Thanks.Register", "留下一個代號");
-        table.Add("Thanks.How", "署名完全自願。無論剛剛支持，還是很久以前，都可以私訊我補登記，不需要再付款。想匿名的話，什麼都不用做。");
+        table.Add("Thanks.Title", "讓 Melos 繼續播放");
+        table.Add("Thanks.Note", "這張金唱片，獻給你。");
+        table.Add("Thanks.Anonymous", "也謝謝每一位沒有留下名字的朋友。");
+        table.Add("Thanks.AmountNote", "每一份心意都很珍貴，金額完全隨心，名單從不展示金額或排序。");
+        table.Add("Thanks.Wall.Group", "公開署名");
+        table.Add("Thanks.Wall.Description", "自願留名的支持者名單，開啟頁面時會自動查看最新更新");
+        table.Add("Thanks.Empty", "還沒有朋友公開留名。");
+        table.Add("Thanks.Refresh", "重新整理名單");
+        table.Add("Thanks.Status.Updating", "正在更新名單");
+        table.Add("Thanks.Status.SyncedCount", "{0} 位朋友已留名");
+        table.Add("Thanks.Status.SyncedEmpty", "感謝名單");
+        table.Add("Thanks.Status.CachedCount", "{0} 位朋友已留名");
+        table.Add("Thanks.Status.CachedEmpty", "感謝名單");
+        table.Add("Thanks.Status.Offline", "暫時無法更新，按此重試");
+        table.Add("Thanks.Heading", "謝謝你，");
+        table.Add("Thanks.Search", "找一找你的名字");
+        table.Add("Thanks.Clear", "清除搜尋");
+        table.Add("Thanks.NotFound", "找不到這個代號。試試只輸入名字的一部分。");
+        table.Add("Thanks.Previous", "上一頁");
+        table.Add("Thanks.Next", "下一頁");
+        table.Add("Thanks.FormTitle", "加入你的代號");
+        table.Add("Thanks.Results", "找到 {0} 位朋友");
+        table.Add("Thanks.AlreadyListed", "這個代號已在名單裡。如果是另一位朋友，建議換個容易認出的代號。");
+        table.Add("Thanks.Register", "我想留名");
+        table.Add("Thanks.Register.Description", "以前支持過也能補登，無需再次付款。");
+        table.Add("Thanks.How", "只需把下面的私訊傳給我。核對入帳後，我會把你選的代號加入名單。");
         table.Add("Thanks.Alias", "公開顯示的代號");
         table.Add("Thanks.Rules", "最多 16 字，可用中英文、數字、空格和「-」「_」「·」。請勿填真名或聯絡方式。");
         table.Add("Thanks.Invalid", "請用文字或數字開頭，至少包含一個文字，最多 16 個字，連續數字不超過 4 位。");
@@ -1805,7 +1830,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.GameCapsule.Click.Title", "全螢幕時允許點擊");
         table.Add("DisplayModes.GameCapsule.Click.Description", "點按鈕控制播放，拖曳封面或文字移動膠囊。關閉後滑鼠穿透。");
         table.Add("DisplayModes.GameCapsule.Title", "全螢幕時保留膠囊");
-        table.Add("DisplayModes.GameCapsule.Description", "在無邊框遊戲或全螢幕應用程式中自動顯示膠囊，退出全螢幕後收起。");
+        table.Add("DisplayModes.GameCapsule.Description", "播放音樂時在全螢幕應用程式或無邊框遊戲中顯示。暫停片刻或離開全螢幕後收起。");
         table.Add("FloatingCapsule.Return", "放開收回工作列");
         table.Add("FloatingCapsule.Left", "← 左螢幕");
         table.Add("FloatingCapsule.Right", "右螢幕 →");

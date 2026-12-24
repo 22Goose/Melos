@@ -12,7 +12,7 @@ namespace AFMediaBar.Layout.Tests;
 public sealed partial class SettingsPersistenceServiceTests
 {
     [TestMethod]
-    public void Bug704_DockingKeepsWidthAndStyleIndependentWhenCentering()
+    public void Bug711_DockingKeepsWidthAndStyleIndependentWhenCentering()
     {
         SettingsManager.Replace(new AppSettings());
         var limits = new TaskbarLengthConstraintsService();
@@ -34,7 +34,7 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
-    public void Bug705_WholeSurfaceHonorsPanelSwitchAndRestoresRegionBindings()
+    public void Bug712_WholeSurfaceHonorsPanelSwitchAndRestoresRegionBindings()
     {
         SettingsManager.Replace(new AppSettings());
         var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService(), new LocalizationService());

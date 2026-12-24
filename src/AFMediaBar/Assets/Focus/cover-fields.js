@@ -54,7 +54,7 @@
     const amount = light?.amount || 0;
     const {energy=0,drive=0,spark=0,kick=0}=music||{};
     pool(g,.08+.04*Math.sin(t*.081),.12,.62+.08*energy,.75+.14*drive,[
-      [0,paint(light,'#ffc378',3,.81,.42,.58+.17*amount)],[.47,paint(light,'#f1774c',1,.59,.52,.23)],[1,'rgba(217,113,88,0)']]);
+      [0,paint(light,'#ffc378',3,.81,.28,.58+.13*amount)],[.47,paint(light,'#f1774c',1,.59,.36,.28)],[1,'rgba(217,113,88,0)']]);
     pool(g,.90,.76,.62,.85,[
       [0,paint(light,'#38173e',0,.11,.72,.70)],[.60,paint(light,'#482242',1,.19,.75,.31)],[1,'rgba(62,30,51,0)']]);
     const spread=.165+.034*energy+.074*drive+.03*kick;
@@ -113,9 +113,9 @@
     g.drawImage(waterGlass,0,0);
     g.globalCompositeOperation='source-atop';
     const ramp=g.createLinearGradient(0,litGlass.height,litGlass.width,0);
-    ramp.addColorStop(0,light.tone('#46aaa4',3,.76,.63));
-    ramp.addColorStop(.70,light.tone('#9298cd',2,.83,.85));
-    ramp.addColorStop(1,light.tone('#9298cd',1,.68,.81));
+    ramp.addColorStop(0,light.tone('#46aaa4',3,.76,.32));
+    ramp.addColorStop(.70,light.tone('#96c9e7',2,.83,.65));
+    ramp.addColorStop(1,light.tone('#6a9cbd',1,.68,.38));
     g.globalAlpha=.89*light.amount;
     g.fillStyle=ramp;
     g.fillRect(0,0,litGlass.width,litGlass.height);
@@ -134,10 +134,10 @@
   }
   function water(g,t,light,music) {
     if(!waterGlass)waterGlass=makeWaterGlass();
-    pool(g,.07,.87,.82,.79,[[0,paint(light,'#056666',1,.36,.29,.78)],
-      [.53,paint(light,'#084356',0,.23,.39,.44)],[1,'rgba(8,58,77,0)']]);
-    pool(g,.80,-.12,.59,.78,[[0,paint(light,'#6284a5',2,.51,.78,.65)],
-      [.47,paint(light,'#335e8e',3,.34,.66,.31)],[1,'rgba(45,76,124,0)']]);
+    pool(g,.07,.87,.94,.94,[[0,paint(light,'#056666',1,.36,.18,.81)],
+      [.53,paint(light,'#084356',0,.23,.21,.52)],[1,'rgba(8,58,77,0)']]);
+    pool(g,.80,-.12,.73,.89,[[0,paint(light,'#6284a5',2,.51,.31,.67)],
+      [.47,paint(light,'#335e8e',3,.34,.39,.38)],[1,'rgba(45,76,124,0)']]);
     const surface=reflectedGlass(light);
     const x=tideLeft(t,music), y=tideOffset(t,music);
     g.drawImage(surface,x,y,1.16,1.18);

@@ -31,7 +31,7 @@ public sealed class CapsuleCoverTransitionTests
     [STATestMethod]
     [DataRow(PlayerClickAction.OpenFullPanel)]
     [DataRow(PlayerClickAction.Disabled)]
-    public void Bug707_ExplicitPlayPauseButtonsBypassWholeCapsuleBinding(PlayerClickAction action)
+    public void Bug714_ExplicitPlayPauseButtonsBypassWholeCapsuleBinding(PlayerClickAction action)
     {
         var saved = SettingsManager.Current;
         try
@@ -74,7 +74,7 @@ public sealed class CapsuleCoverTransitionTests
     [DataRow(@"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe", true, 1)]
     [DataRow("cloudmusic", false, 0)]
     [DataRow("music.163.com", true, 0)]
-    public void Bug709_OnlySupportedDesktopCoversBypassDragAndActivate(string source, bool enabled, int expected)
+    public void Bug716_OnlySupportedDesktopCoversBypassDragAndActivate(string source, bool enabled, int expected)
     {
         var saved = SettingsManager.Current;
         try
@@ -107,7 +107,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug709_RoundedCoverCannotAccumulatePressOrCarryRotation()
+    public void Bug716_RoundedCoverCannotAccumulatePressOrCarryRotation()
     {
         var saved = SettingsManager.Current;
         try
@@ -135,7 +135,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug706_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
+    public void Bug713_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
     {
         var saved = SettingsManager.Current;
         try
@@ -178,7 +178,7 @@ public sealed class CapsuleCoverTransitionTests
     [DataRow(70)]
     [DataRow(100)]
     [DataRow(125)]
-    public void Bug708_VolumeFollowsCornersAndCoverStaysCenteredAcrossDockChanges(int scale)
+    public void Bug715_VolumeFollowsCornersAndCoverStaysCenteredAcrossDockChanges(int scale)
     {
         var saved = SettingsManager.Current;
         try
@@ -234,7 +234,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug706_ChangingOutlineReplacesOldCornersWithoutResizingOrChangingTheHitBox()
+    public void Bug713_ChangingOutlineReplacesOldCornersWithoutResizingOrChangingTheHitBox()
     {
         var light = new CapsuleRimLight();
         var box = new Size(320, 36);
@@ -253,7 +253,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [TestMethod]
-    public void Bug706_LegacyCornerOverrideMigratesOnceAndDoesNotBlockLaterMaterialChanges()
+    public void Bug713_LegacyCornerOverrideMigratesOnceAndDoesNotBlockLaterMaterialChanges()
     {
         var migrated = (TaskbarExperienceSettings.Default with
         {
@@ -271,7 +271,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug704_LongTitleCanUseEllipsisWhileTheCapsuleStaysCenteredAndFixed()
+    public void Bug711_LongTitleCanUseEllipsisWhileTheCapsuleStaysCenteredAndFixed()
     {
         var saved = SettingsManager.Current;
         try
@@ -298,7 +298,7 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
-    public void Bug702_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
+    public void Bug709_RoundedAlbumStaysUprightAndFixedWidthSurvivesTrackChanges()
     {
         var saved = SettingsManager.Current;
         try

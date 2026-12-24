@@ -1,3 +1,4 @@
+using System.Windows;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -14,11 +15,48 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class FullscreenSuspensionPolicyTests
 {
     [TestMethod]
+    public void Bug695_CaptionedFullscreenNeedsActualScreenFillingContent()
+    {
+        var screen = new Rect(-3840, -120, 3840, 2160);
+        var frame = Rect.Inflate(screen, 8, 8);
+        var workArea = new Rect(-3840, -120, 3840, 2112);
+        var withTitle = new Rect(-3840, -88, 3840, 2128);
+        Assert.IsTrue(FullscreenSuspensionPolicy.CoversDisplay(frame, screen, screen, workArea, true, false));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(frame, withTitle, screen, workArea, true, false));
+        Assert.IsTrue(FullscreenSuspensionPolicy.CoversDisplay(frame, screen, screen, workArea, true, true));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(frame, workArea, screen, workArea, true, true));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(frame, screen, screen, screen, true, true));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(frame, Rect.Empty, screen, workArea, true, false));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(workArea, workArea, screen, workArea, false, false));
+        Assert.IsTrue(FullscreenSuspensionPolicy.CoversDisplay(screen, Rect.Empty, screen, workArea, false, false));
+    }
+
+    [TestMethod]
+    public void Bug695_CrossingDisplaysReleasesOnlyUncoveredDocks()
+    {
+        var left = new Rect(-2560, -320, 2560, 1440);
+        var right = new Rect(0, 0, 1920, 1080);
+        foreach (var app in new[] { left, Rect.Inflate(right, 8, 8), left, Rect.Union(left, right) })
+        {
+            foreach (var screen in new[] { left, right })
+            {
+                bool covered = !FullscreenSuspensionPolicy.IsUncoveredTaskbar(app, screen);
+                Assert.AreEqual(app.Contains(screen), covered);
+                Assert.AreEqual(covered ? TaskbarHostVisibility.Collapsed : TaskbarHostVisibility.Visible,
+                    TaskbarHostVisibilityPolicy.ResolveForPlacement(default, false, true, true, false, true, covered));
+            }
+        }
+    }
+
+    [TestMethod]
     [DataRow("Windows.UI.Core.CoreWindow", "StartMenuExperienceHost", false)]
     [DataRow("Windows.UI.Core.CoreWindow", "SEARCHHOST.EXE", false)]
     [DataRow("Windows.UI.Core.CoreWindow", "SearchUI.exe", false)]
     [DataRow("Windows.UI.Core.CoreWindow", "SearchApp", false)]
     [DataRow("Windows.UI.Core.CoreWindow", "ShellExperienceHost", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "ShellHost.exe", false)]
+    [DataRow("XamlExplorerHostIslandWindow", "SHELLHOST", false)]
+    [DataRow("Windows.UI.Core.CoreWindow", "OtherShellHost.exe", true)]
     [DataRow("XamlExplorerHostIslandWindow", "explorer", false)]
     [DataRow("Shell_TrayWnd", null, false)]
     [DataRow("WorkerW", "explorer", false)]

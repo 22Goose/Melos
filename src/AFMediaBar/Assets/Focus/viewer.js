@@ -49,8 +49,7 @@
   const galleryActiveNote = document.querySelector('#gallery-active-note');
   const galleryActiveMeta = document.querySelector('#gallery-active-meta');
   const studioInkHint = document.querySelector('#studio-ink-hint');
-  const advancedToggleBtn = document.querySelector('#advanced-toggle');
-  const advancedDrawer = document.querySelector('#studio-advanced');
+  const inkHost = document.querySelector('#ink-pills');
   const labTriggerBtn = document.querySelector('#lab-trigger');
   const bilingualToggleBtn = document.querySelector('#bilingual-toggle');
   const bilingualGlyphEl = document.querySelector('#bilingual-glyph');
@@ -90,8 +89,8 @@
     stageStatus.setAttribute('role', 'status');
     document.body.append(stageStatus);
   }
-  const galleryPopover = document.querySelector('#stage-gallery');
-  const galleryScroll = galleryPopover.querySelector('.gallery-scroll');
+  const galleryPage = document.querySelector('#stage-gallery');
+  const galleryScroll = galleryPage.querySelector('.gallery-scroll');
   const studioPopover = document.querySelector('#studio-popover');
 
   const presetButtons = [...document.querySelectorAll('[data-preset]')];
@@ -108,6 +107,8 @@
   const typeSizes = { small: .89, normal: 1, large: 1.13 };
   let fontChoice = 'auto';
   let typeSize = 'normal';
+  let typePreview = null;
+  let typeTimer = 0;
   let lyricType;
   try {
     const saved = JSON.parse(localStorage.getItem(typeKey));
@@ -195,7 +196,7 @@
   let activeStage = catalog.resolveStage(defaultStage);
   let readingStage = activeStage;
   const pictureStage = { ...catalog.resolveStage('cyber'), id: 'personal', group: 'curated',
-    engine: 'picture', polarity: 'dark', softFocus: 0, poster: null };
+    engine: 'picture', polarity: 'dark', softFocus: 0, poster: null, semanticMode: 'cute' };
   const pictureFile = document.querySelector('#picture-file');
   const picturePick = document.querySelector('#picture-pick');
   const pictureUse = document.querySelector('#picture-use');
@@ -276,22 +277,38 @@
   };
   let couplingTelemetry = neutralCoupling;
 
-  const allPopovers = [galleryPopover, studioPopover, labPopover];
+  const allPopovers = [studioPopover, labPopover];
+  const galleryOpen = () => isPopoverOpen(studioPopover) && !galleryPage.hidden;
+
+  // Both dock buttons point at this view. Switching their destination in place
+  // prevents a light-dismiss and reopen from moving the lyrics twice.
+  for (const trigger of dockEl.querySelectorAll('[data-studio]')) {
+    trigger.addEventListener('click', event => {
+      const page = trigger.dataset.studio;
+      if (isPopoverOpen(studioPopover)) {
+        if (page === studioPopover.dataset.page) return;
+        event.preventDefault();
+      }
+      showStudioPage(page);
+    });
+  }
 
   const nativePopover = typeof HTMLElement.prototype.showPopover === 'function';
   if (!nativePopover) {
     document.querySelectorAll('[popovertarget]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
+        if (e.defaultPrevented) return;
         const target = document.getElementById(btn.getAttribute('popovertarget'));
         if (!target) return;
         e.preventDefault();
         const open = target.classList.toggle(':popover-open');
+        if (!open || target !== studioPopover) resetStudio();
         if (open) {
           trackFade.clear();
           allPopovers.forEach((el) => {
             if (el !== target) el.classList.remove(':popover-open');
           });
-          if (target === galleryPopover) syncGalleryTab();
+          if (target === studioPopover) openStudio();
         }
       });
     });
@@ -310,6 +327,7 @@
       allPopovers.forEach((p) => { try { if (p.matches(':popover-open')) p.hidePopover(); } catch {} });
     } else {
       allPopovers.forEach((p) => p.classList.remove(':popover-open'));
+      resetStudio();
     }
   }
 
@@ -327,6 +345,74 @@
 
   const tileButtons = new Map();
   const inkButtons = new Map();
+  // One gesture can audition several finishes. Only activating a button saves one.
+  const sidePreview = matchMedia('(min-width: 800px) and (min-height: 480px)');
+  let inkPreview = null;
+  let inkTimer = 0;
+
+  function syncInkHint() {
+    const id = inkPreview || inkOverride;
+    const activeId = id === 'auto' ? activeStage.inkStyle : id;
+    const engine = catalog.INK_ENGINES.find(item => item.id === activeId);
+    const label = ui.ink(engine || catalog.INK_ENGINES[0]).label;
+    const key = inkPreview ? 'previewInk' : id === 'auto' ? 'autoInk' : 'manualInk';
+    studioInkHint.textContent = t(key, label);
+    studioInkHint.classList.toggle('sr-only', !inkPreview);
+    inkButtons.forEach((btn, value) => {
+      btn.toggleAttribute('data-matched', inkOverride === 'auto' && value === activeStage.inkStyle);
+    });
+  }
+
+  function previewInk(id) {
+    clearTimeout(inkTimer);
+    if (id === inkOverride) id = null;
+    if (inkPreview === id) return;
+    const apply = () => {
+      inkPreview = id;
+      syncInkHint();
+      tick();
+    };
+    if (!id) apply();
+    else if (sidePreview.matches && !motionQuery.matches && !forcedColors.matches) {
+      inkTimer = setTimeout(() => { if (isPopoverOpen(studioPopover) && studioPopover.dataset.page === 'lyrics') apply(); }, 150);
+    }
+  }
+
+  function paintInks() {
+    if (isPopoverOpen(studioPopover) && studioPopover.dataset.page === 'lyrics' && !forcedColors.matches)
+      window.focusBrushSwatches.paint(inkHost, document.body.dataset.polarity !== 'dark');
+  }
+
+  // A single still of the actual scene for the active gallery tile.
+  let refreshSwatches = false;
+  const stageSample = document.createElement('canvas');
+  stageSample.width = 272;
+  stageSample.height = 148;
+  const sampleCtx = stageSample.getContext('2d');
+  function sampleBackdrop() {
+    if (!galleryOpen() || !sampleCtx || !bgCanvas.width) return;
+    const { width: w, height: h } = stageSample;
+    if (activeStage.engine === 'sea') window.focusSea.drawSnapshot(sampleCtx, w, h);
+    else sampleCtx.drawImage(bgCanvas, 0, 0, w, h);
+    const paint = host => {
+      let image = host.querySelector('.scene-sample');
+      if (!image) {
+        image = document.createElement('canvas');
+        image.width = w;
+        image.height = h;
+        image.className = 'scene-sample';
+        image.setAttribute('aria-hidden', 'true');
+        host.prepend(image);
+      }
+      image.getContext('2d')?.drawImage(stageSample, 0, 0);
+    };
+    paint(galleryActiveSwatch);
+    const active = tileButtons.get(activeStage.id)?.querySelector('.stage-tile__swatch');
+    const old = galleryPage.querySelector('.stage-tile .scene-sample');
+    if (old && old.parentElement !== active) old.remove();
+    if (active) paint(active);
+  }
+
   let scenePreviewsWarmed = false;
   let gradflowWarmTimer = 0;
   let galleryScrolled = false;
@@ -393,7 +479,6 @@
       btn.append(sw, info);
       btn.addEventListener('click', () => {
         cancelGradFlowWarm();
-        closePopovers();
         selectManualStage(stage.id);
       });
       if (stage.engine === 'gradflow') {
@@ -409,15 +494,35 @@
       tileButtons.set(stage.id, btn);
     }
 
-    const inkHost = document.querySelector('#ink-pills');
+    inkHost.addEventListener('pointerleave', () => previewInk(null));
     for (const engine of catalog.INK_ENGINES) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ink-pill';
       btn.dataset.inkId = engine.id;
       btn.setAttribute('aria-pressed', String(engine.id === inkOverride));
-      btn.addEventListener('click', () => chooseInk(engine.id));
-      inkHost.append(btn);
+      const automatic = engine.id === 'auto';
+      if (!automatic) {
+        const sample = document.createElement('canvas');
+        sample.setAttribute('aria-hidden', 'true');
+        btn.append(sample);
+      }
+      btn.append(document.createElement('span'));
+      function audition() {
+        if (!automatic && !motionQuery.matches && !forcedColors.matches &&
+            perfTier !== 'minimal' && perfTier !== 'efficiency') window.focusBrushSwatches.play(btn);
+        previewInk(engine.id);
+      }
+      btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') audition(); });
+      if (automatic) btn.addEventListener('pointerleave', () => previewInk(null));
+      btn.addEventListener('focus', () => { if (btn.matches(':focus-visible')) audition(); });
+      btn.addEventListener('blur', () => previewInk(null));
+      btn.addEventListener('click', () => {
+        clearTimeout(inkTimer);
+        inkPreview = null;
+        chooseInk(automatic && inkOverride === 'auto' ? activeStage.inkStyle : engine.id);
+      });
+      (automatic ? document.querySelector('#ink-auto') : inkHost).append(btn);
       inkButtons.set(engine.id, btn);
     }
 
@@ -451,8 +556,9 @@
     for (const engine of catalog.INK_ENGINES) {
       const btn = inkButtons.get(engine.id);
       const ink = ui.ink(engine);
-      btn.textContent = engine.id === 'auto' ? ink.short : ink.label;
-      btn.title = ink.desc;
+      btn.lastElementChild.textContent = engine.id === 'auto' ? ink.short : ink.label;
+      btn.setAttribute('aria-description', ink.desc);
+      if (engine.id === 'auto') btn.title = ink.desc;
     }
     for (const radio of labCollections.querySelectorAll('input')) {
       const group = emojiLibrary.collections.find(item => item.id === radio.value);
@@ -598,15 +704,17 @@
     galleryActiveMeta.textContent = personal ? '' : `${idx + 1} / ${catalog.STAGES.length}`;
 
     const activePreset = resolveActivePresetKey();
-    presetButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === activePreset)));
+    const preset = STUDIO_PRESETS[activePreset];
+    const followsPreset = preset.mode === mode && preset.blur === blurMode;
+    const moodNote = document.querySelector('#mood-note');
+    moodNote.hidden = followsPreset;
+    moodNote.textContent = t(!semanticChoice && mode === 'letters' && blurMode === 'smart' ? 'typeAuto' : 'custom');
+    presetButtons.forEach(b => b.setAttribute('aria-pressed', String(followsPreset && b.dataset.preset === activePreset)));
     restButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.restStyle === restStyle)));
     modeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
     blurButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.blur === blurMode)));
 
-    const activeInkId = inkOverride === 'auto' ? activeStage.inkStyle : inkOverride;
-    const inkMeta = catalog.INK_ENGINES.find((e) => e.id === activeInkId);
-    const inkName = ui.ink(inkMeta || catalog.INK_ENGINES[0]).label;
-    studioInkHint.textContent = t(inkOverride === 'auto' ? 'autoInk' : 'manualInk', inkName);
+    syncInkHint();
 
     tileButtons.forEach((btn, id) => btn.setAttribute('aria-pressed', String(id === activeStage.id)));
     inkButtons.forEach((btn, id) => btn.setAttribute('aria-pressed', String(id === inkOverride)));
@@ -628,7 +736,7 @@
     applySoftFocus();
   }
 
-  function applyStudioPreset(key, keepOpen = false) {
+  function applyStudioPreset(key, source) {
     const cfg = STUDIO_PRESETS[key];
     if (!cfg) return;
     mode = cfg.mode;
@@ -638,8 +746,8 @@
     saveStudio();
     syncChrome();
     jumpLine(0);
-    if (keepOpen) labInput.focus({ preventScroll: true });
-    else closePopovers();
+    if (source === 'lab') labInput.focus({ preventScroll: true });
+    else if (source !== 'studio') closePopovers();
     wake();
   }
 
@@ -880,31 +988,63 @@
   }
 
   function syncLyricType() {
-    const auto = fontChoice === 'auto';
-    const key = auto ? activeStage.type[0] : fontChoice;
+    const face = typePreview?.face || fontChoice;
+    const auto = face === 'auto';
+    const key = auto ? activeStage.type[0] : face;
     const tone = key === 'star' ? 'sans' : key;
     const family = (auto ? catalog.FONT_STACKS : DEFAULT_FONT_STACKS)[key];
-    const scale = typeSizes[typeSize];
+    const scale = typeSizes[typePreview?.typeSize || typeSize];
     lyricType = { tone, family, scale, auto };
     document.documentElement.style.setProperty('--lyric-face', family);
-    studioPopover.dataset.tone = tone;
     document.documentElement.style.setProperty('--lyric-scale', scale);
-    faceButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.face === fontChoice)));
+    // Carry the single-line spacing into the denser CJK stack. Keep the
+    // tuned spacing for sea, star particles, photos and explicit font choices.
+    const useStageSpacing = auto && !['sea', 'gold', 'personal'].includes(activeStage.id);
+    const tracking = activeStage.type[2] * (tone === 'serif' ? .78 : .64);
+    document.documentElement.style.setProperty('--scene-tracking', useStageSpacing ? tracking + 'em' : '');
+    for (const button of faceButtons) {
+      const choice = button.dataset.face;
+      button.setAttribute('aria-pressed', String(choice === fontChoice));
+      button.style.setProperty('--specimen', choice === 'auto' ? catalog.FONT_STACKS[activeStage.type[0]] : DEFAULT_FONT_STACKS[choice]);
+    }
     sizeButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.typeSize === typeSize)));
   }
 
+  function previewType(button) {
+    clearTimeout(typeTimer);
+    if (!button) {
+      if (typePreview) {
+        typePreview = null;
+        redrawType();
+      }
+      return;
+    }
+    if (!sidePreview.matches || forcedColors.matches || motionQuery.matches) return;
+    typeTimer = setTimeout(() => {
+      if (!isPopoverOpen(studioPopover) || studioPopover.dataset.page !== 'type') return;
+      typePreview = button.dataset;
+      redrawType();
+    }, 155);
+  }
+
   function chooseLyricType(face, size) {
-    if (fontChoice === face && typeSize === size) return;
+    clearTimeout(typeTimer);
+    if (!typePreview && fontChoice === face && typeSize === size) return;
+    typePreview = null;
     fontChoice = face;
     typeSize = size;
     try { localStorage.setItem(typeKey, JSON.stringify({ face, size })); } catch {}
+    redrawType();
+    wake();
+  }
+
+  function redrawType() {
     syncLyricType();
     verses.clear();
     window.focusStageType.clear();
     lyricDissolve = null;
     lastBilingualLayoutKey = '';
     tick();
-    wake();
   }
 
   function resolveBilingualStageInk(stage) {
@@ -917,6 +1057,8 @@
   }
 
   const verseToggle = document.querySelector('#verse-toggle');
+  const verseOptions = studioPopover.querySelector('.verse-options');
+  const verseButtons = verseOptions.querySelectorAll('button');
   const versePreference = 'melos.focus.multiline.v1';
   let multiEnabled = true;
   try { multiEnabled = localStorage.getItem(versePreference) !== 'off'; } catch {}
@@ -925,12 +1067,15 @@
     seekLine(line);
     stageViewport.focus({ preventScroll: true });
     if (!dockEl.inert) wake();
-  });
+  }, clockText);
 
   function syncVerseToggle() {
     verseToggle.classList.toggle('is-active', multiEnabled);
     verseToggle.setAttribute('aria-pressed', String(multiEnabled));
-    verseToggle.hidden = Boolean(previewLine);
+    verseToggle.hidden = verseOptions.hidden = Boolean(previewLine);
+    for (const button of verseButtons) {
+      button.setAttribute('aria-pressed', String((button.dataset.verses === 'multi') === multiEnabled));
+    }
   }
 
   function toggleVerses() {
@@ -1162,7 +1307,7 @@
       }
     }
 
-    const offset = timeline.translationOffset(frame);
+    const offset = timeline.translationOffset(frame, mode === 'letters' ? frame.wordCues?.[0]?.start : 0);
     if (offset !== lastTranslationOffset) {
       lastTranslationOffset = offset;
       const opacity = timeline.translationOpacity(offset);
@@ -1387,7 +1532,8 @@
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
-    const particleInk = inkOverride === 'stardust' || (inkOverride === 'auto' && activeStage.engine === 'gold');
+    const brush = inkPreview || inkOverride;
+    const particleInk = brush === 'stardust' || (brush === 'auto' && activeStage.engine === 'gold');
     if (particleInk && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
         !trackFade.active && !rest) {
       frame.relay = window.focusGoldMorph.at(lyrics, position, phrase?.index, isPaused);
@@ -1446,6 +1592,11 @@
       if (backgroundDissolve) backgroundDissolve = blendDissolve(bgCtx, backgroundDissolve, dt);
     }
 
+    if (refreshSwatches && !backgroundDissolve && !gradflowReveal) {
+      refreshSwatches = false;
+      sampleBackdrop();
+    }
+
     // Follow the same interpolation as the colours, even if a new sleeve
     // interrupts a fade. No pixel readback or independent swap timer.
     displayedPaper = activeStage.engine === 'gradflow'
@@ -1463,6 +1614,7 @@
     if (readingChange && (staticMode || (!keepTint && (displayedPaper >= inkThreshold) === isPaper(activeStage)))) {
       readingChange = false;
       syncReadingInk();
+      paintInks();
     }
     // Keep the outgoing text and translation together while the scene moves on.
     if (trackFade.active) return;
@@ -1480,7 +1632,7 @@
       verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
         mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context, semanticMode);
       if (line && !rest && !staticMode && !forcedColors.matches) {
-        verses.paintInk(frame, readingStage, mode, inkOverride, lyricCanvas.width / width);
+        verses.paintInk(frame, readingStage, mode, brush, lyricCanvas.width / width);
       } else verses.detachInk();
     } else if (verses.visible) {
       verses.clear();
@@ -1490,10 +1642,10 @@
     if (line && !multi) {
       lyricCtx.save();
       try {
-        const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, readingStage, mode, inkOverride, semanticMode);
+        const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, readingStage, mode, brush, semanticMode);
         if (nextTelemetry) couplingTelemetry = nextTelemetry;
         if (bilingualEnabled && !previewLine && line.translation) {
-          const inkStyle = !inkOverride || inkOverride === 'auto' ? activeStage.inkStyle : inkOverride;
+          const inkStyle = brush === 'auto' ? activeStage.inkStyle : brush;
           activePlan = window.focusStageType.layout(lyricCtx, frame, readingStage, inkStyle, semanticMode === 'cute');
         }
       } finally {
@@ -1641,20 +1793,20 @@
   }
 
   function revealGalleryTile() {
-    if (!isPopoverOpen(galleryPopover)) return;
+    if (!galleryOpen()) return;
     if (activeStage === pictureStage && galleryScroll) galleryScroll.scrollTop = 0;
     const tile = document.activeElement?.closest('.stage-tile') || tileButtons.get(activeStage.id);
     tile?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function showSelectedGallery() {
-    for (const radio of galleryPopover.querySelectorAll('input[name="gallery-library"]')) {
+    for (const radio of galleryPage.querySelectorAll('input[name="gallery-library"]')) {
       const panel = document.getElementById(radio.getAttribute('aria-controls'));
       if (panel) panel.hidden = !radio.checked;
     }
   }
 
-  galleryPopover.addEventListener('change', showSelectedGallery);
+  galleryPage.addEventListener('change', showSelectedGallery);
 
   // Only the resized pixels stay in the local WebView profile. No file paths, EXIF or host messages.
   function pictureStore(value) {
@@ -1784,6 +1936,7 @@
     readingChange = invert && !motionQuery.matches && !document.hidden && Boolean(lastStamp &&
       (sameGradflow || backgroundDissolve));
     activeStage = next;
+    refreshSwatches = galleryOpen();
     document.body.classList.toggle('is-stardust', next.engine === 'gold');
     if (next.engine === 'gold' && !document.body.style.getPropertyValue('--gold-leaf')) {
       document.body.style.setProperty('--gold-leaf', window.focusGold.leafTexture());
@@ -1802,7 +1955,7 @@
       bgWrap.classList.remove('is-sea-live');
       bgCanvas.style.opacity = '';
     }
-    semanticMode = semanticChoice || next.semanticMode || 'cute';
+    semanticMode = semanticChoice || next.semanticMode || 'poetic';
 
     if (next.engine === 'gradflow') {
       gradflowUsedFallback = false;
@@ -1955,11 +2108,15 @@
       window.focusStageType.clear();
     }
     document.body.dataset.polarity = readingStage.polarity || 'dark';
+    document.body.classList.toggle('is-sea', readingStage.engine === 'sea');
+    document.body.dataset.scene = readingStage.id;
     lyricPage.dataset.surface = paper ? 'light' : 'dark';
-    const base = silk?.ink.stops[0] || (paper ? '#102e39' : activeStage.ink?.stops?.[0] || '#fffaf4');
+    const base = readingStage.engine === 'sea' ? '#102e39' : readingStage.ink?.stops?.[0] || '#fffaf4';
+    document.body.style.setProperty('--scene-ink', base);
     const tinted = usePalette && activeStage !== pictureStage && albumPalette?.light === paper;
+    const baseWeight = readingStage.engine === 'sea' ? 90 : 72;
     lyricPage.style.setProperty('--reading-ink',
-      tinted ? `color-mix(in srgb, ${base} 72%, ${albumPalette.ink})` : base);
+      tinted ? `color-mix(in srgb, ${base} ${baseWeight}%, ${albumPalette.ink})` : base);
   }
 
   function syncAlbumChrome() {
@@ -1968,15 +2125,23 @@
     const enabled = usePalette && !personal;
     albumLight.hidden = personal;
     albumLight.setAttribute('aria-pressed', String(enabled));
-    const accent = (enabled && albumPalette?.accent) || activeStage.accent || '#6edcff';
+    // Keep the native colour of paper, metal and glass in both the controls
+    // and the brush samples. Silk and stardust already carry the full sleeve.
+    const sleeveColor = enabled && albumPalette?.accent;
+    const native = activeStage.accent || '#6edcff';
+    const followsSleeve = activeStage.shaderType === 'silk' || activeStage.engine === 'gold' || activeStage.engine === 'sea';
+    const accent = !sleeveColor ? native : followsSleeve ? sleeveColor
+      : `color-mix(in srgb, ${native} 64%, ${sleeveColor})`;
     document.documentElement.style.setProperty('--stage-accent', accent);
     albumLight.firstElementChild.style.background = albumPalette
       ? swatchGradient([albumPalette.start, albumPalette.mid, albumPalette.end]) : '';
     document.body.classList.toggle('album-lit', Boolean(enabled && albumPalette));
+    paintInks();
   }
 
   function syncAlbum(initial = false) {
     if (photo.active) return;
+    refreshSwatches = galleryOpen();
     const palette = usePalette ? albumPalette : null;
     const cover = palette ? sleeve.getAttribute('src') : '';
     const silk = activeStage.shaderType === 'silk';
@@ -2427,7 +2592,7 @@
     if (photo.active) return;
     cancelReveal();
     const wasQuiet = dockEl.inert;
-    if (wasQuiet) setDockExpanded(dockMore.hidden || isPopoverOpen(studioPopover) || isPopoverOpen(labPopover));
+    if (wasQuiet) setDockExpanded(dockMore.hidden || isPopoverOpen(labPopover));
     dockEl.inert = false;
     document.body.classList.remove('is-quiet');
     if (wasQuiet) syncTrackClock();
@@ -2517,6 +2682,7 @@
 
   function holdForPhoto() {
     if (photoTrigger.hidden || scrub || photo.active) return;
+    clearAudition();
     trackFade.clear();
     closePopovers();
     dismissStatus();
@@ -2560,6 +2726,9 @@
     wake();
   });
   fullBtn.addEventListener('click', toggleFullscreen);
+  verseButtons.forEach(button => button.addEventListener('click', () => {
+    if ((button.dataset.verses === 'multi') !== multiEnabled) toggleVerses();
+  }));
   verseToggle.addEventListener('click', event => {
     toggleVerses();
     if (event.detail) stageViewport.focus({ preventScroll: true });
@@ -2568,17 +2737,98 @@
   closeBtn.hidden = !host;
   closeBtn.addEventListener('click', closeFocus);
 
-  advancedToggleBtn.addEventListener('click', () => {
-    const open = advancedDrawer.hidden;
-    advancedDrawer.hidden = !open;
-    advancedToggleBtn.setAttribute('aria-expanded', String(open));
+  function clearAudition() {
+    window.focusBrushSwatches.stop();
+    previewInk(null);
+    previewType(null);
+  }
+  sidePreview.addEventListener('change', clearAudition);
+  // Keep the same popover, tab strip and playback controls when comparing pages.
+  const studioTabs = [...studioPopover.querySelectorAll('[role="tab"]')];
+  const studioPeek = document.querySelector('#studio-peek');
+  const studioPages = studioTabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')));
+  function showStudioPage(page) {
+    const index = studioTabs.findIndex(tab => tab.dataset.page === page);
+    if (index < 0) return;
+    clearAudition();
+    cancelGradFlowWarm();
+    studioPopover.dataset.page = page;
+    studioTabs.forEach((tab, i) => {
+      tab.tabIndex = index === i ? 0 : -1;
+      tab.setAttribute('aria-selected', String(i === index));
+      studioPages[i].hidden = i !== index;
+    });
     studioPopover.scrollTop = 0;
+    if (!isPopoverOpen(studioPopover)) return;
+    if (page === 'scene') {
+      warmScenePreviews();
+      syncGalleryTab();
+      sampleBackdrop();
+      if (!pictureChecked) {
+        pictureChecked = true;
+        if (!pictureGeneration) changePicture(null, true);
+      }
+      if (document.getElementById('gallery-tab-assistant').checked) {
+        scheduleIdleWork(() => window.focusGradFlow?.prewarm?.(activeStage.engine === 'gradflow' ? activeStage : 'silk'), 220);
+      }
+    } else if (page === 'type') {
+      const text = resolvePhrase(performance.now())?.line?.text || t('moonlight');
+      const sample = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{1,2}/u)?.[0] || 'Aa';
+      for (const button of faceButtons) button.firstElementChild.textContent = sample;
+    } else paintInks();
+    wake();
+  }
+
+  let pictureChecked = false;
+  for (const [index, tab] of studioTabs.entries()) {
+    tab.addEventListener('click', () => showStudioPage(tab.dataset.page));
+    tab.addEventListener('keydown', event => {
+      const n = studioTabs.length;
+      const next = { ArrowLeft: (index + n - 1) % n, ArrowRight: (index + 1) % n, Home: 0, End: n - 1 }[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      studioTabs[next].focus({ preventScroll: true });
+      showStudioPage(studioTabs[next].dataset.page);
+    });
+  }
+
+  document.querySelector('#studio-done').addEventListener('click', () => {
+    closePopovers();
+    stageViewport.focus({ preventScroll: true });
     wake();
   });
 
+  // Hold to judge the composition at its actual size. Never change the song,
+  // stored preferences, scroll offset or tab during a peek.
+  function finishPeek() {
+    studioPopover.classList.remove('is-peeking');
+  }
+  studioPeek.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    studioPeek.setPointerCapture(event.pointerId);
+    studioPopover.classList.add('is-peeking');
+  });
+  studioPeek.addEventListener('lostpointercapture', finishPeek);
+  studioPeek.addEventListener('keydown', event => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    studioPopover.classList.add('is-peeking');
+  });
+  studioPeek.addEventListener('keyup', finishPeek);
+  studioPeek.addEventListener('blur', finishPeek);
+  window.addEventListener('blur', finishPeek);
+
+  for (const button of [...faceButtons, ...sizeButtons]) {
+    button.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') previewType(button); });
+    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) previewType(button); });
+    button.addEventListener('blur', () => previewType(null));
+  }
+  for (const group of [faceButtons[0].parentElement, sizeButtons[0].parentElement])
+    group.addEventListener('pointerleave', () => previewType(null));
+
   faceButtons.forEach(btn => btn.addEventListener('click', () => chooseLyricType(btn.dataset.face, typeSize)));
   sizeButtons.forEach(btn => btn.addEventListener('click', () => chooseLyricType(fontChoice, btn.dataset.typeSize)));
-  presetButtons.forEach((b) => b.addEventListener('click', () => applyStudioPreset(b.dataset.preset)));
+  presetButtons.forEach((b) => b.addEventListener('click', () => applyStudioPreset(b.dataset.preset, 'studio')));
   modeButtons.forEach((b) => b.addEventListener('click', () => chooseMode(b.dataset.mode)));
   restButtons.forEach(b => b.addEventListener('click', () => {
     restStyle = b.dataset.restStyle;
@@ -2616,7 +2866,7 @@
     labView = btn.dataset.labView;
     renderLabGroup();
   }));
-  labMode.querySelector('button').addEventListener('click', () => applyStudioPreset('vivid', true));
+  labMode.querySelector('button').addEventListener('click', () => applyStudioPreset('vivid', 'lab'));
   labRandomBtn.addEventListener('click', playRandomEasterEgg);
   previewExit.addEventListener('click', () => { endPreview(); tick(); wake(); });
   labResetBtn.addEventListener('click', () => {
@@ -2628,19 +2878,7 @@
   galleryScroll?.addEventListener('scroll', () => {
     galleryScrolled = galleryScroll.scrollTop > 0;
   }, { passive: true });
-  galleryPopover.addEventListener('toggle', (event) => {
-    if (event.newState === 'open') {
-      warmScenePreviews();
-      syncGalleryTab();
-      if (document.getElementById('gallery-tab-assistant')?.checked) {
-        scheduleIdleWork(() => window.focusGradFlow?.prewarm?.(activeStage.engine === 'gradflow' ? activeStage : 'silk'), 220);
-      }
-    } else {
-      cancelGradFlowWarm();
-    }
-    wake();
-  });
-  galleryPopover.addEventListener('change', (event) => {
+  galleryPage.addEventListener('change', (event) => {
     if (!event.target.matches('input[name="gallery-library"]')) return;
     if (galleryScroll && galleryScrolled) {
       galleryScroll.scrollTop = 0;
@@ -2650,13 +2888,20 @@
       scheduleIdleWork(() => window.focusGradFlow?.prewarm?.('silk'), 220);
     }
   });
+  function resetStudio() {
+    finishPeek();
+    clearAudition();
+    cancelGradFlowWarm();
+  }
+
+  function openStudio() {
+    syncChrome();
+    showStudioPage(studioPopover.dataset.page);
+  }
+
   studioPopover.addEventListener('toggle', () => {
-    if (isPopoverOpen(studioPopover)) syncChrome();
-    // Collapse advanced drawer back cleanly whenever mood picker closes
-    if (nativePopover && !studioPopover.matches(':popover-open')) {
-      advancedDrawer.hidden = true;
-      advancedToggleBtn.setAttribute('aria-expanded', 'false');
-    }
+    if (isPopoverOpen(studioPopover)) openStudio();
+    else resetStudio();
     wake();
   });
   labPopover.addEventListener('toggle', () => {
@@ -2701,7 +2946,15 @@
     else if (!revealTimer) revealTimer = setTimeout(() => wake(), 105);
     showWindowActions(e.clientY < 48);
     if (dockEl.inert) return;
-    const u = Math.max(0, Math.min(1, e.clientX / Math.max(width, 1)));
+    // In the side-by-side layout the scene itself may have followed the lyric.
+    // Keep the lens under the pointer, and let it rest over the controls.
+    const editing = isPopoverOpen(studioPopover);
+    if (editing && !stageViewport.contains(e.target)) {
+      window.focusGradFlow?.setPointer?.(0.5, 0.5, false);
+      return;
+    }
+    const origin = editing ? bgWrap.getBoundingClientRect().left : 0;
+    const u = Math.max(0, Math.min(1, (e.clientX - origin) / Math.max(width, 1)));
     const v = Math.max(0, Math.min(1, 1 - e.clientY / Math.max(height, 1)));
     window.focusGradFlow?.setPointer?.(u, v, true);
   }, { passive: true });
@@ -2748,12 +3001,16 @@
     }
   });
   forcedColors.addEventListener('change', () => {
-    if (forcedColors.matches) trackFade.clear();
+    if (forcedColors.matches) {
+      clearAudition();
+      trackFade.clear();
+    } else paintInks();
     tick();
   });
   motionQuery.addEventListener('change', () => {
     bgNeedsRepaint = true;
     if (motionQuery.matches) {
+      clearAudition();
       gradflowReveal = null;
       trackFade.clear();
     }
@@ -2777,12 +3034,15 @@
     selectManualStage(catalog.resolveStage(location.hash.slice(1) || defaultStage).id);
   });
 
-  function togglePanelFromKeyboard(panel) {
-    const trigger = dockEl.querySelector(`[popovertarget="${panel.id}"]`);
+  function togglePanelFromKeyboard(panel, trigger = dockEl.querySelector(`[popovertarget="${panel.id}"]`)) {
     wake();
-    if (panel !== galleryPopover) setDockExpanded(true);
+    if (panel === labPopover) setDockExpanded(true);
     trigger.focus({ preventScroll: true });
     trigger.click();
+    if (panel === studioPopover) {
+      const target = isPopoverOpen(studioPopover) ? studioTabs.find(tab => tab.tabIndex === 0) : stageViewport;
+      target.focus({ preventScroll: true });
+    }
   }
 
   document.addEventListener('keydown', (e) => {
@@ -2795,13 +3055,19 @@
         showWindowActions(true);
         e.preventDefault();
         const first = dockEl.querySelector('.dock__face:not([inert]) :is(button, input):enabled:not([hidden])');
-        const last = dockMore.hidden ? stageTrigger : dockMore;
+        const last = dockMore.hidden ? (photoTrigger.hidden ? stageTrigger : photoTrigger) : dockMore;
         (e.shiftKey ? last : first ?? stageTrigger).focus({ preventScroll: true });
       }
       return;
     }
     if (key === 'Escape') {
-      if (isAnyPopoverOpen()) { e.preventDefault(); closePopovers(); }
+      if (isAnyPopoverOpen()) {
+        e.preventDefault();
+        closePopovers();
+        // Space belongs to playback once Escape has returned to the lyrics.
+        stageViewport.focus({ preventScroll: true });
+        wake();
+      }
       else if (previewLine) { e.preventDefault(); if (!e.repeat) { endPreview(); tick(); wake(); } }
       else if (!dockEl.inert && !dockTools.inert && !dockMore.hidden) {
         e.preventDefault();
@@ -2842,7 +3108,7 @@
       applyStudioPreset(order[(order.indexOf(cur) + 1) % order.length]);
     } else if (low === 'm') { chooseMode(mode === 'letters' ? 'line' : 'letters'); }
     else if (low === 'g') {
-      if (!e.repeat) togglePanelFromKeyboard(galleryPopover);
+      if (!e.repeat) togglePanelFromKeyboard(studioPopover, stageTrigger);
     } else if (low === 'a') {
       if (!e.repeat) togglePanelFromKeyboard(studioPopover);
     } else if (low === 'l') {
@@ -2875,9 +3141,6 @@
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;
   chooseStage(location.hash.slice(1) || initialStage, true);
   if (savedScene.stage === pictureStage.id || location.hash === '#personal') changePicture(null, true);
-  else galleryPopover.addEventListener('toggle', () => {
-    if (!pictureGeneration) changePicture(null, true);
-  }, { once: true });
   scheduleIdleWork(warmScenePreviews, 180);
   postHostReady();
   window.dispatchEvent(new Event('focusviewerready'));

@@ -79,6 +79,7 @@ public static class SettingsSearchIndex
         SettingsPageKey.Application => "Common.Page.Application",
         SettingsPageKey.About => "Common.Page.About",
         SettingsPageKey.Sponsor => "Common.Page.Sponsor",
+        SettingsPageKey.Thanks => "Common.Page.Thanks",
         _ => string.Empty,
     };
 
@@ -495,6 +496,7 @@ public static class SettingsSearchIndex
         Group(1, "Update.Group", "Update.AutoCheck.Description", "更新", "升级", "升級", "update", "upgrade", "installer");
         Row("Update.Status.Title", "检查更新", "檢查更新", "check for updates");
         Row("Update.AutoCheck.Title", "自动更新", "自動更新", "自动检查更新", "auto update");
+        Row("Update.History.Title", "历史版本", "歷史版本", "更新记录", "更新紀錄", "changelog", "release notes", "version history");
         Row("Update.PreviewCard.Title");
         Row("Update.Portable.Title", "便携版", "可攜版", "portable");
         // Group 2 links to the same log folder as Application, so only index the canonical route.
@@ -502,11 +504,18 @@ public static class SettingsSearchIndex
             "开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl");
 
         Page(SettingsPageKey.Sponsor);
-        Group(0, "Thanks.Link", "Thanks.LinkBody", "感谢页", "感謝頁", "补登", "補登", "署名", "代号", "代號", "留名", "thanks", "supporter", "alias");
+        Group(0, "Thanks.Link", "Thanks.LinkBody");
         Group(1, "Sponsor.Qr.Group", "Search.Sponsor.Qr.Description",
             "打赏", "打賞", "赞助", "贊助", "投喂", "投餵", "请喝奶茶", "請喝奶茶", "奶茶", "咖啡", "冰美式", "微信", "支付宝", "支付寶",
             "收款码", "收款碼", "二维码", "二維碼", "sponsor", "tip", "tip jar", "donate", "coffee", "milk tea", "wechat", "alipay");
-        Group(2, "Sponsor.More.Group", "Search.Sponsor.More.Description", "爱发电", "愛發電", "afdian", "ifdian", "留名", "证书", "證書", "免费", "免費", "support", "monthly");
+        Group(2, "Sponsor.More.Group", "Search.Sponsor.More.Description", "爱发电", "愛發電", "afdian", "ifdian", "证书", "證書", "免费", "免費", "support", "monthly");
+
+        Page(SettingsPageKey.Thanks);
+        Group(0, "Thanks.Register", "Thanks.Register.Description",
+            "留名", "补登", "補登", "补登记", "補登記", "署名", "代号", "代號", "alias", "request credit", "add name");
+        Group(1, "Thanks.Wall.Group", "Thanks.Wall.Description",
+            "感谢名单", "感謝名單", "感谢页", "感謝頁", "致谢", "致謝", "支持者", "赞助名单", "贊助名單",
+            "supporters", "supporter", "thanks", "thank you", "credits", "supporter list");
         return entries.ToArray();
     }
 }

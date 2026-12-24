@@ -118,7 +118,104 @@ public sealed class CapsuleCardGestureTests
         }
     }
 
-    [STATestMethod]
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-698")]
+    public void Bug698_AutomaticOnlySharesOneGracePeriodAcrossPauseAndDisconnect()
+    {
+        var saved = SettingsManager.Current;
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var media = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        var auto = new GameCapsuleWindow(3, monitor, media);
+        var manual = new GameCapsuleWindow(0, monitor, media);
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(GameCapsuleWindow);
+        long? Deadline(GameCapsuleWindow window) => (long?)type.GetField("_inactiveDeadline", flags)!.GetValue(window);
+        bool CanControl() => (bool)type.GetProperty("TransportAvailable", flags)!.GetValue(auto)!;
+        try
+        {
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, TaskbarExperience =
+                TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true } };
+            var paused = MediaSnapshot.Disconnected with { IsConnected = true, Title = "Test", IsPlaying = false };
+            var playing = paused with { IsPlaying = true };
+            type.GetField("_playbackOnly", flags)!.SetValue(auto, true);
+            auto.Update(playing);
+            auto.Update(paused);
+            long deadline = Deadline(auto)!.Value;
+            Assert.IsTrue(CanControl());
+            Assert.IsFalse(auto.ShouldDismiss(3, deadline - 1));
+            Assert.IsTrue(auto.ShouldDismiss(3, deadline));
+            Assert.IsTrue(auto.ShouldDismiss(4, deadline - 1));
+            auto.DeferDisconnect();
+            Assert.IsFalse(CanControl());
+            auto.Update(paused with { Title = "Next" });
+            Assert.IsTrue(CanControl());
+            Assert.AreEqual(deadline, Deadline(auto));
+            auto.Update(playing);
+            Assert.IsNull(Deadline(auto));
+            auto.DeferDisconnect();
+            var first = Deadline(auto);
+            auto.Update(paused);
+            auto.Update(paused);
+            Assert.AreEqual(first, Deadline(auto));
+            manual.Update(paused);
+            manual.DeferDisconnect();
+            Assert.IsNull(Deadline(manual));
+
+            var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows");
+            var owner = File.ReadAllText(Path.Combine(path, "TaskbarWindow.GameCapsule.cs"));
+            StringAssert.Contains(owner, "bool playing = _lastSnapshot.IsConnected && _lastSnapshot.IsPlaying;");
+            var create = owner.Split("!_gameCapsule.Matches")[1].Split("_gameCapsule = CreateCapsule")[0];
+            StringAssert.Contains(create, "if (_gameCapsule != null || !playing) return;");
+        }
+        finally { auto.Close(); manual.Close(); SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-696")]
+    public void Bug696_TrackGapExpiresOnceAndNeverBlocksFullscreenExit()
+    {
+        var saved = SettingsManager.Current;
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(1, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)));
+        try
+        {
+            var profile = TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true };
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, TaskbarExperience = profile };
+            var song = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, SourceId = "test", Title = "First" };
+            window.Update(song);
+            Assert.IsFalse(window.ShouldDismiss(1, long.MaxValue));
+            window.DeferDisconnect();
+            var deadline = typeof(GameCapsuleWindow).GetField("_inactiveDeadline",
+                BindingFlags.NonPublic | BindingFlags.Instance)!;
+            long expires = (long)deadline.GetValue(window)!;
+            Assert.IsFalse(window.ShouldDismiss(1, expires - 1));
+            Assert.IsTrue(window.ShouldDismiss(2, expires - 1));
+            window.DeferDisconnect();
+            Assert.IsTrue(window.ShouldDismiss(1, expires));
+            window.Update(song with { Title = "Second" });
+            Assert.IsFalse(window.ShouldDismiss(1, long.MaxValue));
+            window.DeferDisconnect();
+            SettingsManager.Current.TaskbarExperience = profile with { FullscreenCapsuleEnabled = false };
+            Assert.IsTrue(window.ShouldDismiss(1, 0));
+
+            var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows");
+            var snapshots = File.ReadAllText(Path.Combine(path, "TaskbarWindow.xaml.cs"));
+            var owner = File.ReadAllText(Path.Combine(path, "TaskbarWindow.GameCapsule.cs"));
+            StringAssert.Contains(snapshots, "_gameCapsule?.DeferDisconnect();");
+            int screenCheck = owner.IndexOf("!_gameCapsule.Matches", StringComparison.Ordinal);
+            int gap = owner.IndexOf("_gameCapsule?.DeferDisconnect();", StringComparison.Ordinal);
+            int create = owner.IndexOf("_gameCapsule = CreateCapsule", StringComparison.Ordinal);
+            Assert.IsTrue(screenCheck >= 0 && gap > screenCheck && create > gap);
+        }
+        finally
+        {
+            window.Close();
+            SettingsManager.Current = saved;
+        }
+    }
+
+    [STATestMethod, DoNotParallelize]
     public void Bug637_FullscreenMoveClampsToOneScreenAndRestoresOnCancellation()
     {
         var area = new Rect(-21000, -21000, 1920, 1080);
@@ -130,8 +227,10 @@ public sealed class CapsuleCardGestureTests
             var window = new GameCapsuleWindow(foreground, monitor,
                 (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
                 { Left = -20000, Top = -20000, Width = 380, Height = 62, Opacity = 0, SizeToContent = SizeToContent.Manual };
+            var saved = SettingsManager.Current;
             try
             {
+                SettingsManager.Current = new AppSettings();
                 window.Show();
                 var hwnd = new WindowInteropHelper(window).Handle;
                 void Set(string key, object value) => type.GetField(key, flags)!.SetValue(window, value);
@@ -150,13 +249,24 @@ public sealed class CapsuleCardGestureTests
                 Assert.AreEqual(start, Position());
                 Offset(14, 21);
                 Assert.AreEqual(new System.Drawing.Point(start.X + 14, start.Y + 21), Position());
+                // BUG-700: a layered frame may overwrite the last move even in a full-screen drag.
+                Assert.IsTrue(NativeMethods.SetWindowPos(hwnd, 0, start.X, start.Y, 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER));
+                Offset(14, 21);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var held));
+                Assert.AreEqual(Position().X, held.Left);
+                Assert.AreEqual(Position().Y, held.Top);
                 Offset(-2000, -2000);
                 Assert.AreEqual(new System.Drawing.Point(-20982, -20982), Position());
                 end.Invoke(window, [false]);
+                Assert.IsNull(SettingsManager.Current.TaskbarExperience.FullscreenPosition);
                 Assert.AreEqual(start, Position());
                 Set("_fullscreenDragOwner", (nint)1);
                 Offset(19, 33);
                 end.Invoke(window, [true]);
+                var remembered = SettingsManager.Current.TaskbarExperience.FullscreenPosition;
+                if (foreground == 0) Assert.IsNull(remembered);
+                else Assert.AreEqual(Position(), GameCapsuleGesture.Restore(remembered, area, 665, 109, 1.75));
                 Assert.AreEqual(new System.Drawing.Point(start.X + 19, start.Y + 33), Position());
                 Assert.IsFalse(window.IsMouseCaptured);
                 Assert.IsNull(type.GetField("_route", flags)!.GetValue(window));
@@ -190,7 +300,11 @@ public sealed class CapsuleCardGestureTests
                     Assert.AreEqual(start.Y, idle.Top);
                 }
             }
-            finally { window.Close(); }
+            finally
+            {
+                window.Close();
+                SettingsManager.Current = saved;
+            }
         }
     }
 
@@ -315,6 +429,106 @@ public sealed class CapsuleCardGestureTests
             }
         }
         finally { window.Close(); }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-700")]
+    public void Bug700_AHeldCapsuleFollowsTheFirstSampleEvenDuringTheFoldingAnimation()
+    {
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = new Rect(-24000, -24000, 5000, 5000), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(0, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+            { Left = -20000, Top = -20000, Opacity = 0, Width = 380, Height = 64, SizeToContent = SizeToContent.Manual };
+        try
+        {
+            window.Show();
+            var hwnd = new WindowInteropHelper(window).Handle;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            void Set(string field, object value) => typeof(GameCapsuleWindow).GetField(field, flags)!.SetValue(window, value);
+            Set("_handle", hwnd);
+            Set("_from", new System.Drawing.Point(-20000, -20000));
+            Set("_animating", true);
+            Set("_holding", true);
+            Set("_motionStart", System.Diagnostics.Stopwatch.GetTimestamp());
+            foreach (int offset in new[] { 0, 72, -183 })
+            {
+                var point = new System.Drawing.Point(-21500 + offset, -22400 + offset);
+                window.Follow(point, .5, null);
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var box));
+                Assert.AreEqual((double)point.X, (box.Left + box.Right) / 2d, 1);
+                Assert.AreEqual((double)point.Y, (box.Top + box.Bottom) / 2d, 1);
+                Assert.IsTrue(NativeMethods.SetWindowPos(hwnd, 0, box.Left + 100, box.Top - 120, 0, 0,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE |
+                    NativeMethods.SWP_NOSENDCHANGING));
+                window.CheckHeldPosition();
+                Assert.IsTrue(NativeMethods.GetWindowRect(hwnd, out var restored));
+                Assert.AreEqual(box, restored);
+            }
+
+            // A frame just after input may still carry the previous origin. Two frames
+            // share one outstanding operation. Parking must abort it before a re-lift.
+            var type = typeof(GameCapsuleWindow);
+            void Paint() => type.GetMethod("GripFrame", flags)!.Invoke(window, [null, EventArgs.Empty]);
+            int Remaining() => (int)type.GetField("_gripFrames", flags)!.GetValue(window)!;
+            object? Pending() => type.GetField("_gripCheck", flags)!.GetValue(window);
+            Assert.AreEqual(2, Remaining());
+            Paint();
+            var pending = (System.Windows.Threading.DispatcherOperation)Pending()!;
+            Assert.IsNotNull(pending);
+            Assert.AreEqual(1, Remaining());
+            Paint();
+            Assert.AreEqual(0, Remaining());
+            Assert.AreSame(pending, Pending());
+            window.Park();
+            Assert.AreEqual(System.Windows.Threading.DispatcherOperationStatus.Aborted, pending.Status);
+            Assert.IsNull(Pending());
+            Paint();
+            Assert.IsNull(Pending());
+        }
+        finally { window.Close(); }
+    }
+
+    [TestMethod]
+    [TestCategory("BUG-700")]
+    public void Bug700_TheLastMoveDoesNotNeedAnotherInputOrButtonUp()
+    {
+        Assert.AreEqual(TaskbarWindow.DragIntervalTicks(60), TaskbarWindow.DragIntervalTicks(30));
+        Assert.IsTrue(TaskbarWindow.DragIntervalTicks(144) < TaskbarWindow.DragIntervalTicks(60));
+        Assert.AreEqual(TaskbarWindow.DragIntervalTicks(240), TaskbarWindow.DragIntervalTicks(1000));
+        var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows");
+        var host = File.ReadAllText(Path.Combine(path, "TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(host, "_dragTail.Tick += FlushDragTail");
+        StringAssert.Contains(host, "_dragTail.Tick -= FlushDragTail");
+        var tail = host.Split("private void FlushDragTail(")[1].Split("private void ApplyDragCursorPrimary(")[0];
+        StringAssert.Contains(tail, "_dragTail.Stop()");
+        StringAssert.Contains(tail, "ApplyDragCursorPrimary(_pendingDragCursorPrimary");
+        var gestures = File.ReadAllText(Path.Combine(path, "TaskbarWindow.CardPull.cs"));
+        StringAssert.Contains(gestures, "private void PullFrame(object? sender, EventArgs e) => QueuePullSample()");
+        StringAssert.Contains(gestures, "_pullSample ??= Dispatcher.BeginInvoke(DispatcherPriority.Input");
+        StringAssert.Contains(gestures, "_pullSample?.Abort()");
+        StringAssert.Contains(gestures, "if (!AdvanceCardPress() || _cardPhase != CardPhase.Pressed)");
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-700")]
+    public void Bug700_CancelledFoldCanReleaseWithoutCreatingAWindowHandle()
+    {
+        var screen = new MonitorUtil.MonitorInfo { dpiX = 144, dpiY = 144 };
+        var window = new GameCapsuleWindow(0, screen,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)));
+        bool closed = false;
+        window.Closed += (_, _) => closed = true;
+        Assert.AreEqual(nint.Zero, new WindowInteropHelper(window).Handle);
+        window.Close();
+        Assert.IsTrue(closed);
+        Assert.IsFalse(window.IsVisible);
+        var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows");
+        var load = File.ReadAllText(Path.Combine(path, "TaskbarWindow.CardPull.cs"))
+            .Split("private void PrepareCardPull()")[1].Split("private void RequestPullFrames()")[0];
+        StringAssert.Contains(load, "Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ShowPrepared))");
+        var stages = load.Split("PresentCapsule(window);");
+        Assert.AreEqual(2, stages.Length);
+        foreach (var stage in stages) StringAssert.Contains(stage, "if (Stale()) { window.Close(); return; }");
     }
 
     [STATestMethod]
@@ -533,6 +747,18 @@ public sealed class CapsuleCardGestureTests
         Assert.IsTrue(CapsuleCardGesture.CanDrop(16, false, false));
         Assert.IsFalse(CapsuleCardGesture.CanDrop(50, true, true));
         Assert.IsTrue(CapsuleCardGesture.CanDrop(-200, true, false));
+    }
+
+    [TestMethod]
+    [TestCategory("BUG-700")]
+    public void Bug700_SlowPickupNeedsOnlyOneSmallStepPastTheRim()
+    {
+        Assert.IsFalse(CapsuleCardGesture.CanDrop(3.99, false, false, true));
+        Assert.IsTrue(CapsuleCardGesture.CanDrop(4, false, false, true));
+        Assert.IsFalse(CapsuleCardGesture.CanDrop(4, false, false, false));
+        Assert.IsTrue(CapsuleCardGesture.CanDrop(16, false, false, false));
+        Assert.IsFalse(CapsuleCardGesture.CanDrop(4, true, true, true));
+        Assert.IsTrue(CapsuleCardGesture.CanDrop(1, true, false, true));
     }
 
     [TestMethod]

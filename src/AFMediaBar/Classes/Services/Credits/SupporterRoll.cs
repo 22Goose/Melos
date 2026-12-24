@@ -30,10 +30,57 @@ internal static class SupporterRoll
         return string.Format(System.Globalization.CultureInfo.CurrentCulture, format, name);
     }
 
+    internal const int MaxEntries = 2_000;
+
     internal static IReadOnlyList<string> Parse(string json)
     {
         var entries = JsonSerializer.Deserialize<string?[]>(json) ?? [];
         return entries.Select(Normalize).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static bool TryParseRemote(string json, out IReadOnlyList<string> names, int maxEntries = MaxEntries)
+    {
+        names = [];
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Array)
+                return false;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>();
+            int limit = Math.Max(0, maxEntries);
+
+            foreach (var element in root.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.String)
+                    return false;
+
+                if (list.Count >= limit)
+                    continue;
+
+                var normalized = Normalize(element.GetString());
+                if (normalized is not null && seen.Add(normalized))
+                    list.Add(normalized);
+            }
+
+            // Only an explicit empty array withdraws every name. A corrupt list
+            // of invalid aliases must not replace a previously verified roll.
+            if (list.Count == 0 && root.GetArrayLength() > 0)
+                return false;
+
+            list.Sort(StringComparer.Ordinal);
+            names = list.ToArray();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static IReadOnlyList<string> ReadNames()

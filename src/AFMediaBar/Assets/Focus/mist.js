@@ -11,15 +11,15 @@
   // Each layer is lit by its own mass, normals and occlusion in the original
   // shader. Leave the shadow subtraction alone so the dark pockets survive.
   const fogTones = [
-    ['base', 'Base', 0, .024, .60],
-    ['back', 'Back', 0, .063, .84],
-    ['cobalt', 'Cobalt', 1, .090, .54],
-    ['back_lit', 'BackLit', 2, .155, .95],
-    ['front', 'Front', 1, .086, .91],
-    ['rim', 'Rim', 3, .18, .96],
-    ['dense', 'Dense', 2, .205, .92],
-    ['violet', 'Violet', 3, .075, .54],
-    ['pointer', 'Pointer', 3, .135, .85],
+    ['base', 'Base', 0, .024, .23],
+    ['back', 'Back', 0, .063, .31],
+    ['cobalt', 'Cobalt', 1, .090, .22],
+    ['back_lit', 'BackLit', 2, .16, .65],
+    ['front', 'Front', 1, .086, .43],
+    ['rim', 'Rim', 3, .19, .76],
+    ['dense', 'Dense', 2, .20, .48],
+    ['violet', 'Violet', 3, .075, .28],
+    ['pointer', 'Pointer', 3, .135, .59],
   ];
 
   function stopReadyWatch() {
@@ -275,7 +275,7 @@
     if (light) {
       ctx.save();
       ctx.globalCompositeOperation = 'color';
-      ctx.globalAlpha = .86 * light.amount;
+      ctx.globalAlpha = .51 * light.amount;
       const tint = ctx.createLinearGradient(0, frame.h, frame.w, 0);
       tint.addColorStop(0,light.tone(settings.colorRim,3,.25));
       tint.addColorStop(.64,light.tone(settings.colorBack,0,.12));

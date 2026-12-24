@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.21
+
+- All 28 Focus backgrounds have refined colors and lyric spacing. The scene makes room for settings, and hovering over a font or brush previews it on the current lyrics.
+- Change backgrounds, adjust lyrics, and take snapshots from the Focus playback bar. In single-line mode, upcoming words no longer appear in gray before they are sung.
+- Press and hold to pull the capsule off the taskbar more reliably. It follows the pointer more closely and returns sooner after Start or Quick Settings closes.
+- The taskbar capsule hides during full-screen video and games. The optional full-screen capsule remembers where you put it and hides when you pause the music.
+- Settings now includes a supporter roll with an option to request a credit for a past contribution. You can also revisit earlier release notes in About & Updates.
+
 ## V2.0.20
 
 - Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.

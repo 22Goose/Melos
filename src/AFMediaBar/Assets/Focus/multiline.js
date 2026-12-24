@@ -81,7 +81,11 @@
     return { y: box.top + box.height / 2, matrix };
   }
 
-  function glide(rows, before, duration) {
+  function glide(stack, rows, before, duration) {
+    // Baselines are measured on screen, but WAAPI translations are local
+    // to the unscaled stack, including while the settings view is opening.
+    const pageScale = stack.getBoundingClientRect().height / stack.clientHeight;
+    if (!Number.isFinite(pageScale) || pageScale <= 0) return;
     const moves = [];
     for (const entry of rows.values()) {
       const { row } = entry;
@@ -94,7 +98,7 @@
       // Map the final row back to the original text baseline, including scale
       // about the button center. The CSS transform remains the resting pose.
       const { matrix } = to;
-      matrix.f += from.y - to.y + (center - to.y) * (ratio - 1);
+      matrix.f += (from.y - to.y + (center - to.y) * (ratio - 1)) / pageScale;
       moves.push([entry, matrix.scale(ratio).toString()]);
     }
     for (const [entry, transform] of moves) {
@@ -104,7 +108,7 @@
     }
   }
 
-  window.createFocusVerses = (stack, seek) => {
+  window.createFocusVerses = (stack, seek, clockText) => {
     const rows = new Map();
     let source, previous, currentCues, held;
     let playing = true;
@@ -269,6 +273,7 @@
         const added = !rows.has(i);
         if (added) {
           const entry = makeRow(lines[i], i, seek);
+          if (clockText) entry.row.dataset.cueTime = clockText(lines[i].start);
           stack.insertBefore(entry.row, rows.get(i + 1)?.row || null);
           rows.set(i, entry);
         }
@@ -314,7 +319,7 @@
         const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
         for (const { row } of overflow) row.classList.add('has-overflow');
       }
-      if (before.size) glide(rows, before, duration);
+      if (before.size) glide(stack, rows, before, duration);
       else if (stable && Math.abs(delta) > 1 && !reduced) {
         // A scrub goes straight to its destination. Never scroll through skipped lines.
         const target = rows.get(center);

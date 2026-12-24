@@ -281,7 +281,14 @@
         vec3 shade(vec2 uv, float time) {
           vec2 fragCoord = uv * u_resolution;
           vec2 invResolution = 1.0 / max(u_resolution.xy, vec2(1.0));
-          vec2 centeredUv = (fragCoord * 2.0 - u_resolution.xy) * invResolution;
+          vec2 sheet = (fragCoord * 2.0 - u_resolution.xy) * invResolution;
+          // The four cuts stay distinct at rest as well as on a beat. Keep
+          // Cyber's original diagonal, curve Cosmic round a wide horizon,
+          // turn Matrix on the warp and gather Plasma towards its base.
+          vec2 centeredUv = sheet * u_weave.x
+            + vec2(sheet.x * 0.78, sheet.y * 0.73 - 0.36 * sheet.x * sheet.x) * u_weave.y
+            + vec2(sheet.y * 0.76, -sheet.x * 1.24 + 0.10 * sheet.y) * u_weave.z
+            + vec2(sheet.y, (sheet.x - 0.17 * sheet.y) * (1.12 - 0.33 * sheet.y)) * u_weave.w;
           centeredUv *= u_scale;
           float dampening = 1.0 / (1.0 + u_scale * 0.1);
           float d = -u_time2 * 0.5;
@@ -324,6 +331,9 @@
           float ridge = smoothstep(0.52, 0.98, patterns.x * patterns.z);
           vec3 sheen = mix(u_color3, u_color2, u_weave.y);
           finalColor = mix(finalColor, sheen, (0.30 * u_music.y + 0.26 * u_music.w + 0.16 * u_music.x) * (0.18 + 0.82 * ridge) * (0.5 + 0.5 * sweep));
+          float gloss = u_weave.y * 0.11 + u_weave.z * 0.16 * smoothstep(0.18, 0.9, patterns.y);
+          finalColor = mix(finalColor, sheen, gloss);
+          finalColor = mix(finalColor, u_color1, u_weave.w * 0.14 * (1.0 - uv.y));
           return mix(finalColor, originalPattern * finalColor, mix(0.30, 0.045, pearl));
         }
       `,
@@ -613,7 +623,7 @@
           float line = 1.0 - smoothstep(0.5, 1.6, distPx);
           // Keep contours crisp in the margins but quiet under the verses.
           float margin = smoothstep(0.35, 1.0, length((uv - 0.5) * vec2(2.8, 2.0)));
-          line *= 1.0 - 0.66 * u_album * (1.0 - margin);
+          line *= 1.0 - (0.60 + 0.16 * u_album) * (1.0 - margin);
           vec3 color = mix(u_color2, u_color1, smoothstep(0.25, 0.8, h));
           // Pass light from one contour to the next instead of shifting
           // the ten fine isolines back and forth on each drum transient.
@@ -645,14 +655,19 @@
           // slide relative to one another, even on a strong attack.
           float pass = 0.5 + 0.5 * sin(floor(x) * 0.41 - u_travel);
           float lens = 1.7 + pass * (0.49 * u_music.x + 1.02 * u_music.w);
+          // The flutes remain fixed. Reduce the refraction and specular
+          // contrast only where their edges would bisect a glyph.
+          float clarity = readingArea() * (1.0 - smoothstep(0.23, 0.47, abs(uv.y - 0.5)));
           float bent = (floor(x) + 0.5 + sin(f * PI) * lens) / ribs;
+          bent = mix(bent, p.x, 0.74 * clarity);
           float caustic = pass * pass * (0.18 * u_music.x + 0.36 * u_music.w);
           vec3 color = softField(vec2(bent + caustic, p.y + 0.19 * pass * u_music.z - caustic), time);
           color = mix(color, u_color3, caustic * 0.68);
           float edge = smoothstep(0.38, 0.5, abs(f));
           float sheen = pow(1.0 - abs(f) * 2.0, 4.0);
-          color *= 1.0 - edge * 0.22;
-          color += sheen * (0.07 + 0.19 * pass * u_music.y + 0.27 * caustic);
+          float contrast = 1.0 - 0.77 * clarity;
+          color *= 1.0 - edge * 0.22 * contrast;
+          color += sheen * (0.07 + 0.19 * pass * u_music.y + 0.27 * caustic) * contrast;
           return clamp(color, 0.0, 1.0);
         }
       `,

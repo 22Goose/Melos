@@ -7,7 +7,6 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using AFMediaBar.Classes.Services;
-using AFMediaBar.Classes.Services.Credits;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Pages;
@@ -75,78 +74,14 @@ namespace AFMediaBar.Views.Pages
             InitializeComponent();
             ApplyAccentPalette();
             LoadQrImages();
-            ThankedNames.ItemsSource = SupporterRoll.Names;
-            Unloaded += (_, _) => CloseThanks();
         }
+
+        private void RegisterThanks_Click(object sender, RoutedEventArgs e) =>
+            (Window.GetWindow(this) as SettingsWindow)?.NavigateToSetting("Thanks.Register");
 
         private void OpenThanks_Click(object sender, RoutedEventArgs e)
         {
-            PageScroll.Visibility = Visibility.Collapsed;
-            ThanksScroll.Visibility = Visibility.Visible;
-            RefreshThanksDraft();
-            ThanksScroll.ScrollToTop();
-            ThanksBack.Focus();
-            Translations.LanguageChanged += ResetThanksForm;
-        }
-
-        private void BackToSponsor_Click(object sender, RoutedEventArgs e) => CloseThanks();
-
-        private void CloseThanks()
-        {
-            Translations.LanguageChanged -= ResetThanksForm;
-            ResetThanksForm(this, EventArgs.Empty);
-            ThanksScroll.Visibility = Visibility.Collapsed;
-            PageScroll.Visibility = Visibility.Visible;
-        }
-
-        private void ResetThanksForm(object? sender, EventArgs e)
-        {
-            ThanksConsent.IsChecked = false;
-            ThanksAlias.Clear();
-            RefreshThanksDraft();
-        }
-
-        private void AliasChanged(object sender, TextChangedEventArgs e)
-        {
-            if (ThanksConsent is null) return;
-            // Consent applies to the exact alias shown in the preview.
-            ThanksConsent.IsChecked = false;
-            RefreshThanksDraft();
-        }
-
-        private void ConsentChanged(object sender, RoutedEventArgs e)
-        {
-            if (ThanksStatus is not null) RefreshThanksDraft();
-        }
-
-        private void RefreshThanksDraft()
-        {
-            var alias = SupporterRoll.Normalize(ThanksAlias.Text);
-            bool valid = alias is not null;
-            var draft = SupporterRoll.Draft(alias, ThanksConsent.IsChecked == true, Translations.Get("Thanks.Template"));
-            AliasRules.SetResourceReference(TextBlock.TextProperty,
-                !valid && ThanksAlias.Text.Length > 0 ? "Loc.Thanks.Invalid" : "Loc.Thanks.Rules");
-            ThanksStatus.SetResourceReference(TextBlock.TextProperty, "Loc.Thanks.Send");
-            ThanksConsent.IsEnabled = valid;
-            CopyThanksButton.IsEnabled = draft is not null;
-            ThanksDraft.Text = draft ?? string.Empty;
-            ThanksDraft.Visibility = draft is null ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        private void CopyThanks_Click(object sender, RoutedEventArgs e)
-        {
-            if (ThanksConsent.IsChecked != true || ThanksDraft.Text.Length == 0) return;
-            try
-            {
-                Clipboard.SetText(ThanksDraft.Text);
-                ThanksStatus.SetResourceReference(TextBlock.TextProperty, "Loc.Thanks.Copied");
-            }
-            catch (System.Runtime.InteropServices.ExternalException)
-            {
-                ThanksStatus.SetResourceReference(TextBlock.TextProperty, "Loc.Diagnostics.CopyFailed");
-                ThanksDraft.Focus();
-                ThanksDraft.SelectAll();
-            }
+            (Window.GetWindow(this) as SettingsWindow)?.NavigateToThanksPage();
         }
 
         private void OnPageLoaded(object sender, RoutedEventArgs e)

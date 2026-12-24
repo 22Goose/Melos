@@ -11,7 +11,7 @@ public sealed partial class MediaSessionService
 {
     private int _spotifySkip;
 
-    // BUG-695: a timeline reset acknowledges the command, not the new title.
+    // BUG-702: a timeline reset acknowledges the command, not the new title.
     // Poll only the selected long-lived session; never replay the transport command.
     private Task RecoverSpotifySkipAsync(MediaSession session, MediaSnapshot before, Func<bool> current) =>
         RecoverSpotifySkipAsync((before.Title, before.Artist), current,

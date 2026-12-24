@@ -72,6 +72,7 @@ internal sealed class SurfaceResetPlan
             InkMode = b.InkMode, InkHex = b.InkHex, FollowAlbumInk = b.FollowAlbumInk,
             Shape = b.Shape, ShapeRadius = b.ShapeRadius, AutoShapeEdges = b.AutoShapeEdges,
             ScrollLongTitles = b.ScrollLongTitles,
+            FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
             FloatingCapsuleOpacityPercent = b.FloatingCapsuleOpacityPercent,

@@ -147,7 +147,7 @@ public sealed class SettingsResetBoundaryTests
         {
             IdleComponents = [], ComponentSpacingDip = 14, CapsuleSolidColor = "#AABBCC",
             FloatingCapsuleWidth = 480, FloatingCapsuleOpacityPercent = 70,
-            TaskbarCornerEnabled = true, FullscreenCapsuleClickable = true,
+            TaskbarCornerEnabled = true, FullscreenCapsuleClickable = true, FullscreenPosition = new(0, 1),
             CapsuleMotionIntensityPercent = 60, VolumeVisible = true, HoverLayerEnabled = !current.TaskbarExperience.HoverLayerEnabled
         };
         var plan = new SurfaceResetPlan(scope);
@@ -167,6 +167,7 @@ public sealed class SettingsResetBoundaryTests
         Assert.AreEqual(TaskbarExperienceSettings.Default.CapsuleSolidColor, saved.TaskbarExperience.CapsuleSolidColor);
         Assert.IsFalse(saved.TaskbarExperience.TaskbarCornerEnabled);
         Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleClickable);
+        Assert.IsNull(saved.TaskbarExperience.FullscreenPosition);
         Assert.AreEqual(100, saved.TaskbarExperience.FloatingCapsuleOpacityPercent);
         Assert.AreEqual(384, saved.TaskbarExperience.FloatingCapsuleWidth);
         Assert.AreEqual(TaskbarExperienceSettings.Default.ComponentSpacingDip, saved.TaskbarExperience.ComponentSpacingDip);

@@ -24,6 +24,25 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
     [TestMethod]
+    public void Bug695_ForegroundAndF11DriveVisibilityWithoutWaitingForThePollingTick()
+    {
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(host, "SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,");
+        StringAssert.Contains(host, "SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,");
+        StringAssert.Contains(host, "UnhookWinEvent(_foregroundBoundsHook)");
+        StringAssert.Contains(host, "_fullscreenProbeTimer.Interval = FullscreenChangeDelay");
+        StringAssert.Contains(host, "_fullscreenCoversTaskbar) == TaskbarHostVisibility.Visible");
+        var update = host[host.IndexOf("private void SetFullscreenGameFocused(", StringComparison.Ordinal)..
+            host.IndexOf("protected override void OnClosed(", StringComparison.Ordinal)];
+        StringAssert.Contains(update, "focused && !gameOnOtherMonitor");
+        StringAssert.Contains(update, "_fullscreenGameFocused == focused && !coverageChanged");
+        StringAssert.Contains(update, "ApplyMediaBarVisibility()");
+        StringAssert.Contains(update, "UpdatePosition()");
+        Assert.IsFalse(update.Contains("FullscreenCapsuleEnabled", StringComparison.Ordinal));
+        Assert.IsFalse(update.Contains("_fullscreenProbeTimer.Stop", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Bug635_GameCapsuleSecondaryCardAndNotificationsShareShellExclusion()
     {
         string app = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar");
@@ -520,6 +539,59 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         Assert.IsTrue(GetWindowRect(popup.Handle, out var after));
         Assert.AreEqual(before, after);
         Assert.AreNotEqual(popup.Handle, GetForegroundWindow());
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-699")]
+    public void Bug699_DeniedFlyoutCanBeSkippedOnlyWhenItDoesNotCoverTheTray()
+    {
+        // Never assume adjacency on the test runner's live desktop. Other applications
+        // can legitimately insert windows between any two SetWindowPos calls.
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var menu = TestTrayDocking.VisibleTray("Flyout");
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var bounds));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(menu.Handle, bounds));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(0, bounds));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(menu.Handle, default));
+
+        void Move(int x, int y) => Assert.IsTrue(SetWindowPos(menu.Handle, 0, x, y, 0, 0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER));
+        Move(bounds.Right - 1, bounds.Bottom - 1);
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(menu.Handle, bounds));
+        Move(bounds.Right, bounds.Top);
+        Assert.IsTrue(TaskbarDockService.IsClearOfTray(menu.Handle, bounds));
+        Move(bounds.Left, bounds.Bottom);
+        Assert.IsTrue(TaskbarDockService.IsClearOfTray(menu.Handle, bounds));
+        Move(bounds.Left, bounds.Top);
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_HIDEWINDOW));
+        Assert.IsTrue(TaskbarDockService.IsClearOfTray(menu.Handle, bounds));
+    }
+
+    [TestMethod]
+    [TestCategory("BUG-699")]
+    public void Bug699_ForegroundChangesRepairTheBoundTrayOutsideTheHookEvenWithoutATrayPress()
+    {
+        Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsShellOwned("ShellHost.exe"));
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsShellOwned("AppShellHost.exe"));
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(),
+            "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
+        var transition = host.Split("hook == _taskbarForegroundHook")[1]
+            .Split("TaskbarHostMessagePolicy.IsDesktopReorder(")[0];
+        StringAssert.Contains(transition, "objectId == OBJID_WINDOW && childId == 0");
+        StringAssert.Contains(transition, "bound.Tray == _hookedTaskbarHandle");
+        StringAssert.Contains(transition, "BeginDockOrderChecks(bound)");
+        Assert.IsFalse(transition.Contains("AlignIndependent("));
+        Assert.IsFalse(transition.Contains("GetProcessById"));
+        var checks = host.Split("private void BeginDockOrderChecks(")[1].Split("private static bool IsTaskbarLayoutChild(")[0];
+        StringAssert.Contains(checks, "QueueDockOrderRepair(dock)");
+        StringAssert.Contains(checks, "_remainingDockPressChecks = 6");
+        var reorder = host.Split("TaskbarHostMessagePolicy.IsDesktopReorder(")[1]
+            .Split("TaskbarHostMessagePolicy.IsDockOrderEvent(")[0];
+        Assert.IsFalse(reorder.Contains("_remainingDockPressChecks"));
+        Assert.IsFalse(reorder.Contains("_dockPressRecheck.Stop()"));
+        StringAssert.Contains(checks, "_fullscreenCoversTaskbar || IsBackgroundPruned");
+        Assert.IsFalse(checks.Contains("UpdatePosition("));
     }
 
     [TestMethod]

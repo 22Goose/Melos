@@ -332,15 +332,10 @@
     return plan.glyphs.map(glyph => glyph.isColorEmoji || !glyph.inkBounds ? null : build(glyph, glyph.index));
   }
 
-  // A readable copy stays under the arriving ink. Reuse the layout's exact
-  // baselines, including on a wrapped line. Never synthesize word timing.
-  function drawReadingGuide(ctx, frame, plan, stage, timing) {
+  // In a stack a visible neighbor becomes the singing row. Crossfade its
+  // existing type into the ink and back on the same baselines, even when wrapped.
+  function drawReadingGuide(ctx, plan, stage, timing) {
     if (!plan.font) return;
-    // In a stack the neighboring text is already visible. Crossfade that
-    // neutral type into the ink and back as the same button slides past.
-    const stacked = Boolean(frame.verse);
-    const arrival = stacked ? 1 : smooth(frame.age / Math.min(.11, frame.duration * .15));
-    if (!stacked && stage.id === 'gold' && timing.leaves[0] > 0) return;
     ctx.save();
     ctx.font = plan.font;
     ctx.textAlign = 'center';
@@ -349,9 +344,8 @@
     if (stage.id === 'gold') ctx.fillStyle = window.focusGold.guide;
     for (const glyph of plan.glyphs) {
       if (!glyph.inkBounds || glyph.isColorEmoji) continue;
-      const ahead = arrival * .51 * (1 - smooth(timing.enters[glyph.index]));
-      // A solo line has no previous row. Never reprint it during exit.
-      const context = stacked ? .54 * smooth(timing.leaves[glyph.index]) : 0;
+      const ahead = .51 * (1 - smooth(timing.enters[glyph.index]));
+      const context = .54 * smooth(timing.leaves[glyph.index]);
       if (ahead + context < .005) continue;
       ctx.globalAlpha = Math.max(ahead, context);
       ctx.fillText(glyph.char, glyph.cx, glyph.top + glyph.originY);
@@ -1661,7 +1655,8 @@
 
     // 2. Kinetic Ink Engine with Per-Glyph Semantic Motion (tilt/sway/float/heartbeat/flash scale)
     let telemetry = timing.telemetry;
-    if (hasWords || frame.verse) drawReadingGuide(ctx, frame, plan, effectiveStage, timing);
+    // A solo line reveals only the words whose cues have started (BUG-701).
+    if (frame.verse) drawReadingGuide(ctx, plan, effectiveStage, timing);
     if (airTheme) {
       window.focusAirStage.draw(ctx, frame, airTheme, plan, timing);
     } else {

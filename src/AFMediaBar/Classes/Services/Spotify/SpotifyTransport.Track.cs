@@ -175,7 +175,7 @@ internal sealed partial class SpotifyTransport
         finally { _gate.Release(); }
     }
 
-    // BUG-697: during playback the desktop SMTC clock can exclude exactly
+    // BUG-704: during playback the desktop SMTC clock can exclude exactly
     // three seconds included in Spotify's duration_ms. Pausing restores the full length.
     private static bool DurationMatches(double desktop, int apiMilliseconds)
     {

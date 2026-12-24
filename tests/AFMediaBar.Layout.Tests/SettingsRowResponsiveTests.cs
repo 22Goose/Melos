@@ -107,7 +107,8 @@ public sealed class SettingsRowResponsiveTests
         foreach (string file in new[]
         {
             "Components/SettingsCallout.xaml", "Views/Pages/LyricsPage.xaml",
-            "Views/Pages/AboutPage.xaml", "Views/Pages/SponsorPage.xaml"
+            "Views/Pages/AboutPage.xaml", "Views/Pages/SponsorPage.xaml",
+            "Views/Pages/ThanksPage.xaml"
         })
         {
             var messages = Load(file).Descendants().Where(e => e.Name.LocalName == "TextBlock"

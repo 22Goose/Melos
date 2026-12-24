@@ -281,6 +281,19 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug697_StudioPreviewsKeepTheInkAndVerseGlideInLocalCoordinates()
+    {
+        string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string type = File.ReadAllText(Path.Combine(focusDir, "gray-lyrics.js"));
+        string verses = File.ReadAllText(Path.Combine(focusDir, "multiline.js"));
+        // Range bounds contain the whole page's preview scale, not just the row transform.
+        StringAssert.Contains(type, "box.width / parseFloat(getComputedStyle(row).width)");
+        StringAssert.Contains(type, "advance: r.width / scale");
+        StringAssert.Contains(verses, "stack.getBoundingClientRect().height / stack.clientHeight");
+        StringAssert.Contains(verses, "(from.y - to.y + (center - to.y) * (ratio - 1)) / pageScale");
+    }
+
+    [TestMethod]
     public void Bug311_ContrastLyricsHaveTheirOwnScrollableAreaAndOneEmptyMessage()
     {
         string focusDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
@@ -344,6 +357,16 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug701_OnlyTheStackPreservesUpcomingWordsAsContext()
+    {
+        var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string ink = File.ReadAllText(Path.Combine(folder, "kinetic-stage.js"));
+        StringAssert.Contains(ink, "if (frame.verse) drawReadingGuide(ctx, plan, effectiveStage, timing);");
+        StringAssert.Contains(ink, "if (hasWords) shadeSustain(ctx, frame, plan, timing);");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(folder, "multiline.js")), "verse: geometry");
+    }
+
+    [TestMethod]
     public void Bug541_FocusArtistWidthDependsOnTheViewportNotShortTitleLength()
     {
         var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
@@ -391,9 +414,12 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261223-verses";
+        const string revision = "?v=20261224-studio";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
+        StringAssert.Contains(focusHtml, "studio.css" + revision);
+        StringAssert.Contains(focusHtml, "verse-art.css" + revision);
+        StringAssert.Contains(focusHtml, "'brush-swatches.js'");
     }
 
     [TestMethod]

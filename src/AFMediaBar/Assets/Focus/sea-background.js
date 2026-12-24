@@ -14,6 +14,7 @@
   let bridgeCanvas = null;
   let reflection = null;
   let caustics = null;
+  let daylight = '';
   let gleam = 0, driftX = 0, driftY = 0;
   let video = null;
 
@@ -270,7 +271,9 @@
 
   function sunlight(frame) {
     const m = !frame.reduced && frame.music;
-    gleam = m ? .11*m.energy + .24*m.spark + .21*m.kick + .44*m.drive : 0;
+    // Keep the music in the native ripples. Even a full chorus only adds a
+    // faint second reflection at the edges, never another grid over the words.
+    gleam = m ? .04*m.energy + .09*m.spark + .08*m.kick + .21*m.drive : 0;
     if (gleam < .004) {
       if (caustics) caustics.style.opacity = '0';
       return;
@@ -301,6 +304,10 @@
         ctx.drawImage(caustics, w*(1.18*driftX-.09), h*(1.18*driftY-.09), w*1.18, h*1.18);
         ctx.restore();
       }
+      ctx.save();
+      ctx.fillStyle = daylight;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
       return true;
     }
 
@@ -321,6 +328,13 @@
 
     const tier = chooseTier(frame);
     syncPoster(tier);
+
+    // Photos and outgoing scene dissolves use the same daylight as the video.
+    const wash = document.body.dataset?.bgBlur === 'on' ? 'rgba(226,247,251,.29)' : 'rgba(226,247,251,.16)';
+    if (daylight !== wash) {
+      daylight = wash;
+      layerEl.style.cssText = '--sea-daylight:' + daylight;
+    }
 
     // Leave the native video on its own plane. Only the low-resolution
     // reflected light above it changes when the album switches.
