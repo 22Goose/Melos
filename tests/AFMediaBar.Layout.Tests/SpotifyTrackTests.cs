@@ -398,6 +398,66 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    [DataRow("before-query")]
+    [DataRow("pending")]
+    [DataRow("timeout")]
+    [DataRow("offline")]
+    [DataRow("late-a")]
+    [DataRow("503")]
+    [DataRow("phone")]
+    [DataRow("idle-b")]
+    public async Task Bug718_OnlyTheDisplayedTrackCanUseItsOwnIdleRead(string scenario)
+    {
+        Seed();
+        var a = Song with { IsPlaying = false };
+        var b = a with { Title = "Another song" };
+        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        using var http = new HttpClient(new Handler(r =>
+        {
+            if (r.RequestUri!.AbsolutePath == "/api/token")
+                return Task.FromResult(Json(new { access_token = "token", expires_in = 3600 }));
+            Assert.AreEqual(HttpMethod.Get, r.Method);
+            Assert.AreEqual("/v1/me/player", r.RequestUri.AbsolutePath);
+            if (++reads == 1 && scenario != "late-a")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            return scenario switch
+            {
+                "timeout" => Task.FromException<HttpResponseMessage>(new TaskCanceledException()),
+                "offline" => Task.FromException<HttpResponseMessage>(new HttpRequestException()),
+                "503" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+                "phone" => Task.FromResult(new PlayerState { Device = Device("other", "Phone", "Smartphone") }.Read()),
+                "idle-b" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent)),
+                _ => pending.Task
+            };
+        }));
+        var service = Create(http);
+        var first = service.ReadTrackAsync(a);
+        if (scenario == "late-a")
+        {
+            Assert.IsFalse(service.CanResumeLocally(null, b, out _));
+            pending.SetResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }
+        Assert.IsNull(await first);
+        if (scenario != "late-a") Assert.IsTrue(service.CanResumeLocally(null, a, out _));
+        if (scenario is not ("before-query" or "late-a"))
+        {
+            var second = service.ReadTrackAsync(b);
+            Assert.AreEqual(2, reads);
+            if (scenario == "pending")
+            {
+                bool allowed = service.CanResumeLocally(null, b, out var pendingReason);
+                pending.SetResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                await second;
+                Assert.IsFalse(allowed, pendingReason);
+            }
+            Assert.IsNull(await second);
+        }
+        bool resume = service.CanResumeLocally(null, b, out var reason);
+        Assert.AreEqual(scenario == "idle-b", resume, reason);
+    }
+
+    [TestMethod]
     public async Task Bug710_IdleResumeAllowsMissingPlayerButRetainsRemoteEvidence()
     {
         Seed();
@@ -410,15 +470,54 @@ public sealed partial class SpotifyTransportTests
         Assert.IsNotNull(track);
         var paused = Song with { IsPlaying = false, Duration = 177 };
         idle = true;
-        Assert.IsNull(await service.ReadTrackAsync(paused with { Title = "Refresh" }));
+        Assert.IsNull(await service.SendAsync("play", () => true, paused, track));
         Assert.IsTrue(service.CanResumeLocally(track, paused, out _));
         Assert.IsFalse(service.CanControlLocally("seek", track, paused));
         idle = false;
         player.Device = Device("other", name: "Remote");
-        await service.ReadTrackAsync(Song);
+        await service.SendAsync("play", () => true, paused, track);
         idle = true;
-        await service.ReadTrackAsync(paused with { Title = "Refresh" });
+        await service.SendAsync("play", () => true, paused, track);
         Assert.IsFalse(service.CanResumeLocally(null, paused, out _));
+    }
+
+    [TestMethod]
+    public async Task Bug718_SameSongNeedsFreshEvidenceAfterFailedRecheckOrDisconnect()
+    {
+        Seed();
+        bool fail = false;
+        using var http = PlayerHttp(() => fail ? throw new HttpRequestException() : new(HttpStatusCode.NoContent),
+            _ => throw new AssertFailedException("Unexpected write"));
+        var service = Create(http);
+        var a = Song with { IsPlaying = false };
+        await service.ReadTrackAsync(a);
+        Assert.IsTrue(service.CanResumeLocally(null, a with { Position = 90 }, out _));
+        Assert.IsFalse(service.CanResumeLocally(null, a with { Artist = "Another artist" }, out _));
+        fail = true;
+        await service.SendAsync("play", () => true, a);
+        Assert.IsFalse(service.CanResumeLocally(null, a, out _));
+        fail = false;
+        await service.SendAsync("play", () => true, a);
+        Assert.IsTrue(service.CanResumeLocally(null, a, out _));
+        await service.DisconnectAsync();
+        Assert.IsFalse(service.CanResumeLocally(null, a, out _));
+    }
+
+    [TestMethod]
+    public async Task Bug718_RebindingEvenTheSameDesktopRevokesItsIdleConfirmation()
+    {
+        Seed();
+        using var http = PlayerHttp(() => new(HttpStatusCode.NoContent), request =>
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("/v1/me/player/devices", request.RequestUri!.AbsolutePath);
+            return Json(new { devices = new[] { Local } });
+        });
+        var service = Create(http);
+        await service.ReadTrackAsync(Song);
+        Assert.IsTrue(service.CanResumeLocally(null, Song, out _));
+        Assert.AreEqual(SpotifyTransport.BindingResult.Bound, await service.BindThisComputerAsync(default));
+        Assert.IsFalse(service.CanResumeLocally(null, Song, out _));
     }
 
     [TestMethod]

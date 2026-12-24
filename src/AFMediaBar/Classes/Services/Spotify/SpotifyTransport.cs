@@ -25,7 +25,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private string? _accessToken;
     private DateTimeOffset _expiresAt, _rateLimitUntil;
     private string _playerLanguage = playerLanguage ?? CultureInfo.CurrentUICulture.Name;
-    private volatile bool _verifiedIdle;
+    private sealed record IdleRead((string Source, string Title, string Artist) Track, string Device, long Generation);
+    private volatile IdleRead? _verifiedIdle;
     private volatile bool _knownRemote;
     private volatile Playback? _localPlayback;
 
@@ -48,13 +49,15 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         else if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId)) reason = "source-changed";
         else if (track is not null && (track.DeviceId != pinned || track.ConnectionGeneration != _connectionGeneration))
             reason = "binding-changed";
-        else if (local is null && _verifiedIdle)
+        else if (local is null && _verifiedIdle is { } idle && idle.Device == pinned &&
+            idle.Generation == _connectionGeneration && idle.Track == TrackKey(snapshot))
         {
             // Connect can drop the active player during a long pause.
             reason = "connect-unavailable";
             return true;
         }
-        else if (local?.Device?.IsRestricted != false) reason = "restricted";
+        else if (local is null) reason = "idle-unverified";
+        else if (local.Device?.IsRestricted != false) reason = "restricted";
         else if (CanControlLocally("play", track, snapshot))
         {
             reason = "verified-local";
@@ -262,6 +265,13 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     // identify the original recording, on the same bound desktop, before any write.
     private async Task<PlayerRead> ReadPlayerLockedAsync(string pinned, MediaSnapshot? snapshot, Func<bool>? stillSelected = null)
     {
+        // A pending or failed read is not evidence of idle playback. Bind any later
+        // confirmation to the requested song, even if Windows has moved on meanwhile.
+        _verifiedIdle = null;
+        IdleRead? ConfirmIdle() => !_knownRemote && snapshot is { IsConnected: true } &&
+            !string.IsNullOrWhiteSpace(snapshot.Title)
+                ? new(TrackKey(snapshot), pinned, _connectionGeneration) : null;
+
         bool refreshed = false;
         string? retryUri = null;
         var language = _playerLanguage;
@@ -279,11 +289,10 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 refreshed = true;
                 continue;
             }
-            _verifiedIdle = false;
             _localPlayback = null;
             if (response.StatusCode == HttpStatusCode.NoContent)
             {
-                _verifiedIdle = retryUri is null && !_knownRemote;
+                _verifiedIdle = retryUri is null ? ConfirmIdle() : null;
                 return new(null, null, Idle: retryUri is null);
             }
             if (response.StatusCode != HttpStatusCode.OK) return default;
@@ -305,8 +314,9 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             {
                 if (device.IsActive != false || retryUri is not null || playback.Blocks("resuming")) return default;
                 var idleTrack = snapshot is null ? null : MatchTrack(snapshot, playback);
-                _verifiedIdle = !_knownRemote && device.IsRestricted == false && (playback.Item is null || idleTrack is not null);
-                return new(null, idleTrack, Idle: playback.Item is null || idleTrack is not null);
+                bool idle = playback.Item is null || idleTrack is not null;
+                if (idle && device.IsRestricted == false) _verifiedIdle = ConfirmIdle();
+                return new(null, idleTrack, Idle: idle);
             }
             _knownRemote = false;
             _localPlayback = playback;
@@ -377,7 +387,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (!renewed) _playerLanguage = playerLanguage ?? CultureInfo.CurrentUICulture.Name;
             _trackCacheUntil = _favoriteCacheUntil = default;
             _cachedTrack = null;
-            _verifiedIdle = false;
+            _verifiedIdle = null;
             _localPlayback = null;
             _connectionGeneration++;
             ConnectionChanged?.Invoke();
