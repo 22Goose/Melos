@@ -526,6 +526,12 @@ public partial class DisplayModesViewModel : ObservableObject
 
     public bool SeparateClicks => !WholeCapsuleClick;
 
+    public bool OpenPlayerOnCoverClick
+    {
+        get => SettingsManager.Current.TaskbarExperience.OpenPlayerOnCoverClick;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { OpenPlayerOnCoverClick = value });
+    }
+
     public bool WholeCapsuleClick
     {
         get => SettingsManager.Current.TaskbarExperience.WholeCapsuleClick;
@@ -1840,6 +1846,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(InkHex));
         OnPropertyChanged(nameof(FillCornerHeight));
         OnPropertyChanged(nameof(SeparateClicks));
+        OnPropertyChanged(nameof(OpenPlayerOnCoverClick));
         OnPropertyChanged(nameof(WholeCapsuleClick));
         OnPropertyChanged(nameof(CloseOnSecondClick));
         OnPropertyChanged(nameof(CapsuleAction));

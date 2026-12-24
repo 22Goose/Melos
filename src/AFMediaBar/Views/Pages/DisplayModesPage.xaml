@@ -1019,6 +1019,10 @@
                                     AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Full.Row.Enable.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FullLayerEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Hint}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.OpenPlayerOnCoverClick, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Hint}">
                                 <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.WholeCapsuleClick, Mode=TwoWay}" />

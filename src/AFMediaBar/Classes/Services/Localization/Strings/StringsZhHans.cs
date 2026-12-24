@@ -1757,6 +1757,8 @@ internal static class StringsZhHans
         table.Add("DesktopCard.Style.ResizeHint", "拖拽卡片边缘或四角自由缩放 · 双击边角恢复 100%");
         table.Add("DesktopCard.Style.SizeLabel", "尺寸");
         table.Add("DisplayModes.Bar.FillCornerHeight.Title", "贴边时铺满任务栏高度");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Title", "点击封面打开当前播放器");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Hint", "目前支持 Spotify 和网易云音乐桌面版。开启后，封面单独响应点击。");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Title", "整条胶囊使用同一点击动作");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Hint", "不影响按钮和进度条。关闭后，封面和文字按「交互」页设置执行。");
         table.Add("DisplayModes.Bar.CapsuleAction.Title", "单击胶囊");

@@ -896,6 +896,10 @@ namespace AFMediaBar.Components
         private bool IsTextSurfaceHovered =>
             SongInfoStackPanel.IsMouseOver || HoverRevealHost.IsMouseOver || TaskbarDirectFullPanelHandle.IsMouseOver;
 
+        private bool CoverOpensPlayer => _currentMode == WindowMode.Taskbar && _isConnected &&
+            SettingsManager.Current.TaskbarExperience.OpenPlayerOnCoverClick &&
+            (SpotifyTransport.IsDesktopSource(_snapshot.SourceId) || NetEaseTransport.IsSource(_snapshot.SourceId));
+
         internal bool IsCardPullTarget(DependencyObject? source, bool includeCover)
         {
             if (IsNonDraggableControl(source)) return false;
@@ -1143,14 +1147,15 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 判断一次命中是否落在按钮或独立音频控件上（封面与文字区在未锁定时允许按住拖动，短按仍触发原有点击动作）。
-        /// Reports whether a hit landed on a non-draggable button or audio widget (artwork and text stay draggable when unlocked while short clicks still trigger their bound actions).
+        /// 判断一次命中是否落在按钮或独立音频控件上（打开播放器的封面也只响应点击）。
+        /// Reports whether a hit landed on a non-draggable button or audio widget (including artwork dedicated to opening the player).
         /// </summary>
         public bool IsNonDraggableControl(DependencyObject? source)
         {
             while (source is not null)
             {
                 if (source is System.Windows.Controls.Primitives.ButtonBase ||
+                    (ReferenceEquals(source, SongImageBorder) && CoverOpensPlayer) ||
                     ReferenceEquals(source, TaskbarFavoriteHoverSurface) ||
                     ReferenceEquals(source, TaskbarOutputDeviceSurface) ||
                     ReferenceEquals(source, TaskbarOutputDeviceHoverSurface) ||
@@ -1775,8 +1780,6 @@ namespace AFMediaBar.Components
                 rowVisualHeight = Math.Max(rowVisualHeight, TaskbarVolumeSurface.Height);
             if (layout.Find(TaskbarRestComponent.Artwork) is { } artworkPlacement)
             {
-                // 封面在垂直与水平方向严格同心对齐于胶囊左侧半圆 (R = barHeight / 2)。
-                // The circular vinyl disc is strictly concentric with the capsule's left semicircular end cap.
                 var discSize = ResolveTaskbarDiscSize(barHeight);
                 Canvas.SetLeft(SongImageBorder, artworkPlacement.Left);
                 var concentricTop = Math.Max(0, (contentHeight - discSize) / 2.0);
@@ -1970,6 +1973,7 @@ namespace AFMediaBar.Components
                     if (ArtworkAuroraGlow is not null) ArtworkAuroraGlow.CornerRadius = AmbientGlow.CornerRadius;
                 }
                 CapsuleRimGlow.UpdateShellGeometry(new Size(width, height), shape);
+                CapsuleVolumeWaterLayer?.SetOutline(shape, CapsuleRimGlow.ShellGeometry);
             }
         }
 
@@ -2400,6 +2404,11 @@ namespace AFMediaBar.Components
                 .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, visibility)).ToList();
             var availableWidth = Math.Max(0, primaryLength);
             var leadingInset = GetTaskbarLeadingInset(visible.Contains(TaskbarRestComponent.Artwork));
+            // Center the leading square cover in the inner end of the bar. The extra clearance
+            // for a spinning record would otherwise leave a wider gap on the left.
+            if (experience.RoundedCapsuleArtwork && experience.Shape != CapsuleShape.Pill &&
+                visible.Count > 0 && visible[0] == TaskbarRestComponent.Artwork)
+                leadingInset = Math.Max(0, (ResolveHorizontalTaskbarContentHeight() - metrics.ArtworkWidth) / 2);
             var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
             var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
             var protectedTextWidth = Math.Max(TaskbarCompactTextWidth, hoverMinimum);
@@ -2647,7 +2656,7 @@ namespace AFMediaBar.Components
         private void ApplyCoverShape(double size)
         {
             bool square = UseRoundedCover;
-            double radius = size * (square ? 0.18 : 0.5);
+            double radius = square ? Math.Min(CapsuleOutline.ArtworkRadius, size / 2) : size / 2;
             var corners = new CornerRadius(radius);
             SongImageBorder.CornerRadius = SongImageHoverOverlay.CornerRadius = corners;
             if (square)
@@ -2655,7 +2664,7 @@ namespace AFMediaBar.Components
                 if (SongImageDiscArtwork.Clip is not RectangleGeometry clip || clip.Rect.Width != size)
                     SongImageDiscArtwork.Clip = new RectangleGeometry(new Rect(0, 0, size, size), radius, radius);
                 if (_artworkSpinActive) StopArtworkSpinForUnload();
-                SongImageSpin.Angle = 0;
+                ResetCoverTurn();
                 RestDiscReflection(false);
             }
             else
@@ -4275,6 +4284,13 @@ namespace AFMediaBar.Components
                     RequestOpenFullPanel();
                     e.Handled = true;
                 }
+                return;
+            }
+
+            if (CoverOpensPlayer)
+            {
+                e.Handled = true;
+                ExecutePlayerClickAction(PlayerClickAction.ActivateSource);
                 return;
             }
 

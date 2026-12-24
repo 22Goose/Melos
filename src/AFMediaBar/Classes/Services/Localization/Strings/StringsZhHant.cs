@@ -1757,6 +1757,8 @@ internal static class StringsZhHant
         table.Add("DesktopCard.Style.ResizeHint", "拖曳卡片邊緣或四角自由縮放 · 雙擊邊角恢復 100%");
         table.Add("DesktopCard.Style.SizeLabel", "尺寸");
         table.Add("DisplayModes.Bar.FillCornerHeight.Title", "貼齊時填滿工作列高度");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Title", "點擊封面開啟目前的播放器");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Hint", "目前支援 Spotify 和網易雲音樂桌面版。開啟後，封面會單獨回應點擊。");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Title", "整條膠囊使用同一點擊動作");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Hint", "不影響按鈕與進度列。關閉後，封面與文字依「互動」頁設定執行。");
         table.Add("DisplayModes.Bar.CapsuleAction.Title", "按一下膠囊");

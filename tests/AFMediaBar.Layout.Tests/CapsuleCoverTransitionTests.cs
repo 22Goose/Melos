@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Models;
@@ -63,6 +64,77 @@ public sealed class CapsuleCoverTransitionTests
     }
 
     [STATestMethod]
+    [DataRow("Spotify.exe", true, 1)]
+    [DataRow("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", true, 1)]
+    [DataRow("Spotify.exe", false, 0)]
+    [DataRow("open.spotify.com", true, 0)]
+    [DataRow("QQMusic.exe", true, 0)]
+    [DataRow("cloudmusic", true, 1)]
+    [DataRow("cloudmusic.exe", true, 1)]
+    [DataRow(@"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe", true, 1)]
+    [DataRow("cloudmusic", false, 0)]
+    [DataRow("music.163.com", true, 0)]
+    public void Bug709_OnlySupportedDesktopCoversBypassDragAndActivate(string source, bool enabled, int expected)
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    WholeCapsuleClick = true, CapsuleAction = PlayerClickAction.Disabled,
+                    OpenPlayerOnCoverClick = enabled
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.UpdateSongInfo(Track(0xFF285980) with { SourceId = source, CanPlayPause = true });
+            var coverHit = (Grid)bar.SongImageBorder.Child;
+            Assert.AreEqual(expected == 1, bar.IsNonDraggableControl(coverHit));
+            Assert.AreEqual(expected == 0, bar.IsCardPullTarget(coverHit, true));
+            int activations = 0;
+            bar.ActivateSourceRequested += (_, _) => activations++;
+            bar.OpenFullPanelRequested += (_, _) => Assert.Fail("Unexpected panel");
+            bar.RequestPlaybackAsync = (_, _) => throw new AssertFailedException("Unexpected playback");
+            coverHit.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = Mouse.MouseUpEvent });
+            Assert.AreEqual(expected, activations);
+            bar.ActivateCorner();
+            Assert.AreEqual(expected, activations);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    public void Bug709_RoundedCoverCannotAccumulatePressOrCarryRotation()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with { RoundedCapsuleArtwork = true }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.UpdateSongInfo(Track(0xFF285980) with { SourceId = "cloudmusic" });
+            foreach (var coast in new[] { true, false, true })
+            {
+                bar.PressToLift(new ScaleTransform(), 0.5);
+                Assert.IsFalse(bar.SongImagePressTurn.HasAnimatedProperties);
+                bar.StartCarrySpin(31);
+                Assert.AreEqual(0d, bar.AlbumAngle);
+                bar.SongImageSpin.Angle = 27;
+                bar.EndLift(coast);
+                Assert.AreEqual(0d, bar.AlbumAngle);
+                Assert.IsFalse(bar.SongImagePressTurn.HasAnimatedProperties);
+            }
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
     public void Bug706_DockedShellRetainsMaterialAndMatchesInkEvenWithRimOff()
     {
         var saved = SettingsManager.Current;
@@ -98,6 +170,65 @@ public sealed class CapsuleCoverTransitionTests
                 Assert.IsTrue(outline.FillContains(new Point(333, 1)));
                 bar.SetScreenEdges(new(true, false, false, false));
             }
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    [DataRow(70)]
+    [DataRow(100)]
+    [DataRow(125)]
+    public void Bug708_VolumeFollowsCornersAndCoverStaysCenteredAcrossDockChanges(int scale)
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                LayoutThicknessScalePercent = scale,
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    Shape = CapsuleShape.Rounded, RoundedCapsuleArtwork = true,
+                    LengthMode = TaskbarLengthMode.Fixed, FixedLengthDip = 334
+                }
+            };
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.UpdateSongInfo(Track(0xFF285980));
+            bar.RefreshDesiredSize();
+            bar.SetTaskbarCorner(true);
+            bar.ApplyPrimaryLength(334);
+            bar.UpdateCapsuleAppearance(false, immediate: true);
+            bar.Measure(new Size(334, 48));
+            bar.Arrange(new Rect(0, 0, 334, 48));
+            bar.UpdateLayout();
+            var cover = (Border)bar.FindName("SongImageDiscArtwork");
+            var clip = (RectangleGeometry)cover.Clip;
+            var frame = (Border)bar.FindName("MainBorder");
+            var image = cover.Child; // The one-unit artwork border sits outside the visible image.
+            var center = image.TranslatePoint(new Point(0, image.RenderSize.Height / 2), frame);
+            Assert.AreEqual(frame.ActualHeight / 2, center.Y, 0.5);
+            var origin = image.TranslatePoint(new Point(), frame);
+            Assert.AreEqual(origin.Y, origin.X, 0.5);
+            Assert.AreEqual(frame.ActualHeight, origin.Y * 2 + image.RenderSize.Height, 1);
+            if (scale == 100) Assert.AreEqual(frame.CornerRadius.TopLeft - origin.Y, clip.RadiusX, 0.5);
+            bar.ShowVolumeWaterFeedback(68, 1, 65);
+            try
+            {
+                var water = (CapsuleVolumeWaterOverlay)bar.FindName("CapsuleVolumeWaterLayer");
+                Assert.IsFalse(water.WaterClip!.FillContains(new Point(1, 1)));
+                Assert.IsTrue(water.WaterClip.FillContains(new Point(8, 1)));
+                SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with
+                    { Shape = CapsuleShape.Docked };
+                bar.ApplyTaskbarExperienceSettings();
+                bar.SetScreenEdges(new(true, false, false, false));
+                Assert.IsTrue(water.WaterClip!.FillContains(new Point(1, 1)));
+                Assert.IsFalse(water.WaterClip.FillContains(new Point(333, 1)));
+                bar.SetScreenEdges(new(false, false, true, false));
+                Assert.IsFalse(water.WaterClip.FillContains(new Point(1, 1)));
+                Assert.IsTrue(water.WaterClip.FillContains(new Point(333, 1)));
+            }
+            finally { bar.CapsuleVolumeWaterLayer.Dismiss(true); }
         }
         finally { SettingsManager.Current = saved; }
     }

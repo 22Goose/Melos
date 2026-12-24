@@ -611,8 +611,10 @@ public readonly record struct TaskbarExperienceSettings(
     };
 
     public CapsuleShape Shape { get; init; } = CapsuleShape.Pill;
-    public double ShapeRadius { get; init; } = 10;
+    public double ShapeRadius { get; init; } = 8;
     public bool AutoShapeEdges { get; init; } = true;
+
+    public bool OpenPlayerOnCoverClick { get; init; }
 
     public bool WholeCapsuleClick { get; init; }
 

@@ -1757,6 +1757,8 @@ internal static class StringsEn
         table.Add("DesktopCard.Style.ResizeHint", "Drag any edge or corner to resize · Double-click corner for 100%");
         table.Add("DesktopCard.Style.SizeLabel", "Size");
         table.Add("DisplayModes.Bar.FillCornerHeight.Title", "Fill taskbar height when docked left");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Title", "Click artwork to open the current player");
+        table.Add("DisplayModes.Bar.OpenPlayerOnCoverClick.Hint", "Supports Spotify and NetEase Cloud Music desktop apps. Overrides other artwork clicks.");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Title", "Use one action across the capsule");
         table.Add("DisplayModes.Bar.WholeCapsuleClick.Hint", "Buttons and seeking stay independent. When off, artwork and text follow Interaction settings.");
         table.Add("DisplayModes.Bar.CapsuleAction.Title", "Click capsule");

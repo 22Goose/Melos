@@ -188,6 +188,7 @@ public static class SettingsSearchIndex
         Row("DisplayModes.Row.CapsuleProgressSeek.Title", "进度条拖拽跳转", "拖动进度", "进度拖拽", "进度条拖动", "进度拖动", "拖进度条", "拖动进度条",
             "跳转进度", "快进", "快退", "拖動進度", "進度拖曳", "seek", "drag progress", "scrub");
         Row("DisplayModes.Full.Row.Enable.Title", "完整层", "展开卡片", "启用展开卡片", "open player", "full layer");
+        Row("DisplayModes.Bar.OpenPlayerOnCoverClick.Title", "点击封面打开当前播放器 Spotify 网易云音乐", "Click artwork to open the current player Spotify NetEase");
         Row("DisplayModes.Bar.WholeCapsuleClick.Title", "整条胶囊使用同一点击动作", "Use one action across the capsule");
         Row("DisplayModes.Bar.CapsuleAction.Title", "单击胶囊", "Click capsule");
         Row("DisplayModes.Bar.GapAction.Title", "点击空白处", "Click empty space");

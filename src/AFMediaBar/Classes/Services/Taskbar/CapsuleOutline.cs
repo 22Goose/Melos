@@ -5,6 +5,8 @@ namespace AFMediaBar.Classes.Services;
 
 internal readonly record struct CapsuleOutline(bool Left, bool Top, bool Right, bool Bottom)
 {
+    internal const double ArtworkRadius = 4;
+
     internal CornerRadius Resolve(TaskbarExperienceSettings bar, double width, double height)
     {
         double half = Math.Max(0, Math.Min(width, height) / 2);

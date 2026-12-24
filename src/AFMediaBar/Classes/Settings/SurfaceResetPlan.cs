@@ -85,6 +85,7 @@ internal sealed class SurfaceResetPlan
             CapsuleAction = b.CapsuleAction,
             GapAction = b.GapAction,
             SpectrumAction = b.SpectrumAction,
+            OpenPlayerOnCoverClick = b.OpenPlayerOnCoverClick,
             WholeCapsuleClick = b.WholeCapsuleClick,
             CloseOnSecondClick = b.CloseOnSecondClick,
             FullLayerEnabled = b.FullLayerEnabled, FullPanelEntryVisible = b.FullPanelEntryVisible
